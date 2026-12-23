@@ -18,6 +18,10 @@ Daijin is a privacy-first iPhone spending tracker for India (INR) covering credi
 - **Demo isolation**: Sample/demo data must stay strictly separated from real entries; clearing demo data must never delete real records.
 - **Minimum OS**: Target **iOS 18.0+** (Swift 6 strict concurrency). Gate iOS 26+ Liquid Glass and newer APIs behind `#available(iOS 26, *)` with clean native iOS 18 fallbacks.
 
+## Pull requests
+
+- Every PR must use [`.github/pull_request_template.md`](.github/pull_request_template.md) with every section filled in: What, Issue or feature, Tested, Harness and model. Keep it short. The `PR structure` check enforces it.
+
 ## Clean-room & licensing boundary
 
 - `.research-repos/` holds pinned open-source checkouts for reference only. Do not edit files inside `.research-repos/`.

@@ -1,0 +1,24 @@
+name: PR structure
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+permissions: {}
+jobs:
+  headings:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every template section is filled in
+        env:
+          # Passed as data, never pasted into the script.
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          body = re.sub(r"<!--.*?-->", "", os.environ.get("BODY") or "", flags=re.S)
+          parts = re.split(r"^## +(.+?)\s*$", body, flags=re.M)
+          sections = dict(zip(parts[1::2], parts[2::2]))
+          needed = ["What", "Issue or feature", "Tested", "Harness and model"]
+          missing = [name for name in needed if not sections.get(name, "").strip()]
+          if missing:
+              sys.exit("Fill in: " + ", ".join(missing))
+          PY
