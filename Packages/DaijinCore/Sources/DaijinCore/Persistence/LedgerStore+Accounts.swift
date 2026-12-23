@@ -1,0 +1,46 @@
+import Foundation
+import GRDB
+
+extension LedgerStore {
+    /// Adds the account, or replaces the one with the same identifier.
+    public func saveAccount(_ account: Account) async throws {
+        var account = account
+        account.name = account.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !account.name.isEmpty else { throw LedgerError.accountNameMissing }
+        if let lastFour = account.lastFour, !Account.isValidLastFour(lastFour) {
+            throw LedgerError.invalidLastFour
+        }
+        // Beyond this a card's balance could overflow and block the whole ledger.
+        guard Money.inr(paise: account.openingBalanceMinor).magnitude.minorUnits <= EntryDraft.largestAmount.minorUnits else {
+            throw LedgerError.amountTooLarge
+        }
+        let saved = account
+        try await writer.write { db in
+            if let existing = try Account.fetchOne(db, key: saved.id), existing.kind != saved.kind {
+                // Repayments and card totals depend on the kind of a used account.
+                guard try !Self.hasEntries(db, accountID: saved.id) else { throw LedgerError.unsupportedEdit }
+            }
+            try saved.save(db)
+        }
+    }
+
+    /// Only an unused account can be deleted. Archive one that has history.
+    public func deleteAccount(_ id: Account.ID) async throws {
+        try await writer.write { db in
+            guard try !Self.hasEntries(db, accountID: id) else { throw LedgerError.accountInUse }
+            guard try Account.deleteOne(db, key: id) else { throw LedgerError.accountNotFound }
+        }
+    }
+
+    public func accountHasEntries(_ id: Account.ID) async throws -> Bool {
+        try await writer.read { db in try Self.hasEntries(db, accountID: id) }
+    }
+
+    private static func hasEntries(_ db: Database, accountID: Account.ID) throws -> Bool {
+        try Bool.fetchOne(
+            db,
+            sql: "SELECT EXISTS (SELECT 1 FROM ledgerEntry WHERE accountID = ?)",
+            arguments: [accountID]
+        ) ?? false
+    }
+}

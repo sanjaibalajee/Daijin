@@ -1,0 +1,39 @@
+import Foundation
+
+public enum LedgerError: Error, Equatable, Sendable {
+    case amountMustBePositive
+    case amountTooLarge
+    case unsupportedCurrency
+    case entryNotFound
+    case accountNotFound
+    case accountInUse
+    case accountNameMissing
+    case invalidLastFour
+    case transferNeedsTwoAccounts
+    case repaymentNeedsCard
+    case unsupportedEdit
+    case merchantCannotBeRemembered
+    case changedSinceUndo
+    case wrongLedgerKind
+}
+
+extension LedgerError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .amountMustBePositive: "Enter an amount above zero."
+        case .amountTooLarge: "That amount looks too large. Check the digits and try again."
+        case .unsupportedCurrency: "Entries are recorded in rupees for now."
+        case .entryNotFound: "This entry is no longer in the ledger."
+        case .accountNotFound: "That account is no longer available. Choose another one."
+        case .accountInUse: "This account has entries, so it can be archived but not deleted."
+        case .accountNameMissing: "Give the account a name."
+        case .invalidLastFour: "Enter exactly four digits, or leave it empty."
+        case .transferNeedsTwoAccounts: "Choose two different accounts for a transfer."
+        case .repaymentNeedsCard: "Choose the credit card this payment was for."
+        case .unsupportedEdit: "This kind of entry can’t be changed that way. Delete it and add it again."
+        case .merchantCannotBeRemembered: "This name is shared by many shops, so it can’t be remembered as one merchant."
+        case .changedSinceUndo: "This entry changed afterwards, so the earlier step can’t be undone."
+        case .wrongLedgerKind: "This file belongs to a different ledger, so nothing was changed."
+        }
+    }
+}

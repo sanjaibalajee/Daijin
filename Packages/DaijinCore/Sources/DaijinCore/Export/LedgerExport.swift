@@ -1,0 +1,78 @@
+import Foundation
+import GRDB
+
+/// A complete, readable copy of one ledger. Amounts are integer paise.
+public struct LedgerExport: Codable, Equatable, Sendable {
+    public var formatVersion = 1
+    public var ledger: LedgerKind
+    public var exportedAt: Date
+    public var weeklyLimitMinor: Int64?
+    public var accounts: [Account]
+    public var categories: [SpendingCategory]
+    public var entries: [LedgerEntry]
+    public var observations: [PaymentObservation]
+    public var links: [EntryLink]
+    public var overrides: [EntryOverride]
+    public var merchantRules: [MerchantRule]
+
+    public func jsonData() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(self)
+    }
+
+    /// One line per entry, for a spreadsheet.
+    public func csvData(calendar: Calendar) -> Data {
+        let accountNames = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.name) })
+        let categoryNames = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0.name) })
+        let dateStyle = Date.ISO8601FormatStyle(timeZone: calendar.timeZone)
+            .year().month().day()
+            .dateSeparator(.dash)
+            .time(includingFractionalSeconds: false)
+            .timeSeparator(.colon)
+
+        var lines = ["Date,Merchant,Amount,Currency,Type,Status,Category,Account,Paid with,Note"]
+        for entry in entries.sorted(by: { ($0.occurredAt, $0.id.rawValue) < ($1.occurredAt, $1.id.rawValue) }) {
+            lines.append([
+                entry.occurredAt.formatted(dateStyle),
+                Self.csvText(entry.merchantName),
+                entry.amount.plainDecimal,
+                entry.currencyCode,
+                entry.kind.rawValue,
+                entry.lifecycle.rawValue,
+                Self.csvText(entry.categoryID.flatMap { categoryNames[$0] } ?? ""),
+                Self.csvText(accountNames[entry.accountID] ?? ""),
+                entry.paymentMethod.rawValue,
+                Self.csvText(entry.note),
+            ].joined(separator: ","))
+        }
+        // The byte-order mark makes Excel and Numbers read ₹ and Indian scripts correctly.
+        return Data(("\u{FEFF}" + lines.joined(separator: "\r\n") + "\r\n").utf8)
+    }
+
+    /// Quotes text, and stops a merchant name from running as a spreadsheet formula.
+    static func csvText(_ text: String) -> String {
+        let isFormula = text.first.map { "=+-@\t\r".contains($0) } ?? false
+        return "\"" + (isFormula ? "'" : "") + text.replacing("\"", with: "\"\"") + "\""
+    }
+}
+
+extension LedgerStore {
+    public func export(now: Date = .now) async throws -> LedgerExport {
+        try await writer.read { db in
+            LedgerExport(
+                ledger: self.kind,
+                exportedAt: now,
+                weeklyLimitMinor: try Self.weeklyLimit(db)?.minorUnits,
+                accounts: try Account.order(Column("id")).fetchAll(db),
+                categories: try SpendingCategory.order(Column("sortOrder")).fetchAll(db),
+                entries: try LedgerEntry.order(Column("occurredAt"), Column("id")).fetchAll(db),
+                observations: try PaymentObservation.order(Column("receivedAt"), Column("id")).fetchAll(db),
+                links: try EntryLink.order(Column("id")).fetchAll(db),
+                overrides: try EntryOverride.order(Column("entryID"), Column("field")).fetchAll(db),
+                merchantRules: try MerchantRule.order(Column("merchantKey")).fetchAll(db)
+            )
+        }
+    }
+}

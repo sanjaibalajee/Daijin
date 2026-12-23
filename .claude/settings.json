@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "modelSettings": {
+    "claude-opus-5-6": {
+      "effortLevel": "medium"
+    }
+  },
+  "permissions": {
+    "allow": [
+      "Bash(swift test*)",
+      "Bash(swift build*)",
+      "Bash(swift package *)",
+      "Bash(xcodebuild -list*)",
+      "Bash(xcodebuild -showsdks*)"
+    ],
+    "ask": [
+      "Bash(git push *)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./secrets/**)",
+      "Read(./private-data/**)",
+      "Read(**/*.p8)",
+      "Read(**/*.p12)",
+      "Read(**/*.mobileprovision)",
+      "Read(**/GoogleService-Info*.plist)",
+      "Edit(./.research-repos/**)",
+      "Write(./.research-repos/**)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/hooks/verify-swift.sh"
+          }
+        ]
+      }
+    ]
+  }
+}

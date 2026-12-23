@@ -1,0 +1,29 @@
+PennyWise 7475021 (JVM)
+case | verdict | amount | type | merchant | reference | suffix
+Axis card multiline | pass | 425.5 | CREDIT | ZOMATO |  | 4021
+Axis card inline | pass | 680 | CREDIT | BLINKIT |  | 4021
+Axis UPI | check | 145 | EXPENSE |  | 612345678902 | 8156
+Axis debit card | check | 800 | EXPENSE | Axis Bank A/c XX8156 |  | 8156
+HSBC debit card | pass | 320 | EXPENSE | TEST BOOKS |  |
+HSBC credit card | pass | 189 | CREDIT | TEST MUSIC |  | 2099
+HSBC bank payment | pass | 1450 | EXPENSE | TEST POWER |  | 6010
+HSBC UPI | pass | 85 | EXPENSE | TEST CAFE | 612345678903 | 6010
+Axis OTP | pass |  |  |  |  |
+Axis declined | pass |  |  |  |  |
+HSBC upcoming | pass |  |  |  |  |
+HSBC failed | check | 120 | EXPENSE | TEST MART has failed |  |
+
+BankSMSParser 30d1597 (Node)
+case | verdict | amount | type | merchant | reference | suffix
+Axis card multiline | pass | 425.5 | CREDIT | ZOMATO |  | 4021
+Axis card inline | check | 680 | CREDIT |  |  | 4021
+Axis UPI | check | 145 | EXPENSE |  | 612345678902 | 8156
+Axis debit card | check | 800 | EXPENSE | Axis Bank A/c XX8156 |  | 8156
+HSBC debit card | pass | 320 | EXPENSE | TEST BOOKS |  |
+HSBC credit card | pass | 189 | CREDIT | TEST MUSIC |  | 2099
+HSBC bank payment | pass | 1450 | EXPENSE | TEST POWER |  | 6010
+HSBC UPI | pass | 85 | EXPENSE | TEST CAFE | 612345678903 | 6010
+Axis OTP | pass |  |  |  |  |
+Axis declined | pass |  |  |  |  |
+HSBC upcoming | check | 499 | EXPENSE | your A/c 123-456***-010 |  | 6010
+HSBC failed | check | 120 | EXPENSE | TEST MART has failed |  |

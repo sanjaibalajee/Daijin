@@ -1,0 +1,93 @@
+import Foundation
+import GRDB
+
+/// Everything needed to reverse one ledger change exactly.
+///
+/// Kept in memory only: a deleted entry should not live on inside a history table.
+public struct LedgerUndo: Sendable {
+    let scope: UndoScope
+    let before: LedgerCapture
+    let after: LedgerCapture
+}
+
+/// The entries and merchant rules one change is allowed to touch.
+struct UndoScope: Sendable {
+    var entryIDs: Set<LedgerEntry.ID>
+    var ruleKeys: Set<String> = []
+}
+
+/// The stored rows for an `UndoScope` at one moment.
+struct LedgerCapture: Equatable, Sendable {
+    var entries: [LedgerEntry]
+    var observations: [PaymentObservation]
+    var links: [EntryLink]
+    var overrides: [EntryOverride]
+    var rules: [MerchantRule]
+
+    init(_ db: Database, scope: UndoScope) throws {
+        let ids = scope.entryIDs.sorted { $0.rawValue < $1.rawValue }
+        entries = try LedgerEntry.filter(ids.contains(Column("id"))).order(Column("id")).fetchAll(db)
+        observations = try PaymentObservation.filter(ids.contains(Column("entryID"))).order(Column("id")).fetchAll(db)
+        links = try EntryLink
+            .filter(ids.contains(Column("fromEntryID")) || ids.contains(Column("toEntryID")))
+            .order(Column("id"))
+            .fetchAll(db)
+        overrides = try EntryOverride
+            .filter(ids.contains(Column("entryID")))
+            .order(Column("entryID"), Column("field"))
+            .fetchAll(db)
+        rules = try MerchantRule
+            .filter(scope.ruleKeys.sorted().contains(Column("merchantKey")))
+            .order(Column("merchantKey"))
+            .fetchAll(db)
+    }
+
+    /// Replaces whatever the scope holds now with this capture.
+    func restore(_ db: Database, scope: UndoScope) throws {
+        let ids = Array(scope.entryIDs)
+        try EntryLink
+            .filter(ids.contains(Column("fromEntryID")) || ids.contains(Column("toEntryID")))
+            .deleteAll(db)
+        try PaymentObservation.filter(ids.contains(Column("entryID"))).deleteAll(db)
+        try EntryOverride.filter(ids.contains(Column("entryID"))).deleteAll(db)
+        try LedgerEntry.filter(ids.contains(Column("id"))).deleteAll(db)
+        try MerchantRule.filter(Array(scope.ruleKeys).contains(Column("merchantKey"))).deleteAll(db)
+
+        for entry in entries { try entry.insert(db) }
+        for observation in observations { try observation.insert(db) }
+        for link in links { try link.insert(db) }
+        for override in overrides { try override.insert(db) }
+        for rule in rules { try rule.insert(db) }
+    }
+}
+
+extension LedgerStore {
+    /// Reverses `undo` if nothing it touched has changed since, or throws
+    /// `LedgerError.changedSinceUndo` and leaves the ledger alone.
+    public func undo(_ undo: LedgerUndo) async throws {
+        try await writer.write { db in
+            guard try LedgerCapture(db, scope: undo.scope) == undo.after else {
+                throw LedgerError.changedSinceUndo
+            }
+            do {
+                try undo.before.restore(db, scope: undo.scope)
+            } catch let error as DatabaseError where error.resultCode == .SQLITE_CONSTRAINT {
+                // An account or linked entry this change relied on is gone.
+                throw LedgerError.changedSinceUndo
+            }
+        }
+    }
+
+    /// Runs one atomic change and records how to reverse it.
+    func mutate(
+        scope: @escaping @Sendable (Database) throws -> UndoScope,
+        _ change: @escaping @Sendable (Database) throws -> Void
+    ) async throws -> LedgerUndo {
+        try await writer.write { db in
+            let scope = try scope(db)
+            let before = try LedgerCapture(db, scope: scope)
+            try change(db)
+            return LedgerUndo(scope: scope, before: before, after: try LedgerCapture(db, scope: scope))
+        }
+    }
+}

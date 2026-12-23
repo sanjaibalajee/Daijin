@@ -1,0 +1,10 @@
+Synthetic case | MoneyTracker dispatch | Passbook Axis body regex only
+Axis short | parsed debit 425.5 | no match
+Axis short, sender preserved | parsed debit 425.5 | no match
+Axis short, sender rewritten | unparsed | no match
+Axis short, failed | parsed debit 425.5 | no match
+Axis short, OTP | ignored | no match
+Axis long | unparsed | card
+Axis long, grouped | unparsed | no match
+Axis UPI | unparsed | upi
+HSBC example | unparsed | no match

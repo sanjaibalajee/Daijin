@@ -1,0 +1,14 @@
+/.research-repos/
+CLAUDE.local.md
+.claude/settings.local.json
+.env
+.env.*
+secrets/
+private-data/
+**/GoogleService-Info*.plist
+DerivedData/
+.build/
+.swiftpm/
+*.xcuserstate
+.DS_Store
+xcuserdata/

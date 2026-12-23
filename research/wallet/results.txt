@@ -1,0 +1,22 @@
+GoodToNote · SwiftData in memory
+[1,23,456.78] -> expense 123456.78 INR, draft=false, matching ledger rows=1
+[₹1,23,456.78] -> no expense, draft=true, matching ledger rows=0
+[INR 425.50] -> no expense, draft=true, matching ledger rows=0
+[−425.50] -> expense 425.5 INR, draft=false, matching ledger rows=1
+[425.50 INR] -> expense 425.5 INR, draft=false, matching ledger rows=1
+[500.00 USD] -> expense 500 INR, draft=false, matching ledger rows=1
+[] -> no expense, draft=true, matching ledger rows=0
+[100.00] -> expense 100 INR, draft=false, matching ledger rows=1
+[100.00] -> expense 100 INR, draft=false, matching ledger rows=2
+Same INR 100, sms +10m -> suspected duplicate=true
+Same INR 100, sms +16m -> suspected duplicate=false
+Same INR 100, email +59m -> suspected duplicate=true
+Same INR 100, email +61m -> suspected duplicate=false
+Firefly Money · simulated Firefly API
+[₹1,23,456.78], prior=none -> 200 withdrawal 123456.78
+[INR 425.50], prior=none -> 200 withdrawal 425.50
+[−₹425.50], prior=none -> 200 deposit 425.50
+[₹100.00], prior=none -> 200 withdrawal 100.00
+[₹100.00], prior=6h ago -> 409 duplicate suppressed
+[₹100.00], prior=13h ago -> 200 withdrawal 100.00
+Synthetic Wallet label "Axis Visa 9876" -> HSBC Demo

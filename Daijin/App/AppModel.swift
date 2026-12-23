@@ -1,0 +1,293 @@
+import DaijinCore
+import Foundation
+import Observation
+
+/// Holds the open ledger and the summaries every screen shares.
+///
+/// All changes go through `perform`, which reloads the summaries afterwards, so
+/// Today, Activity and Review always describe the same ledger state.
+@Observable
+final class AppModel {
+    enum Phase: Equatable {
+        case opening
+        case getStarted
+        case ready
+        case failed
+    }
+
+    struct Toast: Identifiable {
+        let id = UUID()
+        let message: String
+        let undo: LedgerUndo?
+        let ledger: LedgerKind
+    }
+
+    private(set) var phase = Phase.opening
+    private(set) var ledger = LedgerKind.personal
+    private(set) var now = Date.now
+    private(set) var today: TodaySummary?
+    private(set) var reviewItems: [ReviewItem] = []
+    private(set) var accounts: [Account] = []
+    private(set) var categories: [SpendingCategory] = []
+    /// Changes whenever the ledger might have. Screens reload when it does.
+    private(set) var revision = 0
+    private(set) var toast: Toast?
+    /// Counts successful changes, to drive haptics.
+    private(set) var successes = 0
+    /// A problem to show the user. Never contains amounts or merchant names.
+    var problem: String?
+    /// Screens that could show `problem`, frontmost last. Managed by `presentsProblems()`.
+    var problemPresenters: [UUID] = []
+
+    let calendar = Calendar.autoupdatingCurrent
+
+    @ObservationIgnored private var vault: LedgerVault?
+    @ObservationIgnored private var isChanging = false
+    @ObservationIgnored private let configuration: LaunchConfiguration
+    private static let ledgerKey = "activeLedger"
+
+    init(configuration: LaunchConfiguration) {
+        self.configuration = configuration
+    }
+
+    var isDemo: Bool { ledger == .demo }
+
+    /// The active ledger. Only read once the app is past `opening`.
+    var store: LedgerStore? { vault?.store(for: ledger) }
+
+    var spendingAccounts: [Account] { accounts.filter { !$0.isArchived } }
+
+    // MARK: - Opening
+
+    func open() async {
+        do {
+            if vault == nil {
+                let directory = configuration.ledgerDirectory
+                vault = try await Task.detached { try LedgerVault(directory: directory) }.value
+            }
+            guard let vault else { return }
+            switch configuration.defaults.string(forKey: Self.ledgerKey).flatMap(LedgerKind.init) {
+            case .demo?:
+                try await vault.loadDemo(calendar: calendar)
+                try await show(.demo)
+            case .personal?:
+                try await show(.personal)
+            case nil:
+                // A ledger with entries is never hidden behind onboarding.
+                if try await vault.personal.entryCount() > 0 {
+                    try await show(.personal)
+                } else {
+                    phase = .getStarted
+                }
+            }
+        } catch {
+            phase = .failed
+        }
+    }
+
+    func startWithDemo() async {
+        await attemptAlone {
+            guard let vault else { return }
+            try await vault.loadDemo(calendar: calendar)
+            try await show(.demo)
+        }
+    }
+
+    func startPersonal() async {
+        await attemptAlone { try await show(.personal) }
+    }
+
+    private func show(_ kind: LedgerKind) async throws {
+        guard let vault else { return }
+        // Load first: one ledger's numbers must never appear under the other's name.
+        let summaries = try await loadSummaries(from: vault.store(for: kind))
+        ledger = kind
+        toast = nil
+        apply(summaries)
+        configuration.defaults.set(kind.rawValue, forKey: Self.ledgerKey)
+        phase = .ready
+    }
+
+    private func returnToStart() {
+        configuration.defaults.removeObject(forKey: Self.ledgerKey)
+        toast = nil
+        today = nil
+        reviewItems = []
+        phase = .getStarted
+    }
+
+    // MARK: - Reading
+
+    /// Picks up a new day or week when the app returns to the foreground.
+    func refresh() async {
+        guard phase == .ready else { return }
+        await attempt { try await reload() }
+    }
+
+    private struct Summaries {
+        var now: Date
+        var today: TodaySummary
+        var reviewItems: [ReviewItem]
+        var accounts: [Account]
+        var categories: [SpendingCategory]
+    }
+
+    private func loadSummaries(from store: LedgerStore) async throws -> Summaries {
+        let now = try await store.currentDate()
+        return Summaries(
+            now: now,
+            today: try await store.today(now: now, calendar: calendar),
+            reviewItems: try await store.reviewItems(),
+            accounts: try await store.accounts(includingArchived: true),
+            categories: try await store.categories()
+        )
+    }
+
+    private func apply(_ summaries: Summaries) {
+        now = summaries.now
+        today = summaries.today
+        reviewItems = summaries.reviewItems
+        accounts = summaries.accounts
+        categories = summaries.categories
+        revision += 1
+    }
+
+    private func reload() async throws {
+        guard let store else { return }
+        let summaries = try await loadSummaries(from: store)
+        // The user may have switched ledgers while these were loading.
+        guard store.kind == ledger else { return }
+        apply(summaries)
+    }
+
+    // MARK: - Changing
+
+    /// Runs one change, reloads, and offers undo when there is one.
+    ///
+    /// Returns whether the change was saved. A second tap while one is running
+    /// is ignored, so nothing is recorded twice.
+    @discardableResult
+    func perform(
+        _ message: String?,
+        _ change: @Sendable (LedgerStore) async throws -> LedgerUndo?
+    ) async -> Bool {
+        if case .saved = await run(message, change) { true } else { false }
+    }
+
+    private enum Outcome {
+        case saved, ignored
+        case failed(any Error)
+    }
+
+    private func run(
+        _ message: String?,
+        _ change: @Sendable (LedgerStore) async throws -> LedgerUndo?
+    ) async -> Outcome {
+        guard let store, !isChanging else { return .ignored }
+        isChanging = true
+        defer { isChanging = false }
+
+        let undo: LedgerUndo?
+        do {
+            undo = try await change(store)
+        } catch {
+            report(error)
+            return .failed(error)
+        }
+        // From here the change is saved, whatever happens to the screen.
+        successes += 1
+        if let message {
+            toast = Toast(message: message, undo: undo, ledger: store.kind)
+        }
+        await refreshAfterSaving()
+        return .saved
+    }
+
+    private func refreshAfterSaving() async {
+        do {
+            try await reload()
+        } catch {
+            problem = "Your change was saved, but the screen couldn’t update. Unlock your iPhone and reopen Daijin."
+        }
+    }
+
+    func undo(_ toast: Toast) async {
+        guard let undo = toast.undo, toast.ledger == ledger else { return }
+        let outcome = await run("Undone") { store in
+            try await store.undo(undo)
+            return nil
+        }
+        guard case .failed(let error) = outcome else { return }
+        // Keep the offer after a passing failure: it is the only way back. When
+        // the ledger itself refuses, trying again can't help.
+        self.toast = error is LedgerError ? nil : toast
+    }
+
+    func dismissToast(_ id: Toast.ID) {
+        if toast?.id == id { toast = nil }
+    }
+
+    private func attempt(ifInterrupted message: String? = nil, _ work: () async throws -> Void) async {
+        do {
+            try await work()
+        } catch {
+            report(error, message)
+        }
+    }
+
+    /// For changes of a whole ledger. Waits for a running change instead of
+    /// racing it, and holds back new ones until it is done.
+    private func attemptAlone(ifInterrupted message: String? = nil, _ work: () async throws -> Void) async {
+        while isChanging {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+        }
+        isChanging = true
+        defer { isChanging = false }
+        await attempt(ifInterrupted: message, work)
+    }
+
+    private func report(_ error: any Error, _ message: String? = nil) {
+        problem = message ?? (error as? LedgerError)?.errorDescription
+            ?? "Daijin couldn’t read or save its ledger. Unlock your iPhone and try again. Nothing was changed."
+    }
+
+    // MARK: - Demo and erase
+
+    /// `nil` when the count could not be read, in which case the reason is shown.
+    func entriesAddedInDemo() async -> Int? {
+        var count: Int?
+        await attempt { count = try await vault?.entriesAddedInDemo() }
+        return count
+    }
+
+    func clearDemo(keepingMyEntries: Bool) async {
+        let interrupted = "Clearing the sample data didn’t finish. Your own ledger is safe. Unlock your iPhone and clear it again."
+        await attemptAlone(ifInterrupted: interrupted) {
+            guard let vault else { return }
+            var kept = 0
+            if keepingMyEntries { kept = try await vault.keepEntriesAddedInDemo(calendar: calendar) }
+            try await vault.clearDemo()
+            if try await vault.personal.entryCount() > 0 {
+                try await show(.personal)
+                toast = Toast(
+                    message: kept > 0 ? "Sample data cleared. Your entries were kept." : "Sample data cleared",
+                    undo: nil,
+                    ledger: .personal
+                )
+            } else {
+                returnToStart()
+            }
+        }
+    }
+
+    /// Leaves nothing on this iPhone, including anything typed into the sample.
+    func eraseEverything() async {
+        let interrupted = "Erasing didn’t finish, so some entries may still be here. Unlock your iPhone and erase again."
+        await attemptAlone(ifInterrupted: interrupted) {
+            guard let vault else { return }
+            try await vault.clearDemo()
+            try await vault.personal.eraseAllRecords()
+            returnToStart()
+        }
+    }
+}
