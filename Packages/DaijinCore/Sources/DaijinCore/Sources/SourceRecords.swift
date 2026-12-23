@@ -22,6 +22,8 @@ public struct SourceConnection: Hashable, Codable, Sendable, FetchableRecord, Pe
     public var lastSuccessAt: Date?
     public var problem: SourceProblem?
     public var connectedAt: Date
+    /// The account every item belongs to. Only Apple Pay has one.
+    public var accountID: Account.ID?
 }
 
 /// Why the last attempt failed, kept so the reason survives a relaunch.

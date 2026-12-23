@@ -256,7 +256,7 @@ extension LedgerStore {
         return try CategoryResolver.decide(db, for: merchant)
     }
 
-    private static func manualObservation(for entry: LedgerEntry, now: Date) -> PaymentObservation {
+    static func manualObservation(for entry: LedgerEntry, now: Date) -> PaymentObservation {
         PaymentObservation(
             entryID: entry.id,
             source: .manual,

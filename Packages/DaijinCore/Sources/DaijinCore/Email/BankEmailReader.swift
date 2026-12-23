@@ -116,7 +116,7 @@ public struct BankEmailReader: Sendable {
             kind: isRefund ? .refund : isPayingAShop ? .purchase : .unresolved,
             paymentMethod: chosen.format.instrument == .card ? .card : chosen.fields.isUPI ? .upi : .bankTransfer,
             amount: isRefund ? amount : Money(minorUnits: -amount.minorUnits, currencyCode: amount.currencyCode),
-            merchantText: Self.merchantName(chosen.fields.merchant ?? ""),
+            merchantText: MerchantText.clean(chosen.fields.merchant ?? ""),
             status: chosen.format.meaning == .declined ? .failed : .confirmed,
             eventAt: event.date,
             isEventTimeExact: event.isExact,
@@ -197,25 +197,7 @@ public struct BankEmailReader: Sendable {
         return run.count < 2 ? "" : String(run.suffix(4))
     }
 
-    private static func merchantName(_ text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,;:-*")))
-        // A long number in a payee line could be an account.
-        return String(longNumber.replacing(in: trimmed, with: "").trimmingCharacters(in: .whitespaces).prefix(80))
-    }
-
-    private static let longNumber = Pattern("\\d{8,}")
-
     // MARK: - Time
-
-    /// Banks print Indian time without saying so.
-    private static let calendar: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Kolkata") ?? .gmt
-        calendar.locale = Locale(identifier: "en_US_POSIX")
-        return calendar
-    }()
-
-    private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
     private static func eventTime(
         _ fields: BankAlertFormat.Fields,
@@ -223,7 +205,7 @@ public struct BankEmailReader: Sendable {
     ) -> (date: Date, isExact: Bool, isDoubtful: Bool) {
         guard let printed = fields.date else { return (receivedAt, false, false) }
         let year: TimeInterval = 366 * 86_400
-        guard let day = day(from: printed), day > receivedAt - year, day < receivedAt + 86_400 else {
+        guard let day = BankDate.day(from: printed), day > receivedAt - year, day < receivedAt + 86_400 else {
             return (receivedAt, false, true)
         }
         if let time = fields.time {
@@ -231,21 +213,8 @@ public struct BankEmailReader: Sendable {
             return (moment, true, false)
         }
         // Without a time, arrival is the best guess on the same day.
-        if calendar.isDate(day, inSameDayAs: receivedAt) { return (receivedAt, false, false) }
-        return (calendar.date(byAdding: .hour, value: 12, to: day) ?? day, false, false)
-    }
-
-    /// Day first, as Indian banks write it.
-    private static func day(from text: String) -> Date? {
-        let parts = text.split { "-/ ,".contains($0) }.map(String.init)
-        guard parts.count == 3, let day = Int(parts[0]), var year = Int(parts[2]) else { return nil }
-        let named = months.firstIndex { parts[1].lowercased().hasPrefix($0) }.map { $0 + 1 }
-        guard let month = Int(parts[1]) ?? named else { return nil }
-        if year < 100 { year += 2000 }
-        let components = DateComponents(year: year, month: month, day: day)
-        guard let date = calendar.date(from: components) else { return nil }
-        // The calendar turns 45 December into January. That was a misreading.
-        return calendar.dateComponents([.year, .month, .day], from: date) == components ? date : nil
+        if BankDate.calendar.isDate(day, inSameDayAs: receivedAt) { return (receivedAt, false, false) }
+        return (BankDate.noon(of: day), false, false)
     }
 
     private static func moment(_ text: String, on day: Date) -> Date? {
@@ -256,6 +225,6 @@ public struct BankEmailReader: Sendable {
         if lowercased.hasSuffix("am"), hour == 12 { hour = 0 }
         let second = numbers.count > 2 ? numbers[2] : 0
         guard (0..<24).contains(hour), (0..<60).contains(numbers[1]), (0..<60).contains(second) else { return nil }
-        return calendar.date(bySettingHour: hour, minute: numbers[1], second: second, of: day)
+        return BankDate.calendar.date(bySettingHour: hour, minute: numbers[1], second: second, of: day)
     }
 }

@@ -185,5 +185,8 @@ extension AccountHint {
 }
 
 extension ReviewItem.AlertGroup {
-    public var title: String { BankAlertFormat.title(forParserVersion: parserVersion) ?? "Bank alerts" }
+    public var title: String {
+        if parserVersion == WalletTap.version { return "Apple Pay taps" }
+        return StatementLayout(version: parserVersion)?.title ?? BankAlertFormat.title(forParserVersion: parserVersion) ?? "Bank alerts"
+    }
 }

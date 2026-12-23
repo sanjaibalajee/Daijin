@@ -60,6 +60,9 @@ struct EntryRowView: View {
 }
 
 extension EntryRow {
+    /// A statement alone gives the day, not the time.
+    var when: String { sources == [.statement] ? entry.occurredAt.bankDay : entry.occurredAt.stamp }
+
     /// Whether the amount is part of confirmed spending.
     var isCounted: Bool {
         entry.kind.isCategorizable && (entry.lifecycle == .confirmed || entry.lifecycle == .posted)

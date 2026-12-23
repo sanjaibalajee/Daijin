@@ -17,6 +17,9 @@ extension Date {
         let isThisYear = Calendar.current.isDate(self, equalTo: .now, toGranularity: .year)
         return formatted(isThisYear ? format : format.year())
     }
+
+    /// A day as the bank counts it, wherever the iPhone is.
+    var bankDay: String { (self...self).bankDays }
 }
 
 extension SpendingCategory {
@@ -79,4 +82,20 @@ extension PaymentObservation.Source {
         case .manual: "hand.tap"
         }
     }
+}
+
+extension ClosedRange<Date> {
+    /// "1 – 31 Dec", with the year unless it is this one.
+    var bankDays: String {
+        var format = Date.IntervalFormatStyle(timeZone: .india).day().month(.abbreviated)
+        if !Calendar.current.isDate(upperBound, equalTo: .now, toGranularity: .year) { format = format.year() }
+        guard upperBound > lowerBound else {
+            return lowerBound.formatted(Date.FormatStyle(timeZone: .india).day().month(.abbreviated))
+        }
+        return (lowerBound..<upperBound).formatted(format)
+    }
+}
+
+extension TimeZone {
+    static let india = TimeZone(identifier: "Asia/Kolkata") ?? .current
 }

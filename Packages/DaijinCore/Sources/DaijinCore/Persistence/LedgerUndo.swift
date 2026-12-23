@@ -14,6 +14,8 @@ public struct LedgerUndo: Sendable {
 struct UndoScope: Sendable {
     var entryIDs: Set<LedgerEntry.ID>
     var ruleKeys: Set<String> = []
+    /// The statement row an answer was about.
+    var question: StatementQuestion?
 }
 
 /// The stored rows for an `UndoScope` at one moment.
@@ -23,6 +25,8 @@ struct LedgerCapture: Equatable, Sendable {
     var links: [EntryLink]
     var overrides: [EntryOverride]
     var rules: [MerchantRule]
+    /// Rows waiting for an answer about these entries.
+    var statementRows: [StatementRowRecord]
 
     init(_ db: Database, scope: UndoScope) throws {
         let ids = scope.entryIDs.sorted { $0.rawValue < $1.rawValue }
@@ -39,6 +43,11 @@ struct LedgerCapture: Equatable, Sendable {
         rules = try MerchantRule
             .filter(scope.ruleKeys.sorted().contains(Column("merchantKey")))
             .order(Column("merchantKey"))
+            .fetchAll(db)
+        statementRows = try StatementRowRecord
+            .filter(ids.contains(Column("suggestedEntryID"))
+                || Column("importID") == scope.question?.importID && Column("ordinal") == scope.question?.ordinal)
+            .order(Column("importID"), Column("ordinal"))
             .fetchAll(db)
     }
 
@@ -58,6 +67,7 @@ struct LedgerCapture: Equatable, Sendable {
         for link in links { try link.insert(db) }
         for override in overrides { try override.insert(db) }
         for rule in rules { try rule.insert(db) }
+        for row in statementRows { try row.update(db) }
     }
 }
 
@@ -68,6 +78,10 @@ extension LedgerStore {
         try await writer.write { db in
             guard try LedgerCapture(db, scope: undo.scope) == undo.after else {
                 throw LedgerError.changedSinceUndo
+            }
+            // The statement it came from was undone meanwhile.
+            for scope in Set(undo.before.observations.filter { $0.source == .statement }.map(\.sourceScope)) {
+                guard try StatementImport.exists(db, key: scope) else { throw LedgerError.changedSinceUndo }
             }
             do {
                 try undo.before.restore(db, scope: undo.scope)

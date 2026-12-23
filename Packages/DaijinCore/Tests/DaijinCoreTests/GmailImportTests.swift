@@ -388,15 +388,21 @@ struct GmailImportTests {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: folder) }
         let vault = try LedgerVault(directory: folder)
-        func isExcluded() async throws -> Bool? {
+        /// macOS applies a change to this flag a few milliseconds later.
+        func becomes(excluded: Bool) async throws -> Bool {
             try await vault.updateBackupPolicy()
-            return try URL(filePath: folder.path(percentEncoded: false)).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+            for _ in 0..<100 {
+                let values = try URL(filePath: folder.path(percentEncoded: false)).resourceValues(forKeys: [.isExcludedFromBackupKey])
+                if values.isExcludedFromBackup == excluded { return true }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return false
         }
-        #expect(try await isExcluded() == false)
+        #expect(try await becomes(excluded: false))
         try await vault.personal.connectSource(.email, scope: "m", label: "a@example.com")
-        #expect(try await isExcluded() == true)
+        #expect(try await becomes(excluded: true))
         try await vault.personal.disconnectSource(.email, removingEvidence: true)
-        #expect(try await isExcluded() == false)
+        #expect(try await becomes(excluded: false))
     }
 
     @Test("Only bank mail and forwarded bank mail is searched for")

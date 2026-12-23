@@ -13,7 +13,7 @@ struct PaymentRow: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small))
             : AnyLayout(HStackLayout(spacing: Space.medium))
         layout {
-            Image(systemName: isRefund ? "arrow.uturn.backward" : isFailed ? "xmark" : "circle.dashed")
+            Image(systemName: symbol)
                 .frame(width: iconWidth)
                 .accessibilityHidden(true)
             HStack(alignment: .firstTextBaseline, spacing: Space.small) {
@@ -24,16 +24,39 @@ struct PaymentRow: View {
                     .fixedSize()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            AmountText(money: isRefund ? payment.amount : payment.amount.magnitude, showsPlusSign: isRefund)
-                .foregroundStyle(isFailed ? Color.secondaryInk : Color.primary)
+            AmountText(money: isArriving ? payment.amount : payment.amount.magnitude, showsPlusSign: isArriving)
+                .foregroundStyle(isFailed || !payment.kind.isCategorizable ? Color.secondaryInk : Color.primary)
                 .strikethrough(isFailed)
         }
         .padding(.vertical, typeSize.isAccessibilitySize ? 12 : 0)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(isRefund ? "Refund" : isFailed ? "Failed, not counted" : "")
+        .accessibilityValue(spokenDetail)
     }
 
-    private var isRefund: Bool { payment.kind == .refund }
+    /// Outgoing amounts read as plain prices; arriving money carries a plus.
+    private var isArriving: Bool { payment.kind == .refund || payment.kind == .income }
+    private var symbol: String {
+        guard !isFailed else { return "xmark" }
+        return switch payment.kind {
+        case .refund: "arrow.uturn.backward"
+        case .cardRepayment: "creditcard"
+        case .ownTransfer: "arrow.left.arrow.right"
+        case .income: "arrow.down.left"
+        case .unresolved: "person"
+        case .purchase, .fee: "circle.dashed"
+        }
+    }
+    private var spokenDetail: String {
+        guard !isFailed else { return "Failed, not counted" }
+        return switch payment.kind {
+        case .refund: "Refund"
+        case .cardRepayment: "Card bill"
+        case .ownTransfer: "Own transfer"
+        case .income: "Money in"
+        case .unresolved: "Spending or transfer?"
+        case .purchase, .fee: ""
+        }
+    }
     private var isFailed: Bool { payment.status == .failed }
     private var name: String {
         payment.merchantText.isEmpty

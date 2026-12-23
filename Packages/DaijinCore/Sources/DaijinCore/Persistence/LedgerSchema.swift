@@ -165,6 +165,68 @@ enum LedgerSchema {
                 ) STRICT;
                 """)
         }
+        migrator.registerMigration("v3.wallet") { db in
+            try db.execute(sql: """
+                -- The card the user chose for Apple Pay. Other sources leave it empty.
+                ALTER TABLE sourceConnection ADD COLUMN accountID TEXT REFERENCES account(id) ON DELETE RESTRICT;
+
+                -- Payments whose amount is missing or unclear. They count nowhere
+                -- until the user fills it in.
+                CREATE TABLE paymentDraft (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    sourceItemID TEXT NOT NULL,
+                    accountID TEXT REFERENCES account(id) ON DELETE RESTRICT,
+                    merchantText TEXT NOT NULL,
+                    eventAt TEXT NOT NULL,
+                    receivedAt TEXT NOT NULL,
+                    parserVersion TEXT NOT NULL,
+                    PRIMARY KEY (source, sourceScope, sourceItemID)
+                ) STRICT;
+                """)
+        }
+        migrator.registerMigration("v4.statements") { db in
+            try db.execute(sql: """
+                -- One imported file. The file itself is never kept.
+                CREATE TABLE statementImport (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    accountID TEXT NOT NULL REFERENCES account(id) ON DELETE RESTRICT,
+                    fingerprint TEXT NOT NULL UNIQUE,
+                    layout TEXT NOT NULL,
+                    periodStart TEXT,
+                    periodEnd TEXT,
+                    rowCount INTEGER NOT NULL,
+                    openingMinor INTEGER,
+                    closingMinor INTEGER,
+                    problems TEXT NOT NULL,
+                    importedAt TEXT NOT NULL
+                ) STRICT;
+                CREATE INDEX statementImport_accountID ON statementImport(accountID);
+
+                -- Every row that was read, in parsed fields only, and what became of
+                -- it. Its evidence is the observation with the import as scope and
+                -- the ordinal as item.
+                CREATE TABLE statementRow (
+                    importID TEXT NOT NULL REFERENCES statementImport(id) ON DELETE CASCADE,
+                    ordinal INTEGER NOT NULL,
+                    day TEXT NOT NULL,
+                    amountMinor INTEGER NOT NULL,
+                    signature TEXT NOT NULL,
+                    outcome TEXT NOT NULL CHECK (outcome IN ('placed', 'question', 'covered')),
+                    -- The same row in an overlapping statement.
+                    coveredByImportID TEXT,
+                    coveredByOrdinal INTEGER,
+                    -- The purchase a question is about.
+                    suggestedEntryID TEXT REFERENCES ledgerEntry(id) ON DELETE SET NULL,
+                    -- What the purchase was taken for before this row named it.
+                    replacedKind TEXT,
+                    candidate TEXT NOT NULL,
+                    PRIMARY KEY (importID, ordinal)
+                ) STRICT;
+                CREATE INDEX statementRow_coveredBy ON statementRow(coveredByImportID, coveredByOrdinal);
+                CREATE INDEX statementRow_suggestedEntryID ON statementRow(suggestedEntryID);
+                """)
+        }
         return migrator
     }
 
@@ -177,7 +239,7 @@ enum LedgerSchema {
     }
 
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
+        for table in ["statementRow", "statementImport", "paymentDraft", "heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
     }

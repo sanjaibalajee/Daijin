@@ -28,6 +28,12 @@ extension LedgerStore {
     public func deleteAccount(_ id: Account.ID) async throws {
         try await writer.write { db in
             guard try !Self.hasEntries(db, accountID: id) else { throw LedgerError.accountInUse }
+            let hasSource = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM sourceConnection WHERE accountID = ?)
+                    OR EXISTS (SELECT 1 FROM paymentDraft WHERE accountID = ?)
+                """, arguments: [id, id]) ?? false
+            guard !hasSource else { throw LedgerError.accountHasSource }
+            guard try StatementImport.filter(Column("accountID") == id).isEmpty(db) else { throw LedgerError.accountHasStatements }
             guard try Account.deleteOne(db, key: id) else { throw LedgerError.accountNotFound }
         }
     }

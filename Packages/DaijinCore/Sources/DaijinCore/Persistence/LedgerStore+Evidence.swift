@@ -38,16 +38,21 @@ extension LedgerStore {
 
     /// The user vouches for an entry whose bank confirmation never arrived.
     public func confirm(_ id: LedgerEntry.ID, now: Date = .now) async throws -> LedgerChange {
-        let undo = try await mutate(scope: { _ in UndoScope(entryIDs: [id]) }) { db in
-            guard var entry = try LedgerEntry.fetchOne(db, key: id) else { throw LedgerError.entryNotFound }
-            guard entry.lifecycle == .provisional else { throw LedgerError.unsupportedEdit }
-            entry.lifecycle = .confirmed
-            entry.updatedAt = now
-            try entry.update(db)
-            try EntryOverride(entryID: id, field: .lifecycle, createdAt: now).insert(db)
-            try Self.clearChecks(db, entryIDs: [id])
+        LedgerChange(entryID: id, undo: try await confirm([id], now: now))
+    }
+
+    public func confirm(_ ids: [LedgerEntry.ID], now: Date = .now) async throws -> LedgerUndo {
+        try await mutate(scope: { _ in UndoScope(entryIDs: Set(ids)) }) { db in
+            for id in ids {
+                guard var entry = try LedgerEntry.fetchOne(db, key: id) else { throw LedgerError.entryNotFound }
+                guard entry.lifecycle == .provisional else { throw LedgerError.unsupportedEdit }
+                entry.lifecycle = .confirmed
+                entry.updatedAt = now
+                try entry.update(db)
+                try EntryOverride(entryID: id, field: .lifecycle, createdAt: now).insert(db)
+            }
+            try Self.clearChecks(db, entryIDs: ids)
         }
-        return LedgerChange(entryID: id, undo: undo)
     }
 
     /// Separates one piece of evidence that was matched to the wrong purchase
@@ -78,6 +83,7 @@ extension LedgerStore {
                 original.kind == .refund ? .purchase : original.kind
             }
             let merchant = MerchantIdentity(name: observation.merchantText)
+            let paymentMethod = observation.source == .wallet ? .applePay : original.paymentMethod
             let decision = try CategoryResolver.decide(db, for: merchant)
             try LedgerEntry(
                 id: newID,
@@ -85,19 +91,22 @@ extension LedgerStore {
                 kind: kind,
                 lifecycle: observation.effectiveStatus,
                 amount: observation.amount,
-                merchantName: observation.merchantText,
+                merchantName: observation.merchantText.isEmpty
+                    ? EntryDraft.placeholderName(kind: kind, paymentMethod: paymentMethod)
+                    : observation.merchantText,
                 merchantKey: merchant.key,
                 categoryID: decision.categoryID,
                 categorySource: decision.source,
-                paymentMethod: observation.source == .wallet ? .applePay : original.paymentMethod,
+                paymentMethod: paymentMethod,
                 occurredAt: observation.eventAt,
                 postedAt: observation.status == .posted ? observation.eventAt : nil,
                 createdAt: now,
                 isSample: original.isSample
             ).insert(db)
 
-            // The original is only as certain as the evidence it still has,
-            // unless the user confirmed it themselves.
+            // The original goes back to what its own evidence says, and is only as
+            // certain as that, unless the user confirmed it themselves.
+            try Self.giveBack([observation], from: &original, remaining: remaining, db)
             try Self.settleLifecycle(of: &original, from: remaining, db)
             original.updatedAt = now
             try original.update(db)
@@ -109,22 +118,85 @@ extension LedgerStore {
         return LedgerChange(entryID: newID, undo: undo)
     }
 
-    /// Recomputes certainty from the evidence an entry has left. A lifecycle
-    /// the user confirmed themselves stays.
+    /// Recomputes certainty from the evidence an entry has left. It never falls
+    /// below a confirmation the user gave themselves.
     static func settleLifecycle(
         of entry: inout LedgerEntry,
         from evidence: [PaymentObservation],
         _ db: Database
     ) throws {
-        let confirmedByUser = try EntryOverride.exists(
-            db,
-            key: ["entryID": entry.id, "field": EntryOverride.Field.lifecycle.rawValue]
-        )
-        guard !confirmedByUser else { return }
-        entry.lifecycle = evidence.map(\.effectiveStatus).max { $0.certainty < $1.certainty } ?? entry.lifecycle
+        let confirmedByUser = try overrides(db, for: entry.id).contains(.lifecycle)
+        let claims = evidence.map(\.effectiveStatus) + (confirmedByUser ? [.confirmed] : [])
+        entry.lifecycle = claims.max { $0.certainty < $1.certainty } ?? entry.lifecycle
         entry.postedAt = entry.lifecycle == .posted
             ? evidence.filter { $0.effectiveStatus == .posted }.map(\.eventAt).min() ?? entry.postedAt
             : nil
+    }
+
+    /// Follows up after evidence was taken away. An entry nothing vouches for any
+    /// more goes with it. Any other gives back what only that evidence said, and
+    /// keeps what the user changed.
+    static func withdraw(_ removed: [PaymentObservation], now: Date, _ db: Database) throws {
+        for (id, gone) in Dictionary(grouping: removed, by: \.entryID) {
+            guard var entry = try LedgerEntry.fetchOne(db, key: id) else { continue }
+            let remaining = try evidence(db, for: id)
+            guard !remaining.isEmpty else {
+                // Confirming a payment or typing its amount is the user's own
+                // record of it, as good as one added by hand.
+                if try !overrides(db, for: id).isDisjoint(with: [.lifecycle, .amount]) {
+                    try manualObservation(for: entry, now: now).insert(db)
+                    entry.lifecycle = .confirmed
+                    entry.postedAt = nil
+                    entry.updatedAt = now
+                    try entry.update(db)
+                } else {
+                    try entry.delete(db)
+                }
+                continue
+            }
+            try giveBack(gone, from: &entry, remaining: remaining, db)
+            try settleLifecycle(of: &entry, from: remaining, db)
+            entry.updatedAt = now
+            try entry.update(db)
+        }
+    }
+
+    /// Takes back the time, name and payment method that only `gone` provided.
+    private static func giveBack(
+        _ gone: [PaymentObservation],
+        from entry: inout LedgerEntry,
+        remaining: [PaymentObservation],
+        _ db: Database
+    ) throws {
+        let remaining = remaining.sorted { $0.detailRank < $1.detailRank }
+        guard let best = remaining.first else { return }
+        let edited = try overrides(db, for: entry.id)
+        if entry.paymentMethod == .applePay, gone.contains(where: { $0.source == .wallet }),
+           !remaining.contains(where: { $0.source == .wallet }) {
+            entry.paymentMethod = .card
+        }
+        // The amount goes back to the best report left, as after undoing a statement.
+        if !edited.contains(.amount), entry.amount != best.amount, gone.contains(where: { $0.amount == entry.amount }),
+           !remaining.contains(where: { $0.amount == entry.amount }),
+           let amount = remaining.max(by: { $0.detailRank < $1.detailRank })?.amount {
+            entry.amountMinor = amount.minorUnits
+            entry.currencyCode = amount.currencyCode
+            if entry.originalCurrencyCode == amount.currencyCode {
+                entry.originalAmountMinor = nil
+                entry.originalCurrencyCode = nil
+            }
+        }
+        if !edited.contains(.date), gone.contains(where: { $0.eventAt == entry.occurredAt }) {
+            entry.occurredAt = best.eventAt
+        }
+        if !edited.contains(.merchant), gone.contains(where: { $0.merchantText == entry.merchantName }) {
+            let name = remaining.map(\.merchantText).first { !$0.isEmpty }
+            try rename(&entry, to: name ?? EntryDraft.placeholderName(kind: entry.kind, paymentMethod: entry.paymentMethod), db)
+        }
+    }
+
+    static func overrides(_ db: Database, for id: LedgerEntry.ID) throws -> Set<EntryOverride.Field> {
+        Set(try EntryOverride.filter(Column("entryID") == id).fetchAll(db).map(\.field))
     }
 
     static func evidence(_ db: Database, for id: LedgerEntry.ID) throws -> [PaymentObservation] {
@@ -135,6 +207,21 @@ extension LedgerStore {
         try PaymentObservation
             .filter(Array(entryIDs).contains(Column("entryID")) && Column("needsCheck") == true)
             .updateAll(db, Column("needsCheck").set(to: false))
+    }
+
+    /// The bank reported a decline for something the user had confirmed, and the
+    /// user now says which is right.
+    public func settleDecline(_ id: LedgerEntry.ID, wentThrough: Bool, now: Date = .now) async throws -> LedgerUndo {
+        try await mutate(scope: { _ in UndoScope(entryIDs: [id]) }) { db in
+            guard var entry = try LedgerEntry.fetchOne(db, key: id) else { throw LedgerError.entryNotFound }
+            try Self.clearChecks(db, entryIDs: [id])
+            if !wentThrough {
+                try EntryOverride.deleteOne(db, key: ["entryID": id, "field": EntryOverride.Field.lifecycle.rawValue])
+            }
+            try Self.settleLifecycle(of: &entry, from: try Self.evidence(db, for: id), db)
+            entry.updatedAt = now
+            try entry.update(db)
+        }
     }
 
     /// The user agrees these bank alerts were read correctly, so each entry now
@@ -148,6 +235,19 @@ extension LedgerStore {
                 entry.updatedAt = now
                 try entry.update(db)
             }
+        }
+    }
+}
+
+extension PaymentObservation {
+    /// Which source describes a purchase best, once several do.
+    var detailRank: Int {
+        switch source {
+        case .manual: 0
+        case .wallet: 1
+        case .sms: 2
+        case .email: 3
+        case .statement: 4
         }
     }
 }

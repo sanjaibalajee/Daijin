@@ -1,11 +1,20 @@
+import AppIntents
 import GoogleSignIn
 import SwiftUI
 
 @main
 struct DaijinApp: App {
-    @State private var model = AppModel(configuration: .current)
+    @State private var model: AppModel
 
     init() {
+        let model = AppModel(configuration: .current)
+        _model = State(initialValue: model)
+        // An automation runs without any screen, so this can't wait for one.
+        AppDependencyManager.shared.add(dependency: model)
+        #if DEBUG
+        TapRehearsal.listen(for: model)
+        #endif
+
         // The Review count stays in black and white like everything else.
         let bar = UITabBarAppearance()
         for item in [bar.stackedLayoutAppearance, bar.inlineLayoutAppearance, bar.compactInlineLayoutAppearance] {

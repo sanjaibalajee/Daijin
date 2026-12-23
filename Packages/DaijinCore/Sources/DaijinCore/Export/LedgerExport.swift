@@ -16,6 +16,10 @@ public struct LedgerExport: Codable, Equatable, Sendable {
     public var merchantRules: [MerchantRule]
     /// Payments still waiting to be told which account they belong to.
     public var heldPayments: [ObservationCandidate]
+    /// Payments still waiting for their amount.
+    public var drafts: [PaymentDraft]
+    /// The statements the ledger was checked against.
+    public var statements: [StatementImport]
 
     public func jsonData() throws -> Data {
         let encoder = JSONEncoder()
@@ -74,7 +78,9 @@ extension LedgerStore {
                 links: try EntryLink.order(Column("id")).fetchAll(db),
                 overrides: try EntryOverride.order(Column("entryID"), Column("field")).fetchAll(db),
                 merchantRules: try MerchantRule.order(Column("merchantKey")).fetchAll(db),
-                heldPayments: try HeldObservation.order(Column("sourceItemID")).fetchAll(db).map(\.candidate)
+                heldPayments: try HeldObservation.order(Column("sourceItemID")).fetchAll(db).map(\.candidate),
+                drafts: try PaymentDraft.order(Column("eventAt"), Column("sourceItemID")).fetchAll(db),
+                statements: try StatementImport.order(Column("importedAt"), Column("id")).fetchAll(db)
             )
         }
     }

@@ -10,34 +10,14 @@ struct AccountDecisionSheet: View {
     @State private var accountID: Account.ID?
     @State private var adding: Account?
     @State private var isDiscarding = false
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
 
     var body: some View {
         NavigationStack {
             Page {
-                ForEach(model.spendingAccounts.filter { $0.kind != .cash }) { account in
-                    Button { accountID = account.id } label: {
-                        HStack(spacing: Space.medium) {
-                            Image(systemName: accountID == account.id ? "checkmark.circle.fill" : "circle")
-                                .imageScale(.large)
-                                .frame(width: iconWidth)
-                                .foregroundStyle(accountID == account.id ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.secondaryInk))
-                            Text(account.fullName).multilineTextAlignment(.leading)
-                        }
-                        .frame(minHeight: 44)
-                    }
+                AccountChoices(accounts: model.spendingAccounts.filter { $0.kind != .cash }, selection: $accountID)
+                Button { adding = .named(by: group.hint) } label: { NewAccountLabel() }
                     .foregroundStyle(.primary)
-                    .accessibilityAddTraits(accountID == account.id ? .isSelected : [])
-                }
-                Button { adding = .named(by: group.hint) } label: {
-                    HStack(spacing: Space.medium) {
-                        Image(systemName: "plus").imageScale(.large).frame(width: iconWidth)
-                        Text("New account")
-                    }
-                    .frame(minHeight: 44)
-                }
-                .foregroundStyle(.primary)
-                .accessibilityIdentifier("new-account")
+                    .accessibilityIdentifier("new-account")
                 Gap()
                 ForEach(group.payments, id: \.sourceItemID) { PaymentRow(payment: $0) }
             }

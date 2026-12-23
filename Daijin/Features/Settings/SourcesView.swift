@@ -8,8 +8,6 @@ struct SourcesView: View {
     var openReview: () -> Void
     @Environment(AppModel.self) private var model
 
-    private let planned = ["Apple Pay", "Statements", "Bank SMS"]
-
     var body: some View {
         Page {
             row("Added by you", "On")
@@ -21,19 +19,59 @@ struct SourcesView: View {
             } else {
                 row("Gmail", "Not in this build")
             }
-            ForEach(planned, id: \.self) { row($0, "Later") }
+            if model.isDemo {
+                row("Apple Pay", "In your own ledger")
+            } else {
+                NavigationLink { ApplePayView(openReview: openReview) } label: { row("Apple Pay", walletStatus) }
+                    .accessibilityIdentifier("apple-pay")
+            }
+            if model.isDemo {
+                row("Statements", "In your own ledger")
+            } else {
+                NavigationLink { StatementsView(openReview: openReview) } label: { row("Statements", statementStatus) }
+                    .accessibilityIdentifier("statements")
+            }
+            row("Bank SMS", "Later")
             Gap()
             row("Last sync", lastSync)
-            row("Checked against a statement", "Never")
+            checked
         }
         .navigationTitle("Sources")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await model.gmail.load() }
+        .task {
+            await model.gmail.load()
+            await model.wallet.load()
+            await model.statements.load()
+        }
     }
 
     private var lastSync: String {
         guard !model.isDemo else { return "Never" }
         return model.gmail.summary?.connection.lastSuccessAt?.stamp ?? "Never"
+    }
+
+    /// How far each account agrees with its bank. A sync proves nothing of that.
+    @ViewBuilder
+    private var checked: some View {
+        let accounts = model.isDemo ? [] : model.spendingAccounts.filter { $0.kind != .cash }
+        if accounts.isEmpty {
+            row("Checked against a statement", "Never")
+        } else {
+            Gap()
+            Text("Checked against a statement").foregroundStyle(Color.secondaryInk)
+            ForEach(accounts) { row($0.name, model.statements.checked[$0.id]?.bankDays ?? "Never") }
+        }
+    }
+
+    private var statementStatus: String {
+        let count = model.statements.reports.count
+        return count == 0 ? "None" : "\(count) imported"
+    }
+
+    private var walletStatus: String {
+        guard let summary = model.wallet.summary else { return "Off" }
+        if summary.sinceConnecting == 0 { return "Waiting for first tap" }
+        return summary.toReview > 0 ? "\(summary.toReview) to check" : "On"
     }
 
     private var gmailStatus: String {

@@ -187,19 +187,29 @@ public protocol ObservationParsing: Sendable {
     func candidate(from text: String, receivedAt: Date, accountID: Account.ID?) throws -> ObservationCandidate?
 }
 
-/// Reads a statement file and reports what it could not read. (Phase 4)
+/// Reads a statement file in memory and reports what it could not read. (Phase 4)
+/// The file and its password are used once and never kept.
 public protocol StatementReading: Sendable {
-    func read(_ file: Data, accountID: Account.ID) throws -> StatementReadout
+    func read(_ file: Data, password: String?, now: Date) throws -> StatementReadout
 }
 
 public struct StatementReadout: Sendable {
-    public var candidates: [ObservationCandidate]
-    /// Row or page positions that were skipped. Any entry here blocks verification.
-    public var unreadablePositions: [String]
+    public var layout: StatementLayout
+    /// Recognizes the same file again. Says nothing about its content.
+    public var fingerprint: String
+    /// The digits printed last on the card or account number.
+    public var digits: String?
+    /// First and last day the statement covers.
+    public var period: ClosedRange<Date>?
+    public var rows: [StatementRow]
+    public var totals: StatementTotals
+    /// Rows and pages that were skipped. Any entry here blocks verification.
+    public var unread: [UnreadPlace]
 
-    public init(candidates: [ObservationCandidate], unreadablePositions: [String]) {
-        self.candidates = candidates
-        self.unreadablePositions = unreadablePositions
+    public var candidates: [ObservationCandidate] { rows.map(\.candidate) }
+    public var unreadablePositions: [String] { unread.map(\.position) }
+    public var hint: AccountHint? {
+        digits.map { AccountHint(issuer: layout.issuer, instrument: layout.isCard ? .card : .account, digits: $0) }
     }
 }
 
@@ -214,5 +224,7 @@ public enum IngestOutcome: Hashable, Sendable {
     case needsReview(LedgerEntry.ID)
     /// Waiting, outside the ledger, for the user to say which account paid.
     case needsAccount
+    /// Waiting, outside the ledger, for the user to say how much it was.
+    case needsAmount
     case replay
 }

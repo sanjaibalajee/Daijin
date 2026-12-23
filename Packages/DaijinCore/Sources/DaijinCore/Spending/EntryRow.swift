@@ -11,6 +11,21 @@ public struct EntryRow: Identifiable, Hashable, Sendable {
     public var sources: [PaymentObservation.Source]
 
     public var id: LedgerEntry.ID { entry.id }
+
+    /// What the user may say this was instead. A transfer they entered stays one.
+    public func canBecome(_ kind: LedgerEntry.Kind) -> Bool {
+        (counterpart == nil || !sources.contains(.manual)) && entry.kind != kind && Self.canBecome(kind, entry, on: account)
+    }
+
+    static func canBecome(_ kind: LedgerEntry.Kind, _ entry: LedgerEntry, on account: Account) -> Bool {
+        let isLeaving = entry.amountMinor < 0
+        return switch kind {
+        case .purchase, .ownTransfer: isLeaving
+        case .cardRepayment: account.kind == (isLeaving ? .bank : .creditCard)
+        case .refund: !isLeaving && account.kind != .cash
+        case .fee, .income, .unresolved: false
+        }
+    }
 }
 
 /// A day of Activity with its spending taken from the shared total.

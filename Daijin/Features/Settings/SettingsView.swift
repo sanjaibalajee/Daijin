@@ -25,6 +25,7 @@ struct SettingsView: View {
                 Gap()
                 ledgerSection
             }
+            .ledgerDestinations()
             .navigationTitle(model.isDemo ? "Sample settings" : "Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

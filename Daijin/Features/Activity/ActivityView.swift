@@ -64,6 +64,7 @@ struct ActivityView: View {
             // An upcoming payment hasn't spent anything, not even zero.
             if day.date <= model.now {
                 AmountText(money: day.total.confirmed)
+                    .fixedSize()
                     .accessibilityLabel("\(day.total.confirmed.formatted()) spent")
             }
         }

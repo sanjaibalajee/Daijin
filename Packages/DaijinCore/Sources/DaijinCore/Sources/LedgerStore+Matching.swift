@@ -93,6 +93,7 @@ extension LedgerStore: ObservationMatching {
         switch try match(candidate, accountID: accountID, db) {
         case .same(let id, let reason):
             try attach(candidate.observation(for: id, reason: reason), now: now, db)
+            try adopt(candidate, on: id, now: now, db)
             return try reconcileChecks(on: id, now: now, db) ? .needsReview(id) : .attached(id)
 
         case .distinct:
@@ -143,7 +144,11 @@ extension LedgerStore: ObservationMatching {
         guard !holders.isEmpty else { return nil }
 
         let agreeing = holders.filter { $0.amount == candidate.amount }
-        guard agreeing.count == holders.count else { return .contradictory }
+        guard agreeing.count == holders.count else {
+            // The bank posted this payment at another amount: a hold that settled.
+            let posted = Set(holders.filter { $0.source == .statement }.map(\.entryID))
+            return posted.count == 1 ? .unclear(Array(posted)) : .contradictory
+        }
         let entries = Array(Set(agreeing.map(\.entryID))).sorted { $0.rawValue < $1.rawValue }
         return entries.count == 1 ? .same(entries[0], reason: "Same bank reference") : .unclear(entries)
     }
@@ -157,29 +162,78 @@ extension LedgerStore: ObservationMatching {
         _ db: Database
     ) throws -> Match {
         let day: TimeInterval = 24 * 3600
+        // A statement gives the day a payment was posted, up to a few days later.
         let nearby = try LedgerEntry
-            .filter(Column("accountID") == accountID && Column("currencyCode") == candidate.amount.currencyCode)
-            .filter(Column("amountMinor") == candidate.amount.minorUnits)
-            .filter(Column("lifecycle") != LedgerEntry.Lifecycle.scheduled.rawValue)
-            .filter((candidate.eventAt - day...candidate.eventAt + day).contains(Column("occurredAt")))
+            .filter(Column("accountID") == accountID && Column("lifecycle") != LedgerEntry.Lifecycle.scheduled.rawValue)
+            .filter((candidate.eventAt - 2 * day...candidate.eventAt + 6 * day).contains(Column("occurredAt")))
             .order(Column("occurredAt"), Column("id"))
             .fetchAll(db)
 
         var certain: [LedgerEntry.ID] = []
+        var posted: [(id: LedgerEntry.ID, days: Int)] = []
         var possible: [LedgerEntry.ID] = []
         for entry in nearby {
-            switch likeness(of: candidate, to: entry, evidence: try evidence(db, for: entry.id)) {
+            let evidence = try evidence(db, for: entry.id)
+            if isPostedOnly(evidence) {
+                switch likeness(of: candidate, toPosted: entry, evidence: evidence) {
+                case .certain: posted.append((entry.id, BankDate.days(from: candidate.eventAt, to: entry.occurredAt)))
+                case .possible: possible.append(entry.id)
+                case .none: break
+                }
+                continue
+            }
+            guard entry.amount == candidate.amount, abs(entry.occurredAt.timeIntervalSince(candidate.eventAt)) <= day else { continue }
+            switch likeness(of: candidate, to: entry, evidence: evidence) {
             case .certain: certain.append(entry.id)
             case .possible: possible.append(entry.id)
             case .none: break
             }
         }
         if certain.count == 1 { return .same(certain[0], reason: "Same account, amount and shop, moments apart") }
+        // Rows of the same shop and amount are interchangeable, so the nearest will do.
+        if certain.isEmpty, let nearest = posted.min(by: { $0.days < $1.days }) {
+            return .same(nearest.id, reason: "On your statement with the same amount and shop")
+        }
         let similar = certain + possible
         return similar.isEmpty ? .distinct : .unclear(similar)
     }
 
     private enum Likeness { case certain, possible, none }
+
+    /// Nothing but a statement, and perhaps the user, has reported this payment.
+    static func isPostedOnly(_ evidence: [PaymentObservation]) -> Bool {
+        evidence.contains { $0.source == .statement } && evidence.allSatisfy { $0.source == .statement || $0.source == .manual }
+    }
+
+    /// A tap or an alert that comes after the statement row it belongs to.
+    private static func likeness(
+        of candidate: ObservationCandidate,
+        toPosted entry: LedgerEntry,
+        evidence: [PaymentObservation]
+    ) -> Likeness {
+        let days = BankDate.days(from: candidate.eventAt, to: entry.occurredAt)
+        let shop = MerchantLikeness(candidate.merchantText, [entry.merchantName] + evidence.map(\.merchantText))
+        // Under its own name, a payment the user called a transfer is still that one.
+        guard candidate.status != .failed, (-1...5).contains(days),
+              !entry.kind.isMovement || candidate.kind == .unresolved || candidate.kind.isMovement || shop != .different,
+              (entry.amountMinor < 0) == (candidate.amount.minorUnits < 0),
+              !evidence.contains(where: { $0.referenceKind != nil && $0.referenceKind == candidate.referenceKind && $0.referenceValue != candidate.referenceValue })
+        else { return .none }
+        if entry.amount == candidate.amount {
+            return days > 4 ? .none : shop.isSameShop && days >= 0 ? .certain : .possible
+        }
+        guard entry.currencyCode == candidate.amount.currencyCode else {
+            // The statement gives the price in rupees.
+            return shop.isSameShop && days >= 0 ? .possible : .none
+        }
+        // A hold that settled at another amount. Only the user can say so.
+        return shop.isSameShop && isPlausibleSettlement(candidate.amount.minorUnits, entry.amountMinor) ? .possible : .none
+    }
+
+    static func isPlausibleSettlement(_ first: Int64, _ second: Int64) -> Bool {
+        let low = min(abs(first), abs(second)), high = max(abs(first), abs(second))
+        return high <= low * 2
+    }
 
     private static func likeness(
         of candidate: ObservationCandidate,
@@ -214,18 +268,60 @@ extension LedgerStore: ObservationMatching {
             return shop != .different && minutes <= window ? .possible : .none
         }
 
+        // What the posted row says about time and shop, the other reports say better.
+        let evidence = evidence.filter { $0.source != .statement }
+
+        // The user can answer for what they typed: it may be this payment, or one
+        // of two at the same shop.
+        if evidence.allSatisfy({ $0.source == .manual }) { return .possible }
+
         if shop == .same, minutes <= 15, candidate.isEventTimeExact, !entry.kind.isMovement {
             return .certain
         }
-        // People round the time and shorten the name when typing.
-        if evidence.allSatisfy({ $0.source == .manual }) { return .possible }
+        // Wallet says "Blue Tokai Coffee" where the bank adds the company and the
+        // city. Moments after a tap, one name inside the other is the same shop.
+        let involvesTap = candidate.source == .wallet || (!evidence.isEmpty && evidence.allSatisfy { $0.source == .wallet })
+        if shop == .extended, involvesTap, minutes <= 5, candidate.isEventTimeExact, !entry.kind.isMovement {
+            return .certain
+        }
         return minutes <= (shop == .different ? 60 : 24 * 60) ? .possible : .none
     }
 
     // MARK: - Writing
 
-    private static func insertEntry(
+    /// A tap knows best when, how and where the user paid, and an alert knows it
+    /// better than a statement. Taking that over here gives the same entry in
+    /// whichever order they came.
+    private static func adopt(_ tap: ObservationCandidate, on id: LedgerEntry.ID, now: Date, _ db: Database) throws {
+        guard var entry = try LedgerEntry.fetchOne(db, key: id) else { return }
+        let others = try evidence(db, for: id).filter { $0.source != tap.source }
+        // What the user typed stays as they typed it.
+        guard tap.source == .wallet || isPostedOnly(others), !others.contains(where: { $0.source == .manual }) else { return }
+        let edited = try overrides(db, for: id)
+        entry.paymentMethod = tap.paymentMethod
+        if !edited.contains(.date) { entry.occurredAt = tap.eventAt }
+        if !edited.contains(.merchant), !tap.merchantText.isEmpty {
+            try rename(&entry, to: tap.merchantText, db)
+        }
+        entry.updatedAt = now
+        try entry.update(db)
+    }
+
+    /// Changes the shop, and the category with it unless the user chose that.
+    static func rename(_ entry: inout LedgerEntry, to name: String, _ db: Database) throws {
+        let merchant = MerchantIdentity(name: name)
+        entry.merchantName = name
+        guard merchant.key != entry.merchantKey else { return }
+        entry.merchantKey = merchant.key
+        guard entry.kind.isCategorizable, entry.categorySource != .explicit else { return }
+        let decision = try CategoryResolver.decide(db, for: merchant)
+        entry.categoryID = decision.categoryID
+        entry.categorySource = decision.source
+    }
+
+    static func insertEntry(
         for candidate: ObservationCandidate,
+        id: LedgerEntry.ID = .make(),
         accountID: Account.ID,
         now: Date,
         _ db: Database
@@ -234,7 +330,6 @@ extension LedgerStore: ObservationMatching {
         let decision = candidate.kind.isCategorizable
             ? try CategoryResolver.decide(db, for: merchant)
             : CategoryResolver.Decision(categoryID: nil, source: nil)
-        let id = LedgerEntry.ID.make()
         let observation = candidate.observation(for: id, reason: "First sign of this payment")
         let name = candidate.merchantText.isEmpty
             ? EntryDraft.placeholderName(kind: candidate.kind, paymentMethod: candidate.paymentMethod)
@@ -260,17 +355,20 @@ extension LedgerStore: ObservationMatching {
 
     /// After evidence joined an entry, decides whether the user still has to
     /// look at it. The answer does not depend on the order things arrived in.
-    private static func reconcileChecks(on id: LedgerEntry.ID, now: Date, _ db: Database) throws -> Bool {
+    @discardableResult
+    static func reconcileChecks(on id: LedgerEntry.ID, now: Date, _ db: Database) throws -> Bool {
         var evidence = try evidence(db, for: id)
-        let claimsSuccess = evidence.contains { $0.status == .confirmed || $0.status == .posted }
+        let claimsSuccess = try evidence.contains { $0.status == .confirmed || $0.status == .posted }
+            || overrides(db, for: id).contains(.lifecycle)
         // A tap agrees on the amount but can't say the payment went through.
         let isIndependentlyBacked = evidence.contains { !$0.needsCheck && ($0.status == .confirmed || $0.status == .posted) }
 
         for index in evidence.indices {
             let isContradicted = evidence[index].status == .failed && claimsSuccess
-            // A trusted report of the same payment vouches for a reading
-            // Daijin was unsure about.
-            let needsCheck = isContradicted || (evidence[index].needsCheck && !isIndependentlyBacked)
+            // A trusted report of the same payment vouches for a reading Daijin
+            // was unsure about. A new statement layout is the user's to check.
+            let isVouchedFor = isIndependentlyBacked && evidence[index].source != .statement
+            let needsCheck = isContradicted || (evidence[index].needsCheck && !isVouchedFor)
             guard needsCheck != evidence[index].needsCheck else { continue }
             evidence[index].needsCheck = needsCheck
             try evidence[index].update(db)
@@ -296,6 +394,7 @@ extension IngestOutcome {
         case .attached: "attached"
         case .needsReview: "review"
         case .needsAccount: "held"
+        case .needsAmount: "draft"
         case .replay: "replay"
         }
     }
@@ -324,8 +423,12 @@ extension ObservationCandidate {
 
 /// How two reports of a shop's name compare.
 enum MerchantLikeness {
+    var isSameShop: Bool { self == .same || self == .extended }
+
     case same
-    /// One name extends the other, or a name is missing or belongs to a gateway.
+    /// Every word of one name is in the other, which only adds to it.
+    case extended
+    /// The names share a word, or one is missing or belongs to a gateway.
     case compatible
     case different
 
@@ -341,7 +444,12 @@ enum MerchantLikeness {
             return
         }
         let words = Set(identity.key.split(separator: " "))
-        let overlaps = known.contains { !words.isDisjoint(with: $0.key.split(separator: " ")) }
-        self = overlaps ? .compatible : .different
+        let others = known.map { Set($0.key.split(separator: " ")) }
+        let extends = others.contains { other in
+            let shorter = words.count < other.count ? words : other
+            // "The" or "MG" alone doesn't name a shop.
+            return (words.isSubset(of: other) || other.isSubset(of: words)) && shorter.contains { $0.count >= 4 }
+        }
+        self = extends ? .extended : others.contains { !words.isDisjoint(with: $0) } ? .compatible : .different
     }
 }

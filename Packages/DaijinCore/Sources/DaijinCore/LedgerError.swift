@@ -7,6 +7,10 @@ public enum LedgerError: Error, Equatable, Sendable {
     case entryNotFound
     case accountNotFound
     case accountInUse
+    /// A statement was imported into this account.
+    case accountHasStatements
+    /// Apple Pay taps go to this account.
+    case accountHasSource
     case accountNameMissing
     case invalidLastFour
     case transferNeedsTwoAccounts
@@ -29,6 +33,8 @@ extension LedgerError: LocalizedError {
         case .entryNotFound: "This entry is no longer in the ledger."
         case .accountNotFound: "That account is no longer available. Choose another one."
         case .accountInUse: "This account has entries, so it can be archived but not deleted."
+        case .accountHasStatements: "This account has imported statements. Remove them first."
+        case .accountHasSource: "Apple Pay taps go to this account. Choose another card or turn Apple Pay off first."
         case .accountNameMissing: "Give the account a name."
         case .invalidLastFour: "Enter exactly four digits, or leave it empty."
         case .transferNeedsTwoAccounts: "Choose two different accounts for a transfer."

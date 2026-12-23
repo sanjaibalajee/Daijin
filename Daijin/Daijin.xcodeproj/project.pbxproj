@@ -32,6 +32,7 @@
 		DA1100000000000000000031 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
 		DA1100000000000000000032 /* DesignSystem */ = {isa = PBXFileSystemSynchronizedRootGroup; path = DesignSystem; sourceTree = "<group>"; };
 		DA1100000000000000000033 /* Features */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Features; sourceTree = "<group>"; };
+		DA1100000000000000000036 /* Intents */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Intents; sourceTree = "<group>"; };
 		DA1100000000000000000034 /* Resources */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Resources; sourceTree = "<group>"; };
 		DA1100000000000000000035 /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = UITests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -63,6 +64,7 @@
 				DA1100000000000000000076 /* Config */,
 				DA1100000000000000000032 /* DesignSystem */,
 				DA1100000000000000000033 /* Features */,
+				DA1100000000000000000036 /* Intents */,
 				DA1100000000000000000034 /* Resources */,
 				DA1100000000000000000035 /* UITests */,
 				DA1100000000000000000012 /* Products */,
@@ -106,6 +108,7 @@
 				DA1100000000000000000031 /* App */,
 				DA1100000000000000000032 /* DesignSystem */,
 				DA1100000000000000000033 /* Features */,
+				DA1100000000000000000036 /* Intents */,
 				DA1100000000000000000034 /* Resources */,
 			);
 			name = Daijin;

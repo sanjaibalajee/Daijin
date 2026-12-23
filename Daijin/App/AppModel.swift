@@ -1,6 +1,7 @@
 import DaijinCore
 import Foundation
 import Observation
+import UIKit
 
 /// Holds the open ledger and the summaries every screen shares.
 ///
@@ -44,8 +45,12 @@ final class AppModel {
 
     let calendar = Calendar.autoupdatingCurrent
     let gmail: GmailModel
+    let wallet: WalletModel
+    let statements = StatementModel()
 
     @ObservationIgnored private var vault: LedgerVault?
+    /// Shared by the screen and by an automation that may run at the same moment.
+    @ObservationIgnored private var opening: Task<LedgerVault, any Error>?
     @ObservationIgnored private var isChanging = false
     @ObservationIgnored private let configuration: LaunchConfiguration
     private static let ledgerKey = "activeLedger"
@@ -53,7 +58,10 @@ final class AppModel {
     init(configuration: LaunchConfiguration) {
         self.configuration = configuration
         gmail = configuration.gmail
+        wallet = configuration.wallet
         gmail.app = self
+        wallet.app = self
+        statements.app = self
     }
 
     var isDemo: Bool { ledger == .demo }
@@ -70,11 +78,8 @@ final class AppModel {
 
     func open() async {
         do {
-            if vault == nil {
-                let directory = configuration.ledgerDirectory
-                vault = try await Task.detached { try LedgerVault(directory: directory) }.value
-            }
-            guard let vault else { return }
+            let vault = try await openVault()
+            await takeInTaps()
             switch configuration.defaults.string(forKey: Self.ledgerKey).flatMap(LedgerKind.init) {
             case .demo?:
                 try await vault.loadDemo(calendar: calendar)
@@ -90,7 +95,39 @@ final class AppModel {
                 }
             }
         } catch {
-            phase = .failed
+            // An automation can start the app on a locked iPhone. That is no
+            // failure: `unlocked` opens the ledger as soon as it can be read.
+            phase = UIApplication.shared.isProtectedDataAvailable ? .failed : .opening
+        }
+    }
+
+    /// The iPhone was unlocked, so the ledger can be read again.
+    func unlocked() async {
+        if phase == .opening || phase == .failed { await open() } else { await takeInTaps() }
+    }
+
+    private func openVault() async throws -> LedgerVault {
+        if let vault { return vault }
+        let directory = configuration.ledgerDirectory
+        let task = opening ?? Task.detached { try LedgerVault(directory: directory) }
+        opening = task
+        defer { opening = nil }
+        let opened = try await task.value
+        if vault == nil { vault = opened }
+        return vault ?? opened
+    }
+
+    /// Moves waiting Apple Pay taps into the personal ledger. While the iPhone is
+    /// locked they stay where they are, and the next unlock or launch continues.
+    func takeInTaps() async {
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        do {
+            let store = try await openVault().personal
+            guard try await wallet.takeIn(to: store) else { return }
+            if phase == .ready, ledger == .personal { try await reload() }
+        } catch {
+            // Each tap is still in its file, and Settings says how many wait.
+            await wallet.load()
         }
     }
 
@@ -130,6 +167,7 @@ final class AppModel {
     /// Picks up a new day or week when the app returns to the foreground.
     func refresh() async {
         guard phase == .ready else { return }
+        await takeInTaps()
         await attempt { try await reload() }
     }
 
@@ -146,7 +184,7 @@ final class AppModel {
         return Summaries(
             now: now,
             today: try await store.today(now: now, calendar: calendar),
-            reviewItems: try await store.reviewItems(),
+            reviewItems: try await store.reviewItems(now: now),
             accounts: try await store.accounts(includingArchived: true),
             categories: try await store.categories()
         )
@@ -265,7 +303,7 @@ final class AppModel {
     func report(_ error: any Error, _ message: String? = nil) {
         // Work that was called off, such as leaving a screen while it loads.
         if error is CancellationError { return }
-        problem = message ?? (error as? LedgerError)?.errorDescription
+        problem = message ?? (error as? LedgerError)?.errorDescription ?? (error as? StatementError)?.errorDescription
             ?? "Daijin couldn’t read or save its ledger. Unlock your iPhone and try again. Nothing was changed."
     }
 
@@ -304,9 +342,12 @@ final class AppModel {
         await attemptAlone(ifInterrupted: interrupted) {
             guard let vault else { return }
             await gmail.load()
-            try await vault.clearDemo()
-            try await vault.personal.eraseAllRecords()
+            try await wallet.forget {
+                try await vault.clearDemo()
+                try await vault.personal.eraseAllRecords()
+            }
             gmail.forget()
+            statements.forget()
             try await vault.updateBackupPolicy()
             returnToStart()
         }

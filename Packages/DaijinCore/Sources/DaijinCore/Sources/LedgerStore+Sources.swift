@@ -21,6 +21,8 @@ public struct SourceSummary: Hashable, Sendable {
     public var bankItems: Int
     /// Items that were payments, whatever became of them since.
     public var payments: Int
+    /// The same, counted from the moment this source was turned on.
+    public var sinceConnecting: Int
     /// Entries and unknown cards waiting in Review.
     public var toReview: Int
     /// Looked like payments, but no format fits yet.
@@ -244,19 +246,27 @@ extension LedgerStore {
             func count(_ sql: String) throws -> Int { try Int.fetchOne(db, sql: sql, arguments: key) ?? 0 }
             let items = "SELECT COUNT(*) FROM sourceItem WHERE source = ? AND sourceScope = ?"
 
+            let isPayment = "outcome IN ('created', 'attached', 'review', 'held', 'draft')"
+
             let checks = try count("""
                 SELECT COUNT(DISTINCT o.entryID) FROM observation o
                 WHERE o.source = ? AND o.sourceScope = ? AND (o.needsCheck OR EXISTS (
                     SELECT 1 FROM entryLink l
-                    WHERE l.kind = 'possibleDuplicate' AND l.state = 'open' AND o.entryID IN (l.fromEntryID, l.toEntryID)
+                    WHERE \(Self.isOpenDuplicate) AND o.entryID IN (l.fromEntryID, l.toEntryID)
                 ))
                 """)
             let held = try count("SELECT COUNT(*) FROM heldObservation WHERE source = ? AND sourceScope = ?")
+            let drafts = try count("SELECT COUNT(*) FROM paymentDraft WHERE source = ? AND sourceScope = ?")
             return SourceSummary(
                 connection: connection,
                 bankItems: try count("\(items) AND outcome NOT IN ('unrelated', 'gone')"),
-                payments: try count("\(items) AND outcome IN ('created', 'attached', 'review', 'held')"),
-                toReview: checks + held,
+                payments: try count("\(items) AND \(isPayment)"),
+                sinceConnecting: try SourceItem
+                    .filter(Column("source") == source.rawValue && Column("sourceScope") == connection.sourceScope)
+                    .filter(Column("processedAt") >= connection.connectedAt)
+                    .filter(sql: isPayment)
+                    .fetchCount(db),
+                toReview: checks + held + drafts,
                 unreadable: try count("\(items) AND outcome = 'unreadable'"),
                 bindings: try AccountBinding
                     .filter(Column("source") == source.rawValue && Column("sourceScope") == connection.sourceScope)
@@ -277,28 +287,16 @@ extension LedgerStore {
             guard removingEvidence else { return }
 
             let scope = connection.sourceScope
-            let entryIDs = try LedgerEntry.ID.fetchAll(
-                db,
-                sql: "SELECT DISTINCT entryID FROM observation WHERE source = ? AND sourceScope = ?",
-                arguments: [source.rawValue, scope]
-            )
-            for table in ["observation", "heldObservation", "sourceItem", "accountBinding"] {
+            let removed = try PaymentObservation
+                .filter(Column("source") == source.rawValue && Column("sourceScope") == scope)
+                .fetchAll(db)
+            for table in ["observation", "heldObservation", "paymentDraft", "sourceItem", "accountBinding"] {
                 try db.execute(
                     sql: "DELETE FROM \(table) WHERE source = ? AND sourceScope = ?",
                     arguments: [source.rawValue, scope]
                 )
             }
-            for id in entryIDs {
-                guard var entry = try LedgerEntry.fetchOne(db, key: id) else { continue }
-                let remaining = try Self.evidence(db, for: id)
-                if remaining.isEmpty {
-                    try entry.delete(db)
-                } else {
-                    try Self.settleLifecycle(of: &entry, from: remaining, db)
-                    entry.updatedAt = now
-                    try entry.update(db)
-                }
-            }
+            try Self.withdraw(removed, now: now, db)
         }
     }
 }

@@ -12,6 +12,28 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
     case alertsToCheck(AlertGroup)
     /// Payments from a card or account the user hasn't identified.
     case unknownAccount(HeldGroup)
+    /// A tap whose amount was missing or unclear.
+    case draft(PaymentDraft)
+    /// Taps no bank has confirmed after a few days.
+    case unmatchedTaps(TapGroup)
+    /// The user confirmed this one, and then the bank reported a decline.
+    case declined(EntryRow)
+    /// A statement row that may be a purchase Daijin already has.
+    case statementRow(StatementQuestion)
+    /// Money that left the bank and may have paid the card.
+    case possibleTransfer(TransferPair)
+
+    public struct TransferPair: Hashable, Sendable {
+        public var link: EntryLink
+        public var bank: EntryRow
+        public var card: EntryRow
+    }
+
+    public struct TapGroup: Hashable, Sendable {
+        /// Newest first.
+        public var rows: [EntryRow]
+        public var atStake: Money
+    }
 
     public struct AlertGroup: Hashable, Sendable {
         /// The parser version every alert here was read with.
@@ -58,8 +80,16 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
         case .alertsToCheck(let group): "alerts:\(group.parserVersion):\(group.atStake.currencyCode)"
         case .unknownAccount(let group):
             "account:\(group.sourceScope):\(group.hint.issuer.rawValue):\(group.hint.instrument.rawValue):\(group.hint.digits)"
+        case .draft(let draft): "draft:\(draft.id)"
+        case .unmatchedTaps: "taps"
+        case .declined(let row): "declined:\(row.id.rawValue)"
+        case .statementRow(let question): "statement:\(question.id)"
+        case .possibleTransfer(let pair): "transfer:\(pair.link.id.rawValue)"
         }
     }
+
+    /// Nobody knows how much is at stake.
+    public var isMissingAmount: Bool { if case .draft = self { true } else { false } }
 
     /// Rupees affected by the decision. Always positive.
     public var atStake: Money {
@@ -69,6 +99,11 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
         case .possibleDuplicate(let pair): pair.other.entry.amount.magnitude
         case .alertsToCheck(let group): group.atStake
         case .unknownAccount(let group): group.atStake
+        case .draft: .zero
+        case .unmatchedTaps(let group): group.atStake
+        case .declined(let row): row.entry.amount.magnitude
+        case .statementRow(let question): question.candidate.amount.magnitude
+        case .possibleTransfer(let pair): pair.bank.entry.amount.magnitude
         }
     }
 }
