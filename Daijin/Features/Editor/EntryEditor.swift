@@ -174,7 +174,9 @@ struct EntryEditor: View {
         guard !isPrepared else { return }
         if let row = editedRow {
             kind = row.entry.kind
-            amountText = AmountInput.fieldText(for: row.entry.amount.magnitude)
+            // The editor works in rupees. A foreign figure must not pass for them.
+            amountText = row.entry.amount.currencyCode == Money.zero.currencyCode
+                ? AmountInput.fieldText(for: row.entry.amount.magnitude) : ""
             // Leave an unnamed purchase blank instead of naming it "Purchase".
             merchant = row.entry.merchantKey.isEmpty && row.entry.merchantName == placeholderName(for: row.entry)
                 ? "" : row.entry.merchantName

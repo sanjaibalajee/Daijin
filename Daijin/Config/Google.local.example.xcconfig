@@ -1,0 +1,3 @@
+// Copy to Google.local.xcconfig. From Google Cloud: an OAuth client of type iOS
+// for bundle ID dev.daijin.Daijin. Leave out ".apps.googleusercontent.com".
+GOOGLE_CLIENT = 000000000000-example

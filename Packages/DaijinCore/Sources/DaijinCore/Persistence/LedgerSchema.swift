@@ -109,6 +109,62 @@ enum LedgerSchema {
                 ) STRICT;
                 """)
         }
+        migrator.registerMigration("v2.sources") { db in
+            try db.execute(sql: """
+                ALTER TABLE observation ADD COLUMN needsCheck INTEGER NOT NULL DEFAULT 0;
+                CREATE INDEX observation_reference ON observation(referenceKind, referenceValue);
+
+                -- One connected mailbox per source. `sessionID` changes whenever
+                -- the user stops or disconnects, which refuses late writes.
+                CREATE TABLE sourceConnection (
+                    source TEXT PRIMARY KEY NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    sessionID TEXT NOT NULL,
+                    hasImported INTEGER NOT NULL,
+                    checkpoint TEXT,
+                    completedThrough TEXT,
+                    lastSuccessAt TEXT,
+                    problem TEXT,
+                    connectedAt TEXT NOT NULL
+                ) STRICT;
+
+                -- Every item already dealt with, and a reason code. No content.
+                CREATE TABLE sourceItem (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    sourceItemID TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    parserVersion TEXT NOT NULL,
+                    processedAt TEXT NOT NULL,
+                    PRIMARY KEY (source, sourceScope, sourceItemID)
+                ) STRICT;
+
+                -- The user's answer to "which account is this card?".
+                CREATE TABLE accountBinding (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    issuer TEXT NOT NULL,
+                    instrument TEXT NOT NULL,
+                    digits TEXT NOT NULL,
+                    accountID TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+                    createdAt TEXT NOT NULL,
+                    PRIMARY KEY (source, sourceScope, issuer, instrument, digits)
+                ) STRICT;
+
+                -- Payments waiting for that answer. Parsed fields only.
+                CREATE TABLE heldObservation (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    sourceItemID TEXT NOT NULL,
+                    issuer TEXT NOT NULL,
+                    instrument TEXT NOT NULL,
+                    digits TEXT NOT NULL,
+                    candidate TEXT NOT NULL,
+                    PRIMARY KEY (source, sourceScope, sourceItemID)
+                ) STRICT;
+                """)
+        }
         return migrator
     }
 
@@ -121,7 +177,7 @@ enum LedgerSchema {
     }
 
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
+        for table in ["heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
     }

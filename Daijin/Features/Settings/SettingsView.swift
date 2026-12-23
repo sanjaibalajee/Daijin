@@ -11,7 +11,13 @@ struct SettingsView: View {
         NavigationStack {
             Page {
                 NavigationLink("Accounts") { AccountsView() }
-                NavigationLink("Sources") { SourcesView() }
+                NavigationLink("Sources") {
+                    SourcesView {
+                        dismiss()
+                        model.requestedTab = .review
+                    }
+                }
+                .accessibilityIdentifier("sources")
                 NavigationLink("Remembered merchants") { MerchantMemoryView() }
                 NavigationLink("Export and erase") { DataView() }
                     .accessibilityIdentifier("export-erase")

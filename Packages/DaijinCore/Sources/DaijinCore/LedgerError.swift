@@ -15,6 +15,9 @@ public enum LedgerError: Error, Equatable, Sendable {
     case merchantCannotBeRemembered
     case changedSinceUndo
     case wrongLedgerKind
+    /// The mailbox was stopped or disconnected while work was under way.
+    case sourceSessionEnded
+    case anotherSourceConnected
 }
 
 extension LedgerError: LocalizedError {
@@ -33,6 +36,8 @@ extension LedgerError: LocalizedError {
         case .unsupportedEdit: "This kind of entry can’t be changed that way. Delete it and add it again."
         case .merchantCannotBeRemembered: "This name is shared by many shops, so it can’t be remembered as one merchant."
         case .changedSinceUndo: "This entry changed afterwards, so the earlier step can’t be undone."
+        case .sourceSessionEnded: "Importing was stopped, so nothing more was added."
+        case .anotherSourceConnected: "Another mailbox is already connected. Disconnect it first."
         case .wrongLedgerKind: "This file belongs to a different ledger, so nothing was changed."
         }
     }

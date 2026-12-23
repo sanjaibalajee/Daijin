@@ -26,9 +26,10 @@ extension LedgerStore {
         }
         try observation.insert(db)
 
-        if observation.status.certainty > entry.lifecycle.certainty {
-            entry.lifecycle = observation.status
-            if observation.status == .posted { entry.postedAt = observation.eventAt }
+        let status = observation.effectiveStatus
+        if status.certainty > entry.lifecycle.certainty {
+            entry.lifecycle = status
+            if status == .posted { entry.postedAt = observation.eventAt }
             entry.updatedAt = now
             try entry.update(db)
         }
@@ -44,6 +45,7 @@ extension LedgerStore {
             entry.updatedAt = now
             try entry.update(db)
             try EntryOverride(entryID: id, field: .lifecycle, createdAt: now).insert(db)
+            try Self.clearChecks(db, entryIDs: [id])
         }
         return LedgerChange(entryID: id, undo: undo)
     }
@@ -81,7 +83,7 @@ extension LedgerStore {
                 id: newID,
                 accountID: original.accountID,
                 kind: kind,
-                lifecycle: observation.status,
+                lifecycle: observation.effectiveStatus,
                 amount: observation.amount,
                 merchantName: observation.merchantText,
                 merchantKey: merchant.key,
@@ -96,15 +98,7 @@ extension LedgerStore {
 
             // The original is only as certain as the evidence it still has,
             // unless the user confirmed it themselves.
-            let confirmedByUser = try EntryOverride.exists(
-                db,
-                key: ["entryID": original.id, "field": EntryOverride.Field.lifecycle.rawValue]
-            )
-            if !confirmedByUser {
-                original.lifecycle = remaining.map(\.status).max { $0.certainty < $1.certainty }
-                    ?? original.lifecycle
-                if original.lifecycle != .posted { original.postedAt = nil }
-            }
+            try Self.settleLifecycle(of: &original, from: remaining, db)
             original.updatedAt = now
             try original.update(db)
 
@@ -113,5 +107,47 @@ extension LedgerStore {
             try observation.update(db)
         }
         return LedgerChange(entryID: newID, undo: undo)
+    }
+
+    /// Recomputes certainty from the evidence an entry has left. A lifecycle
+    /// the user confirmed themselves stays.
+    static func settleLifecycle(
+        of entry: inout LedgerEntry,
+        from evidence: [PaymentObservation],
+        _ db: Database
+    ) throws {
+        let confirmedByUser = try EntryOverride.exists(
+            db,
+            key: ["entryID": entry.id, "field": EntryOverride.Field.lifecycle.rawValue]
+        )
+        guard !confirmedByUser else { return }
+        entry.lifecycle = evidence.map(\.effectiveStatus).max { $0.certainty < $1.certainty } ?? entry.lifecycle
+        entry.postedAt = entry.lifecycle == .posted
+            ? evidence.filter { $0.effectiveStatus == .posted }.map(\.eventAt).min() ?? entry.postedAt
+            : nil
+    }
+
+    static func evidence(_ db: Database, for id: LedgerEntry.ID) throws -> [PaymentObservation] {
+        try PaymentObservation.filter(Column("entryID") == id).fetchAll(db)
+    }
+
+    static func clearChecks(_ db: Database, entryIDs: some Collection<LedgerEntry.ID>) throws {
+        try PaymentObservation
+            .filter(Array(entryIDs).contains(Column("entryID")) && Column("needsCheck") == true)
+            .updateAll(db, Column("needsCheck").set(to: false))
+    }
+
+    /// The user agrees these bank alerts were read correctly, so each entry now
+    /// takes the certainty its evidence claims.
+    public func acceptAlerts(_ ids: [LedgerEntry.ID], now: Date = .now) async throws -> LedgerUndo {
+        try await mutate(scope: { _ in UndoScope(entryIDs: Set(ids)) }) { db in
+            try Self.clearChecks(db, entryIDs: ids)
+            for id in ids {
+                guard var entry = try LedgerEntry.fetchOne(db, key: id) else { throw LedgerError.entryNotFound }
+                try Self.settleLifecycle(of: &entry, from: try Self.evidence(db, for: id), db)
+                entry.updatedAt = now
+                try entry.update(db)
+            }
+        }
     }
 }

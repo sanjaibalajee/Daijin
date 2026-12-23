@@ -12,3 +12,5 @@ DerivedData/
 *.xcuserstate
 .DS_Store
 xcuserdata/
+Google.local.xcconfig
+/Packages/DaijinCore/Tests/DaijinCoreTests/RedactedSamples/

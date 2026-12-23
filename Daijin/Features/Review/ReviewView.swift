@@ -35,6 +35,10 @@ struct ReviewView: View {
                     PaymentDecisionSheet(row: row)
                 case .possibleDuplicate(let pair):
                     DuplicateDecisionSheet(pair: pair)
+                case .alertsToCheck(let group):
+                    AlertsDecisionSheet(group: group)
+                case .unknownAccount(let group):
+                    AccountDecisionSheet(group: group)
                 }
             }
         }
@@ -68,6 +72,8 @@ private struct ReviewRow: View {
         case .unknownMerchant: "storefront"
         case .unidentifiedPayment: "person"
         case .possibleDuplicate: "square.on.square"
+        case .alertsToCheck: "envelope"
+        case .unknownAccount: "creditcard"
         }
     }
 
@@ -76,6 +82,8 @@ private struct ReviewRow: View {
         case .unknownMerchant(let group): group.name
         case .unidentifiedPayment(let row): row.entry.merchantName
         case .possibleDuplicate(let pair): "\(pair.kept.entry.merchantName), twice?"
+        case .alertsToCheck(let group): group.title
+        case .unknownAccount(let group): group.hint.title
         }
     }
 
@@ -85,6 +93,10 @@ private struct ReviewRow: View {
             group.rows.count == 1 ? "1 purchase needs a category" : "\(group.rows.count) purchases need a category"
         case .unidentifiedPayment: "Spending, or a transfer of your own?"
         case .possibleDuplicate: "Two records with the same amount, close together"
+        case .alertsToCheck(let group):
+            group.rows.count == 1 ? "Check that Daijin read 1 email correctly" : "Check that Daijin read \(group.rows.count) emails correctly"
+        case .unknownAccount(let group):
+            group.payments.count == 1 ? "1 payment needs an account" : "\(group.payments.count) payments need an account"
         }
     }
 }

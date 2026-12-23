@@ -8,17 +8,29 @@ import GRDB
 public final class LedgerVault: Sendable {
     public let personal: LedgerStore
     public let demo: LedgerStore
+    private let directory: URL?
 
     /// - Parameter directory: A folder reserved for Daijin's ledgers.
     public init(directory: URL, now: Date = .now) throws {
         try Self.prepare(directory)
+        self.directory = directory
         personal = try LedgerStore(url: directory.appending(path: "personal.sqlite"), kind: .personal, now: now)
         demo = try LedgerStore(url: directory.appending(path: "demo.sqlite"), kind: .demo, now: now)
     }
 
     private init(personal: LedgerStore, demo: LedgerStore) {
+        directory = nil
         self.personal = personal
         self.demo = demo
+    }
+
+    /// Keeps anything read from Gmail out of iCloud and computer backups. A
+    /// ledger without any is backed up as usual.
+    public func updateBackupPolicy() async throws {
+        guard var directory else { return }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = try await personal.holdsMail()
+        try directory.setResourceValues(values)
     }
 
     public static func inMemory(now: Date = .now) throws -> LedgerVault {

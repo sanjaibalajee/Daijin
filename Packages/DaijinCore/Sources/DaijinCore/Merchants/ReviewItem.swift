@@ -8,6 +8,27 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
     case unidentifiedPayment(EntryRow)
     /// Two entries that may be the same payment.
     case possibleDuplicate(DuplicatePair)
+    /// Alerts in one bank format that Daijin isn't sure it reads correctly.
+    case alertsToCheck(AlertGroup)
+    /// Payments from a card or account the user hasn't identified.
+    case unknownAccount(HeldGroup)
+
+    public struct AlertGroup: Hashable, Sendable {
+        /// The parser version every alert here was read with.
+        public var parserVersion: String
+        /// Newest first.
+        public var rows: [EntryRow]
+        public var atStake: Money
+    }
+
+    public struct HeldGroup: Hashable, Sendable {
+        public var hint: AccountHint
+        public var source: PaymentObservation.Source
+        public var sourceScope: String
+        /// Newest first.
+        public var payments: [ObservationCandidate]
+        public var atStake: Money
+    }
 
     public struct UnknownMerchant: Hashable, Sendable {
         public var merchantKey: String
@@ -34,6 +55,9 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
                 : "merchant:\(group.merchantKey):\(group.atStake.currencyCode)"
         case .unidentifiedPayment(let row): "payment:\(row.id.rawValue)"
         case .possibleDuplicate(let pair): "duplicate:\(pair.link.id.rawValue)"
+        case .alertsToCheck(let group): "alerts:\(group.parserVersion):\(group.atStake.currencyCode)"
+        case .unknownAccount(let group):
+            "account:\(group.sourceScope):\(group.hint.issuer.rawValue):\(group.hint.instrument.rawValue):\(group.hint.digits)"
         }
     }
 
@@ -43,6 +67,8 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
         case .unknownMerchant(let group): group.atStake
         case .unidentifiedPayment(let row): row.entry.amount.magnitude
         case .possibleDuplicate(let pair): pair.other.entry.amount.magnitude
+        case .alertsToCheck(let group): group.atStake
+        case .unknownAccount(let group): group.atStake
         }
     }
 }

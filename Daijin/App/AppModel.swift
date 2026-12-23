@@ -39,7 +39,11 @@ final class AppModel {
     /// Screens that could show `problem`, frontmost last. Managed by `presentsProblems()`.
     var problemPresenters: [UUID] = []
 
+    /// Set to bring a tab forward from elsewhere, such as Settings.
+    var requestedTab: MainTabs.Destination?
+
     let calendar = Calendar.autoupdatingCurrent
+    let gmail: GmailModel
 
     @ObservationIgnored private var vault: LedgerVault?
     @ObservationIgnored private var isChanging = false
@@ -48,12 +52,17 @@ final class AppModel {
 
     init(configuration: LaunchConfiguration) {
         self.configuration = configuration
+        gmail = configuration.gmail
+        gmail.app = self
     }
 
     var isDemo: Bool { ledger == .demo }
 
     /// The active ledger. Only read once the app is past `opening`.
     var store: LedgerStore? { vault?.store(for: ledger) }
+
+    /// Where real sources write, even while the sample is on screen.
+    var personalStore: LedgerStore? { vault?.personal }
 
     var spendingAccounts: [Account] { accounts.filter { !$0.isArchived } }
 
@@ -160,6 +169,13 @@ final class AppModel {
         apply(summaries)
     }
 
+    /// A source added or removed something, so the screens catch up.
+    func ledgerChangedOutside() async {
+        await attempt { try await vault?.updateBackupPolicy() }
+        guard phase == .ready else { return }
+        await attempt { try await reload() }
+    }
+
     // MARK: - Changing
 
     /// Runs one change, reloads, and offers undo when there is one.
@@ -246,7 +262,9 @@ final class AppModel {
         await attempt(ifInterrupted: message, work)
     }
 
-    private func report(_ error: any Error, _ message: String? = nil) {
+    func report(_ error: any Error, _ message: String? = nil) {
+        // Work that was called off, such as leaving a screen while it loads.
+        if error is CancellationError { return }
         problem = message ?? (error as? LedgerError)?.errorDescription
             ?? "Daijin couldn’t read or save its ledger. Unlock your iPhone and try again. Nothing was changed."
     }
@@ -285,8 +303,11 @@ final class AppModel {
         let interrupted = "Erasing didn’t finish, so some entries may still be here. Unlock your iPhone and erase again."
         await attemptAlone(ifInterrupted: interrupted) {
             guard let vault else { return }
+            await gmail.load()
             try await vault.clearDemo()
             try await vault.personal.eraseAllRecords()
+            gmail.forget()
+            try await vault.updateBackupPolicy()
             returnToStart()
         }
     }

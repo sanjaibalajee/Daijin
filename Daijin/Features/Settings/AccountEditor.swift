@@ -4,6 +4,8 @@ import SwiftUI
 struct AccountEditor: View {
     @State var account: Account
     var isNew: Bool
+    /// Called with the account once it is saved.
+    var onSave: (Account.ID) -> Void = { _ in }
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -121,7 +123,7 @@ struct AccountEditor: View {
             edited.openingBalanceMinor = -owed.minorUnits
         }
         let saved = edited
-        finish(message) { try await $0.saveAccount(saved) }
+        finish(message, then: { onSave(saved.id) }) { try await $0.saveAccount(saved) }
     }
 
     /// Archives the account as it was saved, without unsaved edits on this form.
@@ -137,13 +139,20 @@ struct AccountEditor: View {
         finish("Account deleted") { try await $0.deleteAccount(id) }
     }
 
-    private func finish(_ message: String, _ change: @escaping @Sendable (LedgerStore) async throws -> Void) {
+    private func finish(
+        _ message: String,
+        then: @escaping () -> Void = {},
+        _ change: @escaping @Sendable (LedgerStore) async throws -> Void
+    ) {
         Task {
             let succeeded = await model.perform(message) { store in
                 try await change(store)
                 return nil
             }
-            if succeeded { dismiss() }
+            if succeeded {
+                then()
+                dismiss()
+            }
         }
     }
 }

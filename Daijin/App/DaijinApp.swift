@@ -1,3 +1,4 @@
+import GoogleSignIn
 import SwiftUI
 
 @main
@@ -21,6 +22,7 @@ struct DaijinApp: App {
             RootView()
                 .environment(model)
                 .tint(.primary)
+                .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
         }
     }
 }

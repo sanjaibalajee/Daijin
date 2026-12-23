@@ -159,6 +159,12 @@ extension LedgerStore {
         var edited = existing
         edited.kind = draft.kind
         edited.amountMinor = signedAmount(for: draft).minorUnits
+        if existing.currencyCode != draft.amount.currencyCode {
+            // The user supplied what a foreign purchase cost in rupees.
+            edited.originalAmountMinor = existing.amountMinor
+            edited.originalCurrencyCode = existing.currencyCode
+            edited.currencyCode = draft.amount.currencyCode
+        }
         edited.merchantName = merchantName(for: draft)
         // An unchanged placeholder such as "Cash purchase" stays unnamed.
         let isNameUnchanged = edited.merchantName == existing.merchantName
@@ -188,7 +194,7 @@ extension LedgerStore {
         }
         let changedFields: [(EntryOverride.Field, Bool)] = [
             (.kind, edited.kind != existing.kind),
-            (.amount, edited.amountMinor != existing.amountMinor),
+            (.amount, edited.amount != existing.amount),
             (.merchant, edited.merchantName != existing.merchantName),
             (.account, edited.accountID != existing.accountID),
             (.date, edited.occurredAt != existing.occurredAt),

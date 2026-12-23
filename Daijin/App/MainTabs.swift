@@ -33,5 +33,10 @@ struct MainTabs: View {
             .badge(model.reviewItems.count)
         }
         .minimizesTabBar()
+        .onChange(of: model.requestedTab) { _, tab in
+            guard let tab else { return }
+            selection = tab
+            model.requestedTab = nil
+        }
     }
 }

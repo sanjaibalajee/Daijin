@@ -8,7 +8,14 @@ extension LedgerStore {
     public func reviewItems() async throws -> [ReviewItem] {
         try await writer.read { db in
             var items: [ReviewItem] = []
-            let counted: SQL = "e.lifecycle IN ('provisional', 'confirmed', 'posted')"
+            // An alert that may be misread is one question, not three. What it was
+            // for can wait until the user agrees it was read correctly.
+            let counted: SQL = """
+                e.lifecycle IN ('provisional', 'confirmed', 'posted')
+                AND NOT EXISTS (SELECT 1 FROM observation o WHERE o.entryID = e.id AND o.needsCheck)
+                """
+            items += try Self.alertGroups(db)
+            items += try Self.heldGroups(db)
 
             items += try Self.rows(db, where: "e.kind = 'unresolved' AND \(counted)").map(ReviewItem.unidentifiedPayment)
 
@@ -55,6 +62,50 @@ extension LedgerStore {
             }
 
             return items.sorted { ($1.atStake.minorUnits, $0.id) < ($0.atStake.minorUnits, $1.id) }
+        }
+    }
+
+    private static func alertGroups(_ db: Database) throws -> [ReviewItem] {
+        let versions = Dictionary(
+            try Row.fetchAll(db, sql: "SELECT entryID, parserVersion FROM observation WHERE needsCheck")
+                .map { ($0["entryID"] as LedgerEntry.ID, $0["parserVersion"] as String) },
+            uniquingKeysWith: min
+        )
+        // An entry that may be a duplicate gets that question first.
+        let rows = try rows(db, where: """
+            EXISTS (SELECT 1 FROM observation o WHERE o.entryID = e.id AND o.needsCheck)
+            AND NOT EXISTS (
+                SELECT 1 FROM entryLink l
+                WHERE l.kind = 'possibleDuplicate' AND l.state = 'open' AND e.id IN (l.fromEntryID, l.toEntryID)
+            )
+            """)
+        return try Dictionary(grouping: rows) { [versions[$0.id] ?? "", $0.entry.currencyCode] }.map { key, rows in
+            .alertsToCheck(.init(
+                parserVersion: key[0],
+                rows: rows,
+                atStake: try Money.sum(rows.map(\.entry.amount.magnitude), currencyCode: key[1])
+            ))
+        }
+    }
+
+    private static func heldGroups(_ db: Database) throws -> [ReviewItem] {
+        struct Key: Hashable {
+            var hint: AccountHint
+            var source: PaymentObservation.Source
+            var scope: String
+        }
+        let held = Dictionary(grouping: try HeldObservation.fetchAll(db)) {
+            Key(hint: $0.hint, source: $0.source, scope: $0.sourceScope)
+        }
+        return try held.map { key, group in
+            let payments = group.map(\.candidate).sorted {
+                ($1.eventAt, $0.sourceItemID) < ($0.eventAt, $1.sourceItemID)
+            }
+            let rupees = payments.map(\.amount.magnitude).filter { $0.currencyCode == "INR" }
+            return .unknownAccount(.init(
+                hint: key.hint, source: key.source, sourceScope: key.scope, payments: payments,
+                atStake: rupees.isEmpty ? payments[0].amount.magnitude : try Money.sum(rupees)
+            ))
         }
     }
 
@@ -232,6 +283,13 @@ extension LedgerStore {
                 sql: "UPDATE observation SET entryID = ?, matchReason = ? WHERE entryID = ?",
                 arguments: [kept.id, "You confirmed this is the same purchase", other.id]
             )
+            // Two reports agree and so does the user, so neither needs a check.
+            try Self.clearChecks(db, entryIDs: [kept.id])
+            let evidence = try Self.evidence(db, for: kept.id)
+            if let strongest = evidence.map(\.status).max(by: { $0.certainty < $1.certainty }),
+               strongest.certainty > kept.lifecycle.certainty {
+                kept.lifecycle = strongest
+            }
             // Keep links such as a refund that pointed at the removed entry.
             try db.execute(sql: """
                 UPDATE OR IGNORE entryLink SET fromEntryID = :kept

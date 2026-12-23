@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		DA1100000000000000000001 /* DaijinCore in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000002 /* DaijinCore */; };
+		DA1100000000000000000071 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000072 /* GoogleSignIn */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -23,6 +24,8 @@
 /* Begin PBXFileReference section */
 		DA1100000000000000000004 /* Daijin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Daijin.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DA1100000000000000000005 /* DaijinUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DaijinUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DA1100000000000000000074 /* Google.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Google.xcconfig; sourceTree = "<group>"; };
+		DA1100000000000000000075 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -39,6 +42,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DA1100000000000000000001 /* DaijinCore in Frameworks */,
+				DA1100000000000000000071 /* GoogleSignIn in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -56,6 +60,7 @@
 			isa = PBXGroup;
 			children = (
 				DA1100000000000000000031 /* App */,
+				DA1100000000000000000076 /* Config */,
 				DA1100000000000000000032 /* DesignSystem */,
 				DA1100000000000000000033 /* Features */,
 				DA1100000000000000000034 /* Resources */,
@@ -71,6 +76,15 @@
 				DA1100000000000000000005 /* DaijinUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		DA1100000000000000000076 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				DA1100000000000000000074 /* Google.xcconfig */,
+				DA1100000000000000000075 /* Info.plist */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -97,6 +111,7 @@
 			name = Daijin;
 			packageProductDependencies = (
 				DA1100000000000000000002 /* DaijinCore */,
+				DA1100000000000000000072 /* GoogleSignIn */,
 			);
 			productName = Daijin;
 			productReference = DA1100000000000000000004 /* Daijin.app */;
@@ -153,6 +168,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				DA1100000000000000000013 /* XCLocalSwiftPackageReference "../Packages/DaijinCore" */,
+				DA1100000000000000000073 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = DA1100000000000000000012 /* Products */;
@@ -256,12 +272,14 @@
 		};
 		DA1100000000000000000063 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = DA1100000000000000000074 /* Google.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Daijin;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
@@ -279,12 +297,14 @@
 		};
 		DA1100000000000000000064 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = DA1100000000000000000074 /* Google.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Daijin;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
@@ -361,10 +381,26 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		DA1100000000000000000073 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 9.2.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		DA1100000000000000000002 /* DaijinCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = DaijinCore;
+		};
+		DA1100000000000000000072 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DA1100000000000000000073 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
