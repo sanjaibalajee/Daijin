@@ -20,13 +20,12 @@ public final class WalletInbox: Sendable {
         let file: URL
     }
 
-    private let directory: URL
+    private let folder: SealedFolder
     /// Turning off and saving never overlap: a tap is either refused or kept.
     private let lock = Mutex(())
-    private static let suffix = "tap"
 
     public init(directory: URL) {
-        self.directory = directory
+        folder = SealedFolder(directory: directory, suffix: "tap")
     }
 
     // MARK: - Setup
@@ -44,28 +43,20 @@ public final class WalletInbox: Sendable {
         case unreadable
     }
 
-    private var setupFile: URL { directory.appending(path: "setup.json") }
-
     public func turnOn(for accountID: Account.ID) throws {
         try lock.withLock { _ in
             if case .on(accountID) = state() { return }
-            var directory = directory
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            // Waiting taps belong to this phone only.
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try directory.setResourceValues(values)
-            try write(JSONEncoder().encode(Setup(accountID: accountID)), to: setupFile, .completeFileProtectionUntilFirstUserAuthentication)
+            try folder.turnOn(JSONEncoder().encode(Setup(accountID: accountID)))
         }
     }
 
     public func turnOff() throws {
-        try lock.withLock { _ in try removeIfPresent(setupFile) }
+        try lock.withLock { _ in try folder.turnOff() }
     }
 
     private func state() -> State {
-        guard FileManager.default.fileExists(atPath: setupFile.path(percentEncoded: false)) else { return .off }
-        guard let data = try? Data(contentsOf: setupFile), let setup = try? JSONDecoder().decode(Setup.self, from: data) else {
+        guard folder.isOn else { return .off }
+        guard let data = folder.setup(), let setup = try? JSONDecoder().decode(Setup.self, from: data) else {
             return .unreadable
         }
         return .on(setup.accountID)
@@ -84,8 +75,7 @@ public final class WalletInbox: Sendable {
             }
             let tap = read(accountID)
             do {
-                let file = directory.appending(path: tap.id).appendingPathExtension(Self.suffix)
-                try write(JSONEncoder().encode(tap), to: file, .completeFileProtectionUnlessOpen)
+                try folder.save(JSONEncoder().encode(tap), as: tap.id)
             } catch {
                 throw WalletInboxError.notSaved
             }
@@ -96,7 +86,7 @@ public final class WalletInbox: Sendable {
     /// stays where it is.
     public func waiting() throws -> [Waiting] {
         try lock.withLock { _ in
-            try files().compactMap { file in
+            try folder.files().compactMap { file in
                 guard let data = try? Data(contentsOf: file) else { return nil }
                 return Waiting(tap: (try? JSONDecoder().decode(WalletTap.self, from: data)) ?? damaged(file), file: file)
             }
@@ -105,13 +95,13 @@ public final class WalletInbox: Sendable {
     }
 
     func remove(_ waiting: Waiting) throws {
-        try lock.withLock { _ in try removeIfPresent(waiting.file) }
+        try lock.withLock { _ in try folder.remove(waiting.file) }
     }
 
     /// Throws away everything that waits.
     public func empty() throws {
         try lock.withLock { _ in
-            for file in try files() { try removeIfPresent(file) }
+            for file in try folder.files() { try folder.remove(file) }
         }
     }
 
@@ -119,33 +109,9 @@ public final class WalletInbox: Sendable {
 
     /// Something was paid, even if the file no longer says what.
     private func damaged(_ file: URL) -> WalletTap {
-        let created = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate
-        return WalletTap(
+        WalletTap(
             id: file.deletingPathExtension().lastPathComponent,
-            amountText: nil, merchantText: nil, cardLabel: nil, time: nil, receivedAt: created ?? .now
+            amountText: nil, merchantText: nil, cardLabel: nil, time: nil, receivedAt: SealedFolder.created(file)
         )
-    }
-
-    private func files() throws -> [URL] {
-        guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else { return [] }
-        return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.creationDateKey])
-            .filter { $0.pathExtension == Self.suffix }
-    }
-
-    /// Atomic, so a half-written tap can never be mistaken for a whole one.
-    private func write(_ data: Data, to file: URL, _ protection: Data.WritingOptions) throws {
-        #if os(iOS)
-        try data.write(to: file, options: [.atomic, protection])
-        #else
-        try data.write(to: file, options: .atomic)
-        #endif
-    }
-
-    private func removeIfPresent(_ file: URL) throws {
-        do {
-            try FileManager.default.removeItem(at: file)
-        } catch CocoaError.fileNoSuchFile {
-            // Another import was faster.
-        }
     }
 }

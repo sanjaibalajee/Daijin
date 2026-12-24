@@ -44,8 +44,8 @@ struct WalletSafetyTests {
         let undo = try await store.settleDecline(id, wentThrough: wentThrough)
         #expect(try await store.spending().confirmed == .inr(paise: wentThrough ? 425_00 : 0))
         #expect(try await store.entry(id).lifecycle == (wentThrough ? .confirmed : .failed))
-        // What is left to ask is only what a counted purchase was for.
-        #expect(try await store.reviewItems().count == (wentThrough ? 1 : 0))
+        // Daijin knows what a café sells, so nothing is left to ask.
+        #expect(try await store.reviewItems().isEmpty)
         #expect(try await declined().isEmpty)
         try await store.undo(undo)
         #expect(try await declined() == [id])

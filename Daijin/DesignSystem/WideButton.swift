@@ -12,12 +12,22 @@ struct WideButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .fontWeight(.semibold)
-                .frame(maxWidth: .infinity, minHeight: 36)
+            WideLabel(title)
         }
         .prominentAction()
         .buttonBorderShape(.capsule)
+    }
+}
+
+struct WideLabel: View {
+    var title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .fontWeight(.semibold)
+            .frame(maxWidth: .infinity, minHeight: 36)
     }
 }
 
@@ -33,7 +43,7 @@ struct QuietButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+            Text(title).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
         }
     }
 }

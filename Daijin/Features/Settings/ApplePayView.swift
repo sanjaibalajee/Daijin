@@ -6,7 +6,6 @@ import SwiftUI
 struct ApplePayView: View {
     var openReview: () -> Void
     @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
     @State private var chosen: Account.ID?
     @State private var adding: Account?
     @State private var isTurningOff = false
@@ -62,7 +61,7 @@ struct ApplePayView: View {
                 .accessibilityElement(children: .combine)
             Gap()
             if isWaiting || showsSteps {
-                steps
+                ShortcutSteps(channel: .wallet)
             } else {
                 Button("Setup steps") { showsSteps = true }
             }
@@ -83,9 +82,7 @@ struct ApplePayView: View {
             if wallet.waiting > 0 {
                 WideButton("Add now") { Task { await model.refresh() } }
             } else if isWaiting || showsSteps {
-                WideButton("Open Shortcuts") {
-                    if let url = URL(string: "shortcuts://") { openURL(url) }
-                }
+                ShortcutButton(channel: .wallet)
             } else if summary.toReview > 0 {
                 WideButton("Open Review", action: openReview)
             }
@@ -118,24 +115,6 @@ struct ApplePayView: View {
         .foregroundStyle(.primary)
         .accessibilityHint("Changes where new taps go")
         .accessibilityIdentifier("wallet-card")
-    }
-
-    private var steps: some View {
-        Group {
-            step(1, "In Shortcuts, open Automation, tap + and choose Transaction")
-            step(2, "Pick only this card, then Run Immediately")
-            step(3, "Add the action Record Wallet tap")
-            step(4, "Fill in Amount, Merchant and Card from Shortcut Input")
-        }
-    }
-
-    private func step(_ number: Int, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
-            Image(systemName: "\(number).circle").imageScale(.large).accessibilityHidden(true)
-            Text(text)
-        }
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
     }
 
     private var sampleRow: some View {

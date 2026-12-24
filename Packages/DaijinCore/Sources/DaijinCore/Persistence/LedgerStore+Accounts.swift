@@ -21,6 +21,8 @@ extension LedgerStore {
                 guard try !Self.hasEntries(db, accountID: saved.id) else { throw LedgerError.unsupportedEdit }
             }
             try saved.save(db)
+            // Its digits may be the ones a bill was waiting for.
+            if saved.kind == .creditCard { try Self.assignBills(db) }
         }
     }
 
@@ -35,6 +37,7 @@ extension LedgerStore {
             guard !hasSource else { throw LedgerError.accountHasSource }
             guard try StatementImport.filter(Column("accountID") == id).isEmpty(db) else { throw LedgerError.accountHasStatements }
             guard try Account.deleteOne(db, key: id) else { throw LedgerError.accountNotFound }
+            try Self.dropUnusedLimits(db)
         }
     }
 

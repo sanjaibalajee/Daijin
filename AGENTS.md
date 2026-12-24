@@ -33,5 +33,8 @@ Daijin is a privacy-first iPhone spending tracker for India (INR) covering credi
 - Product spec, data model, build sequence, and readiness tests: [`BUILD_PLAN.md`](BUILD_PLAN.md)
 - Installed iOS / SwiftUI / HIG / App Intents / Concurrency / Testing skills: [`skills/SOURCES.md`](skills/SOURCES.md)
 - Gmail & iCloud forwarding analysis: [`research/mail/README.md`](research/mail/README.md)
+- What real Axis and HSBC emails contain (payments, limits, bills, money in) and their traps: [`research/mail/bank-emails.md`](research/mail/bank-emails.md)
+- The plan behind Home, cards, limits, bills and budget: [`research/dashboard/README.md`](research/dashboard/README.md)
+- Checking the owner's real bank mail: `CLAUDE.local.md`, git-ignored and only on the owner's Mac. Only when the owner asks. Keep anything from it out of commits.
 - Apple Pay Wallet capture experiments: [`research/wallet/README.md`](research/wallet/README.md)
 - Parser, dedup, and statement reconciliation deep dives: [`research/README.md`](research/README.md)

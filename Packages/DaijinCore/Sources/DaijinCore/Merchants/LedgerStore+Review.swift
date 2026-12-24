@@ -56,6 +56,8 @@ extension LedgerStore {
 
             items += try Self.statementQuestions(db)
             items += try Self.possibleTransfers(db)
+            items += try Self.billProposals(db)
+            items += try Self.limitProposals(db)
             let openPairs = try EntryLink.fetchAll(db, sql: "SELECT l.* FROM entryLink l WHERE \(Self.isOpenDuplicate)")
             items += try openPairs.compactMap { link in
                 guard
@@ -88,13 +90,16 @@ extension LedgerStore {
     /// Banks report a card payment within minutes and post it within days.
     static let tapPatience: TimeInterval = 3 * 86_400
 
+    /// Reported by Wallet, for an observation `o`: `PaymentObservation.isFromWallet`.
+    private static let isWallet = "(o.source = 'wallet' OR \(WalletNoticeReader.isNotice))"
+
     /// Taps nothing else has backed up. Without email alerts or statements this
     /// is where the user confirms them.
     private static func unmatchedTaps(_ db: Database, now: Date) throws -> ReviewItem? {
         let rows = try rows(db, where: """
             e.lifecycle = 'provisional' AND e.currencyCode = 'INR' AND e.occurredAt < \(now - tapPatience)
             AND EXISTS (SELECT 1 FROM observation o WHERE o.entryID = e.id)
-            AND NOT EXISTS (SELECT 1 FROM observation o WHERE o.entryID = e.id AND (o.source <> 'wallet' OR o.needsCheck))
+            AND NOT EXISTS (SELECT 1 FROM observation o WHERE o.entryID = e.id AND (NOT \(sql: isWallet) OR o.needsCheck))
             AND NOT EXISTS (
                 SELECT 1 FROM entryLink l
                 WHERE \(sql: isOpenDuplicate) AND e.id IN (l.fromEntryID, l.toEntryID)
@@ -112,11 +117,29 @@ extension LedgerStore {
         """
 
     private static func alertGroups(_ db: Database) throws -> [ReviewItem] {
-        let versions = Dictionary(
-            try Row.fetchAll(db, sql: "SELECT entryID, parserVersion FROM observation WHERE needsCheck")
-                .map { ($0["entryID"] as LedgerEntry.ID, $0["parserVersion"] as String) },
-            uniquingKeysWith: min
+        // Layouts that are known to be read correctly are one question together: all
+        // that is missing is the bank's signature.
+        let questions: [LedgerEntry.ID: [String]] = Dictionary(
+            try Row.fetchAll(db, sql: """
+                SELECT entryID, parserVersion, status = 'confirmed' AND NOT EXISTS (
+                    SELECT 1 FROM observation f WHERE f.entryID = o.entryID AND f.status = 'failed'
+                ) AS isClean
+                FROM observation o WHERE needsCheck
+                """).map { row in
+                    let version: String = row["parserVersion"]
+                    let group = if WalletNoticeReader.reads(version) {
+                        WalletNoticeReader.version
+                    } else if row["isClean"], BankEmailReader.provenVersions.contains(version) {
+                        BankEmailReader.provenGroup
+                    } else {
+                        version
+                    }
+                    return (row["entryID"] as LedgerEntry.ID, [group])
+                },
+            uniquingKeysWith: { $0 + $1 }
         )
+        // One reading that isn't clean keeps its entry out of the easy batch.
+        let versions = questions.mapValues { $0.filter { $0 != BankEmailReader.provenGroup }.min() ?? BankEmailReader.provenGroup }
         // An entry that may be a duplicate gets that question first.
         let rows = try rows(db, where: """
             EXISTS (SELECT 1 FROM observation o WHERE o.entryID = e.id AND o.needsCheck)
@@ -141,19 +164,37 @@ extension LedgerStore {
             var source: PaymentObservation.Source
             var scope: String
         }
-        let held = Dictionary(grouping: try HeldObservation.fetchAll(db)) {
-            Key(hint: $0.hint, source: $0.source, scope: $0.sourceScope)
+        let all = try HeldObservation.fetchAll(db).sorted {
+            ($0.source.rawValue, $0.sourceScope, $0.sourceItemID) < ($1.source.rawValue, $1.sourceScope, $1.sourceItemID)
+        }
+        // One question for one number, whichever sources mention it.
+        var asked: [Key] = []
+        var held: [Key: [HeldObservation]] = [:]
+        for item in all {
+            let own = Key(hint: item.hint, source: item.source, scope: item.sourceScope)
+            let key = asked.first {
+                $0 == own || $0.hint == own.hint && sharesAnswers(item.hint, in: item.sourceScope, of: item.source, with: $0.scope, of: $0.source)
+            } ?? own
+            if key == own, !asked.contains(own) { asked.append(own) }
+            held[key, default: []].append(item)
         }
         return try held.map { key, group in
-            let payments = group.map(\.candidate).sorted {
-                ($1.eventAt, $0.sourceItemID) < ($0.eventAt, $1.sourceItemID)
-            }
+            // What two sources say about one purchase is listed once.
+            var payments: [ObservationCandidate] = []
+            for item in group.map(\.candidate) where !payments.contains(where: { isSamePayment($0, item) }) { payments.append(item) }
+            payments.sort { ($1.eventAt, $0.sourceItemID) < ($0.eventAt, $1.sourceItemID) }
             let rupees = payments.map(\.amount.magnitude).filter { $0.currencyCode == "INR" }
             return .unknownAccount(.init(
                 hint: key.hint, source: key.source, sourceScope: key.scope, payments: payments,
                 atStake: rupees.isEmpty ? payments[0].amount.magnitude : try Money.sum(rupees)
             ))
         }
+    }
+
+    static func isSamePayment(_ first: ObservationCandidate, _ second: ObservationCandidate) -> Bool {
+        (first.source, first.sourceScope) != (second.source, second.sourceScope) && first.amount == second.amount
+            && (first.referenceValue != nil && first.referenceValue == second.referenceValue
+                || !havePrintedTimesApart(first, second) && isOneMoment(first.eventAt, second.eventAt, MerchantLikeness(first.merchantText, [second.merchantText])))
     }
 
     // MARK: - Categories and merchant memory
@@ -279,6 +320,24 @@ extension LedgerStore {
         }
     }
 
+    /// Settles several payments to people at once. Nothing changes unless all of
+    /// them can. Without a category, spending is filed as `markAsSpending` does.
+    public func settle(
+        _ ids: [LedgerEntry.ID], asSpending isSpending: Bool, categoryID: SpendingCategory.ID? = nil, now: Date = .now
+    ) async throws -> LedgerUndo {
+        try await mutate(scope: { db in
+            UndoScope(entryIDs: try ids.reduce(into: []) { $0.formUnion(try Self.reclassified(with: $1, db)) })
+        }) { db in
+            for id in ids {
+                try Self.reclassify(id, as: isSpending ? .purchase : .ownTransfer, now: now, db) { db, entry in
+                    let automatic = isSpending ? try CategoryResolver.decide(db, for: MerchantIdentity(name: entry.merchantName)) : nil
+                    entry.categoryID = isSpending ? categoryID ?? automatic?.categoryID : nil
+                    entry.categorySource = isSpending ? categoryID == nil ? automatic?.source : .explicit : nil
+                }
+            }
+        }
+    }
+
     /// Takes a payment out of spending because it stayed with the user.
     public func markAsOwnTransfer(_ id: LedgerEntry.ID, now: Date = .now) async throws -> LedgerChange {
         try await reclassify(id, as: .ownTransfer, now: now) { _, entry in
@@ -304,31 +363,57 @@ extension LedgerStore {
         }
     }
 
+    /// Takes back "own transfer" or "refund" for money that came in.
+    public func markAsMoneyIn(_ id: LedgerEntry.ID, now: Date = .now) async throws -> LedgerChange {
+        try await reclassify(id, as: .income, now: now) { _, entry in
+            entry.categoryID = nil
+            entry.categorySource = nil
+        }
+    }
+
     private func reclassify(
         _ id: LedgerEntry.ID,
         as kind: LedgerEntry.Kind,
         now: Date,
         setCategory: @escaping @Sendable (Database, inout LedgerEntry) throws -> Void
     ) async throws -> LedgerChange {
-        let undo = try await mutate(scope: { _ in UndoScope(entryIDs: [id]) }) { db in
-            guard var entry = try LedgerEntry.fetchOne(db, key: id) else { throw LedgerError.entryNotFound }
-            // A pair Daijin joined can be wrong. One the user entered is theirs.
-            let isEntered = try Self.withCounterparts(db, id).count > 1 && Self.evidence(db, for: id).contains { $0.source == .manual }
-            guard !isEntered, entry.kind != kind, let account = try Account.fetchOne(db, key: entry.accountID),
-                  EntryRow.canBecome(kind, entry, on: account) else { throw LedgerError.unsupportedEdit }
-            entry.kind = kind
-            try setCategory(db, &entry)
-            entry.updatedAt = now
-            try entry.update(db)
-            try EntryOverride(entryID: id, field: .kind, createdAt: now).insert(db)
-            if entry.categorySource == .explicit {
-                try EntryOverride(entryID: id, field: .category, createdAt: now).insert(db)
-            }
-            try EntryLink.filter(Column("kind") == EntryLink.Kind.transferCounterpart.rawValue)
-                .filter(Column("fromEntryID") == id || Column("toEntryID") == id).deleteAll(db)
-            try Self.linkMovements(now: now, db)
+        let undo = try await mutate(scope: { db in UndoScope(entryIDs: try Self.reclassified(with: id, db)) }) { db in
+            try Self.reclassify(id, as: kind, now: now, db, setCategory: setCategory)
         }
         return LedgerChange(entryID: id, undo: undo)
+    }
+
+    /// A pair taken apart leaves the other side free for a third payment.
+    private static func reclassified(with id: LedgerEntry.ID, _ db: Database) throws -> Set<LedgerEntry.ID> {
+        try Set(LedgerEntry.ID.fetchAll(db, sql: """
+            SELECT o.id FROM ledgerEntry e JOIN ledgerEntry o ON ABS(o.amountMinor) = ABS(e.amountMinor)
+            WHERE e.id = ? AND (o.id = e.id OR o.kind IN ('cardRepayment', 'unresolved'))
+            """, arguments: [id])).union([id]).union(reversalPartners(of: [id], db))
+    }
+
+    private static func reclassify(
+        _ id: LedgerEntry.ID, as kind: LedgerEntry.Kind, now: Date, _ db: Database,
+        setCategory: (Database, inout LedgerEntry) throws -> Void
+    ) throws {
+        guard var entry = try LedgerEntry.fetchOne(db, key: id) else { throw LedgerError.entryNotFound }
+        // A pair Daijin joined can be wrong. One the user entered is theirs.
+        let isEntered = try withCounterparts(db, id).count > 1 && evidence(db, for: id).contains { $0.source == .manual }
+        guard !isEntered, entry.kind != kind, let account = try Account.fetchOne(db, key: entry.accountID),
+              EntryRow.canBecome(kind, entry, on: account) else { throw LedgerError.unsupportedEdit }
+        entry.kind = kind
+        try setCategory(db, &entry)
+        entry.updatedAt = now
+        try entry.update(db)
+        try EntryOverride(entryID: id, field: .kind, createdAt: now).insert(db)
+        if entry.categorySource == .explicit {
+            try EntryOverride(entryID: id, field: .category, createdAt: now).insert(db)
+        }
+        try EntryLink.filter(Column("kind") == EntryLink.Kind.transferCounterpart.rawValue)
+            .filter(Column("fromEntryID") == id || Column("toEntryID") == id).deleteAll(db)
+        // Money that came back follows what the payment is now.
+        try settleReversals(like: id, now: now, db)
+        guard let settled = try LedgerEntry.fetchOne(db, key: id) else { return }
+        try linkMovements(around: settled, now: now, db)
     }
 
     // MARK: - Possible duplicates
@@ -336,13 +421,21 @@ extension LedgerStore {
     /// Folds the weaker entry into the stronger one, keeping all evidence.
     public func mergeDuplicate(_ linkID: EntryLink.ID, now: Date = .now) async throws -> LedgerChange {
         let pair = try await duplicateEntries(linkID)
-        let undo = try await mutate(scope: { _ in UndoScope(entryIDs: [pair.kept, pair.other]) }) { db in
+        let undo = try await mutate(scope: { db in
+            UndoScope(entryIDs: try Self.reversalPartners(of: [pair.kept, pair.other], db).union([pair.kept, pair.other]))
+        }) { db in
             guard
                 var kept = try LedgerEntry.fetchOne(db, key: pair.kept),
                 let other = try LedgerEntry.fetchOne(db, key: pair.other)
             else { throw LedgerError.entryNotFound }
-            // Never drop money: the amounts and accounts have to agree.
-            guard kept.accountID == other.accountID, (kept.amountMinor < 0) == (other.amountMinor < 0) else {
+            // Never drop money: the amounts and accounts have to agree. A tap can't
+            // say which card paid, so the report that can decides that.
+            if kept.accountID != other.accountID {
+                let keptCard = try CardWord(Self.evidence(db, for: kept.id)), otherCard = try CardWord(Self.evidence(db, for: other.id))
+                guard keptCard != otherCard, kept.amount == other.amount else { throw LedgerError.unsupportedEdit }
+                if keptCard < otherCard { kept.accountID = other.accountID }
+            }
+            guard (kept.amountMinor < 0) == (other.amountMinor < 0) else {
                 throw LedgerError.unsupportedEdit
             }
             // Only a statement can say a hold settled at another amount, or what a
@@ -360,7 +453,9 @@ extension LedgerStore {
                 }
             }
             let edits = try Self.overrides(db, for: other.id).subtracting(Self.overrides(db, for: kept.id))
-            if kept.kind == .unresolved || edits.contains(.kind) { kept.kind = other.kind }
+            // "We have received credits" says less than "your payment was posted".
+            let isExplained = try kept.kind == .refund && other.kind == .cardRepayment && !Self.overrides(db, for: kept.id).contains(.kind)
+            if kept.kind == .unresolved || isExplained || edits.contains(.kind) { kept.kind = other.kind }
             if edits.contains(.merchant) {
                 kept.merchantName = other.merchantName
                 kept.merchantKey = other.merchantKey
@@ -368,7 +463,7 @@ extension LedgerStore {
 
             try db.execute(
                 sql: "UPDATE observation SET entryID = ?, matchReason = ? WHERE entryID = ?",
-                arguments: [kept.id, "You confirmed this is the same purchase", other.id]
+                arguments: [kept.id, Self.confirmedReason, other.id]
             )
             // Two reports agree and so does the user, so neither needs a check.
             try Self.clearChecks(db, entryIDs: [kept.id])
@@ -378,15 +473,7 @@ extension LedgerStore {
                 kept.lifecycle = strongest
                 if strongest == .posted { kept.postedAt = evidence.first { $0.status == .posted }?.eventAt }
             }
-            // Keep links such as a refund that pointed at the removed entry.
-            try db.execute(sql: """
-                UPDATE OR IGNORE entryLink SET fromEntryID = :kept
-                WHERE fromEntryID = :other AND toEntryID <> :kept
-                """, arguments: ["kept": kept.id, "other": other.id])
-            try db.execute(sql: """
-                UPDATE OR IGNORE entryLink SET toEntryID = :kept
-                WHERE toEntryID = :other AND fromEntryID <> :kept
-                """, arguments: ["kept": kept.id, "other": other.id])
+            try Self.carryLinks(from: other.id, to: kept.id, db)
 
             if kept.categoryID == nil || (other.categorySource == .explicit && kept.categorySource != .explicit) {
                 kept.categoryID = other.categoryID ?? kept.categoryID
@@ -414,8 +501,24 @@ extension LedgerStore {
             kept.updatedAt = now
             try kept.update(db)
             try LedgerEntry.deleteOne(db, key: other.id)
+            try Self.settleReversals(like: kept.id, now: now, db)
         }
         return LedgerChange(entryID: pair.kept, undo: undo)
+    }
+
+    /// Points everything that named the removed entry at the one that stays.
+    static func carryLinks(from removed: LedgerEntry.ID, to kept: LedgerEntry.ID, _ db: Database) throws {
+        // A statement row that asked about the copy now asks about this one.
+        try db.execute(sql: "UPDATE statementRow SET suggestedEntryID = ? WHERE suggestedEntryID = ?", arguments: [kept, removed])
+        // Keep links such as a refund that pointed at the removed entry.
+        try db.execute(sql: """
+            UPDATE OR IGNORE entryLink SET fromEntryID = :kept
+            WHERE fromEntryID = :removed AND toEntryID <> :kept
+            """, arguments: ["kept": kept, "removed": removed])
+        try db.execute(sql: """
+            UPDATE OR IGNORE entryLink SET toEntryID = :kept
+            WHERE toEntryID = :removed AND fromEntryID <> :kept
+            """, arguments: ["kept": kept, "removed": removed])
     }
 
     /// Remembers that two similar entries are separate purchases.

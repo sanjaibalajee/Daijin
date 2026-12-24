@@ -70,6 +70,53 @@ struct GmailImportTests {
         #expect(try await store.sourceSummary(.email)?.status == .ready(lastSuccess: Fixture.now))
     }
 
+    @Test("One alert forwarded twice counts once, and a second purchase like it still counts", arguments: [true, false])
+    func forwardedTwice(hasAccount: Bool) async throws {
+        func forward(_ id: String, sent: String, hour: Int) -> GmailMessage {
+            GmailMessage(
+                scripted: id, from: "Me <me@icloud.com>", subject: "Fwd: Alert",
+                plain: BankEmailTests.appleForward(SyntheticMail.hsbcTransaction, SyntheticMail.hsbcSender).replacing("1:06:00 PM", with: sent),
+                receivedAt: Fixture.date(15, hour)
+            )
+        }
+        let gmail = ScriptedGmail(account: mailbox, messages: [
+            forward("f1", sent: "1:06:22 PM", hour: 20), forward("f2", sent: "1:06:22 PM", hour: 21), forward("f3", sent: "6:40:05 PM", hour: 22),
+        ])
+        let (store, importer) = try await setUp(gmail)
+        var card = Account(name: "HSBC", kind: .creditCard, issuer: .hsbc, lastFour: "9876", createdAt: Fixture.now)
+        if !hasAccount { card.lastFour = nil }
+        try await store.saveAccount(card)
+        try await importer.refresh()
+        if !hasAccount {
+            #expect(try await store.heldObservations().count == 3)
+            try await store.bind(AccountHint(issuer: .hsbc, instrument: .card, digits: "9876"), in: mailbox.id, of: .email, to: card.id)
+        }
+        #expect(try await store.entryCount() == 2)
+        let evidence = try await store.export().observations
+        #expect(evidence.count == 3)
+        #expect(Set(evidence.filter { ["f1", "f2"].contains($0.sourceItemID) }.map(\.entryID)).count == 1)
+        #expect(try await importer.refresh().isEmpty)
+        #expect(try await store.entryCount() == 2)
+    }
+
+    @Test("A tap and the alert forwarded a day later are one purchase, whichever comes first", arguments: [true, false])
+    func tapAndLateForward(tapFirst: Bool) async throws {
+        let store = try await MessageLedgerTests.store(.email)
+        let card = Account(name: "HSBC", kind: .creditCard, issuer: .hsbc, lastFour: "9876", createdAt: Fixture.now)
+        try await store.saveAccount(card)
+        try await store.connectWallet(to: card.id, now: Fixture.date(1))
+        let tap = WalletTap(amountText: "₹612.40", merchantText: "Book Club", cardLabel: nil, time: nil, receivedAt: Fixture.date(15, 13, 5), accountID: card.id)
+        let mail = BankEmail(
+            mailbox: "google-1", messageID: "f1", sender: "Me <me@icloud.com>", subject: "Fwd: Alert", authentication: nil,
+            plainText: BankEmailTests.appleForward(SyntheticMail.hsbcTransaction, SyntheticMail.hsbcSender), html: nil, receivedAt: Fixture.date(16, 17)
+        )
+        guard case .payment(let candidate) = BankEmailReader().read(mail) else { Issue.record(); return }
+        if tapFirst { try await store.record(tap, now: Fixture.now) }
+        try await store.ingest(candidate, now: Fixture.now)
+        if !tapFirst { try await store.record(tap, now: Fixture.now) }
+        #expect(try await store.entryCount() == 1)
+    }
+
     @Test("An OTP in the same mailbox as a purchase never becomes one")
     func mixedMail() async throws {
         let gmail = ScriptedGmail(account: mailbox, messages: [
@@ -231,7 +278,6 @@ struct GmailImportTests {
         let preview = try await importer.preview()
         #expect(try await store.export().contents == before)
         #expect(try await store.sourceSummary(.email)?.status == .readyToPreview)
-        // Thirty Indian days, not the whole mailbox.
         #expect(preview.payments.count == 60 && preview.accounts.map(\.digits) == ["4321"])
 
         await gmail.forgetCalls()
@@ -243,10 +289,10 @@ struct GmailImportTests {
         #expect(try await importer.preview(days: 90).payments.isEmpty)
     }
 
-    @Test("The preview covers 30 days, up to now")
+    @Test("The preview covers this month and the whole one before it")
     func previewWindow() async throws {
         let gmail = ScriptedGmail(account: mailbox, messages: [
-            alert(0, at: Fixture.date(16, 0, 5, month: 11)), alert(1, at: Fixture.date(15, 23, month: 11)), alert(2, at: Fixture.now - 60),
+            alert(0, at: Fixture.date(1, 0, 5, month: 11)), alert(1, at: Fixture.date(31, 23, month: 10)), alert(2, at: Fixture.now - 60),
         ])
         let (_, importer) = try await setUp(gmail)
         #expect(try await importer.preview().payments.map(\.sourceItemID) == ["m2", "m0"])
@@ -344,9 +390,21 @@ struct GmailImportTests {
         await #expect(throws: GmailError.wrongAccount) { try await other.message("a") }
     }
 
+    @Test("A search that finds nothing is an empty page, not a failure")
+    func nothingFound() async throws {
+        let client = GmailRESTClient(accountID: mailbox.id, authorizer: ScriptedGmail(account: mailbox)) { request in
+            (Data(), HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!)
+        }
+        let page = try await client.messageIDs(matching: "a", pageToken: nil, limit: 25)
+        #expect(page.ids.isEmpty && page.nextPageToken == nil)
+        // A message always has an ID, so nothing at all is still wrong.
+        await #expect(throws: GmailError.unexpected) { try await client.message("a") }
+    }
+
     @Test("Each failure maps to its own remedy", arguments: [
         (401, "", GmailError.accessExpired), (404, "", .notFound), (429, "", .busy(retryAfter: 9)), (503, "", .busy(retryAfter: 9)),
-        (403, "rateLimitExceeded", .busy(retryAfter: 9)), (403, "insufficientPermissions", .accessMissing), (403, "accessNotConfigured", .unexpected),
+        (403, "rateLimitExceeded", .busy(retryAfter: 9)), (403, "insufficientPermissions", .accessMissing), (403, "accessNotConfigured", .apiDisabled),
+        (403, "domainPolicy", .unexpected),
         (200, "", .unexpected),
     ])
     func failures(code: Int, reason: String, expected: GmailError) async {

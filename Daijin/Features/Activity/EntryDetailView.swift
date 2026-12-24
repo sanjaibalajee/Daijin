@@ -72,7 +72,7 @@ struct EntryDetailView: View {
         if let counterpart = detail.row.counterpart {
             fact(entry.amountMinor < 0 ? "To" : "From", counterpart.fullName)
         }
-        fact("Paid with", entry.paymentMethod.title)
+        fact("Paid with", entry.paymentMethod.title(on: detail.row.account.kind))
         fact("Date", detail.row.when)
         if !entry.note.isEmpty { fact("Note", entry.note) }
     }
@@ -134,7 +134,7 @@ struct EntryDetailView: View {
                     try await $0.markAsSpending(entry.id, categoryID: nil)
                 }
             }
-            if entry.kind == .unresolved || entry.kind == .purchase {
+            if [.unresolved, .purchase, .income, .refund].contains(entry.kind), detail.row.canBecome(.ownTransfer) {
                 action("My own transfer", "arrow.left.arrow.right", done: "Marked as your own transfer") {
                     try await $0.markAsOwnTransfer(entry.id)
                 }
@@ -143,7 +143,10 @@ struct EntryDetailView: View {
             if [.refund, .unresolved, .purchase].contains(entry.kind), detail.row.canBecome(.cardRepayment) {
                 action("Card bill", "creditcard", done: "Marked as a card bill") { try await $0.markAsCardBill(entry.id) }
             }
-            if entry.kind == .cardRepayment, detail.row.canBecome(.refund) {
+            if [.ownTransfer, .refund, .unresolved].contains(entry.kind), detail.row.canBecome(.income) {
+                action("Money in", "arrow.down.left", done: "Marked as money in") { try await $0.markAsMoneyIn(entry.id) }
+            }
+            if [.cardRepayment, .income, .unresolved].contains(entry.kind), detail.row.canBecome(.refund) {
                 action("Refund", "arrow.uturn.backward", done: "Marked as a refund") { try await $0.markAsRefund(entry.id) }
             }
             Button("Delete", systemImage: "trash", role: .destructive, action: delete)

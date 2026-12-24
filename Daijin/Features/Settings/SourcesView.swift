@@ -1,8 +1,7 @@
 import DaijinCore
 import SwiftUI
 
-/// What fills the ledger. Sources that don't exist yet say so instead of
-/// offering buttons that do nothing.
+/// What fills the ledger. Every source is optional and stands on its own.
 struct SourcesView: View {
     /// Closes Settings and shows Review.
     var openReview: () -> Void
@@ -31,7 +30,10 @@ struct SourcesView: View {
                 NavigationLink { StatementsView(openReview: openReview) } label: { row("Statements", statementStatus) }
                     .accessibilityIdentifier("statements")
             }
-            row("Bank SMS", "Later")
+            messages(model.walletNotices, id: "wallet-notifications")
+            messages(model.sms, id: "bank-sms")
+            messages(model.bankNotices, id: "bank-notifications")
+            messages(model.mail, id: "mail")
             Gap()
             row("Last sync", lastSync)
             checked
@@ -41,8 +43,28 @@ struct SourcesView: View {
         .task {
             await model.gmail.load()
             await model.wallet.load()
+            for messages in model.messages { await messages.load() }
             await model.statements.load()
         }
+    }
+
+    @ViewBuilder
+    private func messages(_ messages: MessageModel, id: String) -> some View {
+        let name = messages.channel.name
+        if model.isDemo {
+            row(name, "In your own ledger")
+        } else if !messages.isSupported {
+            row(name, "Needs iOS 27")
+        } else {
+            NavigationLink { MessagesView(messages: messages, openReview: openReview) } label: { row(name, status(of: messages)) }
+                .accessibilityIdentifier(id)
+        }
+    }
+
+    private func status(of messages: MessageModel) -> String {
+        guard let summary = messages.summary else { return "Off" }
+        if summary.sinceConnecting == 0 { return "Waiting" }
+        return summary.toReview > 0 ? "\(summary.toReview) to check" : "On"
     }
 
     private var lastSync: String {
@@ -70,7 +92,7 @@ struct SourcesView: View {
 
     private var walletStatus: String {
         guard let summary = model.wallet.summary else { return "Off" }
-        if summary.sinceConnecting == 0 { return "Waiting for first tap" }
+        if summary.sinceConnecting == 0 { return "Waiting" }
         return summary.toReview > 0 ? "\(summary.toReview) to check" : "On"
     }
 

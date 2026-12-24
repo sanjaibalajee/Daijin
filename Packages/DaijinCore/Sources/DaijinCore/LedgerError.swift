@@ -15,6 +15,7 @@ public enum LedgerError: Error, Equatable, Sendable {
     case invalidLastFour
     case transferNeedsTwoAccounts
     case repaymentNeedsCard
+    case minimumAboveBill
     case unsupportedEdit
     case merchantCannotBeRemembered
     case changedSinceUndo
@@ -39,6 +40,7 @@ extension LedgerError: LocalizedError {
         case .invalidLastFour: "Enter exactly four digits, or leave it empty."
         case .transferNeedsTwoAccounts: "Choose two different accounts for a transfer."
         case .repaymentNeedsCard: "Choose the credit card this payment was for."
+        case .minimumAboveBill: "The minimum can’t be more than the bill."
         case .unsupportedEdit: "This kind of entry can’t be changed that way. Delete it and add it again."
         case .merchantCannotBeRemembered: "This name is shared by many shops, so it can’t be remembered as one merchant."
         case .changedSinceUndo: "This entry changed afterwards, so the earlier step can’t be undone."

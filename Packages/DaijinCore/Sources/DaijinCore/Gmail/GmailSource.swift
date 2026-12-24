@@ -47,17 +47,17 @@ struct GmailSource: PullingObservationSource {
     var simultaneousFetches = 4
 
     func status() async -> SourceStatus {
-        guard let summary = try? await store.sourceSummary(source) else { return .notConnected }
+        guard let summary = try? await store.sourceSummary(.email) else { return .notConnected }
         return summary.status
     }
 
     func disconnect() async throws {
-        try await store.disconnectSource(source, removingEvidence: false)
+        try await store.disconnectSource(.email, removingEvidence: false)
     }
 
-    /// The last 30 days when there is no checkpoint.
+    /// This month and the last when there is no checkpoint.
     func page(after checkpoint: String?) async throws -> ObservationPage {
-        let window = checkpoint.flatMap(GmailWindow.init) ?? Self.window(days: 30, until: now)
+        let window = checkpoint.flatMap(GmailWindow.init) ?? Self.window(days: Self.firstDays(until: now), until: now)
         let listed = try await patiently {
             try await client.messageIDs(matching: window.query, pageToken: window.pageToken, limit: pageSize)
         }
@@ -72,6 +72,7 @@ struct GmailSource: PullingObservationSource {
             page.nextCheckpoint = next.checkpoint
         } else {
             page.completedThrough = Date(timeIntervalSince1970: Double(window.before))
+            page.coveredFrom = Date(timeIntervalSince1970: Double(window.after))
         }
         return page
     }
@@ -97,6 +98,7 @@ struct GmailSource: PullingObservationSource {
         for id in ids {
             switch readings[id] {
             case .payment(let candidate): page.candidates.append(candidate)
+            case .bill(let bill): page.bills.append(bill)
             case .ignored(let reason):
                 page.ignored.append(IgnoredItem(sourceItemID: id, reason: reason, parserVersion: BankEmailReader.version))
             case nil: throw GmailError.unexpected
@@ -132,6 +134,15 @@ struct GmailSource: PullingObservationSource {
         return try await request()
     }
 
+    /// Back to the first of last month: this month is complete, and has a whole one
+    /// to be compared with.
+    static func firstDays(until now: Date) -> Int {
+        let calendar = BankDate.calendar
+        guard let month = calendar.dateInterval(of: .month, for: now),
+              let before = calendar.dateInterval(of: .month, for: month.start - 1) else { return 31 }
+        return BankDate.days(from: before.start, to: now)
+    }
+
     /// Whole Indian days, up to this moment.
     static func window(days: Int, until now: Date) -> GmailWindow {
         var calendar = Calendar(identifier: .gregorian)
@@ -150,6 +161,7 @@ extension SourceSummary {
         case .offline?: return .offline(lastSuccess: last)
         case .accessExpired?: return .accessExpired(lastSuccess: last)
         case .accessMissing?: return .accessMissing
+        case .apiDisabled?: return .needsAttention(reason: "Turn on the Gmail API in Google Cloud")
         case .busy?: return .needsAttention(reason: "Gmail is busy")
         case .unexpected?: return .needsAttention(reason: "Gmail didn’t answer properly")
         case nil: break

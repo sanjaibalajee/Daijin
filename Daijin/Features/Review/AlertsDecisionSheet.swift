@@ -19,7 +19,7 @@ struct AlertsDecisionSheet: View {
                         .accessibilityHint("Edits it")
                         .accessibilityIdentifier("alert-row")
                         .swipeActions {
-                            Button("Delete", role: .destructive) { delete(row) }
+                            Button("Delete", role: .destructive) { delete(row) }.tint(.red)
                             corrections(row).tint(.gray)
                         }
                         .contextMenu { corrections(row) }
@@ -68,6 +68,15 @@ struct AlertsDecisionSheet: View {
         switch row.entry.kind {
         case .refund where row.canBecome(.cardRepayment):
             Button("Card bill", systemImage: "creditcard") { correct(row) { try await $0.markAsCardBill($1) } }
+        case .income:
+            if row.canBecome(.ownTransfer) {
+                Button("My own transfer", systemImage: "arrow.left.arrow.right") { correct(row) { try await $0.markAsOwnTransfer($1) } }
+            }
+            if row.canBecome(.refund) {
+                Button("Refund", systemImage: "arrow.uturn.backward") { correct(row) { try await $0.markAsRefund($1) } }
+            }
+        case .ownTransfer where row.canBecome(.income), .refund where row.canBecome(.income):
+            Button("Money in", systemImage: "arrow.down.left") { correct(row) { try await $0.markAsMoneyIn($1) } }
         case .cardRepayment where row.canBecome(.refund):
             Button("Refund", systemImage: "arrow.uturn.backward") { correct(row) { try await $0.markAsRefund($1) } }
         case .cardRepayment where row.canBecome(.purchase):

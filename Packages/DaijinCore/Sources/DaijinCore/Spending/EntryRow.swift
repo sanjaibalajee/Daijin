@@ -20,10 +20,13 @@ public struct EntryRow: Identifiable, Hashable, Sendable {
     static func canBecome(_ kind: LedgerEntry.Kind, _ entry: LedgerEntry, on account: Account) -> Bool {
         let isLeaving = entry.amountMinor < 0
         return switch kind {
-        case .purchase, .ownTransfer: isLeaving
+        case .purchase: isLeaving
+        // Money can also come in from the user's own account elsewhere.
+        case .ownTransfer: isLeaving || account.kind == .bank
+        case .income: !isLeaving && account.kind == .bank
         case .cardRepayment: account.kind == (isLeaving ? .bank : .creditCard)
         case .refund: !isLeaving && account.kind != .cash
-        case .fee, .income, .unresolved: false
+        case .fee, .unresolved: false
         }
     }
 }
@@ -86,9 +89,9 @@ extension LedgerStore {
     }
 
     /// The entries behind an amount awaiting confirmation.
-    public func awaitingRows(in interval: DateInterval) async throws -> [EntryRow] {
+    public func awaitingRows(matching filter: LedgerFilter) async throws -> [EntryRow] {
         try await writer.read { db in
-            let lines = try SpendingLedger.fetchLines(db, matching: LedgerFilter(interval: interval))
+            let lines = try SpendingLedger.fetchLines(db, matching: filter)
             return try Self.rows(db, ids: lines.filter { $0.awaitingMinor != 0 }.map(\.entryID))
         }
     }

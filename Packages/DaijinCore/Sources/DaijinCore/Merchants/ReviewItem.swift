@@ -8,7 +8,8 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
     case unidentifiedPayment(EntryRow)
     /// Two entries that may be the same payment.
     case possibleDuplicate(DuplicatePair)
-    /// Alerts in one bank format that Daijin isn't sure it reads correctly.
+    /// Alerts in one bank format that Daijin isn't sure it reads correctly, or in
+    /// any proven format when the bank's signature is missing.
     case alertsToCheck(AlertGroup)
     /// Payments from a card or account the user hasn't identified.
     case unknownAccount(HeldGroup)
@@ -22,6 +23,10 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
     case statementRow(StatementQuestion)
     /// Money that left the bank and may have paid the card.
     case possibleTransfer(TransferPair)
+    /// A card bill read from an email.
+    case cardBill(BillProposal)
+    /// The bank printed a limit the user hasn't agreed to.
+    case cardLimit(LimitProposal)
 
     public struct TransferPair: Hashable, Sendable {
         public var link: EntryLink
@@ -36,7 +41,8 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
     }
 
     public struct AlertGroup: Hashable, Sendable {
-        /// The parser version every alert here was read with.
+        /// The parser version every alert here was read with, or a name for all
+        /// proven bank emails.
         public var parserVersion: String
         /// Newest first.
         public var rows: [EntryRow]
@@ -85,11 +91,22 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
         case .declined(let row): "declined:\(row.id.rawValue)"
         case .statementRow(let question): "statement:\(question.id)"
         case .possibleTransfer(let pair): "transfer:\(pair.link.id.rawValue)"
+        case .cardBill(let proposal): "bill:\(proposal.bill.id.rawValue)"
+        case .cardLimit(let proposal): "limit:\(proposal.account.id.rawValue):\(proposal.amount.minorUnits)"
         }
     }
 
     /// Nobody knows how much is at stake.
     public var isMissingAmount: Bool { if case .draft = self { true } else { false } }
+
+    /// The number to show beside it.
+    public var figure: Money {
+        switch self {
+        case .cardBill(let proposal): proposal.bill.total
+        case .cardLimit(let proposal): proposal.amount
+        default: atStake
+        }
+    }
 
     /// Rupees affected by the decision. Always positive.
     public var atStake: Money {
@@ -104,6 +121,8 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
         case .declined(let row): row.entry.amount.magnitude
         case .statementRow(let question): question.candidate.amount.magnitude
         case .possibleTransfer(let pair): pair.bank.entry.amount.magnitude
+        // Neither changes what was spent.
+        case .cardBill, .cardLimit: .zero
         }
     }
 }

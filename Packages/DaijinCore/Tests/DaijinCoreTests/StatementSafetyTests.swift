@@ -56,6 +56,9 @@ struct StatementSafetyTests {
     func meanings() {
         let shop = StatementMeaning(details: "POS/DEBIT CARD PAYMENT/TESTX MART", reference: nil, isDebit: true, isCard: false)
         #expect(shop.kind == .purchase)
+        for text in ["UPI/P2M/512345678901/DMRC SMART CARD/PAYMENT FROM PHONE", "UPI/P2M/512345678901/ARCHIES GIFT CARD/BILL PAYMENT"] {
+            #expect(StatementMeaning(details: text, reference: nil, isDebit: true, isCard: false).kind == .purchase)
+        }
         let transfer = StatementMeaning(details: "NEFT CR 0099", reference: nil, isDebit: false, isCard: true)
         #expect(transfer.kind == .cardRepayment && transfer.isUncertain)
     }
@@ -326,6 +329,44 @@ struct StatementSafetyTests {
         #expect(try await store.export().links.isEmpty)
         try await store.undo(undo)
         #expect(try await store.export().links.map(\.kind) == [.transferCounterpart])
+    }
+
+    @Test("Undoing a correction leaves the card payment with one bank debit")
+    func undoneCorrection() async throws {
+        let store = try await store()
+        try await store.importStatement(try card([("16/12/2026", "PAYMENT RECEIVED", 1_000_00)], opening: 1_000_00), into: Fixture.card.id, now: Fixture.now)
+        try await store.importStatement(try account([
+            "15/12/2026,CREDIT CARD PAYMENT ONE,\"1,000.00\",,\"4,000.00\"", "15/12/2026,CREDIT CARD PAYMENT TWO,\"1,000.00\",,\"3,000.00\"",
+        ], opening: "5,000.00", closing: "3,000.00"), into: Fixture.bank.id, now: Fixture.now)
+        let before = try await store.export().links
+        let link = try #require(before.first)
+        #expect(before.count == 1)
+        let undo = try await store.markAsSpending(link.fromEntryID, categoryID: nil, now: Fixture.now).undo
+        #expect(try await store.export().links.map(\.fromEntryID) != [link.fromEntryID])
+        try await store.undo(undo)
+        #expect(try await store.export().links == before)
+    }
+
+    @Test("A statement's question follows a purchase into the one it was merged with")
+    func mergedQuestion() async throws {
+        let store = try await store()
+        _ = try await store.ingest(alert("m1", -425_00, "MOCHA", at: Fixture.date(15, 9)), now: Fixture.now)
+        _ = try await store.ingest(alert("m2", -425_00, "MOCHA", at: Fixture.date(15, 9, 5)), now: Fixture.now)
+        try await store.importStatement(try card([("15/12/2026", "MOCHA HOSPITALITY 99 XYZ", -500_00)]), into: Fixture.card.id, now: Fixture.now)
+        let pair = try #require(try await duplicate(store))
+        func suggested() async throws -> [LedgerEntry.ID?] {
+            try await store.writer.read { db in
+                try LedgerEntry.ID?.fetchAll(db, sql: "SELECT suggestedEntryID FROM statementRow WHERE outcome = 'question'")
+            }
+        }
+        // Point the question at the copy that is about to go.
+        try await store.writer.write { [id = pair.other.id] db in
+            try db.execute(sql: "UPDATE statementRow SET outcome = 'question', suggestedEntryID = ?", arguments: [id])
+        }
+        let undo = try await store.mergeDuplicate(pair.link.id, now: Fixture.now).undo
+        #expect(try await suggested() == [pair.kept.id])
+        try await store.undo(undo)
+        #expect(try await suggested() == [pair.other.id])
     }
 
     @Test("A question about a debit goes away once the bank names it, and the two are joined")

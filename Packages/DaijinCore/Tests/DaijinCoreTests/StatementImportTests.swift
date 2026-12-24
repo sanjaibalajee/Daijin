@@ -360,6 +360,6 @@ struct StatementImportTests {
         let store = try await Self.store()
         try await store.importStatement(try Self.read(Synthetic.axisCard()), into: Fixture.card.id, now: Fixture.now)
         let export = String(decoding: try JSONEncoder().encode(try await store.export()), as: UTF8.self)
-        #expect(!export.contains("XXXX") && !export.contains("1234"))
+        #expect(!export.contains("XXXX") && !export.showsNumber("1234"))
     }
 }

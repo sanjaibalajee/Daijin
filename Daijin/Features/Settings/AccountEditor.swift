@@ -11,7 +11,6 @@ struct AccountEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var lastFour = ""
     @State private var hasEntries = true
-    @State private var owedText = ""
 
     var body: some View {
         NavigationStack {
@@ -41,17 +40,6 @@ struct AccountEditor: View {
                         .onChange(of: lastFour) { _, typed in
                             let digits = String(typed.filter { $0.isASCII && $0.isNumber }.prefix(4))
                             if digits != typed { lastFour = digits }
-                        }
-                    }
-                }
-
-                if account.kind == .creditCard {
-                    Section {
-                        LabeledContent("Already owed") {
-                            TextField("₹0", text: $owedText)
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                                .monospacedDigit()
                         }
                     }
                 }
@@ -90,24 +78,14 @@ struct AccountEditor: View {
 
     private func prepare() {
         lastFour = account.lastFour ?? ""
-        if account.kind == .creditCard, account.openingBalanceMinor < 0 {
-            owedText = AmountInput.fieldText(for: Money.inr(paise: account.openingBalanceMinor).magnitude)
-        }
     }
 
     private var isLastActiveAccount: Bool {
         !account.isArchived && model.spendingAccounts.count <= 1
     }
 
-    /// `nil` when the text is unclear, which must not be saved as nothing owed.
-    private var owed: Money? {
-        let isZero = owedText.allSatisfy { $0.wholeNumberValue == 0 || $0 == "." || $0 == "," }
-        return isZero ? .zero : AmountInput.typed(owedText)
-    }
-
     private var canSave: Bool {
-        let isOwedClear = account.kind != .creditCard || owed != nil
-        return isOwedClear && !account.name.trimmingCharacters(in: .whitespaces).isEmpty && (account.kind == .cash || lastFour.isEmpty || lastFour.count == 4)
+        !account.name.trimmingCharacters(in: .whitespaces).isEmpty && (account.kind == .cash || lastFour.isEmpty || lastFour.count == 4)
     }
 
     private func save(_ edited: Account, message: String) {
@@ -117,10 +95,6 @@ struct AccountEditor: View {
             edited.lastFour = nil
         } else {
             edited.lastFour = lastFour.count == 4 ? lastFour : nil
-        }
-        if edited.kind == .creditCard {
-            guard let owed else { return }
-            edited.openingBalanceMinor = -owed.minorUnits
         }
         let saved = edited
         finish(message, then: { onSave(saved.id) }) { try await $0.saveAccount(saved) }

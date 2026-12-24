@@ -18,8 +18,12 @@ extension Date {
         return formatted(isThisYear ? format : format.year())
     }
 
-    /// A day as the bank counts it, wherever the iPhone is.
-    var bankDay: String { (self...self).bankDays }
+    /// A day as the bank counts it, wherever the iPhone is. The year only where the
+    /// day alone could be another one.
+    var bankDay: String {
+        let format = Date.FormatStyle(timeZone: .india).day().month(.abbreviated)
+        return formatted(abs(timeIntervalSinceNow) < 330 * 86_400 ? format : format.year())
+    }
 }
 
 extension SpendingCategory {
@@ -43,10 +47,11 @@ extension Account {
 }
 
 extension LedgerEntry.PaymentMethod {
-    var title: String {
+    /// A bank account's card is its debit card.
+    func title(on kind: Account.Kind) -> String {
         switch self {
         case .applePay: "Apple Pay"
-        case .card: "Card"
+        case .card: kind == .creditCard ? "Credit card" : "Debit card"
         case .upi: "UPI"
         case .cash: "Cash"
         case .bankTransfer: "Bank transfer"
@@ -62,12 +67,23 @@ extension LedgerEntry.PaymentMethod {
     }
 }
 
+extension ReviewItem.AlertGroup {
+    /// The source all of it came from, as far as one can be named.
+    var symbol: String {
+        if StatementLayout(version: parserVersion) != nil { return "doc.text" }
+        if rows.contains(where: { $0.sources == [.wallet] }) { return "wave.3.right" }
+        if isFromNotifications { return "bell" }
+        return parserVersion.contains(".sms.") ? "message" : "envelope"
+    }
+}
+
 extension PaymentObservation.Source {
     var title: String {
         switch self {
         case .wallet: "Apple Pay"
         case .sms: "Bank SMS"
         case .email: "Bank email"
+        case .notification: "Notification"
         case .statement: "Statement"
         case .manual: "Added by you"
         }
@@ -78,10 +94,18 @@ extension PaymentObservation.Source {
         case .wallet: "wave.3.right"
         case .sms: "message"
         case .email: "envelope"
+        case .notification: "bell"
         case .statement: "doc.text"
         case .manual: "hand.tap"
         }
     }
+
+    /// A payment this source reported without saying clearly how much.
+    var unclearTitle: String { self == .wallet ? "Apple Pay tap" : "Unclear \(title.lowercasedFirst)" }
+}
+
+extension String {
+    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }
 
 extension ClosedRange<Date> {
@@ -89,9 +113,7 @@ extension ClosedRange<Date> {
     var bankDays: String {
         var format = Date.IntervalFormatStyle(timeZone: .india).day().month(.abbreviated)
         if !Calendar.current.isDate(upperBound, equalTo: .now, toGranularity: .year) { format = format.year() }
-        guard upperBound > lowerBound else {
-            return lowerBound.formatted(Date.FormatStyle(timeZone: .india).day().month(.abbreviated))
-        }
+        guard upperBound > lowerBound else { return lowerBound.bankDay }
         return (lowerBound..<upperBound).formatted(format)
     }
 }

@@ -32,6 +32,9 @@ struct FigureRow: View {
     var name: String
     var figure: String
     var symbol: String?
+    /// Leads the row, like the icon of an entry.
+    var icon: String?
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -39,7 +42,10 @@ struct FigureRow: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.half))
             : AnyLayout(HStackLayout(spacing: 0))
         layout {
-            Text(name)
+            HStack(spacing: Space.medium) {
+                if let icon { Image(systemName: icon).frame(width: iconWidth).accessibilityHidden(true) }
+                Text(name)
+            }
             if !typeSize.isAccessibilitySize { Spacer(minLength: Space.medium) }
             HStack(spacing: Space.half) {
                 if let symbol { Image(systemName: symbol).imageScale(.small).accessibilityHidden(true) }

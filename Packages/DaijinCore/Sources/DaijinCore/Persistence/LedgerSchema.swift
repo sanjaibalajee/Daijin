@@ -227,6 +227,117 @@ enum LedgerSchema {
                 CREATE INDEX statementRow_suggestedEntryID ON statementRow(suggestedEntryID);
                 """)
         }
+        migrator.registerMigration("v5.messages") { db in
+            try db.execute(sql: """
+                -- One connection per channel instead of per source: Gmail and the
+                -- Mail automation both bring in email, and each is turned off by
+                -- itself. The channels that exist so far are named after their source.
+                CREATE TABLE newSourceConnection (
+                    channel TEXT PRIMARY KEY NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    sessionID TEXT NOT NULL,
+                    hasImported INTEGER NOT NULL,
+                    checkpoint TEXT,
+                    completedThrough TEXT,
+                    lastSuccessAt TEXT,
+                    problem TEXT,
+                    connectedAt TEXT NOT NULL,
+                    accountID TEXT REFERENCES account(id) ON DELETE RESTRICT
+                ) STRICT;
+                INSERT INTO newSourceConnection
+                    SELECT source, sourceScope, label, sessionID, hasImported, checkpoint, completedThrough,
+                        lastSuccessAt, problem, connectedAt, accountID
+                    FROM sourceConnection;
+                DROP TABLE sourceConnection;
+                ALTER TABLE newSourceConnection RENAME TO sourceConnection;
+                """)
+        }
+        migrator.registerMigration("v6.guidance") { db in
+            try db.execute(sql: """
+                -- What the user set for a category's week. Daijin never adds one.
+                CREATE TABLE categoryTarget (
+                    categoryID TEXT PRIMARY KEY NOT NULL REFERENCES category(id) ON DELETE CASCADE,
+                    weeklyMinor INTEGER NOT NULL CHECK (weeklyMinor > 0)
+                ) STRICT;
+
+                -- How far back a mailbox has been read.
+                ALTER TABLE sourceConnection ADD COLUMN coveredFrom TEXT;
+                """)
+        }
+        migrator.registerMigration("v7.shops") { db in try refreshMerchants(db) }
+        migrator.registerMigration("v8.budget") { db in
+            try db.execute(sql: """
+                -- One row per change, so a past month keeps the budget it had. No
+                -- amount: turned off from that month on.
+                CREATE TABLE monthlyBudget (
+                    firstMonth INTEGER PRIMARY KEY CHECK (firstMonth BETWEEN 100001 AND 999912),
+                    amountMinor INTEGER CHECK (amountMinor > 0)
+                ) STRICT;
+                """)
+        }
+        migrator.registerMigration("v9.cards") { db in
+            try db.execute(sql: """
+                -- What a bank printed beside a payment about the card's limit. Found
+                -- through the evidence with the same three keys, never by itself.
+                CREATE TABLE cardSnapshot (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    sourceItemID TEXT NOT NULL,
+                    availableMinor INTEGER,
+                    limitMinor INTEGER,
+                    owedMinor INTEGER,
+                    PRIMARY KEY (source, sourceScope, sourceItemID)
+                ) STRICT;
+
+                -- Agreed to by the user. One limit can cover several cards.
+                CREATE TABLE creditLimit (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    amountMinor INTEGER NOT NULL CHECK (amountMinor > 0),
+                    origin TEXT NOT NULL CHECK (origin IN ('bank', 'user')),
+                    confirmedAt TEXT NOT NULL
+                ) STRICT;
+                CREATE TABLE creditLimitCard (
+                    accountID TEXT PRIMARY KEY NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+                    limitID TEXT NOT NULL REFERENCES creditLimit(id) ON DELETE CASCADE
+                ) STRICT;
+                CREATE TABLE refusedLimit (
+                    accountID TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+                    amountMinor INTEGER NOT NULL,
+                    PRIMARY KEY (accountID, amountMinor)
+                ) STRICT;
+
+                -- One per card and due date. Whether it is paid is worked out from
+                -- repayments and never stored.
+                CREATE TABLE cardBill (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    accountID TEXT REFERENCES account(id) ON DELETE CASCADE,
+                    issuer TEXT,
+                    digits TEXT,
+                    totalMinor INTEGER NOT NULL CHECK (totalMinor > 0),
+                    minimumMinor INTEGER CHECK (minimumMinor >= 0),
+                    dueAt TEXT NOT NULL,
+                    issuedAt TEXT,
+                    state TEXT NOT NULL CHECK (state IN ('proposed', 'confirmed', 'dismissed')),
+                    updatedAt TEXT NOT NULL,
+                    UNIQUE (accountID, dueAt)
+                ) STRICT;
+                CREATE TABLE cardBillSource (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    sourceItemID TEXT NOT NULL,
+                    billID TEXT NOT NULL REFERENCES cardBill(id) ON DELETE CASCADE,
+                    PRIMARY KEY (source, sourceScope, sourceItemID)
+                ) STRICT;
+                CREATE INDEX cardBillSource_billID ON cardBillSource(billID);
+
+                -- A mailbox connected before Daijin kept this was read from 30 days
+                -- back. The first one kept afterwards was only that of a later check,
+                -- which looks again at the two days before it.
+                UPDATE sourceConnection SET coveredFrom = strftime('%Y-%m-%d %H:%M:%f', connectedAt, '-30 days')
+                    WHERE channel = 'email' AND hasImported = 1 AND (coveredFrom IS NULL OR coveredFrom > strftime('%Y-%m-%d %H:%M:%f', connectedAt, '-3 days'));
+                """)
+        }
         return migrator
     }
 
@@ -239,7 +350,7 @@ enum LedgerSchema {
     }
 
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["statementRow", "statementImport", "paymentDraft", "heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
+        for table in ["cardBillSource", "cardBill", "refusedLimit", "creditLimitCard", "creditLimit", "cardSnapshot", "monthlyBudget", "categoryTarget", "statementRow", "statementImport", "paymentDraft", "heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
     }

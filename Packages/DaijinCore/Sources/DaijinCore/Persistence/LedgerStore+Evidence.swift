@@ -42,7 +42,7 @@ extension LedgerStore {
     }
 
     public func confirm(_ ids: [LedgerEntry.ID], now: Date = .now) async throws -> LedgerUndo {
-        try await mutate(scope: { _ in UndoScope(entryIDs: Set(ids)) }) { db in
+        try await mutate(scope: { db in UndoScope(entryIDs: try Self.reversalPartners(of: ids, db).union(ids)) }) { db in
             for id in ids {
                 guard var entry = try LedgerEntry.fetchOne(db, key: id) else { throw LedgerError.entryNotFound }
                 guard entry.lifecycle == .provisional else { throw LedgerError.unsupportedEdit }
@@ -52,6 +52,7 @@ extension LedgerStore {
                 try EntryOverride(entryID: id, field: .lifecycle, createdAt: now).insert(db)
             }
             try Self.clearChecks(db, entryIDs: ids)
+            for id in ids { try Self.settleReversals(like: id, now: now, db) }
         }
     }
 
@@ -83,7 +84,7 @@ extension LedgerStore {
                 original.kind == .refund ? .purchase : original.kind
             }
             let merchant = MerchantIdentity(name: observation.merchantText)
-            let paymentMethod = observation.source == .wallet ? .applePay : original.paymentMethod
+            let paymentMethod = observation.isFromWallet ? .applePay : original.paymentMethod
             let decision = try CategoryResolver.decide(db, for: merchant)
             try LedgerEntry(
                 id: newID,
@@ -171,8 +172,8 @@ extension LedgerStore {
         let remaining = remaining.sorted { $0.detailRank < $1.detailRank }
         guard let best = remaining.first else { return }
         let edited = try overrides(db, for: entry.id)
-        if entry.paymentMethod == .applePay, gone.contains(where: { $0.source == .wallet }),
-           !remaining.contains(where: { $0.source == .wallet }) {
+        if entry.paymentMethod == .applePay, gone.contains(where: \.isFromWallet),
+           !remaining.contains(where: \.isFromWallet) {
             entry.paymentMethod = .card
         }
         // The amount goes back to the best report left, as after undoing a statement.
@@ -227,14 +228,22 @@ extension LedgerStore {
     /// The user agrees these bank alerts were read correctly, so each entry now
     /// takes the certainty its evidence claims.
     public func acceptAlerts(_ ids: [LedgerEntry.ID], now: Date = .now) async throws -> LedgerUndo {
-        try await mutate(scope: { _ in UndoScope(entryIDs: Set(ids)) }) { db in
+        try await mutate(scope: { db in UndoScope(entryIDs: try Self.reversalPartners(of: ids, db).union(ids)) }) { db in
             try Self.clearChecks(db, entryIDs: ids)
             for id in ids {
                 guard var entry = try LedgerEntry.fetchOne(db, key: id) else { throw LedgerError.entryNotFound }
-                try Self.settleLifecycle(of: &entry, from: try Self.evidence(db, for: id), db)
+                let evidence = try Self.evidence(db, for: id)
+                try Self.settleLifecycle(of: &entry, from: evidence, db)
+                // The user has just looked at what Wallet said and agreed. Asking
+                // in three days whether it went through would be asking twice.
+                if entry.lifecycle == .provisional, evidence.allSatisfy(\.isFromWallet), evidence.contains(where: { $0.source == .notification }) {
+                    entry.lifecycle = .confirmed
+                    try EntryOverride(entryID: id, field: .lifecycle, createdAt: now).insert(db)
+                }
                 entry.updatedAt = now
                 try entry.update(db)
             }
+            for id in ids { try Self.settleReversals(like: id, now: now, db) }
         }
     }
 }
@@ -245,9 +254,11 @@ extension PaymentObservation {
         switch source {
         case .manual: 0
         case .wallet: 1
-        case .sms: 2
-        case .email: 3
-        case .statement: 4
+        case .notification where isFromWallet: 2
+        case .sms: 3
+        case .notification: 4
+        case .email: 5
+        case .statement: 6
         }
     }
 }

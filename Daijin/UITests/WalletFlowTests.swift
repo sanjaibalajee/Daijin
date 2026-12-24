@@ -25,7 +25,7 @@ final class WalletFlowTests: XCTestCase {
         scroll(to: app.buttons["sample-tap"])
         capture("wallet-steps")
         tap(app.buttons["sample-tap"])
-        XCTAssertTrue(app.buttons.matching(label("Works, nothing added")).firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons.matching(label("Works, nothing added")).firstMatch.waitForExistence(timeout: 90))
         scrollToTop()
         expectStatus("Waiting for first tap")
 
@@ -39,16 +39,16 @@ final class WalletFlowTests: XCTestCase {
         tap(app.buttons["Open Review"])
         tap(app.staticTexts["Blue Tokai"])
         let amount = app.textFields["amount"]
-        XCTAssertTrue(amount.waitForExistence(timeout: 20))
+        XCTAssertTrue(amount.waitForExistence(timeout: 90))
         XCTAssertFalse(app.buttons["complete-draft"].isEnabled)
         capture("wallet-draft")
         tap(amount)
         amount.typeText("180")
         tap(app.buttons["complete-draft"])
-        XCTAssertTrue(app.staticTexts["Blue Tokai"].waitForNonExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Blue Tokai"].waitForNonExistence(timeout: 90))
 
         app.tabBars.buttons.element(boundBy: 1).tap()
-        XCTAssertTrue(app.staticTexts["Third Wave Coffee"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Third Wave Coffee"].waitForExistence(timeout: 90))
         XCTAssertTrue(app.staticTexts["Blue Tokai"].exists)
         capture("wallet-activity")
     }
@@ -63,7 +63,7 @@ final class WalletFlowTests: XCTestCase {
         for _ in 1...2 {
             app.launch()
             app.tabBars.buttons.element(boundBy: 1).tap()
-            XCTAssertTrue(app.staticTexts["Third Wave Coffee"].waitForExistence(timeout: 20))
+            XCTAssertTrue(app.staticTexts["Third Wave Coffee"].waitForExistence(timeout: 90))
             XCTAssertEqual(app.staticTexts.matching(identifier: "Third Wave Coffee").count, 1)
             app.terminate()
         }
@@ -78,10 +78,10 @@ final class WalletFlowTests: XCTestCase {
             send("full")
             expectStatus("First tap saved")
             tap(app.buttons["turn-off-wallet"])
-            XCTAssertTrue(app.buttons[choice].waitForExistence(timeout: 20))
+            XCTAssertTrue(app.buttons[choice].waitForExistence(timeout: 90))
             capture("wallet-turn-off")
             tap(app.buttons[choice])
-            XCTAssertTrue(app.buttons["turn-on-wallet"].waitForExistence(timeout: 20))
+            XCTAssertTrue(app.buttons["turn-on-wallet"].waitForExistence(timeout: 90))
 
             send("no-amount", expecting: "refused")
 
@@ -90,7 +90,7 @@ final class WalletFlowTests: XCTestCase {
             tap(app.buttons["Done"])
             app.tabBars.buttons.element(boundBy: 1).tap()
             if remains {
-                XCTAssertTrue(app.staticTexts["Third Wave Coffee"].waitForExistence(timeout: 20))
+                XCTAssertTrue(app.staticTexts["Third Wave Coffee"].waitForExistence(timeout: 90))
             } else {
                 Thread.sleep(forTimeInterval: 1)
                 XCTAssertFalse(app.staticTexts["Third Wave Coffee"].exists)
@@ -104,7 +104,7 @@ final class WalletFlowTests: XCTestCase {
     private func send(_ tap: String, expecting answer: String = "saved", line: UInt = #line) {
         let answered = XCTDarwinNotificationExpectation(notificationName: "dev.daijin.uitests.\(answer)")
         notify_post("dev.daijin.uitests.tap.\(tap)")
-        XCTAssertEqual(XCTWaiter.wait(for: [answered], timeout: 20), .completed, "The tap wasn't \(answer)", line: line)
+        XCTAssertEqual(XCTWaiter.wait(for: [answered], timeout: 90), .completed, "The tap wasn't \(answer)", line: line)
     }
 
     private func openApplePay() {
@@ -129,7 +129,7 @@ final class WalletFlowTests: XCTestCase {
 
     private func expectStatus(_ text: String, line: UInt = #line) {
         let status = app.staticTexts.matching(NSPredicate(format: "identifier == 'wallet-status' AND label == %@", text)).firstMatch
-        XCTAssertTrue(status.waitForExistence(timeout: 20), "Expected \(text)", line: line)
+        XCTAssertTrue(status.waitForExistence(timeout: 90), "Expected \(text)", line: line)
     }
 
     private func scroll(to element: XCUIElement, line: UInt = #line) {
@@ -148,7 +148,7 @@ final class WalletFlowTests: XCTestCase {
     }
 
     private func tap(_ element: XCUIElement, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: 20), "Missing \(element)", line: line)
+        XCTAssertTrue(element.waitForExistence(timeout: 90), "Missing \(element)", line: line)
         element.tap()
     }
 

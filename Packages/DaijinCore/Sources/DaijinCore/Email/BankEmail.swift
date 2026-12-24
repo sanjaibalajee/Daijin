@@ -14,6 +14,24 @@ public struct BankEmail: Sendable, CustomStringConvertible, CustomReflectable {
     public var plainText: String?
     public var html: String?
     public var receivedAt: Date
+    var transport = PaymentObservation.Transport.gmail
+    /// The bank the text names, for mail that came without its sender's address.
+    var namedIssuer: Account.Issuer?
+
+    /// An email that came through the automation or the clipboard. Nothing vouches
+    /// for who sent it, so what it says always needs the user.
+    init(handedOver body: String, sender: String?, subject: String?, id: String, scope: String, receivedAt: Date) {
+        let isHTML = body.contains("</")
+        self.init(
+            mailbox: scope, messageID: id, sender: sender ?? "", subject: subject ?? "", authentication: nil,
+            plainText: isHTML ? nil : body, html: isHTML ? body : nil, receivedAt: receivedAt
+        )
+        transport = .localMail
+        if !self.sender.contains("@") {
+            let named = BankName.issuers(in: isHTML ? MailText.plain(fromHTML: body) : body)
+            namedIssuer = named.count == 1 ? named[0] : nil
+        }
+    }
 
     public init(
         mailbox: String,
@@ -40,10 +58,15 @@ public struct BankEmail: Sendable, CustomStringConvertible, CustomReflectable {
     public var customMirror: Mirror { Mirror(self, children: [:]) }
 }
 
-public enum EmailReading: Hashable, Sendable {
+/// What became of one email or SMS.
+public enum AlertReading: Hashable, Sendable {
     case payment(ObservationCandidate)
+    /// A card's bill, for the user to agree to.
+    case bill(BillNotice)
     case ignored(IgnoredReason)
 }
+
+public typealias EmailReading = AlertReading
 
 /// The domains each bank sends alerts from.
 enum BankSender {
@@ -106,7 +129,7 @@ public struct BankEmailParser: ObservationParsing {
             return candidate
         case .ignored(.unreadable):
             throw Unreadable()
-        case .ignored:
+        case .ignored, .bill:
             return nil
         }
     }

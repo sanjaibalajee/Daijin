@@ -209,11 +209,17 @@ extension LedgerStore {
     // MARK: - Delete
 
     /// Deletes an entry and its evidence. Both sides of a transfer go together.
-    public func delete(_ id: LedgerEntry.ID) async throws -> LedgerChange {
-        let undo = try await mutate(scope: { db in UndoScope(entryIDs: try Self.withCounterparts(db, id)) }) { db in
+    public func delete(_ id: LedgerEntry.ID, now: Date = .now) async throws -> LedgerChange {
+        let undo = try await mutate(scope: { db in
+            let ids = try Self.withCounterparts(db, id)
+            return UndoScope(entryIDs: try Self.reversalPartners(of: Array(ids), db).union(ids))
+        }) { db in
             guard try LedgerEntry.exists(db, key: id) else { throw LedgerError.entryNotFound }
             for legID in try Self.withCounterparts(db, id) {
-                try LedgerEntry.deleteOne(db, key: legID)
+                guard let leg = try LedgerEntry.fetchOne(db, key: legID) else { continue }
+                try leg.delete(db)
+                // Nothing is left to take money back off.
+                try Self.settleReversals(of: leg.amount, on: leg.accountID, now: now, db)
             }
         }
         return LedgerChange(entryID: id, undo: undo)

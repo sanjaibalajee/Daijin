@@ -121,14 +121,17 @@ struct MatchingTests {
         #expect(try await store.ingest(Self.candidate("1")) == .replay)
     }
 
-    @Test("Two taps that both fit an alert go to Review")
+    @Test("An alert between two taps joins one of them, and the next alert the other")
     func severalCandidates() async throws {
         let store = try await LedgerStore.fixture()
         try await store.ingest(Self.candidate("t1", source: .wallet, status: .provisional, at: Fixture.date(15, 13, 0)))
         try await store.ingest(Self.candidate("t2", source: .wallet, status: .provisional, at: Fixture.date(15, 13, 12)))
-        guard case .needsReview = try await store.ingest(Self.candidate("e", at: Fixture.date(15, 13, 6))) else { Issue.record(); return }
-        #expect(try await store.entryCount() == 3)
-        #expect(try await duplicates(store) == 2)
+        try await store.ingest(Self.candidate("e1", at: Fixture.date(15, 13, 5)))
+        #expect(try await store.entryCount() == 2)
+        try await store.ingest(Self.candidate("e2", at: Fixture.date(15, 13, 13)))
+        #expect(try await store.entryCount() == 2)
+        // Two taps this close may be one, and that was asked when the second came.
+        #expect(try await store.spending().confirmed == .inr(paise: 850_00))
     }
 
     @Test("A decline and the retry that worked stay apart, and only the retry counts")
@@ -169,6 +172,30 @@ struct MatchingTests {
         _ = try await store.confirm(id)
         #expect(try await store.spending().confirmed == .inr(paise: 425_00))
         #expect(try await !store.reviewItems().contains { if case .alertsToCheck = $0 { true } else { false } })
+    }
+
+    @Test("Unsigned alerts in proven formats are one question, whatever their format, and doubtful ones stay out of it")
+    func oneBatch() async throws {
+        let store = try await LedgerStore.fixture()
+        func read(_ id: String, _ version: String, _ paise: Int64, hour: Int, status: LedgerEntry.Lifecycle = .confirmed) -> ObservationCandidate {
+            var item = Self.candidate(id, status: status, at: Fixture.date(14, hour), needsCheck: true)
+            item.parserVersion = version
+            item.amount = .inr(paise: -paise)
+            return item
+        }
+        try await store.ingest(read("1", "axis.card.summary/1", 100_00, hour: 9))
+        try await store.ingest(read("2", "hsbc.card.usage/1", 200_00, hour: 11))
+        try await store.ingest(read("3", "axis.card.summary/1?", 300_00, hour: 13))
+        try await store.ingest(read("4", "axis.card.spent/1", 400_00, hour: 15))
+        let groups = try await store.reviewItems().compactMap { if case .alertsToCheck(let group) = $0 { group } else { nil } }
+        #expect(groups.map(\.title) == ["Axis card alerts", "Axis card alerts", "Bank emails"])
+        #expect(groups.map(\.atStake) == [.inr(paise: 400_00), .inr(paise: 300_00), .inr(paise: 300_00)])
+
+        let batch = try #require(groups.last)
+        let undo = try await store.acceptAlerts(batch.rows.map(\.id))
+        #expect(try await store.spending() == SpendingTotal(confirmed: .inr(paise: 300_00), awaiting: .inr(paise: 700_00)))
+        try await store.undo(undo)
+        #expect(try await store.spending().confirmed == .zero)
     }
 
     @Test("A trusted report of the same payment vouches for an unsure reading, in either order", arguments: [true, false])

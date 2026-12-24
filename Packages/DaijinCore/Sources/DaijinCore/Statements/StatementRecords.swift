@@ -54,11 +54,15 @@ struct StatementRowRecord: Hashable, Codable, Sendable, FetchableRecord, Persist
         self.ordinal = ordinal
         day = BankDate.calendar.startOfDay(for: candidate.eventAt)
         amountMinor = candidate.amount.minorUnits
-        signature = MerchantIdentity(name: candidate.merchantText).key + "|" + (candidate.referenceValue ?? "")
+        signature = Self.signature(shop: candidate.merchantText, reference: candidate.referenceValue)
         outcome = .placed
         self.candidate = candidate
         self.candidate.sourceScope = importID
         self.candidate.sourceItemID = String(ordinal)
+    }
+
+    static func signature(shop: String, reference: String?) -> String {
+        MerchantIdentity(name: shop).key + "|" + (reference ?? "")
     }
 
     var key: [String: any DatabaseValueConvertible] { ["importID": importID, "ordinal": ordinal] }

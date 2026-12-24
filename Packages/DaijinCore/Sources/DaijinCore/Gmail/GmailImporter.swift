@@ -2,9 +2,10 @@ import Foundation
 
 /// What an import would add. Nothing has been written yet.
 public struct GmailPreview: Sendable {
-    public var days: Int
     /// Newest first.
     public var payments: [ObservationCandidate]
+    /// Card bills, newest first.
+    public var bills: [BillNotice]
     /// Bank emails that aren't payments.
     public var otherAlerts: Int
     /// Looked like payments but couldn't be read.
@@ -13,10 +14,10 @@ public struct GmailPreview: Sendable {
     public var accounts: [AccountHint]
     var pages: [ObservationPage]
 
-    init(days: Int, pages: [ObservationPage]) {
-        self.days = days
+    init(pages: [ObservationPage]) {
         self.pages = pages
         payments = pages.flatMap(\.candidates).sorted { ($1.eventAt, $0.sourceItemID) < ($0.eventAt, $1.sourceItemID) }
+        bills = pages.flatMap(\.bills).sorted { $0.dueAt > $1.dueAt }
         let ignored = pages.flatMap(\.ignored).map(\.reason)
         unreadable = ignored.count { $0 == .unreadable }
         otherAlerts = ignored.count { ![.unreadable, .unrelated, .gone].contains($0) }
@@ -54,17 +55,18 @@ public struct GmailImporter: Sendable {
     }
 
     /// Reads recent alerts without writing any of them.
-    public func preview(days: Int = 30, progress: @Sendable (Int) async -> Void = { _ in }) async throws -> GmailPreview {
+    /// - Parameter days: This month and the last when left out.
+    public func preview(days: Int? = nil, progress: @Sendable (Int) async -> Void = { _ in }) async throws -> GmailPreview {
         try await attempt { source, _ in
             var pages: [ObservationPage] = []
-            var checkpoint: String? = GmailSource.window(days: days, until: source.now).checkpoint
+            var checkpoint: String? = GmailSource.window(days: days ?? GmailSource.firstDays(until: source.now), until: source.now).checkpoint
             while let current = checkpoint {
                 let page = try await source.page(after: current)
                 pages.append(page)
                 checkpoint = page.nextCheckpoint
-                await progress(pages.reduce(0) { $0 + $1.candidates.count + $1.ignored.count })
+                await progress(pages.reduce(0) { $0 + $1.itemCount })
             }
-            return GmailPreview(days: days, pages: pages)
+            return GmailPreview(pages: pages)
         }
     }
 
@@ -97,7 +99,7 @@ public struct GmailImporter: Sendable {
                 let page = try await source.page(after: current)
                 outcomes += try await store.commit(page, session: source.session, now: source.now)
                 checkpoint = page.nextCheckpoint
-                checked += page.candidates.count + page.ignored.count
+                checked += page.itemCount
                 await progress(checked)
                 // An import left unfinished days ago is followed by the days since.
                 let end = Date(timeIntervalSince1970: Double(window.before))
@@ -117,17 +119,43 @@ public struct GmailImporter: Sendable {
             unfinished.pageToken = nil
             return unfinished
         }
-        guard let done = connection.completedThrough else { return GmailSource.window(days: 30, until: now) }
+        guard let done = connection.completedThrough else { return GmailSource.window(days: GmailSource.firstDays(until: now), until: now) }
         return GmailWindow(from: done - overlap, to: now)
     }
 
     /// Alerts an older version of Daijin couldn't read get another chance.
     private func retryUnreadable(_ source: GmailSource, _ connection: SourceConnection) async throws {
-        let ids = try await store.unreadableItems(session: source.session, olderThan: BankEmailReader.version)
-        guard !ids.isEmpty else { return }
-        var page = try await source.read(ids)
-        page.nextCheckpoint = connection.checkpoint
-        try await store.commit(page, session: source.session, now: source.now)
+        var tried: Set<String> = []
+        // A hundred at a time, each saved before the next.
+        while true {
+            let ids = try await store.itemsToReadAgain(session: source.session, olderThan: BankEmailReader.version).filter { !tried.contains($0) }
+            guard !ids.isEmpty else { return }
+            tried.formUnion(ids)
+            var page = try await source.read(ids)
+            page.nextCheckpoint = connection.checkpoint
+            try await store.commit(page, session: source.session, now: source.now)
+        }
+    }
+
+    /// Goes further back than the first import did. If this is cut short, the next
+    /// `refresh` finishes it.
+    @discardableResult
+    public func readEarlier(days: Int = 90, progress: @Sendable (Int) async -> Void = { _ in }) async throws -> [IngestOutcome] {
+        try await attempt { source, connection in
+            // An unfinished stretch comes first, or it would be forgotten.
+            guard connection.checkpoint == nil, let start = connection.coveredFrom else { return [] }
+            var checkpoint: String? = GmailWindow(from: start - Double(days) * 86_400, to: start + Self.overlap).checkpoint
+            var outcomes: [IngestOutcome] = []
+            var checked = 0
+            while let current = checkpoint {
+                let page = try await source.page(after: current)
+                outcomes += try await store.commit(page, session: source.session, now: source.now)
+                checkpoint = page.nextCheckpoint
+                checked += page.itemCount
+                await progress(checked)
+            }
+            return outcomes
+        }
     }
 
     // MARK: - Sessions

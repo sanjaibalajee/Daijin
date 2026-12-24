@@ -18,6 +18,13 @@ struct SettingsView: View {
                     }
                 }
                 .accessibilityIdentifier("sources")
+                // It is about the user's own week, never the sample's.
+                if !model.isDemo {
+                    NavigationLink("Weekly reminder") { NudgeView() }
+                        .accessibilityIdentifier("weekly-reminder")
+                    NavigationLink("Bill reminder") { DueReminderView() }
+                        .accessibilityIdentifier("bill-reminder")
+                }
                 NavigationLink("Remembered merchants") { MerchantMemoryView() }
                 NavigationLink("Export and erase") { DataView() }
                     .accessibilityIdentifier("export-erase")

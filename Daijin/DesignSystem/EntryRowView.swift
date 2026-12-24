@@ -5,15 +5,21 @@ import SwiftUI
 struct EntryRowView: View {
     var row: EntryRow
     var showsDate = false
+    /// Off where a checkmark takes its place.
+    var showsIcon = true
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small))
             : AnyLayout(HStackLayout(spacing: Space.medium))
+        // The day goes under the name in large text, so neither is cut.
+        let title = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
         layout {
-            CategoryIcon(row: row)
-            HStack(alignment: .firstTextBaseline, spacing: Space.small) {
+            if showsIcon { CategoryIcon(row: row) }
+            title {
                 Text(row.entry.merchantName).lineLimit(2)
                 if showsDate {
                     Text(row.entry.occurredAt.formatted(.dateTime.day().month(.abbreviated)))
@@ -30,7 +36,7 @@ struct EntryRowView: View {
                         .foregroundStyle(Color.secondaryInk)
                         .accessibilityHidden(true)
                 }
-                AmountText(money: displayAmount, showsPlusSign: row.entry.kind == .refund || row.entry.kind == .income)
+                AmountText(money: displayAmount, showsPlusSign: isArriving)
                     .foregroundStyle(row.isCounted ? Color.primary : Color.secondaryInk)
                     .strikethrough(row.entry.lifecycle == .failed)
             }
@@ -43,8 +49,10 @@ struct EntryRowView: View {
     }
 
     /// Outgoing amounts read as plain prices; arriving money carries a plus.
-    private var displayAmount: Money {
-        row.entry.kind == .refund || row.entry.kind == .income ? row.entry.amount : row.entry.amount.magnitude
+    private var displayAmount: Money { isArriving ? row.entry.amount : row.entry.amount.magnitude }
+
+    private var isArriving: Bool {
+        row.entry.kind == .refund || row.entry.kind == .income || (row.entry.kind == .ownTransfer && !row.entry.amount.isNegative)
     }
 
     private var spokenDetail: String {
@@ -55,7 +63,9 @@ struct EntryRowView: View {
         case .income: "Money in"
         case .purchase, .fee, .refund: row.category?.name ?? "No category yet"
         }
-        return [place, row.statusText].compactMap(\.self).joined(separator: ", ")
+        // Unless the status already says so.
+        let kind = row.entry.kind == .refund && row.statusText != "Refund" ? "Refund" : nil
+        return [kind, place, row.statusText].compactMap(\.self).joined(separator: ", ")
     }
 }
 

@@ -47,7 +47,7 @@ struct ActivityView: View {
         NavigationLink(value: LedgerRoute.entry(row.id)) { EntryRowView(row: row) }
             .navigationLinkIndicatorVisibility(.hidden)
             .swipeActions(edge: .trailing) {
-                Button("Delete", systemImage: "trash", role: .destructive) { delete(row) }
+                Button("Delete", systemImage: "trash", role: .destructive) { delete(row) }.tint(.red)
             }
             .swipeActions(edge: .leading) {
                 if row.entry.kind.isCategorizable {

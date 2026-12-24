@@ -6,7 +6,7 @@ import UIKit
 /// Holds the open ledger and the summaries every screen shares.
 ///
 /// All changes go through `perform`, which reloads the summaries afterwards, so
-/// Today, Activity and Review always describe the same ledger state.
+/// Home, Activity and Review always describe the same ledger state.
 @Observable
 final class AppModel {
     enum Phase: Equatable {
@@ -27,6 +27,11 @@ final class AppModel {
     private(set) var ledger = LedgerKind.personal
     private(set) var now = Date.now
     private(set) var today: TodaySummary?
+    /// The week or month Home shows. Always replaced as a whole, so the figures of
+    /// one period never stand under the dates of another.
+    private(set) var report: SpendingReport?
+    /// How each credit card stands today, whichever period Home shows.
+    private(set) var cards: [CardStanding] = []
     private(set) var reviewItems: [ReviewItem] = []
     private(set) var accounts: [Account] = []
     private(set) var categories: [SpendingCategory] = []
@@ -42,25 +47,47 @@ final class AppModel {
 
     /// Set to bring a tab forward from elsewhere, such as Settings.
     var requestedTab: MainTabs.Destination?
+    /// The weekly reminder was tapped. Home shows the week and clears this.
+    var wantsWeek = false
+    /// The same for the reminder of a bill, which shows on this month's Home.
+    var wantsBills = false
 
     let calendar = Calendar.autoupdatingCurrent
     let gmail: GmailModel
     let wallet: WalletModel
+    let sms: MessageModel
+    let mail: MessageModel
+    let walletNotices: MessageModel
+    let bankNotices: MessageModel
+    /// Everything an automation on this iPhone hands over, apart from taps.
+    var messages: [MessageModel] { [sms, mail, walletNotices, bankNotices] }
     let statements = StatementModel()
+    let nudge: NudgeModel
+    let dueReminder: DueReminderModel
 
     @ObservationIgnored private var vault: LedgerVault?
     /// Shared by the screen and by an automation that may run at the same moment.
     @ObservationIgnored private var opening: Task<LedgerVault, any Error>?
     @ObservationIgnored private var isChanging = false
     @ObservationIgnored private let configuration: LaunchConfiguration
+    /// The last period asked for, while it loads.
+    @ObservationIgnored private var requestedPeriod: SpendingPeriod?
     private static let ledgerKey = "activeLedger"
+    private static let unitKey = "homeUnit"
 
     init(configuration: LaunchConfiguration) {
         self.configuration = configuration
         gmail = configuration.gmail
         wallet = configuration.wallet
+        sms = configuration.sms
+        mail = configuration.mail
+        walletNotices = configuration.walletNotices
+        bankNotices = configuration.bankNotices
+        nudge = NudgeModel(defaults: configuration.defaults, delivery: NotificationNudges())
+        dueReminder = DueReminderModel(defaults: configuration.defaults, delivery: NotificationDues())
         gmail.app = self
         wallet.app = self
+        for messages in messages { messages.app = self }
         statements.app = self
     }
 
@@ -79,7 +106,7 @@ final class AppModel {
     func open() async {
         do {
             let vault = try await openVault()
-            await takeInTaps()
+            await takeInWaiting()
             switch configuration.defaults.string(forKey: Self.ledgerKey).flatMap(LedgerKind.init) {
             case .demo?:
                 try await vault.loadDemo(calendar: calendar)
@@ -99,11 +126,12 @@ final class AppModel {
             // failure: `unlocked` opens the ledger as soon as it can be read.
             phase = UIApplication.shared.isProtectedDataAvailable ? .failed : .opening
         }
+        await nudge.extend(calendar: calendar)
     }
 
     /// The iPhone was unlocked, so the ledger can be read again.
     func unlocked() async {
-        if phase == .opening || phase == .failed { await open() } else { await takeInTaps() }
+        if phase == .opening || phase == .failed { await open() } else { await takeInWaiting() }
     }
 
     private func openVault() async throws -> LedgerVault {
@@ -117,21 +145,30 @@ final class AppModel {
         return vault ?? opened
     }
 
-    /// Moves waiting Apple Pay taps into the personal ledger. While the iPhone is
-    /// locked they stay where they are, and the next unlock or launch continues.
-    func takeInTaps() async {
+    /// Moves waiting taps, messages and notifications into the personal ledger. While the
+    /// iPhone is locked they stay where they are, and the next unlock or launch
+    /// continues.
+    func takeInWaiting() async {
         guard UIApplication.shared.isProtectedDataAvailable else { return }
         do {
             let store = try await openVault().personal
-            guard try await wallet.takeIn(to: store) else { return }
-            if phase == .ready, ledger == .personal { try await reload() }
+            // One source that can't be read must not hold up the others. What
+            // failed is still in its file, and Settings says how many wait.
+            var hasChanged = false
+            do { hasChanged = try await wallet.takeIn(to: store) } catch { await wallet.load() }
+            for messages in messages {
+                do { hasChanged = try await messages.takeIn(to: store) || hasChanged } catch { await messages.load() }
+            }
+            if hasChanged, phase == .ready, ledger == .personal { try await reload() }
         } catch {
-            // Each tap is still in its file, and Settings says how many wait.
-            await wallet.load()
+            // Still locked, or not readable now. The next launch tries again.
         }
     }
 
     func startWithDemo() async {
+        // A reminder tapped before this must not lead away from the sample again.
+        wantsWeek = false
+        wantsBills = false
         await attemptAlone {
             guard let vault else { return }
             try await vault.loadDemo(calendar: calendar)
@@ -146,7 +183,11 @@ final class AppModel {
     private func show(_ kind: LedgerKind) async throws {
         guard let vault else { return }
         // Load first: one ledger's numbers must never appear under the other's name.
-        let summaries = try await loadSummaries(from: vault.store(for: kind))
+        // The other ledger may live in another time, so it starts at its own now.
+        let store = vault.store(for: kind)
+        // A tapped reminder is about the week, whatever was open last.
+        requestedPeriod = SpendingPeriod(wantsWeek ? .week : homeUnit, containing: try await store.currentDate(), calendar: calendar)
+        let summaries = try await loadSummaries(from: store)
         ledger = kind
         toast = nil
         apply(summaries)
@@ -158,6 +199,9 @@ final class AppModel {
         configuration.defaults.removeObject(forKey: Self.ledgerKey)
         toast = nil
         today = nil
+        report = nil
+        requestedPeriod = nil
+        cards = []
         reviewItems = []
         phase = .getStarted
     }
@@ -167,23 +211,36 @@ final class AppModel {
     /// Picks up a new day or week when the app returns to the foreground.
     func refresh() async {
         guard phase == .ready else { return }
-        await takeInTaps()
+        await nudge.extend(calendar: calendar)
+        await takeInWaiting()
         await attempt { try await reload() }
     }
 
     private struct Summaries {
         var now: Date
         var today: TodaySummary
+        var askedPeriod: SpendingPeriod?
+        var report: SpendingReport
+        var cards: [CardStanding]
         var reviewItems: [ReviewItem]
         var accounts: [Account]
         var categories: [SpendingCategory]
     }
 
     private func loadSummaries(from store: LedgerStore) async throws -> Summaries {
-        let now = try await store.currentDate()
+        let before = now, now = try await store.currentDate()
+        let asked = requestedPeriod
+        var period = asked ?? SpendingPeriod(homeUnit, containing: now, calendar: calendar)
+        // Whoever was looking at the current month still is after it ends.
+        if period.contains(before), before < now, !period.contains(now) {
+            period = SpendingPeriod(period.unit, containing: now, calendar: calendar)
+        }
         return Summaries(
             now: now,
             today: try await store.today(now: now, calendar: calendar),
+            askedPeriod: asked,
+            report: try await store.spendingReport(for: period, now: now, calendar: calendar),
+            cards: try await store.cardStandings(),
             reviewItems: try await store.reviewItems(now: now),
             accounts: try await store.accounts(includingArchived: true),
             categories: try await store.categories()
@@ -193,6 +250,16 @@ final class AppModel {
     private func apply(_ summaries: Summaries) {
         now = summaries.now
         today = summaries.today
+        if let requestedPeriod, requestedPeriod != summaries.askedPeriod {
+            // Another period was asked for meanwhile, and is on its way.
+            Task { await show(requestedPeriod) }
+        } else {
+            report = summaries.report
+            requestedPeriod = summaries.report.period
+        }
+        cards = summaries.cards
+        // Reminders are about the user's own bills, never the sample's.
+        if ledger == .personal { Task { await dueReminder.follow(summaries.cards, calendar: calendar) } }
         reviewItems = summaries.reviewItems
         accounts = summaries.accounts
         categories = summaries.categories
@@ -205,6 +272,34 @@ final class AppModel {
         // The user may have switched ledgers while these were loading.
         guard store.kind == ledger else { return }
         apply(summaries)
+    }
+
+    // MARK: - Home's period
+
+    /// Week or month, as the user last left it.
+    private var homeUnit: SpendingPeriod.Unit {
+        configuration.defaults.string(forKey: Self.unitKey).flatMap(SpendingPeriod.Unit.init) ?? .month
+    }
+
+    /// Shows another week or month on Home. The last one asked for wins. Only the
+    /// user's own choice between the two is remembered.
+    func show(_ period: SpendingPeriod, remembersUnit: Bool = false) async {
+        guard let store, period.interval.start <= now else { return }
+        if remembersUnit { configuration.defaults.set(period.unit.rawValue, forKey: Self.unitKey) }
+        requestedPeriod = period
+        await attempt {
+            let loaded = try await store.spendingReport(for: period, now: now, calendar: calendar)
+            guard requestedPeriod == period, store.kind == ledger else { return }
+            report = loaded
+        }
+    }
+
+    /// A report for a page opened from Home. Says why when there is none.
+    func loadReport(for period: SpendingPeriod) async -> SpendingReport? {
+        if let report, report.period == period { return report }
+        var loaded: SpendingReport?
+        await attempt { loaded = try await store?.spendingReport(for: period, now: now, calendar: calendar) }
+        return loaded
     }
 
     /// A source added or removed something, so the screens catch up.
@@ -266,7 +361,14 @@ final class AppModel {
     }
 
     func undo(_ toast: Toast) async {
-        guard let undo = toast.undo, toast.ledger == ledger else { return }
+        // The offer goes at once, so a second tap finds nothing to undo.
+        guard let undo = toast.undo, self.toast?.id == toast.id else { return }
+        self.toast = nil
+        // The screens may still be catching up with the change itself.
+        while isChanging {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+        }
+        guard toast.ledger == ledger else { return }
         let outcome = await run("Undone") { store in
             try await store.undo(undo)
             return nil
@@ -342,12 +444,20 @@ final class AppModel {
         await attemptAlone(ifInterrupted: interrupted) {
             guard let vault else { return }
             await gmail.load()
-            try await wallet.forget {
+            // Every source refuses new payments until the ledger is empty.
+            var erase = {
                 try await vault.clearDemo()
                 try await vault.personal.eraseAllRecords()
             }
+            for messages in messages {
+                let inner = erase
+                erase = { try await messages.forget(whileErasing: inner) }
+            }
+            try await wallet.forget(whileErasing: erase)
             gmail.forget()
             statements.forget()
+            await nudge.forget(calendar: calendar)
+            await dueReminder.forget(calendar: calendar)
             try await vault.updateBackupPolicy()
             returnToStart()
         }

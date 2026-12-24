@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct MainTabs: View {
-    enum Destination: Hashable { case today, activity, review }
+    enum Destination: Hashable { case home, activity, review }
 
     @Environment(AppModel.self) private var model
     @State private var selection = Self.first
@@ -15,13 +15,13 @@ struct MainTabs: View {
         default: break
         }
         #endif
-        return .today
+        return .home
     }
 
     var body: some View {
         TabView(selection: $selection) {
-            Tab("Today", systemImage: "sun.max.fill", value: Destination.today) {
-                TodayView()
+            Tab("Home", systemImage: "house.fill", value: Destination.home) {
+                HomeView()
             }
             Tab("Activity", systemImage: "list.bullet", value: Destination.activity) {
                 ActivityView()
@@ -33,7 +33,7 @@ struct MainTabs: View {
             .badge(model.reviewItems.count)
         }
         .minimizesTabBar()
-        .onChange(of: model.requestedTab) { _, tab in
+        .onChange(of: model.requestedTab, initial: true) { _, tab in
             guard let tab else { return }
             selection = tab
             model.requestedTab = nil

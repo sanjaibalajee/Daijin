@@ -11,6 +11,8 @@ public struct PaymentObservation: Identifiable, Hashable, Codable, Sendable {
         case wallet
         case sms
         case email
+        /// Shown on this iPhone by Wallet or a bank's app.
+        case notification
         case statement
         case manual
     }

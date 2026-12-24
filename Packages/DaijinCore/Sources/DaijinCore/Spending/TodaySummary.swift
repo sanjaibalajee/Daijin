@@ -2,14 +2,7 @@ import Foundation
 
 /// Everything Today shows, read from the ledger at one moment.
 public struct TodaySummary: Equatable, Sendable {
-    public struct Day: Identifiable, Equatable, Sendable {
-        /// Start of the day.
-        public var date: Date
-        public var total: SpendingTotal
-        public var isToday: Bool
-        public var isFuture: Bool
-        public var id: Date { date }
-    }
+    public typealias Day = SpendingDay
 
     /// The week containing now, half-open.
     public var week: DateInterval
@@ -18,8 +11,9 @@ public struct TodaySummary: Equatable, Sendable {
     public var days: [Day]
     public var limit: WeeklyLimitStatus?
     public var change: SpendingChange?
-    public var cards: [CardSummary]
     public var hasEntries: Bool
+    /// Why the week's figures may be short.
+    public var gaps: [SpendingGap]
 }
 
 public struct WeeklyLimitStatus: Equatable, Sendable {
@@ -55,14 +49,4 @@ public struct SpendingChange: Equatable, Sendable {
     /// Positive when spending went up.
     public var difference: Money { (try? current.subtracting(previous)) ?? .zero }
     public var isIncrease: Bool { !difference.isNegative }
-}
-
-/// What a credit card owes, shown apart from spending.
-public struct CardSummary: Identifiable, Equatable, Sendable {
-    public var account: Account
-    /// Positive when money is owed. Based only on recorded entries.
-    public var outstanding: Money
-    public var lastRepayment: Money?
-    public var lastRepaymentDate: Date?
-    public var id: Account.ID { account.id }
 }

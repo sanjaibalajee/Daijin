@@ -37,6 +37,7 @@ enum SyntheticMail {
     static let axisRefund = "Dear Customer, INR 899.00 has been credited to your Axis Bank Credit Card no. XX4321 towards refund from MYNTRA on 15-12-2026 10:05:00."
     static let axisDecline = "Dear Customer, your transaction of INR 1,850.00 at BOOKMYSHOW on your Axis Bank Credit Card no. XX4321 on 15-12-2026 19:12:00 has been declined due to incorrect PIN."
     static let hsbcUsed = "Dear Customer, Your HSBC Credit Card no ending with 9876,has been used for INR 1,425.00 for payment to THIRD WAVE COFFEE on 15 Dec 2026 at 11:20. If you did not make this payment call us."
+    static let hsbcTransaction = "Dear Customer,\nWe’re writing to confirm that your HSBC Credit Card xx9876 was used for a transaction of INR 612.40 at BOOK CLUB on 15/12/26.\nAvailable limit: INR 90000.00\nAmount due: INR 10000.00\nIf you did not make this transaction, please contact us."
     static let hsbcUPI = "INR 500.00 has been debited from your HSBC account XXXXXX9001 for UPI payment to Ananya Rao on 15 Dec 2026 at 21:10. UPI Ref No 612345678901."
     static let hsbcRefund = "Dear Customer, INR 250.00 has been credited to your HSBC Credit Card ending with 9876 as refund from ZOMATO on 15 Dec 2026."
     static let hsbcDecline = "Dear Customer, a transaction for INR 999.00 at FLIPKART on your HSBC Credit Card ending with 9876 was declined on 15 Dec 2026 at 18:30."
@@ -106,6 +107,7 @@ struct BankEmailTests {
         .init(body: SyntheticMail.axisRefund, format: "axis.card.refund", paise: 899_00, merchant: "MYNTRA", digits: "4321", kind: .refund, event: (10, 5)),
         .init(body: SyntheticMail.axisDecline, format: "axis.card.decline", paise: -1_850_00, merchant: "BOOKMYSHOW", digits: "4321", status: .failed, event: (19, 12)),
         .init(body: SyntheticMail.hsbcUsed, isHSBC: true, format: "hsbc.card.usage", paise: -1_425_00, merchant: "THIRD WAVE COFFEE", digits: "9876", event: (11, 20)),
+        .init(body: SyntheticMail.hsbcTransaction, isHSBC: true, format: "hsbc.card.usage", paise: -612_40, merchant: "BOOK CLUB", digits: "9876"),
         .init(body: SyntheticMail.hsbcUPI, isHSBC: true, format: "hsbc.account.debit", paise: -500_00, merchant: "Ananya Rao", digits: "9001", kind: .unresolved, method: .upi, reference: "612345678901", event: (21, 10)),
         .init(body: SyntheticMail.hsbcRefund, isHSBC: true, format: "hsbc.card.refund", paise: 250_00, merchant: "ZOMATO", digits: "9876", kind: .refund),
         .init(body: SyntheticMail.hsbcDecline, isHSBC: true, format: "hsbc.card.decline", paise: -999_00, merchant: "FLIPKART", digits: "9876", status: .failed, event: (18, 30)),
@@ -138,9 +140,10 @@ struct BankEmailTests {
             let parts = Fixture.calendar.dateComponents([.day, .hour, .minute], from: candidate.eventAt)
             #expect(parts.day == 15 && parts.hour == hour && parts.minute == minute)
         }
-        #expect(candidate.receivedAt == Self.received)
-        // Nothing here has passed against a real sample.
-        #expect(candidate.needsCheck)
+        // A forward says when the bank sent the alert.
+        #expect(candidate.receivedAt == (["plain", "html"].contains(shape) ? Self.received : Fixture.date(15, 13, 6)))
+        // Counts by itself only when a real sample passed and the bank signed it.
+        #expect(candidate.needsCheck == !(["plain", "html"].contains(shape) && BankEmailReader.provenFormats.contains(expected.format)))
     }
 
     static func appleForward(_ body: String, _ sender: String) -> String {
@@ -151,6 +154,87 @@ struct BankEmailTests {
 
     static func gmailForward(_ body: String, _ sender: String) -> String {
         "---------- Forwarded message ---------\nFrom: \(sender)\nDate: Tue, 15 Dec 2026 at 13:06\nSubject: Alert\nTo: <someone@icloud.com>\n\n\n\(body)"
+    }
+
+    @Test("A forwarded alert counts from when the bank sent it", arguments: [
+        ("15 December 2026 at 7:03:10\u{202F}PM IST", true, true), ("December 15, 2026 at 7:03:10 PM GMT+5:30", true, true),
+        ("Tue, 15 Dec 2026 at 19:03", true, false), ("Tue, Dec 15, 2026 at 7:03 PM", true, false),
+        // Another zone, a later day, and no date at all prove nothing.
+        ("15 December 2026 at 7:03:10 PM PST", false, false), ("17 December 2026 at 7:03:10 PM IST", false, false), ("yesterday", false, false),
+    ])
+    func forwardedDate(line: String, isRead: Bool, hasSeconds: Bool) throws {
+        let body = Self.appleForward(SyntheticMail.hsbcTransaction, SyntheticMail.hsbcSender)
+            .replacing("15 December 2026 at 1:06:00 PM IST", with: line)
+        // Forwarded on, a day later.
+        let again = "Begin forwarded message:\n\nFrom: Me <me@icloud.com>\nDate: 16 December 2026 at 4:29:37 PM IST\nSubject: Fwd: Alert\n\n" + body
+        for text in [body, again] {
+            let candidate = try payment(mail(text, from: "Me <me@icloud.com>", authentication: nil, receivedAt: Fixture.date(16, 17)))
+            #expect(candidate.amount == .inr(paise: -612_40) && candidate.merchantText == "BOOK CLUB" && !candidate.isEventTimeExact)
+            let sent = Fixture.date(15, 19, 3) + (hasSeconds ? 10 : 0)
+            #expect(candidate.receivedAt == (isRead ? sent : Fixture.date(16, 17)))
+            #expect(candidate.eventAt == (isRead ? sent : Fixture.date(15, 12)))
+            #expect((candidate.isSentToTheSecond == true) == hasSeconds)
+        }
+    }
+
+    /// Layouts seen in real mail, with every name, number and amount made up.
+    @Test("Reads the other Axis layouts", arguments: [
+        Expected(body: "Dear Asha,\nHere's the summary of your transaction:\nAmount Debited:\nINR 120.00\nAccount Number:\nXX9001\nDate & Time:\n15-12-26, 08:21:42 IST\nTransaction Info:\nUPI/P2M/612345678902/CORNER STORE\nIf this transaction was not initiated by you:\nTo block UPI: SMS BLOCKUPI", format: "axis.account.summary", paise: -120_00, merchant: "CORNER STORE", digits: "9001", method: .upi, reference: "612345678902", event: (8, 21)),
+        // All on one line, to a person.
+        Expected(body: "Here's the summary of your transaction: Amount Debited: INR 75.50 Account Number: XX9001 Date & Time: 15-12-26, 08:21:42 IST Transaction Info: UPI/P2A/612345678903/ANANYA RAO If this transaction was not initiated by you: To block UPI: SMS BLOCKUPI", format: "axis.account.summary", paise: -75_50, merchant: "ANANYA RAO", digits: "9001", kind: .unresolved, method: .upi, reference: "612345678903", event: (8, 21)),
+        Expected(body: "We wish to inform you that INR 340.00 has been debited from your A/c no. XX559001 on 15-12-2026 20:29:24 at PUR/CITY CINEMA LIMITED/037000000000001/444000. Available balance: INR 9000.00. Please SMS BLOCKCARD 4321 if the transaction has not been initiated by you.", format: "axis.account.debit", paise: -340_00, merchant: "CITY CINEMA LIMITED", digits: "9001", method: .card, event: (20, 29)),
+        Expected(body: "We wish to inform you that INR 990.00 has been debited from your A/c no. XX559001 on 15-12-2026 10:12:58 at /WWW BOOKS IN/89000001/391000. Available balance: INR 9000.00.", format: "axis.account.debit", paise: -990_00, merchant: "WWW BOOKS IN", digits: "9001", method: .card, event: (10, 12)),
+        Expected(body: "We wish to inform you that your A/c no. XX9001 has been debited with INR 47,000.25 on 15-12-2026 10:10:41 IST by CreditCard Payment XX 4321. To check your available balance, please click here.", format: "axis.account.debited", paise: -47_000_25, merchant: "CreditCard Payment XX 4321", digits: "9001", kind: .cardRepayment, method: .bankTransfer, event: (10, 10)),
+        Expected(body: "We wish to inform you that your A/c no. XX9001 has been debited with INR 5000.00 on 15-12-26 18:36:07 IST by IMPS/P2A/612345678904/RAVI. To check your available balance, please click here.", format: "axis.account.debited", paise: -5_000_00, merchant: "RAVI", digits: "9001", kind: .unresolved, method: .bankTransfer, event: (18, 36)),
+        Expected(body: "We wish to inform you that your A/c no. XX9001 has been credited with INR 151.90 on 15-12-2026 at 16:00:34 IST by REFUND/Sample Payments. To check your available balance, please click here.", format: "axis.account.refund", paise: 151_90, merchant: "Sample Payments", digits: "9001", kind: .refund, method: .bankTransfer, event: (16, 0)),
+        Expected(body: "We wish to inform you that your A/c no. XX9001 has been credited with INR 90.00 on 15-12-2026 at 16:00:34 IST by PUR REV/15-12-26. To check your available balance, please click here.", format: "axis.account.refund", paise: 90_00, merchant: "", digits: "9001", kind: .refund, method: .bankTransfer, event: (16, 0)),
+        Expected(body: "Amount Credited: INR 151.90\nAccount Number: XX9001\nDate & Time: 15-12-26, 16:00:34 IST\nTransaction Info: REFUND/Sample Payments\nFeel free to connect with us.", format: "axis.account.refunded", paise: 151_90, merchant: "Sample Payments", digits: "9001", kind: .refund, method: .bankTransfer, event: (16, 0)),
+        // The bank gives back a UPI payment that failed. Only with that payment here
+        // does it take anything off, so by itself it is money in.
+        Expected(body: "We wish to inform you that your A/c no. XX9001 has been credited with INR 60.00 on 15-12-2026 at 16:00:34 IST by UPI/CRADJ/612345678905/15-12-26. To check your available balance, please click here.", format: "axis.account.reversal", paise: 60_00, merchant: "", digits: "9001", kind: .income, method: .upi, reference: "612345678905", event: (16, 0)),
+        // From a shop, for a reason only the user knows.
+        Expected(body: "We wish to inform you that your A/c no. XX9001 has been credited with INR 75.00 on 15-12-2026 at 16:00:34 IST by UPI/P2M/612345678906/CORNER STORE/SBIN. To check your available balance, please click here.", format: "axis.account.shop", paise: 75_00, merchant: "CORNER STORE", digits: "9001", kind: .refund, method: .upi, reference: "612345678906", event: (16, 0)),
+        Expected(body: "Amount Credited: INR 75.00\nAccount Number: XX9001\nDate & Time: 15-12-26, 16:00:34 IST\nTransaction Info: UPI/P2M/612345678906/CORNER STORE/SBIN/UPI\nFeel free to connect with us.", format: "axis.account.shops", paise: 75_00, merchant: "CORNER STORE", digits: "9001", kind: .refund, method: .upi, reference: "612345678906", event: (16, 0)),
+        Expected(body: "Here's the summary of your Axis Bank Credit Card transaction: Transaction amount (INR): INR 3400 Merchant name: Sample Stays Axis Bank Credit Card No.: XX4321 Date and time: 15-12-2026 21:54:06 IST Available limit (INR): 5000.32", format: "axis.card.summary", paise: -3_400_00, merchant: "Sample Stays", digits: "4321", event: (21, 54)),
+        Expected(body: "Here's the summary of the reversal of your transaction:\nTransaction Amount:\nINR 12\nMerchant Name:\nHARBOUR CAFE\nAxis Bank Credit Card No.\nXX4321\nDate & Time:\n15-12-26, 10:46:51 IST\nTransaction Status:\nREVERSED", format: "axis.card.reversal", paise: 12_00, merchant: "HARBOUR CAFE", digits: "4321", kind: .refund, event: (10, 46)),
+        Expected(body: "Please note that transaction attempt for INR 59 on your Axis Bank Credit Card no. XX4321 has been declined due to security reasons.", format: "axis.card.decline", paise: -59_00, merchant: "", digits: "4321", status: .failed),
+        Expected(body: "We wish to inform you that the transaction of INR 3000 on your Card no. XX4321 has declined due to insufficient balance. Available limit (INR): 170.61.", format: "axis.card.decline", paise: -3_000_00, merchant: "", digits: "4321", status: .failed),
+    ])
+    func moreAxisLayouts(expected: Expected) throws {
+        let candidate = try payment(mail(expected.body))
+        #expect(candidate.parserVersion == expected.format + "/1" && candidate.amount == .inr(paise: expected.paise))
+        #expect(candidate.merchantText == expected.merchant && candidate.accountHint?.digits == expected.digits)
+        #expect(candidate.kind == expected.kind && candidate.paymentMethod == expected.method && candidate.status == expected.status)
+        #expect(candidate.referenceValue == expected.reference)
+        #expect(candidate.needsCheck != BankEmailReader.provenFormats.contains(expected.format))
+        if let event = expected.event {
+            let parts = Fixture.calendar.dateComponents([.hour, .minute], from: candidate.eventAt)
+            #expect(parts.hour == event.0 && parts.minute == event.1 && candidate.isEventTimeExact)
+        }
+    }
+
+    @Test("Mail about a payment that hasn't happened, or isn't one, adds nothing", arguments: [
+        ("Here's the summary of your upcoming AutoPay transaction:\nTransaction Amount:\nINR 694.07\nMerchant Name:\nSample App\nTo be debited by:\n16-12-2026\nAxis Bank card No.\nXX4321\nAutoPay ID:\nAbc12", IgnoredReason.upcoming),
+        ("Your recent transaction of INR 60.87 on your Debit Card no. XX9456 was declined as your online shopping limit is not updated.", .decline),
+    ])
+    func notYetPayments(body: String, reason: IgnoredReason) {
+        #expect(reader.read(mail(body)) == .ignored(reason))
+    }
+
+    @Test("Small and foreign amounts keep their value", arguments: [
+        ("USD .67", Int64(-67), "USD"), ("HKD 1", -1_00, "HKD"), ("INR .50", -50, "INR"), ("Rs.500", -500_00, "INR"),
+    ])
+    func smallAmounts(text: String, minor: Int64, currency: String) throws {
+        let body = "Transaction Amount:\n\(text)\nMerchant Name:\nSHOP\nAxis Bank Credit Card No.\nXX4321\nDate & Time:\n15-12-2026, 10:46:01 IST"
+        #expect(try payment(mail(body)).amount == Money(minorUnits: minor, currencyCode: currency))
+    }
+
+    @Test("An alert that arrives just after midnight stays on the day it prints")
+    func midnight() throws {
+        let midnight = Fixture.date(16, 0)
+        #expect(try payment(mail(SyntheticMail.hsbcTransaction, from: SyntheticMail.hsbcSender, receivedAt: midnight + 8)).eventAt == midnight - 1)
+        // Hours later, only the day is known.
+        #expect(try payment(mail(SyntheticMail.hsbcTransaction, from: SyntheticMail.hsbcSender, receivedAt: midnight + 3_600)).eventAt == Fixture.date(15, 12))
     }
 
     // MARK: - Trust
@@ -170,6 +254,18 @@ struct BankEmailTests {
         #expect(try needsCheck(mail(body, authentication: "evil.example; dkim=pass header.i=@axisbank.com")))
         // A forwarded From line is a clue, never proof.
         #expect(try needsCheck(mail(Self.gmailForward(body, SyntheticMail.axisSender), from: "Me <me@icloud.com>")))
+    }
+
+    @Test("A signed alert in a proven format counts without a check, and the same one unsigned doesn't", arguments: [
+        (SyntheticMail.axisSummary, false), (SyntheticMail.axisUPI, false), (SyntheticMail.axisDecline, false), (SyntheticMail.hsbcTransaction, true),
+    ])
+    func provenByDefault(body: String, isHSBC: Bool) throws {
+        let sender = isHSBC ? SyntheticMail.hsbcSender : SyntheticMail.axisSender
+        let pass = isHSBC ? SyntheticMail.hsbcPass : SyntheticMail.axisPass
+        #expect(try !payment(mail(body, from: sender, authentication: pass)).needsCheck)
+        #expect(try payment(mail(body, from: sender, authentication: nil)).needsCheck)
+        // A bank can only vouch for its own mail.
+        #expect(try payment(mail(body, from: sender, authentication: isHSBC ? SyntheticMail.axisPass : SyntheticMail.hsbcPass)).needsCheck)
     }
 
     @Test("Look-alike senders are not the bank", arguments: [
@@ -246,6 +342,15 @@ struct BankEmailTests {
         #expect(reader.read(mail(body)) == .ignored(.unreadable))
     }
 
+    @Test("Money from a person is money in, and money back from a shop is never dismissed")
+    func credited() throws {
+        let body = "Here's the summary of your transaction:\nAmount Credited:\nINR 20.50\nAccount Number:\nXX9001\nDate & Time:\n15-12-26, 15:02:08 IST\nTransaction Info:\nUPI/P2A/612345678901/ANANYA RAO/ABCD/UPI"
+        let arrived = try payment(mail(body, subject: "INR 20.50 was credited to your A/c."))
+        #expect(arrived.kind == .income && arrived.amount == .inr(paise: 20_50) && arrived.accountHint?.digits == "9001")
+        let returned = try payment(mail(body.replacing("P2A", with: "P2M")))
+        #expect(returned.kind == .refund && returned.needsCheck)
+    }
+
     @Test("Quoted history under a reply is not read as a new purchase")
     func quotedHistory() {
         let body = "We have updated your address.\n\nOn 15 Dec 2026, Axis Bank wrote:\n> \(SyntheticMail.axisUsage)"
@@ -262,6 +367,12 @@ struct BankEmailTests {
     @Test("Person-to-person UPI stays undecided, and a foreign amount keeps its currency")
     func kinds() throws {
         let person = SyntheticMail.axisUPI.replacing("P2M", with: "P2A").replacing("LAKSHMI STORES", with: "ANANYA RAO")
+        // CRED pays card bills, which are no spending.
+        guard case .payment(let cred) = reader.read(mail(SyntheticMail.axisUPI.replacing("LAKSHMI STORES", with: "CRED Club"))) else {
+            Issue.record()
+            return
+        }
+        #expect(cred.kind == .unresolved)
         #expect(try payment(mail(person)).kind == .unresolved)
         let foreign = try payment(mail(SyntheticMail.axisUsage.replacing("INR 425.00", with: "USD 20.00")))
         #expect(foreign.amount == Money(minorUnits: -20_00, currencyCode: "USD") && foreign.needsCheck)
@@ -289,14 +400,16 @@ struct BankEmailTests {
 
     /// The gate for automatic imports: a format is proven only with a redacted
     /// real sample in `RedactedSamples/`, which is kept out of the public repo.
-    @Test("Every proven format has a redacted real sample that reads correctly")
+    /// Runs wherever that folder exists, so a public copy without it still passes.
+    @Test("Every proven format has a redacted real sample that reads correctly", .enabled(if: RedactedSample.areHere))
     func provenFormatsHaveSamples() throws {
-        let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "RedactedSamples")
+        let folder = RedactedSample.folder
         for format in BankEmailReader.provenFormats {
             let sample = try RedactedSample(contentsOf: folder.appending(path: "\(format).txt"))
             let candidate = try payment(sample.mail)
             #expect(candidate.parserVersion.hasPrefix(format + "/"))
             #expect(candidate.amount == sample.amount && candidate.merchantText == sample.merchant)
+            #expect(!candidate.parserVersion.hasSuffix("?"))
         }
         #expect(BankEmailReader.provenFormats.isSubset(of: BankEmailReader.formatIDs))
     }
@@ -316,9 +429,14 @@ struct BankEmailTests {
 /// (`Amount: -425.00`, `Merchant: CAFE`), then the redacted mail with its
 /// `From`, `Subject` and `Received` headers, a blank line, and the body.
 struct RedactedSample {
+    static let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "RedactedSamples", directoryHint: .isDirectory)
+    static let areHere = FileManager.default.fileExists(atPath: folder.path())
+
     var mail: BankEmail
     var amount: Money
     var merchant: String
+    /// Who sent an SMS.
+    var sender: String?
 
     init(contentsOf url: URL) throws {
         let text = try String(contentsOf: url, encoding: .utf8)
@@ -333,6 +451,7 @@ struct RedactedSample {
         let printedAmount = try #require(headers["Amount"])
         amount = try #require(Money.parseINR(printedAmount))
         merchant = try #require(headers["Merchant"])
+        sender = headers["Sender"]
         mail = BankEmail(
             mailbox: "sample", messageID: "sample", sender: headers["From"] ?? "", subject: headers["Subject"] ?? "",
             authentication: headers["Authentication-Results"], plainText: isHTML ? nil : body, html: isHTML ? body : nil,

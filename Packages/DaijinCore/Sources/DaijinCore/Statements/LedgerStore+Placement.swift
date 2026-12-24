@@ -223,8 +223,10 @@ extension LedgerStore {
                 try EntryOverride.deleteOne(db, key: ["entryID": id, "field": EntryOverride.Field.amount.rawValue])
             }
             if !edited.contains(.amount) { settle(&entry, at: candidate.amount) }
-            // The bank knows that money sent through an app paid a card.
-            let isCardBill = entry.kind == .purchase && candidate.kind == .cardRepayment && !edited.contains(.category)
+            // The bank knows that money sent through an app paid a card, and that
+            // unexplained credits were a payment towards it.
+            let isCardBill = candidate.kind == .cardRepayment
+                && (entry.kind == .refund || entry.kind == .purchase && !edited.contains(.category))
             if entry.kind == .unresolved && candidate.kind != .unresolved || isCardBill, !edited.contains(.kind) {
                 replaced = entry.kind
                 entry.kind = candidate.kind
@@ -257,35 +259,43 @@ extension LedgerStore {
     // MARK: - Repayments and refunds
 
     /// Joins the two sides of a card payment, and refunds to their purchase.
-    static func linkMovements(now: Date, _ db: Database) throws {
+    ///
+    /// `entry` limits it to what a change to that one could affect.
+    static func linkMovements(around entry: LedgerEntry? = nil, now: Date, _ db: Database) throws {
+        let amount: SQL = entry.map { "ABS(e.amountMinor) = \(abs($0.amountMinor))" } ?? "1"
         // Asking is pointless once the debit is known to be something.
         try db.execute(sql: """
             DELETE FROM entryLink WHERE kind = 'possibleTransfer' AND state = 'open'
                 AND fromEntryID IN (SELECT id FROM ledgerEntry WHERE kind <> 'unresolved')
             """)
-        let unlinked = """
+        let unlinked: SQL = """
             NOT EXISTS (SELECT 1 FROM entryLink l WHERE (l.kind = 'transferCounterpart' OR l.kind = 'possibleTransfer' AND l.state = 'open') AND e.id IN (l.fromEntryID, l.toEntryID))
-            AND e.currencyCode = 'INR' AND e.lifecycle IN ('provisional', 'confirmed', 'posted')
+            AND e.currencyCode = 'INR' AND e.lifecycle IN ('provisional', 'confirmed', 'posted') AND \(amount)
             """
-        var cards = try LedgerEntry.fetchAll(db, sql: """
+        var cards = try SQLRequest<LedgerEntry>(literal: """
             SELECT e.* FROM ledgerEntry e JOIN account a ON a.id = e.accountID
             WHERE a.kind = 'creditCard' AND e.kind = 'cardRepayment' AND e.amountMinor > 0 AND \(unlinked)
             ORDER BY e.occurredAt, e.id
-            """)
-        var banks = try LedgerEntry.fetchAll(db, sql: """
+            """).fetchAll(db)
+        var banks = try SQLRequest<LedgerEntry>(literal: """
             SELECT e.* FROM ledgerEntry e JOIN account a ON a.id = e.accountID
             WHERE a.kind = 'bank' AND e.kind IN ('cardRepayment', 'unresolved') AND e.amountMinor < 0 AND \(unlinked)
             ORDER BY e.occurredAt, e.id
-            """)
+            """).fetchAll(db)
 
         // Pairs the user has ruled out. Either side may still belong to another.
         let refused = Set(try EntryLink
             .filter(Column("kind") == EntryLink.Kind.possibleTransfer.rawValue && Column("state") == EntryLink.State.dismissed.rawValue)
             .fetchAll(db).map { [$0.fromEntryID, $0.toEntryID] })
 
+        // The numbers a bank printed for the card it paid, and those of the cards.
+        let named = try Dictionary(uniqueKeysWithValues: banks.map { ($0.id, try numbersPaid(by: $0.id, db)) })
+        let known = try Dictionary(uniqueKeysWithValues: Set(cards.map(\.accountID)).map { ($0, try numbers(of: $0, db)) })
+
         /// The bank posts first, or a day after when the card credits at once.
         func distance(_ bank: LedgerEntry, _ card: LedgerEntry) -> Int? {
             guard bank.amountMinor == -card.amountMinor, !refused.contains([bank.id, card.id]) else { return nil }
+            if let paid = named[bank.id], let own = known[card.accountID], !paid.isEmpty, !own.isEmpty, own.isDisjoint(with: paid) { return nil }
             let days = BankDate.days(from: bank.occurredAt, to: card.occurredAt)
             return (-2...5).contains(days) ? abs(days) : nil
         }
@@ -305,17 +315,17 @@ extension LedgerStore {
                 ).insert(db)
             }
         }
-        try linkRefunds(now: now, db)
+        try linkRefunds(only: entry?.id, now: now, db)
     }
 
-    private static func linkRefunds(now: Date, _ db: Database) throws {
+    private static func linkRefunds(only id: LedgerEntry.ID?, now: Date, _ db: Database) throws {
         let refunds = try LedgerEntry.fetchAll(db, sql: """
             SELECT e.* FROM ledgerEntry e
             WHERE e.kind = 'refund' AND e.merchantKey <> '' AND e.currencyCode = 'INR'
                 AND EXISTS (SELECT 1 FROM observation o WHERE o.entryID = e.id AND o.source = 'statement')
                 AND NOT EXISTS (SELECT 1 FROM entryLink l WHERE l.kind = 'refundOf' AND l.fromEntryID = e.id)
             """)
-        for var refund in refunds {
+        for var refund in refunds where id == nil || refund.id == id {
             let words = refund.merchantName
             let purchases = try LedgerEntry
                 .filter(Column("accountID") == refund.accountID && Column("kind") == "purchase" && Column("currencyCode") == "INR")

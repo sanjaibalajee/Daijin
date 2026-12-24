@@ -42,7 +42,7 @@ struct RecordWalletTapIntent: AppIntent {
         }
         // The tap is on disk now. Adding it to the ledger may have to wait for
         // the iPhone to be unlocked, and that is fine.
-        await app.takeInTaps()
+        await app.takeInWaiting()
         return .result(dialog: "Saved in Daijin")
     }
 }

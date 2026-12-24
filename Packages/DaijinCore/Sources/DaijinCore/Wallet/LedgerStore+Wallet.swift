@@ -20,6 +20,8 @@ public struct PaymentDraft: Hashable, Codable, Sendable, FetchableRecord, Persis
 extension LedgerStore {
     /// There is one Wallet: the one on this iPhone.
     static let walletScope = "this-iphone"
+    /// Messages handed over by the automation on this iPhone.
+    static let messageScope = "this-iphone"
 
     /// Turns Apple Pay on for one card, or moves it to another from now on.
     @discardableResult
@@ -29,8 +31,8 @@ extension LedgerStore {
             guard let account = try Account.fetchOne(db, key: accountID), account.kind != .cash else {
                 throw LedgerError.accountNotFound
             }
-            var connection = try SourceConnection.fetchOne(db, key: PaymentObservation.Source.wallet.rawValue) ?? SourceConnection(
-                source: .wallet, sourceScope: Self.walletScope, label: "Apple Pay", sessionID: UUID().uuidString,
+            var connection = try SourceConnection.fetchOne(db, key: SourceChannel.wallet.rawValue) ?? SourceConnection(
+                channel: .wallet, sourceScope: Self.walletScope, label: "Apple Pay", sessionID: UUID().uuidString,
                 hasImported: true, connectedAt: now
             )
             connection.accountID = accountID
@@ -59,7 +61,7 @@ extension LedgerStore {
     func record(_ tap: WalletTap, now: Date = .now) async throws -> IngestOutcome {
         guard kind == .personal else { throw LedgerError.wrongLedgerKind }
         return try await writer.write { db in
-            guard var connection = try SourceConnection.fetchOne(db, key: PaymentObservation.Source.wallet.rawValue) else {
+            guard var connection = try SourceConnection.fetchOne(db, key: SourceChannel.wallet.rawValue) else {
                 throw LedgerError.sourceSessionEnded
             }
             // The card chosen when the tap was made. If that account is gone the
@@ -68,7 +70,10 @@ extension LedgerStore {
             let outcome = if let amount = tap.amount {
                 try self.ingest(tap.candidate(amount: amount, account: account), now: now, db)
             } else {
-                try Self.keepDraft(of: tap, accountID: account?.id, now: now, db)
+                try Self.keep(PaymentDraft(
+                    source: .wallet, sourceScope: Self.walletScope, sourceItemID: tap.id, accountID: account?.id,
+                    merchantText: tap.merchantText, eventAt: tap.eventAt, receivedAt: tap.receivedAt, parserVersion: WalletTap.version
+                ), now: now, db)
             }
             connection.lastSuccessAt = max(tap.receivedAt, connection.lastSuccessAt ?? tap.receivedAt)
             try connection.update(db)
@@ -78,53 +83,56 @@ extension LedgerStore {
 
     // MARK: - Drafts
 
-    private static func keepDraft(of tap: WalletTap, accountID: Account.ID?, now: Date, _ db: Database) throws -> IngestOutcome {
-        let key = ["source": PaymentObservation.Source.wallet.rawValue, "sourceScope": walletScope, "sourceItemID": tap.id]
+    static func keep(_ draft: PaymentDraft, now: Date, _ db: Database) throws -> IngestOutcome {
+        let key = ["source": draft.source.rawValue, "sourceScope": draft.sourceScope, "sourceItemID": draft.sourceItemID]
         guard try !SourceItem.exists(db, key: key) else { return .replay }
-        try PaymentDraft(
-            source: .wallet, sourceScope: walletScope, sourceItemID: tap.id, accountID: accountID,
-            merchantText: tap.merchantText, eventAt: tap.eventAt, receivedAt: tap.receivedAt, parserVersion: WalletTap.version
-        ).insert(db)
+        try draft.insert(db)
         try SourceItem(
-            source: .wallet, sourceScope: walletScope, sourceItemID: tap.id,
-            outcome: IngestOutcome.needsAmount.code, parserVersion: WalletTap.version, processedAt: now
+            source: draft.source, sourceScope: draft.sourceScope, sourceItemID: draft.sourceItemID,
+            outcome: IngestOutcome.needsAmount.code, parserVersion: draft.parserVersion, processedAt: now
         ).insert(db)
         return .needsAmount
     }
 
-    /// Files a draft with the amount the user gave. It still waits for the bank
-    /// like any other tap, or joins an alert that is already here.
+    /// Files a draft with the amount the user gave. A tap still waits for the bank
+    /// like any other. Either joins a report that is already here.
     @discardableResult
     public func complete(
         _ draft: PaymentDraft,
         amount: Money,
         merchant: String,
         accountID: Account.ID,
+        isRefund: Bool = false,
         now: Date = .now
     ) async throws -> IngestOutcome {
         try Self.validate(amount: amount)
         return try await writer.write { db in
             guard try draft.delete(db) else { throw LedgerError.entryNotFound }
-            guard try Account.exists(db, key: accountID) else { throw LedgerError.accountNotFound }
+            guard let account = try Account.fetchOne(db, key: accountID) else { throw LedgerError.accountNotFound }
+            let isTap = draft.isFromWallet
             let candidate = ObservationCandidate(
-                source: draft.source, transport: .shortcut, sourceScope: draft.sourceScope, sourceItemID: draft.sourceItemID,
-                accountID: accountID, paymentMethod: .applePay, amount: .inr(paise: -amount.minorUnits),
-                merchantText: MerchantText.clean(merchant), status: .provisional,
-                eventAt: draft.eventAt, receivedAt: draft.receivedAt, parserVersion: draft.parserVersion
+                source: draft.source, transport: draft.source == .email ? .localMail : .shortcut, sourceScope: draft.sourceScope, sourceItemID: draft.sourceItemID,
+                accountID: accountID, kind: isRefund ? .refund : .purchase, paymentMethod: isTap ? .applePay : account.kind == .creditCard ? .card : .bankTransfer,
+                amount: .inr(paise: isRefund ? amount.minorUnits : -amount.minorUnits),
+                merchantText: MerchantText.clean(merchant), status: isTap ? .provisional : .confirmed,
+                eventAt: draft.eventAt, isEventTimeExact: draft.source == .wallet, receivedAt: draft.receivedAt, parserVersion: draft.parserVersion
             )
-            let outcome = try Self.settle(candidate, accountID: accountID, now: now, db)
+            // A card the user picked is no guess, so no other card's report moves it.
+            let isPicked = accountID != draft.accountID
+            let outcome = try Self.settle(candidate, accountID: accountID, isAccountCertain: isPicked, now: now, db)
             try Self.remember(candidate, outcome: outcome.code, now: now, db)
-            switch outcome {
-            case .created(let id), .needsReview(let id):
-                // Only the user knows this amount, so it stays theirs.
-                try EntryOverride(entryID: id, field: .amount, createdAt: now).insert(db)
-            default: break
+            // Only the user knows this amount, so it stays theirs. On an entry that
+            // was here already, another source said what it cost.
+            if let id = outcome.entryID, try Self.evidence(db, for: id).count == 1 {
+                for field in isPicked ? [EntryOverride.Field.amount, .account] : [.amount] {
+                    try EntryOverride(entryID: id, field: field, createdAt: now).insert(db)
+                }
             }
             return outcome
         }
     }
 
-    /// Drops a draft that wasn't a purchase. The tap stays known.
+    /// Drops a draft that wasn't a purchase. The item stays known.
     public func discard(_ draft: PaymentDraft) async throws {
         _ = try await writer.write { db in try draft.delete(db) }
     }
@@ -148,6 +156,6 @@ public enum WalletSample {
             WalletTap(amountText: "₹425.00", merchantText: "Sample Cafe", cardLabel: nil, time: nil, receivedAt: now, accountID: $0)
         }
         try await store.importTaps(from: inbox, now: now)
-        return try await store.awaitingRows(in: DateInterval(start: now - 60, end: now + 60)).first
+        return try await store.awaitingRows(matching: LedgerFilter(interval: DateInterval(start: now - 60, end: now + 60))).first
     }
 }

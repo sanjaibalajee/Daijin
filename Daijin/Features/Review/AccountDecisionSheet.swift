@@ -14,7 +14,7 @@ struct AccountDecisionSheet: View {
     var body: some View {
         NavigationStack {
             Page {
-                AccountChoices(accounts: model.spendingAccounts.filter { $0.kind != .cash }, selection: $accountID)
+                AccountChoices(accounts: accounts, selection: $accountID)
                 Button { adding = .named(by: group.hint) } label: { NewAccountLabel() }
                     .foregroundStyle(.primary)
                     .accessibilityIdentifier("new-account")
@@ -44,6 +44,11 @@ struct AccountDecisionSheet: View {
             }
         }
         .presentsProblems()
+    }
+
+    /// A debit card draws on a bank account, whatever its number looks like.
+    private var accounts: [Account] {
+        model.spendingAccounts.filter { group.hint.instrument == .debitCard ? $0.kind == .bank : $0.kind != .cash }
     }
 
     private func add() {

@@ -172,7 +172,11 @@ extension LedgerStore {
     public func answer(_ question: StatementQuestion, isSame: Bool, now: Date = .now) async throws -> LedgerUndo {
         let id = isSame ? question.match?.id : LedgerEntry.ID.make()
         guard let id else { throw LedgerError.entryNotFound }
-        return try await mutate(scope: { _ in UndoScope(entryIDs: [id], question: question) }) { db in
+        return try await mutate(scope: { db in
+            let row = question.candidate
+            let partners = try isSame ? [] : Self.reversalPartners(ofAmount: row.amount, on: question.accountID, db)
+            return UndoScope(entryIDs: partners.union([id]), question: question)
+        }) { db in
             guard var row = try StatementRowRecord.fetchOne(db, key: ["importID": question.importID, "ordinal": question.ordinal]),
                   row.outcome == .question else { throw LedgerError.entryNotFound }
             var candidate = row.candidate
@@ -180,7 +184,7 @@ extension LedgerStore {
             if isSame {
                 guard try !Self.isOnStatement(db, id) else { throw LedgerError.unsupportedEdit }
                 row.replacedKind = try Self.post(
-                    candidate, to: id, reason: "You confirmed this is the same purchase", isSettled: true, now: now, db
+                    candidate, to: id, reason: Self.confirmedReason, isSettled: true, now: now, db
                 )
             } else {
                 _ = try Self.insertEntry(for: candidate, id: id, accountID: question.accountID, now: now, db)

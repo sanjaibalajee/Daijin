@@ -19,6 +19,8 @@ public enum GmailError: Error, Hashable, Sendable {
     case accessExpired
     /// Signed in without permission to read mail.
     case accessMissing
+    /// The Gmail API isn't enabled in the Google Cloud project this build uses.
+    case apiDisabled
     /// Rate limited or briefly unavailable.
     case busy(retryAfter: TimeInterval?)
     /// One message no longer exists.
@@ -32,6 +34,7 @@ public enum GmailError: Error, Hashable, Sendable {
         case .offline: .offline
         case .accessExpired, .wrongAccount: .accessExpired
         case .accessMissing: .accessMissing
+        case .apiDisabled: .apiDisabled
         case .busy: .busy
         case .notFound, .unexpected: .unexpected
         }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Sends one request. Lets tests stand in for the network.
 public typealias HTTPSend = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
@@ -72,9 +73,10 @@ public struct GmailRESTClient: GmailFetching {
         } catch let error as URLError {
             throw Self.failure(for: error)
         }
-        guard response.statusCode == 200 else { throw Self.failure(for: response, data) }
+        guard [200, 204].contains(response.statusCode) else { throw Self.failure(for: response, data) }
         do {
-            return try JSONDecoder().decode(Response.self, from: data)
+            // A search that finds nothing comes back as 204 without a body.
+            return try JSONDecoder().decode(Response.self, from: response.statusCode == 204 ? Data("{}".utf8) : data)
         } catch {
             // The decoding error would quote the message. Say nothing more.
             throw GmailError.unexpected
@@ -93,6 +95,8 @@ public struct GmailRESTClient: GmailFetching {
         }
     }
 
+    private static let log = Logger(subsystem: "Daijin", category: "Gmail")
+
     private static func failure(for response: HTTPURLResponse, _ data: Data) -> GmailError {
         struct Body: Decodable {
             struct Problem: Decodable {
@@ -102,6 +106,8 @@ public struct GmailRESTClient: GmailFetching {
             var error: Problem?
         }
         let reasons = (try? JSONDecoder().decode(Body.self, from: data))?.error?.errors?.compactMap(\.reason) ?? []
+        // Google's fixed codes only. Never the reply, which can name the account.
+        log.error("Gmail refused: \(response.statusCode, privacy: .public) \(reasons.joined(separator: ","), privacy: .public)")
         let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
         switch response.statusCode {
         case 401: return .accessExpired
@@ -109,6 +115,7 @@ public struct GmailRESTClient: GmailFetching {
             // Google reports some limits as "forbidden".
             let isLimit = reasons.contains { ["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"].contains($0) }
             if isLimit { return .busy(retryAfter: retryAfter) }
+            if reasons.contains("accessNotConfigured") { return .apiDisabled }
             return reasons.contains("insufficientPermissions") ? .accessMissing : .unexpected
         case 404: return .notFound
         case 408, 429, 500...599: return .busy(retryAfter: retryAfter)

@@ -3,14 +3,15 @@ import GRDB
 
 /// Proof that a write belongs to the mailbox session that is still current.
 public struct SourceSession: Hashable, Sendable {
-    public let source: PaymentObservation.Source
+    public let channel: SourceChannel
     public let sourceScope: String
+    public var source: PaymentObservation.Source { channel.source }
     let sessionID: String
 }
 
 extension SourceConnection {
     public var session: SourceSession {
-        SourceSession(source: source, sourceScope: sourceScope, sessionID: sessionID)
+        SourceSession(channel: channel, sourceScope: sourceScope, sessionID: sessionID)
     }
 }
 
@@ -37,14 +38,14 @@ extension LedgerStore {
     /// new session and keeps its progress.
     @discardableResult
     public func connectSource(
-        _ source: PaymentObservation.Source,
+        _ channel: SourceChannel,
         scope: String,
         label: String,
         now: Date = .now
     ) async throws -> SourceConnection {
         guard kind == .personal else { throw LedgerError.wrongLedgerKind }
         return try await writer.write { db in
-            if var existing = try SourceConnection.fetchOne(db, key: source.rawValue) {
+            if var existing = try SourceConnection.fetchOne(db, key: channel.rawValue) {
                 guard existing.sourceScope == scope else { throw LedgerError.anotherSourceConnected }
                 existing.label = label
                 existing.sessionID = UUID().uuidString
@@ -53,7 +54,7 @@ extension LedgerStore {
                 return existing
             }
             let connection = SourceConnection(
-                source: source, sourceScope: scope, label: label, sessionID: UUID().uuidString,
+                channel: channel, sourceScope: scope, label: label, sessionID: UUID().uuidString,
                 hasImported: false, connectedAt: now
             )
             try connection.insert(db)
@@ -61,14 +62,14 @@ extension LedgerStore {
         }
     }
 
-    public func sourceConnection(_ source: PaymentObservation.Source) async throws -> SourceConnection? {
-        try await writer.read { db in try SourceConnection.fetchOne(db, key: source.rawValue) }
+    public func sourceConnection(_ channel: SourceChannel) async throws -> SourceConnection? {
+        try await writer.read { db in try SourceConnection.fetchOne(db, key: channel.rawValue) }
     }
 
     /// Starts a run. Any earlier run for this mailbox can no longer write.
-    func beginSourceSession(_ source: PaymentObservation.Source, scope: String) async throws -> SourceConnection {
+    func beginSourceSession(_ channel: SourceChannel, scope: String) async throws -> SourceConnection {
         try await writer.write { db in
-            guard var connection = try SourceConnection.fetchOne(db, key: source.rawValue), connection.sourceScope == scope else {
+            guard var connection = try SourceConnection.fetchOne(db, key: channel.rawValue), connection.sourceScope == scope else {
                 throw LedgerError.sourceSessionEnded
             }
             connection.sessionID = UUID().uuidString
@@ -79,11 +80,11 @@ extension LedgerStore {
 
     /// Ends the current session at once. Work still under way can't write, and
     /// the saved checkpoint lets a later import continue.
-    public func endSourceSession(_ source: PaymentObservation.Source) async throws {
+    public func endSourceSession(_ channel: SourceChannel) async throws {
         try await writer.write { db in
             try db.execute(
-                sql: "UPDATE sourceConnection SET sessionID = ? WHERE source = ?",
-                arguments: [UUID().uuidString, source.rawValue]
+                sql: "UPDATE sourceConnection SET sessionID = ? WHERE channel = ?",
+                arguments: [UUID().uuidString, channel.rawValue]
             )
         }
     }
@@ -98,7 +99,7 @@ extension LedgerStore {
 
     private static func connection(for session: SourceSession, _ db: Database) throws -> SourceConnection {
         guard
-            let connection = try SourceConnection.fetchOne(db, key: session.source.rawValue),
+            let connection = try SourceConnection.fetchOne(db, key: session.channel.rawValue),
             connection.session == session
         else { throw LedgerError.sourceSessionEnded }
         return connection
@@ -119,10 +120,11 @@ extension LedgerStore {
         }
     }
 
-    /// Alerts an earlier parser gave up on or took for something else.
-    func unreadableItems(session: SourceSession, olderThan parserVersion: String) async throws -> [String] {
+    /// Alerts an earlier parser gave up on or took for something else, a hundred at
+    /// a time, and those it read without their limit.
+    func itemsToReadAgain(session: SourceSession, olderThan parserVersion: String) async throws -> [String] {
         try await writer.read { db in
-            try SourceItem
+            try Self.alertsWithoutFigures(source: session.source, scope: session.sourceScope, db) + SourceItem
                 .filter(Column("source") == session.source.rawValue && Column("sourceScope") == session.sourceScope)
                 .filter(IgnoredReason.worthRetrying.contains(Column("outcome")) && Column("parserVersion") != parserVersion)
                 .order(Column("processedAt").desc)
@@ -144,6 +146,10 @@ extension LedgerStore {
                 }
                 return try self.ingest(candidate, now: now, db)
             }
+            for bill in page.bills {
+                guard bill.source == session.source, bill.sourceScope == session.sourceScope else { throw LedgerError.sourceSessionEnded }
+                try Self.record(bill, now: now, db)
+            }
             for item in page.ignored {
                 try SourceItem(
                     source: session.source, sourceScope: session.sourceScope, sourceItemID: item.sourceItemID,
@@ -158,6 +164,7 @@ extension LedgerStore {
                 // Not simply now: finishing an old import says nothing about since.
                 connection.lastSuccessAt = max(min(completed, now), connection.lastSuccessAt ?? .distantPast)
             }
+            if let from = page.coveredFrom { connection.coveredFrom = min(from, connection.coveredFrom ?? from) }
             try connection.update(db)
             return outcomes
         }
@@ -180,48 +187,61 @@ extension LedgerStore {
         now: Date = .now
     ) async throws -> [IngestOutcome] {
         guard kind == .personal else { throw LedgerError.wrongLedgerKind }
-        return try await writer.write { db in
-            guard try Account.exists(db, key: accountID) else { throw LedgerError.accountNotFound }
-            try AccountBinding(
-                source: source, sourceScope: scope, issuer: hint.issuer, instrument: hint.instrument,
-                digits: hint.digits, accountID: accountID, createdAt: now
-            ).save(db)
+        return try await writer.write { db in try Self.bind(hint, in: scope, of: source, to: accountID, now: now, db) }
+    }
 
-            let waiting = try HeldObservation
-                .filter(Column("source") == source.rawValue && Column("sourceScope") == scope)
-                .filter(Column("issuer") == hint.issuer.rawValue && Column("instrument") == hint.instrument.rawValue)
-                .filter(Column("digits") == hint.digits)
-                .fetchAll(db)
-                .sorted { ($0.candidate.eventAt, $0.sourceItemID) < ($1.candidate.eventAt, $1.sourceItemID) }
-            return try waiting.map { held in
-                try held.delete(db)
-                let outcome = try Self.settle(held.candidate, accountID: accountID, now: now, db)
-                try Self.remember(held.candidate, outcome: outcome.code, now: now, db)
-                return outcome
+    @discardableResult
+    static func bind(
+        _ hint: AccountHint, in scope: String, of source: PaymentObservation.Source, to accountID: Account.ID, now: Date, _ db: Database
+    ) throws -> [IngestOutcome] {
+        guard try Account.exists(db, key: accountID) else { throw LedgerError.accountNotFound }
+        try AccountBinding(
+            source: source, sourceScope: scope, issuer: hint.issuer, instrument: hint.instrument,
+            digits: hint.digits, accountID: accountID, createdAt: now
+        ).save(db)
+
+        // The same number seen elsewhere is the same card, unless the user said
+        // otherwise there. Nobody is asked twice.
+        let waiting = try HeldObservation
+            .filter(Column("issuer") == hint.issuer.rawValue && Column("instrument") == hint.instrument.rawValue)
+            .filter(Column("digits") == hint.digits)
+            .fetchAll(db)
+            .filter { held in
+                if held.source == source, held.sourceScope == scope { return true }
+                return try hint.namesOneNumber && resolveAccount(for: held.candidate, db) == accountID
             }
+            .sorted { ($0.candidate.eventAt, $0.sourceItemID) < ($1.candidate.eventAt, $1.sourceItemID) }
+        let outcomes = try waiting.map { held in
+            try held.delete(db)
+            try keepBinding(of: held.candidate, to: accountID, now: now, db)
+            let outcome = try file(held.candidate, under: accountID, now: now, db)
+            try remember(held.candidate, outcome: outcome.code, now: now, db)
+            return outcome
         }
+        try assignBills(db)
+        return outcomes
     }
 
     /// Drops payments from a card the user doesn't want to track. They stay
     /// known, so the next import doesn't bring them back.
     public func discardHeld(_ hint: AccountHint, in scope: String, of source: PaymentObservation.Source) async throws {
         try await writer.write { db in
-            _ = try HeldObservation
-                .filter(Column("source") == source.rawValue && Column("sourceScope") == scope)
+            let held = try HeldObservation
                 .filter(Column("issuer") == hint.issuer.rawValue && Column("instrument") == hint.instrument.rawValue)
                 .filter(Column("digits") == hint.digits)
-                .deleteAll(db)
+                .fetchAll(db)
+            // Everything the one question was about.
+            for item in held where item.source == source && item.sourceScope == scope
+                || Self.sharesAnswers(hint, in: scope, of: source, with: item.sourceScope, of: item.source) {
+                try item.delete(db)
+            }
         }
     }
 
     /// The account a hint would be filed under today, without changing anything.
     public func account(for hint: AccountHint, in scope: String, of source: PaymentObservation.Source) async throws -> Account.ID? {
         try await writer.read { db in
-            try AccountBinding
-                .filter(Column("source") == source.rawValue && Column("sourceScope") == scope)
-                .filter(Column("issuer") == hint.issuer.rawValue && Column("instrument") == hint.instrument.rawValue)
-                .filter(Column("digits") == hint.digits)
-                .fetchOne(db)?.accountID ?? Self.accountNamed(by: hint, db)
+            try Self.boundAccount(for: hint, in: scope, of: source, db) ?? Self.accountNamed(by: hint, db)
         }
     }
 
@@ -231,7 +251,7 @@ extension LedgerStore {
     func holdsMail() async throws -> Bool {
         try await writer.read { db in
             try Bool.fetchOne(db, sql: """
-                SELECT EXISTS (SELECT 1 FROM sourceConnection WHERE source = 'email')
+                SELECT EXISTS (SELECT 1 FROM sourceConnection WHERE channel IN ('email', 'mail'))
                     OR EXISTS (SELECT 1 FROM observation WHERE source = 'email')
                     OR EXISTS (SELECT 1 FROM heldObservation WHERE source = 'email')
                     OR EXISTS (SELECT 1 FROM sourceItem WHERE source = 'email')
@@ -239,9 +259,10 @@ extension LedgerStore {
         }
     }
 
-    public func sourceSummary(_ source: PaymentObservation.Source) async throws -> SourceSummary? {
+    public func sourceSummary(_ channel: SourceChannel) async throws -> SourceSummary? {
         try await writer.read { db in
-            guard let connection = try SourceConnection.fetchOne(db, key: source.rawValue) else { return nil }
+            guard let connection = try SourceConnection.fetchOne(db, key: channel.rawValue) else { return nil }
+            let source = channel.source
             let key: StatementArguments = [source.rawValue, connection.sourceScope]
             func count(_ sql: String) throws -> Int { try Int.fetchOne(db, sql: sql, arguments: key) ?? 0 }
             let items = "SELECT COUNT(*) FROM sourceItem WHERE source = ? AND sourceScope = ?"
@@ -280,23 +301,44 @@ extension LedgerStore {
 
     /// Forgets the mailbox. With `removingEvidence`, also removes what it
     /// contributed: an entry survives if anything else vouches for it.
-    public func disconnectSource(_ source: PaymentObservation.Source, removingEvidence: Bool, now: Date = .now) async throws {
+    public func disconnectSource(_ channel: SourceChannel, removingEvidence: Bool, now: Date = .now) async throws {
         try await writer.write { db in
-            guard let connection = try SourceConnection.fetchOne(db, key: source.rawValue) else { return }
+            guard let connection = try SourceConnection.fetchOne(db, key: channel.rawValue) else { return }
             try connection.delete(db)
+            if channel == .wallet, let card = connection.accountID { try Self.keepNoticesOn(card, now: now, db) }
             guard removingEvidence else { return }
 
-            let scope = connection.sourceScope
+            let scope = connection.sourceScope, source = connection.source
+            let paid = try Self.paidBills(db)
             let removed = try PaymentObservation
                 .filter(Column("source") == source.rawValue && Column("sourceScope") == scope)
                 .fetchAll(db)
-            for table in ["observation", "heldObservation", "paymentDraft", "sourceItem", "accountBinding"] {
+            for table in ["observation", "heldObservation", "paymentDraft", "sourceItem", "accountBinding", "cardSnapshot", "cardBillSource"] {
                 try db.execute(
                     sql: "DELETE FROM \(table) WHERE source = ? AND sourceScope = ?",
                     arguments: [source.rawValue, scope]
                 )
             }
+            // Bills and limits the user agreed to are theirs.
+            try db.execute(sql: "DELETE FROM cardBill WHERE state <> 'confirmed' AND id NOT IN (SELECT billID FROM cardBillSource)")
             try Self.withdraw(removed, now: now, db)
+            // Unless what paid one has just gone. It would ask to be paid again.
+            for bill in try paid.subtracting(Self.paidBills(db)) { try CardBill.deleteOne(db, key: bill) }
+        }
+    }
+
+    /// Wallet's notifications often name no card and went by the one chosen for
+    /// taps. They stay on it when taps are turned off.
+    private static func keepNoticesOn(_ card: Account.ID, now: Date, _ db: Database) throws {
+        guard try SourceConnection.exists(db, key: SourceChannel.walletNotice.rawValue),
+              let account = try Account.fetchOne(db, key: card), !account.isArchived else { return }
+        for issuer in Set([.other, account.issuer ?? .other]) {
+            for instrument in [AccountHint.Instrument.card, .debitCard] {
+                try AccountBinding(
+                    source: .notification, sourceScope: walletNoticeScope, issuer: issuer, instrument: instrument, digits: "",
+                    accountID: card, createdAt: now
+                ).save(db)
+            }
         }
     }
 }

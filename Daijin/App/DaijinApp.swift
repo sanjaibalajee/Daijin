@@ -11,6 +11,8 @@ struct DaijinApp: App {
         _model = State(initialValue: model)
         // An automation runs without any screen, so this can't wait for one.
         AppDependencyManager.shared.add(dependency: model)
+        // Set before launch ends, or a tap that starts the app is lost.
+        NudgeTap.shared.listen(for: model)
         #if DEBUG
         TapRehearsal.listen(for: model)
         #endif

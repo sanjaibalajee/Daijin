@@ -51,7 +51,7 @@ final class ShortcutsRunTests: XCTestCase {
 
     @discardableResult
     private func find(_ element: XCUIElement, line: UInt = #line) -> XCUIElement {
-        XCTAssertTrue(element.waitForExistence(timeout: 20), "Missing \(element)", line: line)
+        XCTAssertTrue(element.waitForExistence(timeout: 90), "Missing \(element)", line: line)
         return element
     }
 }

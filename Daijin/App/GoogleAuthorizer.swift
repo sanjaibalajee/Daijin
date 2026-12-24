@@ -1,5 +1,6 @@
 import DaijinCore
 import GoogleSignIn
+import os
 import UIKit
 
 /// Google's sign-in, asking for one thing: reading mail.
@@ -99,6 +100,9 @@ final class GoogleAuthorizer: GmailAuthorizing {
             default: next = error.userInfo[NSUnderlyingErrorKey] as? NSError
             }
         }
+        let code = error as NSError
+        Logger(subsystem: "Daijin", category: "Gmail")
+            .error("Google sign-in failed: \(code.domain, privacy: .public) \(code.code, privacy: .public)")
         return GmailError.unexpected
     }
 

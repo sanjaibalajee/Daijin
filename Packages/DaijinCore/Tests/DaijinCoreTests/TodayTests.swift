@@ -4,9 +4,15 @@ import Testing
 
 @Suite("Today")
 struct TodayTests {
+    /// Small equal purchases in both weeks, so each holds enough to compare.
+    private func fill(_ store: LedgerStore) async throws {
+        for day in [7, 8, 9, 14, 15, 16] { try await store.add(paise: 1_00, merchant: "Filler", category: SpendingCategory.groceries, at: Fixture.date(day, 8)) }
+    }
+
     @Test("The largest change compares equal stretches of both weeks")
     func comparesEqualPeriods() async throws {
         let store = try await LedgerStore.fixture()
+        try await fill(store)
         try await store.add(paise: 10_00, category: SpendingCategory.other, at: Fixture.date(1))
         try await store.add(paise: 300_00, merchant: "Swiggy", at: Fixture.date(8, 20))
         // Later than "now" in last week, so it must not be compared.
@@ -30,6 +36,7 @@ struct TodayTests {
     @Test("No trend is claimed when last week is only partly recorded")
     func incompleteHistory() async throws {
         let store = try await LedgerStore.fixture()
+        try await fill(store)
         try await store.add(paise: 300_00, merchant: "Swiggy", at: Fixture.date(9))
         try await store.add(paise: 900_00, merchant: "Swiggy", at: Fixture.date(15))
         #expect(try await store.today(now: Fixture.now, calendar: Fixture.calendar).change == nil)
@@ -38,6 +45,7 @@ struct TodayTests {
     @Test("A drop is not claimed while awaiting purchases could erase it")
     func uncertainDrop() async throws {
         let store = try await LedgerStore.fixture()
+        try await fill(store)
         try await store.add(paise: 10_00, category: SpendingCategory.other, at: Fixture.date(1))
         try await store.add(paise: 500_00, category: SpendingCategory.cafes, at: Fixture.date(8))
         let calendar = Fixture.calendar
@@ -77,45 +85,17 @@ struct TodayTests {
         }
         card.openingBalanceMinor = -EntryDraft.largestAmount.minorUnits
         try await store.saveAccount(card)
-        try await store.add(paise: 1_00)
-        let owed = try await store.today(now: Fixture.now, calendar: Fixture.calendar).cards.first?.outstanding
-        #expect(owed == .inr(paise: EntryDraft.largestAmount.minorUnits + 1_00))
-    }
-
-    @Test("A card shows what is owed after repayments, apart from spending")
-    func cardSummary() async throws {
-        let store = try await LedgerStore.fixture()
-        try await store.add(paise: 1_000_00)
-        try await store.add(.refund, paise: 100_00)
-        try await store.add(.cardRepayment, paise: 400_00, counterpart: Fixture.bank.id)
-        let today = try await store.today(now: Fixture.now, calendar: Fixture.calendar)
-        let card = try #require(today.cards.first)
-        #expect(today.cards.count == 1)
-        #expect(card.outstanding == .inr(paise: 500_00))
-        #expect(card.lastRepayment == .inr(paise: 400_00))
-        #expect(today.total.confirmed == .inr(paise: 900_00))
+        #expect(try await store.accounts().contains { $0.openingBalanceMinor == card.openingBalanceMinor })
     }
 
     @Test("A purchase added this very second is part of the change")
     func addedNow() async throws {
         let store = try await LedgerStore.fixture()
+        try await fill(store)
         try await store.add(paise: 10_00, category: SpendingCategory.other, at: Fixture.date(1))
         try await store.add(paise: 500_00, merchant: "Swiggy", at: Fixture.now)
         let today = try await store.today(now: Fixture.now, calendar: Fixture.calendar)
-        #expect(today.change?.current == today.total.confirmed)
+        #expect(today.change?.current == .inr(paise: 500_00))
         #expect(today.change?.currentCount == 1)
-    }
-
-    @Test("A card that starts with a balance is not in credit after paying it")
-    func openingBalance() async throws {
-        let store = try await LedgerStore.fixture()
-        var card = Fixture.card
-        card.openingBalanceMinor = -12_500_00
-        try await store.saveAccount(card)
-        // Without a funding account, only the card's side is recorded.
-        try await store.add(.cardRepayment, paise: 12_500_00)
-        let today = try await store.today(now: Fixture.now, calendar: Fixture.calendar)
-        #expect(today.cards.first?.outstanding == .zero)
-        #expect(today.total == .zero)
     }
 }

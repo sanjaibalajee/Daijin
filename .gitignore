@@ -14,3 +14,5 @@ DerivedData/
 xcuserdata/
 Google.local.xcconfig
 /Packages/DaijinCore/Tests/DaijinCoreTests/RedactedSamples/
+/Daijin/Resources/Shortcuts/
+*.local.md

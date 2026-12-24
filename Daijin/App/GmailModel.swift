@@ -109,7 +109,7 @@ final class GmailModel {
             }
             await load()
             // Look first. Nothing is added until the user agrees.
-            if summary?.connection.hasImported == true { try await check() } else { try await look(days: 30) }
+            if summary?.connection.hasImported == true { try await check() } else { try await look() }
         }
     }
 
@@ -151,8 +151,17 @@ final class GmailModel {
 
     // MARK: - Importing
 
-    func look(days: Int) {
+    /// - Parameter days: This month and the last when left out.
+    func look(days: Int? = nil) {
         start(.checking(0)) { [self] in try await look(days: days) }
+    }
+
+    /// Reads mail from before the first import.
+    func readEarlier() {
+        start(.checking(0)) { [self] in
+            _ = try await importer?.readEarlier { await self.report(checked: $0) }
+            imports += 1
+        }
     }
 
     func importPreview() {
@@ -199,12 +208,12 @@ final class GmailModel {
         try await importer?.refresh { await self.report(checked: $0) }
     }
 
-    private func look(days: Int) async throws {
+    private func look(days: Int? = nil) async throws {
         activity = .checking(0)
         guard let importer else { return }
         let found = try await importer.preview(days: days) { await self.report(checked: $0) }
         try Task.checkCancellation()
-        if found.payments.isEmpty {
+        if found.payments.isEmpty, found.bills.isEmpty {
             // Nothing to agree to. Noting what was read is what tells "no alerts
             // yet" from "no payments".
             try await importer.save(found)

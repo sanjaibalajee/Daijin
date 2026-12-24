@@ -74,7 +74,13 @@ struct StatementMeaning {
             case (false, true): meaning = .init(.refund, group, .upi, upi.name, isUncertain: !isReversal)
             case (false, false): meaning = isReversal ? .init(.refund, group, .upi, upi.name) : .init(.income, group, .upi, upi.name)
             }
-            if isDebit, paysCard(details, set) { meaning.kind = .cardRepayment }
+            // Here only the full words will do. "Card" and "payment" may be a metro
+            // card and the payer's own remark.
+            if isDebit, namesCreditCard(details, set) {
+                meaning.kind = .cardRepayment
+            } else if meaning.kind == .purchase, BankMessageReader.mayPayCard.isFound(in: upi.name) {
+                meaning.kind = .unresolved
+            }
             meaning.reference = upi.reference.map { (.upi, $0) }
             return meaning
         }
@@ -99,9 +105,18 @@ struct StatementMeaning {
     private static func paysCard(_ details: String, _ words: Set<String>) -> Bool {
         let text = details.lowercased()
         if text.contains("debit card") { return false }
-        if words.isSuperset(of: ["credit", "card"]) || text.contains("creditcard") { return true }
-        return words.contains("card") && !words.isDisjoint(with: ["payment", "bill", "billpay", "autopay", "dues"])
+        if namesCreditCard(details, words) { return true }
+        return words.contains("card") && words.isDisjoint(with: otherCards) && !words.isDisjoint(with: ["payment", "bill", "billpay", "autopay", "dues"])
     }
+
+    private static func namesCreditCard(_ details: String, _ words: Set<String>) -> Bool {
+        let text = details.lowercased()
+        return !text.contains("debit card") && (text.contains("credit card") || text.contains("creditcard"))
+    }
+
+    private static let otherCards: Set<String> = [
+        "gift", "sim", "smart", "metro", "greeting", "greetings", "prepaid", "forex", "travel", "fuel", "id", "visiting", "business", "game", "library",
+    ]
 
     // MARK: - Pieces
 

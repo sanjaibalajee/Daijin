@@ -62,7 +62,9 @@ public final class LedgerVault: Sendable {
                 SELECT COUNT(*) FROM ledgerEntry e
                 WHERE e.isSample = 0 AND NOT EXISTS (
                     SELECT 1 FROM entryLink l WHERE l.kind = 'transferCounterpart' AND l.toEntryID = e.id
-                )
+                ) AND (e.kind <> 'cardRepayment' OR EXISTS (
+                    SELECT 1 FROM entryLink l WHERE l.kind = 'transferCounterpart' AND l.fromEntryID = e.id
+                ))
                 """) ?? 0
         }
     }
@@ -153,7 +155,10 @@ private extension LedgerExport {
     /// Only what the user typed, with the accounts it needs.
     func entriesAddedByUser() -> LedgerExport {
         var copy = self
-        copy.entries = entries.filter { !$0.isSample }
+        // A sample bill marked as paid says nothing about a real one. A repayment
+        // the user typed has an account on each side.
+        let linked = Set(links.filter { $0.kind == .transferCounterpart }.flatMap { [$0.fromEntryID, $0.toEntryID] })
+        copy.entries = entries.filter { !$0.isSample && ($0.kind != .cardRepayment || linked.contains($0.id)) }
         let ids = Set(copy.entries.map(\.id))
         let accountIDs = Set(copy.entries.map(\.accountID))
         copy.observations = observations.filter { ids.contains($0.entryID) }

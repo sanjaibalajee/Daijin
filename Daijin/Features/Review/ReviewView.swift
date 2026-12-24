@@ -4,11 +4,20 @@ import SwiftUI
 struct ReviewView: View {
     @Environment(AppModel.self) private var model
     @State private var deciding: ReviewItem?
+    @State private var isSettlingPeople = false
 
     var body: some View {
         NavigationStack {
             Page {
-                ForEach(model.reviewItems) { item in
+                if people.count >= Self.several {
+                    Button { isSettlingPeople = true } label: {
+                        ReviewLine(symbol: "person.2", title: "\(people.count) payments to people", figure: total(people))
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityHint("Spending, or transfers of your own?")
+                    .accessibilityIdentifier("people")
+                }
+                ForEach(items) { item in
                     Button { deciding = item } label: { ReviewRow(item: item) }
                         .foregroundStyle(.primary)
                         .accessibilityIdentifier("review-item")
@@ -27,6 +36,7 @@ struct ReviewView: View {
             .navigationBarTitleDisplayMode(.inline)
             .marksSample(model.isDemo)
             .ledgerBottomBar(showsAdd: false)
+            .sheet(isPresented: $isSettlingPeople) { PeopleDecisionSheet() }
             .sheet(item: $deciding) { item in
                 switch item {
                 case .unknownMerchant(let group):
@@ -47,14 +57,45 @@ struct ReviewView: View {
                     StatementRowSheet(question: question)
                 case .possibleTransfer(let pair):
                     TransferDecisionSheet(pair: pair)
+                case .cardBill(let proposal):
+                    BillEditor(subject: .proposal(proposal))
+                case .cardLimit(let proposal):
+                    CreditLimitEditor(subject: .proposal(proposal))
                 }
             }
         }
     }
 }
 
-private struct ReviewRow: View {
-    var item: ReviewItem
+extension ReviewView {
+    /// From here on, one question about all of them beats one about each.
+    private static let several = 3
+
+    private var people: [EntryRow] { model.reviewItems.unidentifiedPayments }
+
+    private var items: [ReviewItem] {
+        let together = Set(people.count < Self.several ? [] : people.map(\.id))
+        return model.reviewItems.filter {
+            if case .unidentifiedPayment(let row) = $0 { !together.contains(row.id) } else { true }
+        }
+    }
+
+    private func total(_ rows: [EntryRow]) -> Money? { try? Money.sum(rows.map(\.entry.amount.magnitude)) }
+}
+
+extension [ReviewItem] {
+    /// Payments that are either spending or a transfer, newest first.
+    var unidentifiedPayments: [EntryRow] {
+        compactMap { if case .unidentifiedPayment(let row) = $0, row.entry.amount.currencyCode == Money.zero.currencyCode { row } else { nil } }
+            .sorted { $0.entry.occurredAt > $1.entry.occurredAt }
+    }
+}
+
+private struct ReviewLine: View {
+    var symbol: String
+    var title: String
+    /// `nil` when nobody knows how much.
+    var figure: Money?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -66,17 +107,24 @@ private struct ReviewRow: View {
                 .frame(minWidth: 28, alignment: typeSize.isAccessibilitySize ? .leading : .center)
                 .accessibilityHidden(true)
             Text(title).frame(maxWidth: .infinity, alignment: .leading)
-            if item.isMissingAmount {
-                Text("No amount").foregroundStyle(Color.secondaryInk)
+            if let figure {
+                AmountText(money: figure).foregroundStyle(Color.secondaryInk)
             } else {
-                AmountText(money: item.atStake).foregroundStyle(Color.secondaryInk)
+                Text("No amount").foregroundStyle(Color.secondaryInk)
             }
         }
         .multilineTextAlignment(.leading)
         .padding(.vertical, typeSize.isAccessibilitySize ? 12 : 0)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityHint(question)
+    }
+}
+
+private struct ReviewRow: View {
+    var item: ReviewItem
+
+    var body: some View {
+        ReviewLine(symbol: symbol, title: title, figure: item.isMissingAmount ? nil : item.figure).accessibilityHint(question)
     }
 
     private var symbol: String {
@@ -84,11 +132,13 @@ private struct ReviewRow: View {
         case .unknownMerchant: "storefront"
         case .unidentifiedPayment: "person"
         case .possibleDuplicate: "square.on.square"
-        case .alertsToCheck(let group): StatementLayout(version: group.parserVersion) != nil ? "doc.text" : group.rows.contains { $0.sources == [.wallet] } ? "wave.3.right" : "envelope"
+        case .alertsToCheck(let group): StatementLayout(version: group.parserVersion) != nil ? "doc.text" : group.symbol
         case .statementRow: "doc.text"
         case .possibleTransfer: "arrow.left.arrow.right"
-        case .unknownAccount: "creditcard"
-        case .draft, .unmatchedTaps, .declined: "wave.3.right"
+        case .unknownAccount, .cardLimit: "creditcard"
+        case .cardBill: "calendar"
+        case .draft(let draft): draft.source.symbol
+        case .unmatchedTaps, .declined: "wave.3.right"
         }
     }
 
@@ -102,7 +152,9 @@ private struct ReviewRow: View {
         case .declined(let row): row.entry.merchantName
         case .statementRow(let question): question.candidate.merchantText
         case .possibleTransfer(let pair): pair.bank.entry.merchantName
-        case .draft(let draft): draft.merchantText.isEmpty ? "Apple Pay tap" : draft.merchantText
+        case .cardBill(let proposal): "\(proposal.name), due \(proposal.bill.dueAt.bankDay)"
+        case .cardLimit(let proposal): proposal.title
+        case .draft(let draft): draft.merchantText.isEmpty ? draft.source.unclearTitle : draft.merchantText
         case .unmatchedTaps(let group): group.rows.count == 1 ? group.rows[0].entry.merchantName : "Apple Pay taps"
         }
     }
@@ -119,6 +171,8 @@ private struct ReviewRow: View {
         case .declined: "The bank says this was declined"
         case .statementRow: "A statement row that may be a purchase you already have"
         case .possibleTransfer: "Did this pay your card?"
+        case .cardBill: "A bill your bank emailed about. It isn’t saved yet"
+        case .cardLimit(let proposal): proposal.current == nil ? "The limit your bank printed. It isn’t saved yet" : "Your bank printed another limit"
         case .unmatchedTaps(let group):
             group.rows.count == 1 ? "No bank has confirmed this tap" : "No bank has confirmed these \(group.rows.count) taps"
         case .unknownAccount(let group):

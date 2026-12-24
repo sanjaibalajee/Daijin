@@ -45,8 +45,9 @@ struct WalletTapReadingTests {
     func labelIsNotKept() throws {
         let tap = read("₹425", card: "HSBC Visa •••• 9876")
         #expect(tap.labelIssuer == .hsbc)
+        #expect("HSBC Visa •••• 9876 \(UUID().uuidString)".showsNumber("9876"))
         let stored = String(decoding: try JSONEncoder().encode(tap), as: UTF8.self)
-        #expect(!stored.contains("9876") && !stored.contains("Visa"))
+        #expect(!stored.showsNumber("9876") && !stored.contains("Visa"))
         #expect(!"\(tap)".contains("Mocha") && !"\(tap)".contains("425"))
     }
 }

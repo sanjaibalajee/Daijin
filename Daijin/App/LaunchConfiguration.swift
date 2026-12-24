@@ -1,5 +1,8 @@
 import DaijinCore
 import Foundation
+#if DEBUG
+import UIKit
+#endif
 
 /// Where this launch keeps its data.
 struct LaunchConfiguration {
@@ -7,18 +10,32 @@ struct LaunchConfiguration {
     var defaults: UserDefaults
     var gmail: GmailModel
     var wallet: WalletModel
+    var sms: MessageModel
+    var mail: MessageModel
+    var walletNotices: MessageModel
+    var bankNotices: MessageModel
 
     static var current: LaunchConfiguration {
         let base = URL.applicationSupportDirectory
         #if DEBUG
         // UI tests run against their own folder so they never touch a real ledger.
         if let name = testLedger, !name.isEmpty {
+            // A test waits for every animation to end, dozens of times.
+            UIView.setAnimationsEnabled(false)
+            // Straight to the sample, to look at a screen without tapping there.
+            if ProcessInfo.processInfo.environment["DAIJIN_OPEN_SAMPLE"] != nil {
+                UserDefaults(suiteName: "uitests.\(name)")?.set("demo", forKey: "activeLedger")
+            }
             return LaunchConfiguration(
                 ledgerDirectory: base.appending(path: "UITests/\(name)", directoryHint: .isDirectory),
                 defaults: UserDefaults(suiteName: "uitests.\(name)") ?? .standard,
                 // Tests never reach Google, whatever they tap.
                 gmail: .rehearsal(ProcessInfo.processInfo.environment["DAIJIN_FAKE_GMAIL"] ?? ""),
-                wallet: wallet(in: base.appending(path: "UITests/\(name)-wallet", directoryHint: .isDirectory))
+                wallet: wallet(in: base.appending(path: "UITests/\(name)-wallet", directoryHint: .isDirectory)),
+                sms: messages(.sms, in: base.appending(path: "UITests/\(name)-sms", directoryHint: .isDirectory)),
+                mail: messages(.mail, in: base.appending(path: "UITests/\(name)-mail", directoryHint: .isDirectory)),
+                walletNotices: messages(.walletNotice, in: base.appending(path: "UITests/\(name)-wallet-notices", directoryHint: .isDirectory)),
+                bankNotices: messages(.bankNotice, in: base.appending(path: "UITests/\(name)-bank-notices", directoryHint: .isDirectory))
             )
         }
         #endif
@@ -26,7 +43,11 @@ struct LaunchConfiguration {
             ledgerDirectory: base.appending(path: "Ledgers", directoryHint: .isDirectory),
             defaults: .standard,
             gmail: .live(),
-            wallet: wallet(in: base.appending(path: "Wallet", directoryHint: .isDirectory))
+            wallet: wallet(in: base.appending(path: "Wallet", directoryHint: .isDirectory)),
+            sms: messages(.sms, in: base.appending(path: "Messages", directoryHint: .isDirectory)),
+            mail: messages(.mail, in: base.appending(path: "Mail", directoryHint: .isDirectory)),
+            walletNotices: messages(.walletNotice, in: base.appending(path: "WalletNotifications", directoryHint: .isDirectory)),
+            bankNotices: messages(.bankNotice, in: base.appending(path: "BankNotifications", directoryHint: .isDirectory))
         )
     }
 
@@ -35,6 +56,13 @@ struct LaunchConfiguration {
         WalletModel(
             inbox: WalletInbox(directory: directory),
             sampleDirectory: .temporaryDirectory.appending(path: "WalletSample", directoryHint: .isDirectory)
+        )
+    }
+
+    private static func messages(_ channel: SourceChannel, in directory: URL) -> MessageModel {
+        MessageModel(
+            inbox: MessageInbox(directory: directory, channel: channel),
+            sampleDirectory: .temporaryDirectory.appending(path: "MessageSample", directoryHint: .isDirectory)
         )
     }
 

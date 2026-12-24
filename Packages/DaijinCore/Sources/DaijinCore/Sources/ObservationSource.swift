@@ -1,13 +1,15 @@
 import Foundation
 
-// Boundaries for every source. Gmail uses them today. Wallet, SMS and statement
-// adapters plug in here without changing the ledger.
+// Boundaries for every source. Adapters plug in here without changing the ledger.
 
 /// The card or account a bank named in an alert, before the user has said which
 /// of their accounts it is.
 public struct AccountHint: Hashable, Codable, Sendable {
     public enum Instrument: String, Codable, Sendable {
         case card
+        /// Its digits are the card's own. They never identify the bank account
+        /// behind it, so the user says which one it draws from.
+        case debitCard
         case account
     }
 
@@ -22,6 +24,9 @@ public struct AccountHint: Hashable, Codable, Sendable {
         self.instrument = instrument
         self.digits = digits
     }
+
+    /// Four digits at a known bank. Fewer could belong to several cards.
+    var namesOneNumber: Bool { Account.isValidLastFour(digits) && issuer != .other }
 }
 
 /// A parsed payment that has not been matched to an entry yet.
@@ -49,9 +54,14 @@ public struct ObservationCandidate: Hashable, Codable, Sendable {
     /// `false` when the source gave a date without a time, or neither.
     public var isEventTimeExact: Bool
     public var receivedAt: Date
+    /// A forwarded email, where `receivedAt` is the second the bank sent it.
+    /// Optional, so payments held by an earlier version still open.
+    public var isSentToTheSecond: Bool?
     public var parserVersion: String
     /// The reading is not trusted enough to count without the user.
     public var needsCheck: Bool
+    /// What the bank printed about the card itself. Optional for the same reason.
+    public var cardFigures: CardFigures?
 
     public init(
         source: PaymentObservation.Source,
@@ -70,8 +80,10 @@ public struct ObservationCandidate: Hashable, Codable, Sendable {
         eventAt: Date,
         isEventTimeExact: Bool = true,
         receivedAt: Date,
+        isSentToTheSecond: Bool? = nil,
         parserVersion: String,
-        needsCheck: Bool = false
+        needsCheck: Bool = false,
+        cardFigures: CardFigures? = nil
     ) {
         self.source = source
         self.transport = transport
@@ -89,8 +101,10 @@ public struct ObservationCandidate: Hashable, Codable, Sendable {
         self.eventAt = eventAt
         self.isEventTimeExact = isEventTimeExact
         self.receivedAt = receivedAt
+        self.isSentToTheSecond = isSentToTheSecond
         self.parserVersion = parserVersion
         self.needsCheck = needsCheck
+        self.cardFigures = cardFigures
     }
 }
 
@@ -124,7 +138,7 @@ public enum IgnoredReason: String, Codable, Sendable, CaseIterable {
     case unreadable
 
     /// Read again after a parser update, which may find a payment after all.
-    static let worthRetrying: [String] = [unreadable, notAPayment].map(\.rawValue)
+    static let worthRetrying: [String] = [unreadable, notAPayment, statement, moneyIn, cardRepayment].map(\.rawValue)
 }
 
 /// Where a source stands, in terms Settings can show directly. Each case has
@@ -152,12 +166,16 @@ public enum SourceStatus: Hashable, Sendable {
 /// One page of candidates and the checkpoint to resume from after it is saved.
 public struct ObservationPage: Sendable {
     public var candidates: [ObservationCandidate]
+    /// Card bills, which wait for the user.
+    public var bills: [BillNotice] = []
     /// Items read and set aside. Saved with the candidates so both are known.
     public var ignored: [IgnoredItem]
     /// `nil` once the whole window is processed.
     public var nextCheckpoint: String?
     /// Set on the last page only: everything up to here has been processed.
     public var completedThrough: Date?
+    /// Set with it: where the stretch that is now complete began.
+    public var coveredFrom: Date?
 
     public init(
         candidates: [ObservationCandidate],
@@ -170,6 +188,8 @@ public struct ObservationPage: Sendable {
         self.nextCheckpoint = nextCheckpoint
         self.completedThrough = completedThrough
     }
+
+    var itemCount: Int { candidates.count + bills.count + ignored.count }
 }
 
 /// A source Daijin asks for new items, such as Gmail. (Phase 2)
@@ -226,5 +246,7 @@ public enum IngestOutcome: Hashable, Sendable {
     case needsAccount
     /// Waiting, outside the ledger, for the user to say how much it was.
     case needsAmount
+    /// Not a payment. What it said about a card waits in Review.
+    case noted
     case replay
 }

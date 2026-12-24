@@ -16,6 +16,8 @@ struct UndoScope: Sendable {
     var ruleKeys: Set<String> = []
     /// The statement row an answer was about.
     var question: StatementQuestion?
+    /// The change is about limits and bills.
+    var includesCards = false
 }
 
 /// The stored rows for an `UndoScope` at one moment.
@@ -27,6 +29,9 @@ struct LedgerCapture: Equatable, Sendable {
     var rules: [MerchantRule]
     /// Rows waiting for an answer about these entries.
     var statementRows: [StatementRowRecord]
+    /// The evidence its source still remembers. Removing a source forgets it.
+    var knownItems: Set<PaymentObservation.ID>
+    var cards: CardCapture?
 
     init(_ db: Database, scope: UndoScope) throws {
         let ids = scope.entryIDs.sorted { $0.rawValue < $1.rawValue }
@@ -49,6 +54,14 @@ struct LedgerCapture: Equatable, Sendable {
                 || Column("importID") == scope.question?.importID && Column("ordinal") == scope.question?.ordinal)
             .order(Column("importID"), Column("ordinal"))
             .fetchAll(db)
+        knownItems = try Self.knownItems(observations, db)
+        cards = scope.includesCards ? try CardCapture(db) : nil
+    }
+
+    static func knownItems(_ observations: [PaymentObservation], _ db: Database) throws -> Set<PaymentObservation.ID> {
+        Set(try observations.filter {
+            try SourceItem.exists(db, key: ["source": $0.source.rawValue, "sourceScope": $0.sourceScope, "sourceItemID": $0.sourceItemID])
+        }.map(\.id))
     }
 
     /// Replaces whatever the scope holds now with this capture.
@@ -68,6 +81,7 @@ struct LedgerCapture: Equatable, Sendable {
         for override in overrides { try override.insert(db) }
         for rule in rules { try rule.insert(db) }
         for row in statementRows { try row.update(db) }
+        try cards?.restore(db)
     }
 }
 
@@ -82,6 +96,10 @@ extension LedgerStore {
             // The statement it came from was undone meanwhile.
             for scope in Set(undo.before.observations.filter { $0.source == .statement }.map(\.sourceScope)) {
                 guard try StatementImport.exists(db, key: scope) else { throw LedgerError.changedSinceUndo }
+            }
+            // Or its source was turned off, and what it added removed for good.
+            guard try undo.before.knownItems.isSubset(of: LedgerCapture.knownItems(undo.before.observations, db)) else {
+                throw LedgerError.changedSinceUndo
             }
             do {
                 try undo.before.restore(db, scope: undo.scope)

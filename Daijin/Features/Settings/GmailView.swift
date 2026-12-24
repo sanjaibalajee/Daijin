@@ -34,7 +34,7 @@ struct GmailView: View {
             Gap()
             promise("envelope", "Opens only Axis and HSBC alerts, sent or forwarded to you")
             promise("iphone", "Reads them on this iPhone, nowhere else")
-            promise("indianrupeesign", "Keeps the amount, shop, date and card, not the email")
+            promise("indianrupeesign", "Keeps payments, card limits and bills, not the email")
             promise("lock", "Never sends, changes or deletes mail")
             Gap()
             Text(gmail.wasReadingRefused
@@ -78,10 +78,18 @@ struct GmailView: View {
 
             row("Account", summary.connection.label)
             row("Last check", summary.connection.lastSuccessAt?.stamp ?? "Never")
+            if summary.connection.hasImported, let start = summary.connection.coveredFrom {
+                row("Read since", start.bankDay)
+            }
             if summary.payments > 0 { row("Payments found", summary.payments.formatted()) }
             if summary.unreadable > 0 { row("Couldn’t read", summary.unreadable.formatted()) }
             ForEach(summary.bindings, id: \.hint) { AccountHintRow(hint: $0.hint, hasImported: true) }
             Gap()
+            if summary.connection.hasImported, summary.connection.coveredFrom != nil, summary.connection.checkpoint == nil {
+                Button("Read 90 days further back") { gmail.readEarlier() }
+                    .disabled(gmail.activity != nil)
+                    .accessibilityIdentifier("read-earlier")
+            }
             Button("Disconnect", role: .destructive) { isDisconnecting = true }
                 .foregroundStyle(.red)
                 .disabled(gmail.activity == .disconnecting || gmail.activity == .connecting)
@@ -138,7 +146,7 @@ struct GmailView: View {
             case .accessMissing:
                 WideButton("Allow access") { gmail.connect() }
             case .readyToPreview:
-                WideButton("See the last 30 days") { gmail.look(days: 30) }
+                WideButton("See this month and last") { gmail.look() }
             case .waitingForFirstAlert, .ready:
                 WideButton("Check now") { gmail.refresh() }
             case .noMatches:
@@ -151,7 +159,7 @@ struct GmailView: View {
                 WideButton("Finish importing") { gmail.refresh() }
             case .offline, .needsAttention:
                 WideButton("Try again") {
-                    if summary.connection.hasImported { gmail.refresh() } else { gmail.look(days: 30) }
+                    if summary.connection.hasImported { gmail.refresh() } else { gmail.look() }
                 }
             }
         }
@@ -200,6 +208,15 @@ private struct GmailPreviewList: View {
     var preview: GmailPreview
     @Environment(AppModel.self) private var model
 
+    private var title: String {
+        switch (preview.payments.count, preview.bills.count) {
+        case (0, 1): "Import 1 bill"
+        case (0, let bills): "Import \(bills) bills"
+        case (1, _): "Import 1 payment"
+        case (let payments, _): "Import \(payments) payments"
+        }
+    }
+
     var body: some View {
         Page {
             ForEach(preview.accounts, id: \.self) { AccountHintRow(hint: $0) }
@@ -208,12 +225,18 @@ private struct GmailPreviewList: View {
                     .accessibilityElement(children: .combine)
             }
             Gap()
+            // Bills are only added to Review, where each is looked at once more.
+            ForEach(preview.bills, id: \.sourceItemID) { bill in
+                FigureRow(name: bill.hint.billTitle, figure: "\(bill.total.formatted()), due \(bill.dueAt.bankDay)", icon: "calendar")
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("bill-row")
+            }
             ForEach(preview.payments, id: \.sourceItemID) { PaymentRow(payment: $0) }
         }
         .bottomAction {
             if model.gmail.activity == nil {
                 VStack(spacing: Space.small) {
-                    WideButton(preview.payments.count == 1 ? "Import 1 payment" : "Import \(preview.payments.count) payments") {
+                    WideButton(title) {
                         model.gmail.importPreview()
                     }
                     .accessibilityIdentifier("import-gmail")
@@ -283,7 +306,8 @@ extension Account {
             name: "\(bank) \(isCard ? "Credit Card" : "Bank")".trimmingCharacters(in: .whitespaces),
             kind: isCard ? .creditCard : .bank,
             issuer: hint.issuer,
-            lastFour: isValidLastFour(hint.digits) ? hint.digits : nil,
+            // A debit card's digits aren't its account's.
+            lastFour: hint.instrument != .debitCard && isValidLastFour(hint.digits) ? hint.digits : nil,
             createdAt: .now
         )
     }
