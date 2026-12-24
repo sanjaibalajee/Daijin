@@ -338,6 +338,20 @@ enum LedgerSchema {
                     WHERE channel = 'email' AND hasImported = 1 AND (coveredFrom IS NULL OR coveredFrom > strftime('%Y-%m-%d %H:%M:%f', connectedAt, '-3 days'));
                 """)
         }
+        migrator.registerMigration("v10.visits") { db in
+            try db.execute(sql: """
+                -- Which entry stands behind a visit in the journal, a separate file.
+                -- All the ledger knows of a visit is its made-up identifier.
+                CREATE TABLE visitLink (
+                    visitID TEXT PRIMARY KEY NOT NULL,
+                    entryID TEXT NOT NULL REFERENCES ledgerEntry(id) ON DELETE CASCADE,
+                    -- The tap or message the visit was captured from, if any.
+                    sourceItemID TEXT,
+                    createdAt TEXT NOT NULL
+                ) STRICT;
+                CREATE INDEX visitLink_entryID ON visitLink(entryID);
+                """)
+        }
         return migrator
     }
 
@@ -350,7 +364,7 @@ enum LedgerSchema {
     }
 
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["cardBillSource", "cardBill", "refusedLimit", "creditLimitCard", "creditLimit", "cardSnapshot", "monthlyBudget", "categoryTarget", "statementRow", "statementImport", "paymentDraft", "heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
+        for table in ["visitLink", "cardBillSource", "cardBill", "refusedLimit", "creditLimitCard", "creditLimit", "cardSnapshot", "monthlyBudget", "categoryTarget", "statementRow", "statementImport", "paymentDraft", "heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
     }

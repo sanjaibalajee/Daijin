@@ -63,7 +63,48 @@ extension DemoLedger {
             .init(id: "card-fee", day: -22, hour: 6, minute: 0, merchant: "Card late fee", paise: -236_00, account: card, method: .card, kind: .fee, lifecycle: .posted, category: SpendingCategory.fees, evidence: [.statement]),
         ]
 
-        return today + thisWeek + lastWeek + earlier + olderMonths
+        return today + thisWeek + lastWeek + earlier + olderMonths + eatingOut
+    }()
+
+    /// Cafés and restaurants the invented person went to, for the demo journal's
+    /// visits to stand on. Every shop is made up. None falls in the demo's
+    /// current week, whose totals the screens and their tests know by heart.
+    static let eatingOut: [Payment] = {
+        let card = axisCardID, other = hsbcCardID, bank = hsbcSavingsID
+        func paid(
+            _ id: String, _ day: Int, _ hour: Int, _ minute: Int, _ merchant: String, _ rupees: Int64, _ account: Account.ID,
+            _ method: LedgerEntry.PaymentMethod
+        ) -> Payment {
+            let evidence: [Evidence] = account == bank ? [.sms] : method == .applePay ? [.tap, .sms, .statement] : [.sms, .statement]
+            return .init(
+                id: id, day: day, hour: hour, minute: minute, merchant: merchant, paise: -rupees * 100, account: account, method: method,
+                lifecycle: account == bank ? .confirmed : .posted, category: SpendingCategory.cafes, evidence: evidence
+            )
+        }
+        return [
+            paid("kaapi-1", -135, 8, 20, "Kaapi Kadai", 60, bank, .upi),
+            paid("kaapi-2", -96, 8, 45, "Kaapi Kadai", 110, bank, .upi),
+            paid("kaapi-3", -61, 9, 5, "Kaapi Kadai", 60, bank, .upi),
+            paid("kaapi-4", -33, 8, 30, "Kaapi Kadai", 150, bank, .upi),
+            paid("kaapi-5", -9, 8, 40, "Kaapi Kadai", 60, bank, .upi),
+            paid("kaapi-6", -2, 8, 15, "Kaapi Kadai", 95, bank, .upi),
+            paid("bakehouse-1", -75, 17, 10, "Marina Bakehouse", 340, card, .applePay),
+            paid("bakehouse-2", -20, 10, 30, "Marina Bakehouse", 280, card, .card),
+            paid("thinnai-1", -110, 13, 15, "Thinnai Tiffin Room", 220, bank, .upi),
+            paid("thinnai-2", -47, 20, 5, "Thinnai Tiffin Room", 180, bank, .upi),
+            paid("thinnai-3", -5, 13, 10, "Thinnai Tiffin Room", 240, bank, .upi),
+            paid("brew-1", -68, 21, 40, "Adyar Brew Works", 1_150, other, .card),
+            paid("brew-2", -26, 21, 15, "Adyar Brew Works", 890, other, .card),
+            paid("neithal-1", -40, 14, 20, "Neithal Seafood Kitchen", 780, card, .card),
+            paid("poonga-1", -54, 16, 40, "Poonga Café", 420, card, .applePay),
+            paid("sakkarai-1", -29, 21, 0, "Sakkarai Ice Cream", 260, bank, .upi),
+            paid("pizzeria-1", -88, 20, 50, "Tower Park Pizzeria", 640, card, .card),
+            paid("pizzeria-2", -17, 21, 5, "Tower Park Pizzeria", 720, card, .card),
+            paid("biryani-1", -124, 14, 5, "Mount Road Biryani Mahal", 380, bank, .upi),
+            paid("biryani-2", -8, 13, 50, "Mount Road Biryani Mahal", 320, bank, .upi),
+            paid("burger-1", -100, 20, 15, "Indiranagar Burger Garage", 520, other, .applePay),
+            paid("burger-2", -38, 13, 35, "Indiranagar Burger Garage", 480, other, .card),
+        ]
     }()
 
     /// Five more months of ordinary life, 30 days apart, so there is a past to

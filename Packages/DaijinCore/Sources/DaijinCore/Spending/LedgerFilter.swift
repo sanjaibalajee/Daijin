@@ -28,6 +28,9 @@ public struct LedgerFilter: Hashable, Sendable {
     /// Categories counted by the weekly flexible limit. Uncategorized purchases
     /// count, payments that may be transfers do not.
     public var flexibleOnly: Bool
+    /// Only the entries that paid for these visits. An entry behind two of them
+    /// is still one entry.
+    public var visitIDs: Set<Visit.ID>?
 
     public init(
         interval: DateInterval? = nil,
@@ -39,7 +42,8 @@ public struct LedgerFilter: Hashable, Sendable {
         searchText: String = "",
         merchantKey: String? = nil,
         isDecided: Bool? = nil,
-        flexibleOnly: Bool = false
+        flexibleOnly: Bool = false,
+        visitIDs: Set<Visit.ID>? = nil
     ) {
         self.interval = interval
         self.category = category
@@ -51,6 +55,7 @@ public struct LedgerFilter: Hashable, Sendable {
         self.merchantKey = merchantKey
         self.isDecided = isDecided
         self.flexibleOnly = flexibleOnly
+        self.visitIDs = visitIDs
     }
 
     public static let everything = LedgerFilter()
@@ -99,6 +104,10 @@ public struct LedgerFilter: Hashable, Sendable {
                     OR EXISTS (SELECT 1 FROM category c WHERE c.id = e.categoryID AND c.isFlexible)
                 )
                 """)
+        }
+        if let visitIDs {
+            let ids = visitIDs.sorted { $0.rawValue < $1.rawValue }
+            conditions.append(ids.isEmpty ? "0" : "e.id IN (SELECT entryID FROM visitLink WHERE visitID IN \(ids))")
         }
         return conditions.map { "(\($0))" as SQL }.joined(separator: " AND ")
     }

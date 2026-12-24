@@ -115,6 +115,11 @@ extension LedgerStore {
             observation.entryID = newID
             observation.matchReason = "You separated this from \(original.merchantName)"
             try observation.update(db)
+            // A visit captured from this very tap or message goes where it goes.
+            try db.execute(
+                sql: "UPDATE visitLink SET entryID = ? WHERE entryID = ? AND sourceItemID = ?",
+                arguments: [newID, original.id, observation.sourceItemID]
+            )
         }
         return LedgerChange(entryID: newID, undo: undo)
     }

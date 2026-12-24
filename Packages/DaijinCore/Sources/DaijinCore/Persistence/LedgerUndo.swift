@@ -8,6 +8,10 @@ public struct LedgerUndo: Sendable {
     let scope: UndoScope
     let before: LedgerCapture
     let after: LedgerCapture
+    /// The visits these entries stood behind, kept apart from the captures: the
+    /// journal may link a visit at any moment, and that must not refuse an undo.
+    let visitsBefore: [VisitLink]
+    let visitsAfter: [VisitLink]
 }
 
 /// The entries and merchant rules one change is allowed to touch.
@@ -101,8 +105,10 @@ extension LedgerStore {
             guard try undo.before.knownItems.isSubset(of: LedgerCapture.knownItems(undo.before.observations, db)) else {
                 throw LedgerError.changedSinceUndo
             }
+            let visits = try VisitLink.touching(undo.scope.entryIDs, or: undo.visitsBefore + undo.visitsAfter, db)
             do {
                 try undo.before.restore(db, scope: undo.scope)
+                try VisitLink.restore(before: undo.visitsBefore, after: undo.visitsAfter, current: visits, db)
             } catch let error as DatabaseError where error.resultCode == .SQLITE_CONSTRAINT {
                 // An account or linked entry this change relied on is gone.
                 throw LedgerError.changedSinceUndo
@@ -118,8 +124,12 @@ extension LedgerStore {
         try await writer.write { db in
             let scope = try scope(db)
             let before = try LedgerCapture(db, scope: scope)
+            let visitsBefore = try VisitLink.touching(scope.entryIDs, db)
             try change(db)
-            return LedgerUndo(scope: scope, before: before, after: try LedgerCapture(db, scope: scope))
+            return LedgerUndo(
+                scope: scope, before: before, after: try LedgerCapture(db, scope: scope),
+                visitsBefore: visitsBefore, visitsAfter: try VisitLink.touching(scope.entryIDs, db)
+            )
         }
     }
 }

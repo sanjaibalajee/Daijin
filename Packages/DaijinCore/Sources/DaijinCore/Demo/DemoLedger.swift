@@ -151,7 +151,7 @@ enum DemoLedger {
         }
     }
 
-    private static func moment(day: Int, _ hour: Int, _ minute: Int, weekStart: Date, calendar: Calendar) -> Date {
+    static func moment(day: Int, _ hour: Int, _ minute: Int, weekStart: Date, calendar: Calendar) -> Date {
         let date = calendar.date(byAdding: .day, value: day, to: weekStart) ?? weekStart
         return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: date) ?? date
     }

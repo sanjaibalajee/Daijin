@@ -26,6 +26,8 @@ public struct LedgerExport: Codable, Equatable, Sendable {
     /// Which cards each of those covers.
     public var creditLimitCards: [Account.ID: CreditLimit.ID]
     public var cardBills: [CardBill]
+    /// Which entry paid for which visit. The visits are in the journal's own file.
+    public var visitLinks: [VisitLink]
 
     public func jsonData() throws -> Data {
         let encoder = JSONEncoder()
@@ -91,7 +93,8 @@ extension LedgerStore {
                 statements: try StatementImport.order(Column("importedAt"), Column("id")).fetchAll(db),
                 creditLimits: try CreditLimit.order(Column("id")).fetchAll(db),
                 creditLimitCards: Dictionary(uniqueKeysWithValues: try CreditLimitCard.fetchAll(db).map { ($0.accountID, $0.limitID) }),
-                cardBills: try CardBill.order(Column("dueAt"), Column("id")).fetchAll(db)
+                cardBills: try CardBill.order(Column("dueAt"), Column("id")).fetchAll(db),
+                visitLinks: try VisitLink.order(Column("visitID")).fetchAll(db)
             )
         }
     }

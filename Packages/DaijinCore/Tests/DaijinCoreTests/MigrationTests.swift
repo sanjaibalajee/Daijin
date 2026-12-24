@@ -225,4 +225,43 @@ struct MigrationTests {
         let after = try #require(try await store.cardStandings().first)
         #expect(after.limit?.amount == .inr(paise: 1_00_000_00) && after.bill?.isPaid == false)
     }
+
+    /// A ledger from before the map journal.
+    @Test("Payments stay as they were, none belongs to a visit, and one can be tied to a visit")
+    func upgradesToVisits() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "old.sqlite")
+        let coffee = LedgerEntry(
+            id: .init("coffee"), accountID: Fixture.card.id, kind: .purchase, lifecycle: .confirmed, amount: .inr(paise: -180_00),
+            merchantName: "Kaapi Kiosk", merchantKey: "kaapi kiosk", categoryID: SpendingCategory.cafes, categorySource: .explicit,
+            paymentMethod: .card, occurredAt: Fixture.date(12), createdAt: Fixture.now
+        )
+        do {
+            let old = try DatabaseQueue(path: url.path(percentEncoded: false))
+            try LedgerSchema.migrator.migrate(old, upTo: "v9.cards")
+            try await old.write { db in
+                try LedgerInfo(kind: .personal, createdAt: Fixture.now).insert(db)
+                try LedgerSchema.insertEssentials(db, now: Fixture.now)
+                try Fixture.card.insert(db)
+                try coffee.insert(db)
+                #expect(try !db.tableExists("visitLink"))
+            }
+            try old.close()
+        }
+        let store = try LedgerStore(url: url, kind: .personal, now: Fixture.now)
+        #expect(try await store.entry(coffee.id).amount == .inr(paise: -180_00))
+        #expect(try await store.spending().confirmed == .inr(paise: 180_00))
+        #expect(try await store.visitLinks().isEmpty)
+        #expect(try await store.unlinkedEatingOutPayments().map(\.entryID) == [coffee.id])
+
+        let visit = Visit.ID("v1")
+        try await store.linkVisit(visit, to: coffee.id, now: Fixture.now)
+        #expect(try await store.visitSpending(for: [visit]).confirmed == .inr(paise: 180_00))
+        #expect(try await store.unlinkedEatingOutPayments().isEmpty)
+        // The link goes with its entry.
+        _ = try await store.delete(coffee.id)
+        #expect(try await store.visitLinks().isEmpty)
+    }
 }

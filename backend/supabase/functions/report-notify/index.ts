@@ -1,0 +1,85 @@
+// POST /functions/v1/report-notify
+// Called by a Database Webhook on insert into public.reports, never by the
+// app. The webhook sends the project's secret key in the `apikey` header;
+// `auth: 'secret'` checks it. Emails the owner at REPORT_EMAIL_TO.
+//
+// Not runnable without a Supabase project and the mail secrets; the steps are
+// tested in tests/functions/handlers.test.mjs.
+
+import { withSupabase } from 'npm:@supabase/server@1'
+import { json, mailConfig } from '../_shared/env.ts'
+import { sendMail } from '../_shared/mail.ts'
+import { notifyReport, type ReportBackend, type ReportRow } from './handler.ts'
+
+export default {
+  fetch: withSupabase({ auth: 'secret' }, async (req, ctx) => {
+    if (req.method !== 'POST') return json(405, { error: 'method_not_allowed' })
+
+    const mail = mailConfig()
+    if (mail === null) return json(503, { error: 'mail_not_configured' })
+
+    let payload: unknown
+    try {
+      payload = await req.json()
+    } catch {
+      payload = null
+    }
+
+    const admin = ctx.supabaseAdmin
+    const backend: ReportBackend = {
+      async report(id) {
+        const { data, error } = await admin
+          .from('reports')
+          .select('id, target_type, target_id, reason, created_at, notified_at')
+          .eq('id', id)
+          .maybeSingle()
+        if (error) throw new Error('report_read_failed')
+        return data as ReportRow | null
+      },
+      async reporterCount(targetType, targetId) {
+        const { data, error } = await admin
+          .from('reports')
+          .select('reporter')
+          .eq('target_type', targetType)
+          .eq('target_id', targetId)
+          .neq('status', 'dismissed')
+        if (error) throw new Error('report_count_failed')
+        const people = new Set<string>()
+        for (const row of data ?? []) {
+          if (typeof row.reporter === 'string') people.add(row.reporter)
+        }
+        return people.size
+      },
+      async visitHidden(visitId) {
+        const { data, error } = await admin
+          .from('visits')
+          .select('hidden_at')
+          .eq('id', visitId)
+          .maybeSingle()
+        if (error) throw new Error('visit_read_failed')
+        return data?.hidden_at != null
+      },
+      async markNotified(id) {
+        const { error } = await admin
+          .from('reports')
+          .update({ notified_at: new Date().toISOString() })
+          .eq('id', id)
+        if (error) throw new Error('report_mark_failed')
+      },
+    }
+
+    try {
+      const outcome = await notifyReport(
+        payload,
+        backend,
+        (subject, text) => sendMail({ ...mail, subject, text }),
+      )
+      return json(outcome === 'not_a_report' ? 400 : 200, { outcome })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      const step = /^[a-z_]{1,40}(: \d{3})?$/.test(message) ? message : 'unknown'
+      console.error(`report-notify: stopped at ${step}`)
+      return json(502, { error: 'notify_failed' })
+    }
+  }),
+}

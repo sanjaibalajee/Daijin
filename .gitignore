@@ -13,6 +13,16 @@ DerivedData/
 .DS_Store
 xcuserdata/
 Google.local.xcconfig
+*.local.xcconfig
 /Packages/DaijinCore/Tests/DaijinCoreTests/RedactedSamples/
 /Daijin/Resources/Shortcuts/
 *.local.md
+
+# Starter places: downloads and intermediates (see tools/places/README.md)
+/tools/places/.cache/
+
+# Server (see backend/supabase/README.md): the list of secret names is kept,
+# their values and the Supabase CLI's local state are not.
+!.env.example
+/backend/supabase/.temp/
+/backend/supabase/.branches/

@@ -519,6 +519,8 @@ extension LedgerStore {
             UPDATE OR IGNORE entryLink SET toEntryID = :kept
             WHERE toEntryID = :removed AND fromEntryID <> :kept
             """, arguments: ["kept": kept, "removed": removed])
+        // A visit paid for by the removed entry was paid for by this one.
+        try db.execute(sql: "UPDATE visitLink SET entryID = ? WHERE entryID = ?", arguments: [kept, removed])
     }
 
     /// Remembers that two similar entries are separate purchases.

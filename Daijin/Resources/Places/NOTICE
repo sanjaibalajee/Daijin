@@ -1,0 +1,29 @@
+Starter places data: places-chennai.json and places-bengaluru.json
+
+Names, positions, categories and neighbourhood names:
+    © OpenStreetMap contributors
+    https://www.openstreetmap.org/copyright
+    Open Database License (ODbL) 1.0, https://opendatacommons.org/licenses/odbl/1-0/
+    Pulled through the Overpass API on 2026-12-24.
+
+Place identifiers (GERS), the second opinion on each position, and one position
+taken directly:
+    Overture Maps Foundation, overturemaps.org
+    Places theme, release 2026-12-16.0
+    https://docs.overturemaps.org/attribution/
+
+    The Overture rows used here come from these contributors:
+    Data from Meta. Available under CDLA Permissive 2.0.
+    Data from Microsoft. Available under CDLA Permissive 2.0.
+        https://cdla.dev/permissive-2-0/
+    Data from Foursquare. Copyright 2024 Foursquare Labs, Inc. All rights reserved.
+    Available under Apache 2.0, https://www.apache.org/licenses/LICENSE-2.0
+    Foursquare data was transformed to the Overture schema. Changed: 2026-03-18.
+        https://opensource.foursquare.com/places-notice-txt/
+
+Changed: 2026-12-25, for Daijin. Rows from Overture (Foursquare's among them)
+were filtered to food and drink places in Chennai and Bengaluru, matched to
+OpenStreetMap, merged, scored, cut down to a few hundred per city and edited by
+hand: some names and categories were corrected, places were added and removed.
+
+The result is licensed under ODbL 1.0: see LICENSE in this folder.
