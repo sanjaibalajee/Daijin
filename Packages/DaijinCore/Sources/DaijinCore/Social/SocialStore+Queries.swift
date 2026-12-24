@@ -1,0 +1,330 @@
+import Foundation
+import GRDB
+
+// What the Friends screens read. None of it holds money, and none of it is
+// this user's own journal: that stays in the journal's file.
+
+/// A friend's visit as the feed shows it.
+public struct FeedItem: Identifiable, Hashable, Sendable {
+    /// With its paws.
+    public var visit: SharedVisit
+    public var author: SocialProfile
+    public var place: SharedPlace
+    public var isPawedByMe: Bool
+
+    public var id: SharedVisit.ID { visit.id }
+    public var pawCount: Int { visit.reactions.count }
+}
+
+/// One week of the feed.
+public struct FeedWeek: Identifiable, Hashable, Sendable {
+    public var interval: DateInterval
+    /// Newest first.
+    public var items: [FeedItem]
+
+    public var id: Date { interval.start }
+}
+
+/// A friend who has been to a place the user is looking at.
+public struct PlaceCompanion: Identifiable, Hashable, Sendable {
+    public var profile: SocialProfile
+    public var visitCount: Int
+    public var lastVisitAt: Date
+    /// The thumbnail of their newest photo there.
+    public var thumbPath: String?
+
+    public var id: SocialProfile.ID { profile.id }
+}
+
+public struct FriendRequest: Identifiable, Hashable, Sendable {
+    public var profile: SocialProfile
+    public var askedAt: Date
+
+    public var id: SocialProfile.ID { profile.id }
+}
+
+public struct FriendRequests: Hashable, Sendable {
+    /// People who asked this user, newest first.
+    public var incoming: [FriendRequest]
+    /// People this user asked and who haven't answered.
+    public var outgoing: [FriendRequest]
+}
+
+/// One place on a friend's profile.
+public struct FriendPlace: Identifiable, Hashable, Sendable {
+    public var place: SharedPlace
+    public var visitCount: Int
+    public var lastVisitAt: Date
+    public var thumbPath: String?
+
+    public var id: SharedPlace.ID { place.id }
+}
+
+/// Everything a friend's profile shows.
+public struct FriendPage: Hashable, Sendable {
+    public var profile: SocialProfile
+    /// `nil` for someone found by handle and not asked yet.
+    public var friendship: Friendship?
+    /// Most recently visited first. Empty unless the friendship is accepted.
+    public var places: [FriendPlace]
+    /// Newest first.
+    public var visits: [FeedItem]
+}
+
+/// The user's own profile, with what this phone knows about their sharing.
+public struct MyProfile: Hashable, Sendable {
+    public var session: SocialSession
+    public var avatarPath: String?
+    public var friendCount: Int
+    /// Visits friends can see or soon will.
+    public var sharedVisitCount: Int
+    /// Visits and paws not yet confirmed by the server.
+    public var waitingCount: Int
+    /// Earlier visits stay private from this moment back, unless picked one by one.
+    public var sharingSince: Date?
+}
+
+public struct SocialBadge: Hashable, Sendable {
+    public var requestCount: Int
+    /// Friends' visits that became visible since the feed was last looked at.
+    public var newVisitCount: Int
+
+    public var total: Int { requestCount + newVisitCount }
+}
+
+/// Where one of the user's own visits stands.
+public enum ShareStatus: Hashable, Sendable {
+    case notShared
+    /// Queued, not yet confirmed by the server.
+    case waiting
+    case shared
+    /// A tombstone is on its way.
+    case removing
+}
+
+extension SocialStore {
+    // MARK: - Feed
+
+    /// Friends' visits by week, newest first. The user's own visits are not in
+    /// here, and neither is anything hidden after reports.
+    public func feed(calendar: Calendar, limit: Int? = nil) async throws -> [FeedWeek] {
+        try await writer.read { db in
+            guard let me = try SignedIn.fetchOne(db)?.userID else { return [] }
+            var request = SharedVisit.filter(Column("userID") != me && Column("hidden") == false)
+                .order(Column("visitedAt").desc, Column("id"))
+            if let limit { request = request.limit(limit) }
+            let items = try Self.items(try request.fetchAll(db), me: me, db)
+            let weeks = Dictionary(grouping: items) { calendar.dateInterval(of: .weekOfYear, for: $0.visit.visitedAt)?.start ?? $0.visit.visitedAt }
+            return weeks.keys.sorted(by: >).map { start in
+                FeedWeek(
+                    interval: calendar.dateInterval(of: .weekOfYear, for: start) ?? DateInterval(start: start, duration: 7 * 86_400),
+                    items: weeks[start] ?? []
+                )
+            }
+        }
+    }
+
+    /// Visits with their author, place and paws. One whose author or place
+    /// this phone doesn't hold is left out.
+    private static func items(_ visits: [SharedVisit], me: SocialProfile.ID, _ db: Database) throws -> [FeedItem] {
+        let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
+        let places = Dictionary(uniqueKeysWithValues: try SharedPlace.fetchAll(db).map { ($0.id, $0) })
+        let reactions = Dictionary(
+            grouping: try StoredReaction.order(Column("createdAt"), Column("userID")).fetchAll(db), by: \.visitID
+        )
+        return visits.compactMap { visit in
+            guard let author = profiles[visit.userID], let place = places[visit.placeID] else { return nil }
+            var visit = visit
+            let given = reactions[visit.id] ?? []
+            visit.reactions = given.map { Reaction(userID: $0.userID, kind: $0.kind, createdAt: $0.createdAt) }
+            return FeedItem(visit: visit, author: author, place: place, isPawedByMe: given.contains { $0.userID == me })
+        }
+    }
+
+    // MARK: - A place
+
+    /// Two references this close with the same name are one place, as the
+    /// server says of a person's own manual places.
+    static let samePlaceDistance: Double = 75
+
+    /// Friends who have been to `place`: "you've both been here". Matched
+    /// through the place's reference, so a starter place or an Apple place is
+    /// the same one by its identifier, and any place by its name and spot.
+    public func companions(at place: Place) async throws -> [PlaceCompanion] {
+        let reference = PlaceReference(place)
+        return try await writer.read { db in
+            guard let me = try SignedIn.fetchOne(db)?.userID else { return [] }
+            let nameKey = SocialPaths.nameKey(reference.name)
+            let placeIDs = try SharedPlace.fetchAll(db)
+                .filter { known in
+                    let isSameListing = reference.provider != .manual && known.reference.provider == reference.provider
+                        && known.reference.providerPlaceID == reference.providerPlaceID
+                    return isSameListing || (SocialPaths.nameKey(known.reference.name) == nameKey
+                        && known.reference.coordinate.distance(to: reference.coordinate) <= Self.samePlaceDistance)
+                }
+                .map(\.id)
+            let visits = try SharedVisit
+                .filter(placeIDs.contains(Column("placeID")) && Column("userID") != me && Column("hidden") == false)
+                .order(Column("visitedAt").desc, Column("id"))
+                .fetchAll(db)
+            let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
+            return Dictionary(grouping: visits, by: \.userID)
+                .compactMap { userID, theirs -> PlaceCompanion? in
+                    guard let profile = profiles[userID], let newest = theirs.first else { return nil }
+                    return PlaceCompanion(
+                        profile: profile, visitCount: theirs.count, lastVisitAt: newest.visitedAt, thumbPath: theirs.lazy.compactMap(\.thumbPath).first
+                    )
+                }
+                .sorted { ($1.lastVisitAt, $0.profile.handle) < ($0.lastVisitAt, $1.profile.handle) }
+        }
+    }
+
+    // MARK: - People
+
+    /// Accepted friends, by name.
+    public func friends() async throws -> [SocialProfile] {
+        try await writer.read { db in
+            try SocialProfile.fetchAll(db, sql: """
+                SELECT p.* FROM profile p JOIN friendship f ON f.userID = p.id
+                WHERE f.status = 'accepted' ORDER BY p.displayName COLLATE NOCASE, p.handle
+                """)
+        }
+    }
+
+    public func requests() async throws -> FriendRequests {
+        try await writer.read { db in
+            let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
+            let pending = try Friendship.filter(Column("status") == Friendship.Status.pending.rawValue)
+                .order(Column("createdAt").desc, Column("userID"))
+                .fetchAll(db)
+            func requests(byMe: Bool) -> [FriendRequest] {
+                pending.filter { $0.isRequestedByMe == byMe }.compactMap { friendship in
+                    profiles[friendship.userID].map { FriendRequest(profile: $0, askedAt: friendship.createdAt) }
+                }
+            }
+            return FriendRequests(incoming: requests(byMe: false), outgoing: requests(byMe: true))
+        }
+    }
+
+    public func friendship(with id: SocialProfile.ID) async throws -> Friendship? {
+        try await writer.read { db in try Friendship.fetchOne(db, key: id) }
+    }
+
+    /// A person this phone knows: a friend with their places and visits, or
+    /// someone with a request open, who shows nothing yet.
+    public func friendPage(_ id: SocialProfile.ID) async throws -> FriendPage? {
+        try await writer.read { db in
+            guard let me = try SignedIn.fetchOne(db)?.userID, let profile = try SocialProfile.fetchOne(db, key: id) else { return nil }
+            let visits = try Self.items(
+                try SharedVisit.filter(Column("userID") == id && Column("hidden") == false).order(Column("visitedAt").desc, Column("id")).fetchAll(db),
+                me: me, db
+            )
+            let places = Dictionary(grouping: visits, by: \.place.id).values
+                .compactMap { here -> FriendPlace? in
+                    guard let newest = here.first else { return nil }
+                    return FriendPlace(
+                        place: newest.place, visitCount: here.count, lastVisitAt: newest.visit.visitedAt,
+                        thumbPath: here.lazy.compactMap(\.visit.thumbPath).first
+                    )
+                }
+                .sorted { ($1.lastVisitAt, $0.place.id.rawValue) < ($0.lastVisitAt, $1.place.id.rawValue) }
+            return FriendPage(profile: profile, friendship: try Friendship.fetchOne(db, key: id), places: places, visits: visits)
+        }
+    }
+
+    /// The list last fetched for the "Blocked" screen, newest first.
+    public func blocked() async throws -> [BlockedProfile] {
+        try await writer.read { db in try BlockedProfile.order(Column("blockedAt").desc, Column("id")).fetchAll(db) }
+    }
+
+    // MARK: - Me
+
+    public func myProfile() async throws -> MyProfile? {
+        try await writer.read { db in
+            guard let account = try SignedIn.fetchOne(db) else { return nil }
+            return MyProfile(
+                session: account.session,
+                avatarPath: account.avatarPath,
+                friendCount: try Friendship.filter(Column("status") == Friendship.Status.accepted.rawValue).fetchCount(db),
+                sharedVisitCount: try Int.fetchOne(db, sql: """
+                    SELECT COUNT(*) FROM (
+                        SELECT id FROM sharedVisit WHERE userID = ? AND id NOT IN (SELECT remoteID FROM outbox WHERE removal = 1)
+                        UNION
+                        SELECT remoteID FROM outbox WHERE removal = 0
+                    )
+                    """, arguments: [account.userID]) ?? 0,
+                waitingCount: try OutboxRow.filter(Column("pendingSince") != nil).fetchCount(db) + PawRow.fetchCount(db),
+                sharingSince: account.sharingSince
+            )
+        }
+    }
+
+    /// What the Friends tab shows as its number.
+    public func badge() async throws -> SocialBadge {
+        try await writer.read { db in
+            guard let account = try SignedIn.fetchOne(db) else { return SocialBadge(requestCount: 0, newVisitCount: 0) }
+            return SocialBadge(
+                requestCount: try Friendship
+                    .filter(Column("status") == Friendship.Status.pending.rawValue && Column("requestedByMe") == false)
+                    .fetchCount(db),
+                newVisitCount: try SharedVisit
+                    .filter(Column("userID") != account.userID && Column("hidden") == false)
+                    .filter(Column("visibleAt") > (account.feedSeenAt ?? account.signedInAt))
+                    .fetchCount(db)
+            )
+        }
+    }
+
+    /// Whether one of the journal's visits is with friends, for its switch.
+    public func shareStatus(of visitID: Visit.ID) async throws -> ShareStatus {
+        try await writer.read { db in
+            guard let row = try OutboxRow.fetchOne(db, key: visitID) else { return .notShared }
+            if row.removal { return row.isPending ? .removing : .notShared }
+            return row.isPending ? .waiting : .shared
+        }
+    }
+
+    /// Who gave a paw to one of the user's own visits, first paw first.
+    public func paws(on visitID: Visit.ID) async throws -> [SocialProfile] {
+        try await writer.read { db in
+            try SocialProfile.fetchAll(db, sql: """
+                SELECT p.* FROM reaction r
+                JOIN outbox o ON o.remoteID = r.visitID
+                JOIN profile p ON p.id = r.userID
+                WHERE o.visitID = ? ORDER BY r.createdAt, r.userID
+                """, arguments: [visitID])
+        }
+    }
+
+    /// Everything stored, for comparing two stores in tests.
+    func contents() async throws -> SocialContents {
+        try await writer.read { db in
+            SocialContents(
+                profiles: try SocialProfile.order(Column("id")).fetchAll(db),
+                friendships: try Friendship.order(Column("userID")).fetchAll(db),
+                places: try SharedPlace.order(Column("id")).fetchAll(db),
+                visits: try SharedVisit.order(Column("id")).fetchAll(db),
+                reactions: try StoredReaction.order(Column("visitID"), Column("userID")).fetchAll(db),
+                outbox: try OutboxRow.order(Column("visitID")).fetchAll(db),
+                paws: try PawRow.order(Column("visitID")).fetchAll(db),
+                isSignedIn: try SignedIn.fetchCount(db) > 0
+            )
+        }
+    }
+}
+
+struct SocialContents: Equatable, Sendable {
+    var profiles: [SocialProfile]
+    var friendships: [Friendship]
+    var places: [SharedPlace]
+    var visits: [SharedVisit]
+    var reactions: [StoredReaction]
+    var outbox: [OutboxRow]
+    var paws: [PawRow]
+    var isSignedIn: Bool
+
+    var isEmpty: Bool {
+        profiles.isEmpty && friendships.isEmpty && places.isEmpty && visits.isEmpty && reactions.isEmpty && outbox.isEmpty && paws.isEmpty
+            && !isSignedIn
+    }
+}
