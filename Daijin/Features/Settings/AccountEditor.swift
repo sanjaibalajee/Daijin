@@ -56,7 +56,7 @@ struct AccountEditor: View {
                         }
                     } footer: {
                         // Explains the disabled buttons, and nothing else.
-                        if isLastActiveAccount { Text("Daijin needs one account.").font(.subheadline) }
+                        if isLastActiveAccount { Text("Daijin needs one account.").font(TextRole.sub.font) }
                     }
                 }
             }

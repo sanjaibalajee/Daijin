@@ -9,7 +9,6 @@ struct PeopleDecisionSheet: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var leftOut: Set<LedgerEntry.ID> = []
     @State private var categoryID: SpendingCategory.ID?
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
 
     var body: some View {
         NavigationStack {
@@ -57,11 +56,8 @@ struct PeopleDecisionSheet: View {
         let isChosen = !leftOut.contains(row.id)
         return Button { leftOut.formSymmetricDifference([row.id]) } label: {
             HStack(spacing: Space.medium) {
-                Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
-                    .imageScale(.large)
-                    .frame(width: iconWidth)
+                IconSlot { Image(systemName: isChosen ? "checkmark.circle.fill" : "circle").imageScale(.large) }
                     .foregroundStyle(isChosen ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.secondaryInk))
-                    .accessibilityHidden(true)
                 EntryRowView(row: row, showsDate: true, showsIcon: false)
             }
         }

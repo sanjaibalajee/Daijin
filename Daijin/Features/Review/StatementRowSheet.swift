@@ -11,9 +11,9 @@ struct StatementRowSheet: View {
         NavigationStack {
             Page {
                 if let match = question.match {
-                    record(match.sources.map(\.title).formatted(.list(type: .and)), match.when) { EntryRowView(row: match) }
+                    record(match.sources.map(\.title).formatted(.list(type: .and)), match.when) { EntryRowView(row: match, hasCaption: true) }
                 }
-                record("Statement", question.candidate.eventAt.bankDay) { PaymentRow(payment: question.candidate) }
+                record("Statement", question.candidate.eventAt.bankDay) { PaymentRow(payment: question.candidate, hasCaption: true) }
                 Gap()
                 if question.match != nil {
                     Button("Same purchase", systemImage: "arrow.triangle.merge") { answer(isSame: true, "Matched to your statement") }
@@ -36,7 +36,7 @@ struct StatementRowSheet: View {
     private func record(_ source: String, _ when: String, @ViewBuilder row: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: Space.half) {
             row()
-            Text("\(source), \(when)").font(.subheadline).foregroundStyle(Color.secondaryInk)
+            Text("\(source), \(when)").type(.sub)
         }
         .padding(.vertical, Space.small)
     }
@@ -78,8 +78,8 @@ struct TransferDecisionSheet: View {
 
     private func record(_ row: EntryRow) -> some View {
         VStack(alignment: .leading, spacing: Space.half) {
-            EntryRowView(row: row)
-            Text("\(row.account.fullName), \(row.when)").font(.subheadline).foregroundStyle(Color.secondaryInk)
+            EntryRowView(row: row, hasCaption: true)
+            Text("\(row.account.fullName), \(row.when)").type(.sub)
         }
         .padding(.vertical, Space.small)
     }

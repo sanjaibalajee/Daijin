@@ -27,7 +27,7 @@ struct WideLabel: View {
     var body: some View {
         Text(title)
             .fontWeight(.semibold)
-            .frame(maxWidth: .infinity, minHeight: 36)
+            .frame(maxWidth: .infinity, minHeight: Row.target)
     }
 }
 
@@ -43,7 +43,7 @@ struct QuietButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+            Text(title).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: Row.target).contentShape(.rect)
         }
     }
 }

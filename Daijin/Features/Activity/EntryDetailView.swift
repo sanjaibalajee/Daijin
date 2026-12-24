@@ -113,9 +113,8 @@ struct EntryDetailView: View {
             NavigationLink(value: LedgerRoute.entry(related.row.id)) {
                 VStack(alignment: .leading, spacing: Space.half) {
                     Text(title(for: related, in: detail))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondaryInk)
-                    EntryRowView(row: related.row, showsDate: true)
+                        .type(.sub)
+                    EntryRowView(row: related.row, showsDate: true, hasCaption: true)
                 }
             }
             .navigationLinkIndicatorVisibility(.hidden)

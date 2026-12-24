@@ -24,13 +24,16 @@ extension View {
     }
 
     /// Pins the main action below scrolling content, which never shows behind it.
-    func bottomAction(@ViewBuilder _ action: () -> some View) -> some View {
+    ///
+    /// - Parameter floats: Over a map or a photo, where a slab in the page's color
+    ///   would cover content. The action then stands on its own glass.
+    func bottomAction(floats: Bool = false, @ViewBuilder _ action: () -> some View) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {
             action()
-                .padding(.horizontal, Space.large)
+                .padding(.horizontal, Space.page)
                 .padding(.vertical, Space.small)
                 .frame(maxWidth: .infinity)
-                .background(Color.ground)
+                .background(floats ? Color.clear : Color.ground)
         }
     }
 
@@ -55,6 +58,6 @@ struct PressableStyle: ButtonStyle {
             .contentShape(.rect)
             .opacity(configuration.isPressed ? 0.5 : 1)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
-            .animation(.snappy(duration: 0.2), value: configuration.isPressed)
+            .animation(Motion.gentle(Motion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }

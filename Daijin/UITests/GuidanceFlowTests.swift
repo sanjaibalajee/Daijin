@@ -8,6 +8,7 @@ final class GuidanceFlowTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.opensOnMoney()
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
     }
 
@@ -107,12 +108,12 @@ final class GuidanceFlowTests: XCTestCase {
         turnOnReminder()
         app.navigationBars.buttons.firstMatch.tap()
         tap(app.buttons["Done"])
-        app.tabBars.buttons.element(boundBy: 1).tap()
+        app.journalTab.tap()
         // The first may have come and gone by now. Each visit schedules another.
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(reminder.waitForNonExistence(timeout: 90))
         app.activate()
-        XCTAssertTrue(app.staticTexts["Activity"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["No visits yet"].waitForExistence(timeout: 90))
         XCUIDevice.shared.press(.home)
         tapReminder()
         let total = app.buttons["period-total"]

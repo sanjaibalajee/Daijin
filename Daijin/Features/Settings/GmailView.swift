@@ -7,7 +7,6 @@ struct GmailView: View {
     var openReview: () -> Void
     @Environment(AppModel.self) private var model
     @State private var isDisconnecting = false
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
 
     private var gmail: GmailModel { model.gmail }
 
@@ -24,7 +23,7 @@ struct GmailView: View {
         .navigationTitle("Gmail")
         .navigationBarTitleDisplayMode(.inline)
         .task { await gmail.load() }
-        .sensoryFeedback(.success, trigger: gmail.imports)
+        .sensoryFeedback(Haptic.saved, trigger: gmail.imports)
     }
 
     // MARK: - Before connecting
@@ -40,7 +39,7 @@ struct GmailView: View {
             Text(gmail.wasReadingRefused
                 ? "Daijin wasn’t allowed to read mail. Try again and tick the box on Google’s page."
                 : "Google’s permission covers all your mail. Daijin only searches for bank alerts.")
-                .font(.subheadline)
+                .font(TextRole.sub.font)
                 .foregroundStyle(gmail.wasReadingRefused ? Color.primary : Color.secondaryInk)
                 .accessibilityIdentifier("gmail-permission")
         }
@@ -56,10 +55,10 @@ struct GmailView: View {
 
     private func promise(_ symbol: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
-            Image(systemName: symbol).frame(width: iconWidth).accessibilityHidden(true)
+            IconSlot(symbol)
             Text(text)
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, Space.row)
         .accessibilityElement(children: .combine)
     }
 
@@ -70,7 +69,7 @@ struct GmailView: View {
             VStack(alignment: .leading, spacing: Space.small) {
                 Text(title).fontWeight(.semibold).accessibilityIdentifier("gmail-status")
                 if let remedy {
-                    Text(remedy).font(.subheadline).foregroundStyle(Color.secondaryInk)
+                    Text(remedy).type(.sub)
                 }
             }
             .padding(.vertical, Space.medium)
@@ -178,10 +177,9 @@ private struct GmailProgress: View {
                 ProgressView()
                 Text(label(activity))
                     .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .animation(.default, value: activity)
+                    .rollsDigits(activity)
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: Row.target)
             .accessibilityElement(children: .combine)
             if activity?.canStop == true {
                 QuietButton("Stop") { model.gmail.stop() }.accessibilityIdentifier("stop-gmail")

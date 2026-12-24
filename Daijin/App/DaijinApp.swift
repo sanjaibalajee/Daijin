@@ -26,6 +26,10 @@ struct DaijinApp: App {
             }
         }
         UITabBar.appearance().standardAppearance = bar
+        // The map never scrolls, so its bar is always the "at the edge" one, and
+        // before iOS 26 that would be a bar with nothing behind it over the map.
+        // The glass bar still draws the count in red there: not solved yet.
+        UITabBar.appearance().scrollEdgeAppearance = bar
     }
 
     var body: some Scene {

@@ -9,14 +9,14 @@ struct Page<Content: View>: View {
         List {
             Group { content }
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 0, leading: Space.large, bottom: 0, trailing: Space.large))
+                .listRowInsets(EdgeInsets(top: 0, leading: Space.page, bottom: 0, trailing: Space.page))
                 .listRowSeparator(.hidden)
                 .listSectionSeparator(.hidden)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.ground)
-        .environment(\.defaultMinListRowHeight, 52)
+        .environment(\.defaultMinListRowHeight, Row.height)
     }
 }
 
@@ -34,7 +34,6 @@ struct FigureRow: View {
     var symbol: String?
     /// Leads the row, like the icon of an entry.
     var icon: String?
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -43,7 +42,7 @@ struct FigureRow: View {
             : AnyLayout(HStackLayout(spacing: 0))
         layout {
             HStack(spacing: Space.medium) {
-                if let icon { Image(systemName: icon).frame(width: iconWidth).accessibilityHidden(true) }
+                if let icon { IconSlot(icon) }
                 Text(name)
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: Space.medium) }
@@ -51,15 +50,15 @@ struct FigureRow: View {
                 if let symbol { Image(systemName: symbol).imageScale(.small).accessibilityHidden(true) }
                 Text(figure)
                     .monospacedDigit()
-                    .contentTransition(.numericText())
+                    .rollsDigits(figure)
                     .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
             }
             .foregroundStyle(Color.secondaryInk)
         }
         .multilineTextAlignment(.leading)
         // Stacked lines need air to read as one row.
-        .padding(.vertical, typeSize.isAccessibilitySize ? 12 : 0)
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
+        .frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
         .contentShape(.rect)
     }
 }

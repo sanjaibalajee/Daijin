@@ -25,7 +25,7 @@ struct WeekBars: View {
                 }
             }
         }
-        .animation(.snappy, value: days)
+        .motion(Motion.quick, value: days)
     }
 
     private func column(_ day: SpendingDay) -> some View {
@@ -34,16 +34,15 @@ struct WeekBars: View {
                 Text(day.total.confirmed.minorUnits > 0 ? day.total.confirmed.roughly : " ")
                     .monospacedDigit()
                     .foregroundStyle(Color.secondaryInk)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .shrinksToFit(.sub)
             }
             VStack(spacing: 2) {
                 if length(day.total.awaiting) > 0 {
-                    RoundedRectangle(cornerRadius: 5)
+                    RoundedRectangle(cornerRadius: Radius.bar)
                         .strokeBorder(Color.secondaryInk, lineWidth: 1)
                         .frame(height: max(5, length(day.total.awaiting)))
                 }
-                RoundedRectangle(cornerRadius: 5)
+                RoundedRectangle(cornerRadius: Radius.bar)
                     .fill(day.isFuture || length(day.total.confirmed) == 0 ? Color.surfaceRaised : day.isToday ? .persimmon : .primary)
                     .frame(height: max(4, length(day.total.confirmed)))
             }
@@ -51,10 +50,9 @@ struct WeekBars: View {
             Text(day.date.formatted(.dateTime.weekday(.narrow)))
                 .fontWeight(day.isToday ? .semibold : .regular)
                 .foregroundStyle(day.isToday ? Color.primary : Color.secondaryInk)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
+                .shrinksToFit(.sub)
         }
-        .font(.subheadline)
+        .font(TextRole.sub.font)
         .frame(maxWidth: .infinity)
         .contentShape(.rect)
     }
@@ -136,7 +134,7 @@ struct MonthLine: View {
         .chartYAxis(.hidden)
         .chartXAxis {
             AxisMarks(values: [1, 8, 15, 22, 29]) { _ in
-                AxisValueLabel().font(.subheadline).foregroundStyle(Color.secondaryInk)
+                AxisValueLabel().font(TextRole.sub.font).foregroundStyle(Color.secondaryInk)
             }
         }
         .chartXSelection(value: $touched)
@@ -152,7 +150,7 @@ struct MonthLine: View {
             letsGo = picked == selection && (before == nil || letsGo)
             selection = picked
         }
-        .sensoryFeedback(.selection, trigger: selection) { $1 != nil }
+        .sensoryFeedback(Haptic.selection, trigger: selection) { $1 != nil }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Spending adding up over \(report.period.title)")
         .accessibilityValue(spoken)
@@ -237,7 +235,7 @@ struct FlowBars: View {
             let index = Int(point.x / width * CGFloat(history.count))
             selection = history[min(max(index, 0), history.count - 1)].period
         }))
-        .sensoryFeedback(.selection, trigger: selection) { old, _ in old != nil }
+        .sensoryFeedback(Haptic.selection, trigger: selection) { old, _ in old != nil }
     }
 
     private func spoken(_ item: PeriodFlow) -> String {
@@ -252,17 +250,16 @@ struct FlowBars: View {
     private func column(_ item: PeriodFlow) -> some View {
         VStack(spacing: Space.small) {
             HStack(alignment: .bottom, spacing: 3) {
-                RoundedRectangle(cornerRadius: 4).strokeBorder(Color.primary, lineWidth: 1.5).frame(height: length(item.flow.arrived))
-                RoundedRectangle(cornerRadius: 4).fill(Color.primary).frame(height: length(item.flow.spent.confirmed))
+                RoundedRectangle(cornerRadius: Radius.bar).strokeBorder(Color.primary, lineWidth: 1.5).frame(height: length(item.flow.arrived))
+                RoundedRectangle(cornerRadius: Radius.bar).fill(Color.primary).frame(height: length(item.flow.spent.confirmed))
             }
             .frame(maxWidth: 40)
             .opacity(selection == nil || selection == item.period ? 1 : 0.35)
             Text(short(item.period))
-                .font(.subheadline)
+                .font(TextRole.sub.font)
                 .fontWeight(selection == item.period ? .semibold : .regular)
                 .foregroundStyle(selection == item.period ? Color.primary : Color.secondaryInk)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
+                .shrinksToFit(.sub)
         }
         .frame(maxWidth: .infinity)
         .frame(height: Self.height + 32, alignment: .bottom)
@@ -291,47 +288,56 @@ struct ThinBar: View {
     var body: some View {
         GeometryReader { space in
             Capsule().fill(Color.surfaceRaised)
-            Capsule().fill(Color.primary).frame(width: share == 0 ? 0 : max(4, space.size.width * share))
+            Capsule().fill(Color.primary).frame(width: share == 0 ? 0 : max(Radius.bar, space.size.width * share))
         }
-        .frame(height: 4)
+        .frame(height: Radius.bar)
         .accessibilityHidden(true)
     }
 }
 
-/// Parts of one total side by side. The rows below name them, each with its shade.
+/// Parts of one total side by side, with a hairline of the page between them.
+/// The rows below name them, each with its mark.
 struct PartsBar: View {
     var parts: [WaySpending]
+
+    private static let gap: CGFloat = 2
 
     var body: some View {
         let shown = parts.filter { $0.total.confirmed.minorUnits > 0 }
         let whole = shown.reduce(0) { $0 + Double($1.total.confirmed.minorUnits) }
         GeometryReader { space in
-            let width = space.size.width - CGFloat(max(0, shown.count - 1)) * 2
-            HStack(spacing: 2) {
+            let width = space.size.width - CGFloat(max(0, shown.count - 1)) * Self.gap
+            HStack(spacing: Self.gap) {
                 ForEach(shown) { part in
-                    Rectangle().fill(part.way.shade)
-                        .frame(width: max(3, width * Double(part.total.confirmed.minorUnits) / whole))
+                    WayMark(way: part.way)
+                        .frame(width: max(Radius.bar, width * Double(part.total.confirmed.minorUnits) / whole))
                 }
             }
         }
-        .frame(height: 12)
-        .clipShape(.capsule)
+        .frame(height: Space.row)
         .accessibilityHidden(true)
     }
 }
 
-extension PaymentWay {
-    /// Light to dark, always the same for one way.
-    var shade: Color {
-        switch self {
-        case .creditCard: .primary
-        case .debitCard: .primary.opacity(0.62)
-        case .upi: .primary.opacity(0.38)
-        case .bankTransfer: .primary.opacity(0.22)
-        case .cash: .primary.opacity(0.12)
+/// How one way of paying is drawn in the bar and beside its name. Three fills
+/// that each stand at least 3:1 off the page, then two outlines: no two ways
+/// rely on shades that are hard to tell apart.
+struct WayMark: View {
+    var way: PaymentWay
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.bar)
+        switch way {
+        case .creditCard: shape.fill(Color.primary)
+        case .debitCard: shape.fill(Color.primary.opacity(0.7))
+        case .upi: shape.fill(Color.primary.opacity(0.45))
+        case .bankTransfer: shape.strokeBorder(Color.primary, lineWidth: 1.5)
+        case .cash: shape.strokeBorder(Color.primary, style: StrokeStyle(lineWidth: 1.5, dash: [2, 2]))
         }
     }
+}
 
+extension PaymentWay {
     var title: String {
         switch self {
         case .creditCard: "Credit cards"
@@ -344,6 +350,20 @@ extension PaymentWay {
 }
 
 extension Money {
-    /// Whole rupees without the sign, for a label on a chart. Never add these up.
-    var roughly: String { String(Money.inr(paise: (minorUnits + 50) / 100 * 100).formatted().dropFirst()) }
+    /// Whole rupees without the sign, for a label on a chart: "9,999", then
+    /// "12.3K" and "1.2L", so it fits above a bar at 13 pt. Never add these up.
+    var roughly: String {
+        let rupees = (minorUnits + 50) / 100
+        switch rupees {
+        case ..<10_000: return String(Money.inr(paise: rupees * 100).formatted().dropFirst())
+        case ..<99_950: return Self.short(rupees, per: 1_000) + "K"
+        default: return Self.short(rupees, per: 100_000) + "L"
+        }
+    }
+
+    /// One decimal, in whole-number steps: "12.3", and "12" rather than "12.0".
+    private static func short(_ rupees: Int64, per unit: Int64) -> String {
+        let tenths = (rupees * 10 + unit / 2) / unit
+        return tenths % 10 == 0 ? "\(tenths / 10)" : "\(tenths / 10).\(tenths % 10)"
+    }
 }

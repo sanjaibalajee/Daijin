@@ -27,4 +27,4 @@ What `build` does, in order:
 To refresh: set `OVERTURE_RELEASE` in `build.py`, delete `.cache/overture_*` and `.cache/osm_*`, run `pull`, set
 `OSM_DATE` to that day and `GENERATED` to today, then `build`, `check.py`, and read the JSON diff before committing.
 
-The output is under ODbL 1.0, not the code's licence: keep `LICENSE` and `NOTICE` next to it in `Daijin/Resources/Places/`.
+The output is under ODbL 1.0, not the code's licence: keep `PLACES-LICENSE.txt` and `PLACES-NOTICE.txt` next to it in `Daijin/Resources/Places/`.

@@ -34,9 +34,16 @@ code's licence does not cover them.
 
 Modified means filtered to food and drink in two cities, matched, merged, scored and edited by hand
 ([`tools/places/`](tools/places/README.md)). The full notices, with Foursquare's and the line saying what
-changed, ship beside the data: [`LICENSE`](Daijin/Resources/Places/LICENSE) and
-[`NOTICE`](Daijin/Resources/Places/NOTICE). No place comes from Apple, Google, Zomato, Swiggy or Instagram,
+changed, ship beside the data: [`PLACES-LICENSE.txt`](Daijin/Resources/Places/PLACES-LICENSE.txt) and
+[`PLACES-NOTICE.txt`](Daijin/Resources/Places/PLACES-NOTICE.txt). No place comes from Apple, Google, Zomato, Swiggy or Instagram,
 and nothing was scraped.
+
+## Sample photos
+
+The fourteen pictures in the sample journal (`Daijin/Resources/SamplePhotos/`) are from Wikimedia Commons under
+CC0 1.0, cropped and resized. Each file's page and author:
+[`SAMPLE-PHOTOS-SOURCES.md`](Daijin/Resources/SamplePhotos/SAMPLE-PHOTOS-SOURCES.md). The app lists them under
+Settings > Acknowledgements.
 
 ## Research checkouts and artwork
 

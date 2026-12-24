@@ -160,7 +160,7 @@ struct SetupStep: View {
             Image(systemName: "\(number).circle").imageScale(.large).accessibilityHidden(true)
             Text(text)
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, Space.row)
         .accessibilityElement(children: .combine)
     }
 }

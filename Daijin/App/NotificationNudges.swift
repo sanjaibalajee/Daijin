@@ -106,10 +106,10 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
         Task { @MainActor in
             guard isTap else { return }
             if NotificationNudges.isNudge(identifier) {
-                app?.requestedTab = .home
+                app?.tab = .money
                 app?.wantsWeek = true
             } else if NotificationDues.isDue(identifier) {
-                app?.requestedTab = .home
+                app?.tab = .money
                 app?.wantsBills = true
             }
         }

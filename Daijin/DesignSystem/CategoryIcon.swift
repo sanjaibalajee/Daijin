@@ -4,7 +4,6 @@ import SwiftUI
 /// A thin outline icon for a category, or for a movement that has none.
 struct CategoryIcon: View {
     var symbol: String
-    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 28
 
     init(row: EntryRow) {
         if let category = row.category {
@@ -21,8 +20,6 @@ struct CategoryIcon: View {
     }
 
     var body: some View {
-        Image(systemName: symbol)
-            .frame(width: width)
-            .accessibilityHidden(true)
+        IconSlot(symbol)
     }
 }

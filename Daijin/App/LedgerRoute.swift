@@ -1,8 +1,12 @@
 import DaijinCore
 import Foundation
 
-/// Places a tab can push to.
+/// Pages `Money` can push.
 enum LedgerRoute: Hashable {
+    /// What needs a look, from the first row of Money.
+    case review
+    /// Every entry, with search and filters, from "Latest".
+    case activity
     case entry(LedgerEntry.ID)
     case categories(SpendingPeriod)
     case merchants(SpendingPeriod)

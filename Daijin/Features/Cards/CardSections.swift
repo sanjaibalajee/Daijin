@@ -41,8 +41,8 @@ struct CardsRow: View {
         }
         .scrollTargetBehavior(.viewAligned)
         .scrollIndicators(.hidden)
-        .contentMargins(.horizontal, Space.large, for: .scrollContent)
-        .padding(.horizontal, -Space.large)
+        .contentMargins(.horizontal, Space.page, for: .scrollContent)
+        .padding(.horizontal, -Space.page)
         .accessibilityIdentifier("cards")
     }
 
@@ -98,14 +98,14 @@ private struct CompactRow: View {
             }
             VStack(alignment: .leading, spacing: 0) { label; value }
         }
-        .font(.subheadline)
+        .font(TextRole.sub.font)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var label: some View { Text(name).foregroundStyle(Color.secondaryInk) }
     private var value: some View {
         // Wraps in large text; an amount is never cut.
-        Text(figure).monospacedDigit().contentTransition(.numericText()).fixedSize(horizontal: false, vertical: true)
+        Text(figure).monospacedDigit().rollsDigits(figure).fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -45,7 +45,7 @@ struct CardView: View {
                         }
                     }
                 }
-                .padding(.horizontal, Space.large)
+                .padding(.horizontal, Space.page)
                 .padding(.vertical, Space.small)
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
@@ -177,7 +177,7 @@ struct CardView: View {
             }
             HomeSection("Latest") {
                 ForEach(report.payments.prefix(5)) { row in
-                    NavigationLink(value: LedgerRoute.entry(row.id)) { EntryRowView(row: row, showsDate: true).frame(minHeight: 52) }
+                    NavigationLink(value: LedgerRoute.entry(row.id)) { EntryRowView(row: row, showsDate: true) }
                 }
             }
         }
@@ -219,7 +219,6 @@ private struct BillRow: View {
 private struct ActionLabel: View {
     var title: String
     var symbol: String
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
 
     init(_ title: String, _ symbol: String) {
         self.title = title
@@ -228,10 +227,10 @@ private struct ActionLabel: View {
 
     var body: some View {
         HStack(spacing: Space.small) {
-            Image(systemName: symbol).frame(width: iconWidth, alignment: .leading).accessibilityHidden(true)
+            IconSlot(symbol, alignment: .leading)
             Text(title)
         }
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
         .contentShape(.rect)
     }
 }

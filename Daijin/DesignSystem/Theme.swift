@@ -8,6 +8,52 @@ enum Space {
     static let medium: CGFloat = 16
     static let large: CGFloat = 24
     static let extraLarge: CGFloat = 32
+    /// The one side margin of every page.
+    static let page: CGFloat = 20
+    /// Above and below a row whose lines stack, or that says more than one line.
+    static let row: CGFloat = 12
+}
+
+/// Corners. Controls are capsules or circles and need none of these.
+enum Radius {
+    /// Bars in a chart and the marks that name them.
+    static let bar: CGFloat = 4
+    /// Thumbnails, up to 72 pt across.
+    static let thumbnail: CGFloat = 12
+    /// Photos and payment cards, always continuous.
+    static let photo: CGFloat = 20
+}
+
+/// What every row on a `Page` shares.
+enum Row {
+    /// A row is at least this tall, which also makes it easy to hit.
+    static let height: CGFloat = 52
+    /// The column a row's leading icon sits in, at the standard text size.
+    static let iconWidth: CGFloat = 28
+    /// Nothing that can be tapped is smaller than this, either way.
+    static let target: CGFloat = 44
+}
+
+/// A row's leading icon, or what stands in for one, in a column that grows with the text.
+struct IconSlot<Content: View>: View {
+    var alignment: Alignment
+    @ViewBuilder var content: Content
+    @ScaledMetric(relativeTo: .body) private var width = Row.iconWidth
+
+    init(alignment: Alignment = .center, @ViewBuilder content: () -> Content) {
+        self.alignment = alignment
+        self.content = content()
+    }
+
+    var body: some View {
+        content.frame(width: width, alignment: alignment).accessibilityHidden(true)
+    }
+}
+
+extension IconSlot where Content == Image {
+    init(_ symbol: String, alignment: Alignment = .center) {
+        self.init(alignment: alignment) { Image(systemName: symbol) }
+    }
 }
 
 extension Date {

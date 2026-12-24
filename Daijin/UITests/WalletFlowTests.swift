@@ -11,6 +11,7 @@ final class WalletFlowTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.opensOnMoney()
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
     }
 
@@ -47,7 +48,7 @@ final class WalletFlowTests: XCTestCase {
         tap(app.buttons["complete-draft"])
         XCTAssertTrue(app.staticTexts["Blue Tokai"].waitForNonExistence(timeout: 90))
 
-        app.tabBars.buttons.element(boundBy: 1).tap()
+        app.openActivity()
         XCTAssertTrue(app.staticTexts["Third Wave Coffee"].waitForExistence(timeout: 90))
         XCTAssertTrue(app.staticTexts["Blue Tokai"].exists)
         capture("wallet-activity")
@@ -62,7 +63,7 @@ final class WalletFlowTests: XCTestCase {
         app.terminate()
         for _ in 1...2 {
             app.launch()
-            app.tabBars.buttons.element(boundBy: 1).tap()
+            app.openActivity()
             XCTAssertTrue(app.staticTexts["Third Wave Coffee"].waitForExistence(timeout: 90))
             XCTAssertEqual(app.staticTexts.matching(identifier: "Third Wave Coffee").count, 1)
             app.terminate()
@@ -88,7 +89,7 @@ final class WalletFlowTests: XCTestCase {
             app.navigationBars.buttons.firstMatch.tap()
             tap(app.navigationBars.buttons.firstMatch)
             tap(app.buttons["Done"])
-            app.tabBars.buttons.element(boundBy: 1).tap()
+            app.openActivity()
             if remains {
                 XCTAssertTrue(app.staticTexts["Third Wave Coffee"].waitForExistence(timeout: 90))
             } else {

@@ -1,67 +1,65 @@
 import DaijinCore
 import SwiftUI
 
+/// What needs a look. Opens from the first row of Money.
 struct ReviewView: View {
     @Environment(AppModel.self) private var model
     @State private var deciding: ReviewItem?
     @State private var isSettlingPeople = false
 
     var body: some View {
-        NavigationStack {
-            Page {
-                if people.count >= Self.several {
-                    Button { isSettlingPeople = true } label: {
-                        ReviewLine(symbol: "person.2", title: "\(people.count) payments to people", figure: total(people))
-                    }
+        Page {
+            if people.count >= Self.several {
+                Button { isSettlingPeople = true } label: {
+                    ReviewLine(symbol: "person.2", title: "\(people.count) payments to people", figure: total(people))
+                }
+                .foregroundStyle(.primary)
+                .accessibilityHint("Spending, or transfers of your own?")
+                .accessibilityIdentifier("people")
+            }
+            ForEach(items) { item in
+                Button { deciding = item } label: { ReviewRow(item: item) }
                     .foregroundStyle(.primary)
-                    .accessibilityHint("Spending, or transfers of your own?")
-                    .accessibilityIdentifier("people")
-                }
-                ForEach(items) { item in
-                    Button { deciding = item } label: { ReviewRow(item: item) }
-                        .foregroundStyle(.primary)
-                        .accessibilityIdentifier("review-item")
+                    .accessibilityIdentifier("review-item")
+            }
+        }
+        .motion(Motion.quick, value: model.reviewItems)
+        .overlay {
+            if model.reviewItems.isEmpty {
+                VStack(spacing: Space.medium) {
+                    CatView(pose: .sleep).frame(width: 156)
+                    Text("All sorted").foregroundStyle(Color.secondaryInk)
                 }
             }
-            .animation(.default, value: model.reviewItems)
-            .overlay {
-                if model.reviewItems.isEmpty {
-                    VStack(spacing: Space.medium) {
-                        CatView(pose: .sleep).frame(width: 156)
-                        Text("All sorted").foregroundStyle(Color.secondaryInk)
-                    }
-                }
-            }
-            .navigationTitle("Review")
-            .navigationBarTitleDisplayMode(.inline)
-            .marksSample(model.isDemo)
-            .ledgerBottomBar(showsAdd: false)
-            .sheet(isPresented: $isSettlingPeople) { PeopleDecisionSheet() }
-            .sheet(item: $deciding) { item in
-                switch item {
-                case .unknownMerchant(let group):
-                    CategoryDecisionSheet(rows: group.rows, suggestion: group.suggestedCategoryID)
-                case .unidentifiedPayment(let row):
-                    PaymentDecisionSheet(row: row)
-                case .possibleDuplicate(let pair):
-                    DuplicateDecisionSheet(pair: pair)
-                case .alertsToCheck, .unmatchedTaps:
-                    AlertsDecisionSheet(item: item)
-                case .declined(let row):
-                    DeclineDecisionSheet(row: row)
-                case .draft(let draft):
-                    DraftDecisionSheet(draft: draft)
-                case .unknownAccount(let group):
-                    AccountDecisionSheet(group: group)
-                case .statementRow(let question):
-                    StatementRowSheet(question: question)
-                case .possibleTransfer(let pair):
-                    TransferDecisionSheet(pair: pair)
-                case .cardBill(let proposal):
-                    BillEditor(subject: .proposal(proposal))
-                case .cardLimit(let proposal):
-                    CreditLimitEditor(subject: .proposal(proposal))
-                }
+        }
+        .navigationTitle("Review")
+        .navigationBarTitleDisplayMode(.inline)
+        .ledgerBottomBar(showsAdd: false)
+        .sheet(isPresented: $isSettlingPeople) { PeopleDecisionSheet() }
+        .sheet(item: $deciding) { item in
+            switch item {
+            case .unknownMerchant(let group):
+                CategoryDecisionSheet(rows: group.rows, suggestion: group.suggestedCategoryID)
+            case .unidentifiedPayment(let row):
+                PaymentDecisionSheet(row: row)
+            case .possibleDuplicate(let pair):
+                DuplicateDecisionSheet(pair: pair)
+            case .alertsToCheck, .unmatchedTaps:
+                AlertsDecisionSheet(item: item)
+            case .declined(let row):
+                DeclineDecisionSheet(row: row)
+            case .draft(let draft):
+                DraftDecisionSheet(draft: draft)
+            case .unknownAccount(let group):
+                AccountDecisionSheet(group: group)
+            case .statementRow(let question):
+                StatementRowSheet(question: question)
+            case .possibleTransfer(let pair):
+                TransferDecisionSheet(pair: pair)
+            case .cardBill(let proposal):
+                BillEditor(subject: .proposal(proposal))
+            case .cardLimit(let proposal):
+                CreditLimitEditor(subject: .proposal(proposal))
             }
         }
     }
@@ -103,9 +101,7 @@ private struct ReviewLine: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small))
             : AnyLayout(HStackLayout(spacing: Space.medium))
         layout {
-            Image(systemName: symbol)
-                .frame(minWidth: 28, alignment: typeSize.isAccessibilitySize ? .leading : .center)
-                .accessibilityHidden(true)
+            IconSlot(symbol, alignment: typeSize.isAccessibilitySize ? .leading : .center)
             Text(title).frame(maxWidth: .infinity, alignment: .leading)
             if let figure {
                 AmountText(money: figure).foregroundStyle(Color.secondaryInk)
@@ -114,7 +110,7 @@ private struct ReviewLine: View {
             }
         }
         .multilineTextAlignment(.leading)
-        .padding(.vertical, typeSize.isAccessibilitySize ? 12 : 0)
+        .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }

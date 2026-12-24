@@ -9,6 +9,7 @@ final class StatementFlowTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.opensOnMoney()
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
     }
 
@@ -56,7 +57,7 @@ final class StatementFlowTests: XCTestCase {
         tap(app.buttons["Yes, it’s the card bill"])
         XCTAssertTrue(app.buttons["Yes, it’s the card bill"].waitForNonExistence(timeout: 90))
 
-        app.tabBars.buttons.element(boundBy: 1).tap()
+        app.openActivity()
         scroll(to: app.staticTexts["BIGBASKET"])
         capture("statement-activity")
 
@@ -147,14 +148,14 @@ final class StatementFlowTests: XCTestCase {
         tap(app.buttons["Later"])
 
         // The bank's side, from its details.
-        app.tabBars.buttons.element(boundBy: 1).tap()
+        app.openActivity()
         scroll(to: app.staticTexts["NEFT 0099 BILLER"])
         app.staticTexts["NEFT 0099 BILLER"].tap()
         scroll(to: app.buttons["Card bill"])
         app.buttons["Card bill"].tap()
         XCTAssertTrue(app.buttons["Count as spending"].waitForExistence(timeout: 90))
         capture("correct-detail")
-        app.tabBars.buttons.element(boundBy: 2).tap()
+        app.openReview()
         tap(app.staticTexts["Axis account statement"])
         row("NEFT 0099").swipeLeft()
         capture("correct-spending")
@@ -212,8 +213,7 @@ final class StatementFlowTests: XCTestCase {
     }
 
     private func openSources() {
-        // The tab bar shrinks while scrolling, and the first tap only brings it back.
-        for _ in 0..<3 where !app.buttons["settings"].waitForExistence(timeout: 3) { app.tabBars.buttons.element(boundBy: 0).tap() }
+        app.openMoney()
         tap(app.buttons["settings"])
         tap(app.buttons["sources"])
     }

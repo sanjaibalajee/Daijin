@@ -9,17 +9,20 @@ struct RootView: View {
         ZStack {
             switch model.phase {
             case .opening:
-                Color.ground.ignoresSafeArea()
+                Color.ground.ignoresSafeArea().fades()
             case .getStarted:
-                GetStartedView()
+                GetStartedView().fades()
             case .ready:
                 MainTabs()
                     // A different ledger is a different place: start fresh.
                     .id(model.ledger)
+                    .fades()
             case .failed:
-                failure
+                failure.fades()
             }
         }
+        // One screen gives way to the next softly. Nothing inside counts up.
+        .animation(Motion.fade, value: model.phase)
         .task { await model.open() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refresh() } }
@@ -30,7 +33,8 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             Task { await model.refresh() }
         }
-        .sensoryFeedback(.success, trigger: model.successes)
+        .sensoryFeedback(Haptic.saved, trigger: model.successes)
+        .sensoryFeedback(Haptic.failed, trigger: model.failures)
         .presentsProblems()
         .task(id: model.toast?.id) { await announceToast() }
     }
@@ -52,7 +56,7 @@ struct RootView: View {
             Text("Daijin’s data is protected while your iPhone is locked. Unlock it and try again. Nothing has been deleted.")
         } actions: {
             Button { Task { await model.open() } } label: {
-                Text("Try again").fontWeight(.semibold).frame(minHeight: 36).padding(.horizontal, Space.medium)
+                Text("Try again").fontWeight(.semibold).frame(minHeight: Row.target).padding(.horizontal, Space.medium)
             }
             .prominentAction()
             .buttonBorderShape(.capsule)

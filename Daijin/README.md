@@ -17,11 +17,15 @@ xcodebuild -project Daijin/Daijin.xcodeproj -scheme Daijin \
 `test` instead of `build` runs `UITests/`, which drives the real app against a
 throwaway ledger folder. On a small Mac, add `-jobs 2` and keep one simulator booted.
 The app skips animations then, and screenshots replace video, which makes the tests much faster.
-Debug builds accept the launch argument `-startTab activity` (or `review`) to open on that tab.
+
+The app opens on the map. Debug builds accept the launch argument `-startTab journal` or `-startTab money` to open on
+that tab, and `-startTab activity` or `-startTab review` for those pages inside Money. The tests of the money flows
+start on Money this way (`UITests/Shell.swift`).
 
 To run against a pretend mailbox, set the environment variables `DAIJIN_TEST_LEDGER=anything` and
 `DAIJIN_FAKE_GMAIL=alerts` (or `signed`, `cards`, `people`, `empty`, `adverts`, `expiring`, `offline`, `refused`, `slow`). Every
-alert in it is synthetic. `DAIJIN_OPEN_SAMPLE=1` opens the sample ledger, and `DAIJIN_NUDGE_SOON=1` sends the first reminder after 8 seconds.
+alert in it is synthetic. `DAIJIN_OPEN_SAMPLE=1` opens the sample ledger and its journal, and `DAIJIN_NUDGE_SOON=1` sends
+the first reminder after 8 seconds. A test ledger named `X` keeps its journal and photos in `UITests/X-journal`.
 
 ## Install it on an iPhone
 
@@ -75,24 +79,40 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 
 ## Layout
 
-- `App/` — App entry point, 3-tab shell (`Home`, `Activity`, `Review`) + `Settings`, dependency wiring
-- `DesignSystem/` — Theme tokens, the card-free `Page`, the cat, Liquid Glass controls, reusable rows
-- `Features/Home/` — A week or month: total, budget, chart, categories, ways to pay, money in and out, habits, merchants, and the entries behind every figure
+- `App/` — App entry point, the three tabs (`Map`, `Journal`, `Money`), dependency wiring, and `MomentFiles`, which finds a visit's photo
+- `DesignSystem/` — Tokens (`Type.swift`: six kinds of text; `Motion.swift`: four curves and the haptics; `Theme.swift`: space,
+  corners, row sizes), the card-free `Page`, the cat, Liquid Glass controls, reusable rows
+- `Features/Map/` — The city, muted, with Apple's own places hidden. Pins, the place sheet and capture are not built yet
+- `Features/Journal/` — This month's visits: the photo when there is one, and two lines. The grid, viewer and recap are not built yet
+- `Features/Home/` — The `Money` tab. Review's row, then a week or month: total, budget, chart, categories, ways to pay, money in and out, habits, merchants, and the entries behind every figure
 - `Features/Cards/` — The user's cards with limit, bill and due date, a card's own page, and the sheets that save a bill or a limit
-- `Features/Activity/` — Unified ledger list, search/filters, transaction evidence & split controls
-- `Features/Review/` — Unknown merchants, possible duplicates, transfers/refunds, card bills and limits, and all payments to people at once
+- `Features/Activity/` — Unified ledger list, search/filters, transaction evidence & split controls. Opens from "Latest" on Money
+- `Features/Review/` — Unknown merchants, possible duplicates, transfers/refunds, card bills and limits, and all payments to people at once. Opens from the first row of Money, and the Money tab carries its count
 - `Features/Settings/` — Accounts, sources, Gmail connection and preview, the sources that use Shortcuts, statements, remembered merchants, demo, export/erase
 - `Features/GetStarted/`, `Features/Editor/` — First launch; add and edit sheet
 - `Intents/` — “Record Wallet tap”, “Add Wallet notification”, “Add bank app notification”, “Add bank SMS” and “Add bank email”, which the user's Shortcuts automations run, and sample actions that add nothing
 - `Shortcuts/` — Makes the ready shortcuts. Not shipped in the app
 - `Config/` — `Info.plist`, the Google client ID and your developer team
-- `Resources/` — Asset catalog, privacy manifest, licence text
+- `Resources/` — Asset catalog, privacy manifest, licence text, the starter places (`Places/`) and the sample journal's
+  pictures (`SamplePhotos/`). Everything in here lands in one folder in the app, so every file name says what it belongs to
 - `Artwork/` — Full-size cat originals behind `Assets.xcassets/Cat`. Not shipped in the app
 
 ## How data flows
 
 - `AppModel` owns the open ledger. Every change goes through `AppModel.perform`, which reloads the shared summaries.
 - The personal ledger and the demo are separate SQLite files, opened by `LedgerVault`. Clearing the demo only opens the demo's file.
+- The journal (places, visits, photos' names) is a second pair of files in its own folder, opened by `JournalVault`.
+  `AppModel.journal` is the one that goes with the ledger on screen. No query reads both: a screen asks the journal for
+  visits and the ledger what they cost (`visitPayments`). No amount is ever written to the journal.
+- `JournalKeeper.run` keeps the two in step, on the user's own files only: after waiting taps and messages are taken in, and
+  whenever the app comes forward. An eating-out payment at a known place becomes a visit that way. The starter places it
+  knows are read once from `Resources/Places/places-*.json` (`AppModel.catalogue`).
+- The sample journal is loaded whenever the sample ledger is. Clearing the sample empties the sample journal and removes
+  only the photos it names. "Erase my ledger" empties both journals and removes every photo.
+- `MomentFiles` turns a photo's name into a file: one that starts with `sample-` ships with the app, any other is in
+  `Journal/Moments/`. It decodes pictures off the main thread at the size asked for and keeps them in memory.
+- `AppModel.tab` is the tab in front and `AppModel.moneyPath` what Money has pushed. A reminder, or "Open Review" in a
+  source's settings, changes those two and nothing else.
 - `SpendingLedger.lines(matching:)` in `DaijinCore` is the only definition of spending. Views only add up lines and days that came from it.
 - `GmailModel` runs sign-in, preview, import and disconnect. It only ever writes to the personal ledger.
 - `WalletModel` turns Apple Pay on and off. A tap is first written to `WalletInbox`, one file each, and then moved into
@@ -120,14 +140,14 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - A bank email format counts by itself only once it is listed in `BankEmailReader.provenFormats`, which needs a passing
   redacted sample in `DaijinCore/Tests/DaijinCoreTests/RedactedSamples/` (ignored by git). Until then it goes to Review.
 - `spendingReport` slices the same `SpendingLedger` lines into categories and merchants, so the parts add up to the total on
-  Home and Activity. A figure's list is an `Evidence`: the same `LedgerFilter` gives both the rows and their total.
+  Money and Activity. A figure's list is an `Evidence`: the same `LedgerFilter` gives both the rows and their total.
 - Two periods are compared only over equal stretches, with three purchases or more in each, and only while nothing known is
   missing from either. `SpendingGap` is the list of reasons, shown next to the figure.
 - Averages are for reading only. The monthly budget, weekly limits and targets are the user's own numbers. Daijin never fills one in.
 - `NudgeModel` hands iOS one dated reminder a week from `NudgePlan`, for twelve weeks, and adds later ones on each visit. A new
   day or time starts at least a week after the last reminder. Notifications are asked for when it is turned on.
 - What a bank prints about a card (limit, available, owed) is kept as a `CardSnapshot` beside the payment it came with. The newest by the
-  bank's own time wins. "Used" on Home is always that figure with its date, never a sum of purchases.
+  bank's own time wins. "Used" on Money is always that figure with its date, never a sum of purchases.
 - A `CardBill` or a limit read from mail waits in Review and shows nowhere else until the user saves it. Whether a bill is paid is worked
   out from repayments each time (`BillStatus`), never stored. A payment belongs to the card whose number the bank printed, and one
   that is still a question in Review counts once.

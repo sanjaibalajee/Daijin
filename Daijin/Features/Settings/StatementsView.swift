@@ -7,7 +7,6 @@ struct StatementsView: View {
     var openReview: () -> Void
     @Environment(AppModel.self) private var model
     @State private var isChoosing = false
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
 
     private var statements: StatementModel { model.statements }
 
@@ -43,7 +42,7 @@ struct StatementsView: View {
         .sheet(isPresented: Binding(get: { statements.step != nil }, set: { if !$0 { statements.close() } })) {
             StatementImportSheet()
         }
-        .sensoryFeedback(.success, trigger: statements.imports)
+        .sensoryFeedback(Haptic.saved, trigger: statements.imports)
     }
 
     private func choose() {
@@ -63,10 +62,10 @@ struct StatementsView: View {
 
     private func hint(_ symbol: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
-            Image(systemName: symbol).frame(width: iconWidth).accessibilityHidden(true)
+            IconSlot(symbol)
             Text(text)
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, Space.row)
         .accessibilityElement(children: .combine)
     }
 }
@@ -156,14 +155,13 @@ struct StatementFigures: View {
 /// One reason a statement isn't checked, in plain words.
 struct ProblemRow: View {
     var text: String
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
-            Image(systemName: "exclamationmark.circle").frame(width: iconWidth).accessibilityHidden(true)
+            IconSlot("exclamationmark.circle")
             Text(text)
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, Space.row)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("statement-problem")
     }

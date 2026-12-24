@@ -5,20 +5,17 @@ import SwiftUI
 struct AccountChoices: View {
     var accounts: [Account]
     @Binding var selection: Account.ID?
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
 
     var body: some View {
         ForEach(accounts) { account in
             let isChosen = selection == account.id
             Button { selection = account.id } label: {
                 HStack(spacing: Space.medium) {
-                    Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
-                        .imageScale(.large)
-                        .frame(width: iconWidth)
+                    IconSlot { Image(systemName: isChosen ? "checkmark.circle.fill" : "circle").imageScale(.large) }
                         .foregroundStyle(isChosen ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.secondaryInk))
                     Text(account.fullName).multilineTextAlignment(.leading)
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: Row.target)
             }
             .foregroundStyle(.primary)
             .accessibilityAddTraits(isChosen ? .isSelected : [])
@@ -27,13 +24,11 @@ struct AccountChoices: View {
 }
 
 struct NewAccountLabel: View {
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
-
     var body: some View {
         HStack(spacing: Space.medium) {
-            Image(systemName: "plus").imageScale(.large).frame(width: iconWidth)
+            IconSlot { Image(systemName: "plus").imageScale(.large) }
             Text("New account")
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: Row.target)
     }
 }

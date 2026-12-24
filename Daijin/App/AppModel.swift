@@ -3,10 +3,12 @@ import Foundation
 import Observation
 import UIKit
 
-/// Holds the open ledger and the summaries every screen shares.
+/// Holds the open ledger, the journal beside it, and the summaries every screen shares.
 ///
-/// All changes go through `perform`, which reloads the summaries afterwards, so
-/// Home, Activity and Review always describe the same ledger state.
+/// All changes to the ledger go through `perform`, which reloads the summaries
+/// afterwards, so Money, Activity and Review always describe the same ledger state.
+/// The journal is a second file: nothing reads both in one query, and the sample
+/// has its own copy of each.
 @Observable
 final class AppModel {
     enum Phase: Equatable {
@@ -40,16 +42,24 @@ final class AppModel {
     private(set) var toast: Toast?
     /// Counts successful changes, to drive haptics.
     private(set) var successes = 0
+    /// Counts changes that were not saved, for the other haptic.
+    private(set) var failures = 0
+    /// Changes whenever the journal might have. Map and Journal reload when it does.
+    private(set) var journalRevision = 0
+    /// The starter places, read once from the app. Empty until then.
+    private(set) var catalogue = SeedCatalogue.empty
     /// A problem to show the user. Never contains amounts or merchant names.
     var problem: String?
     /// Screens that could show `problem`, frontmost last. Managed by `presentsProblems()`.
     var problemPresenters: [UUID] = []
 
-    /// Set to bring a tab forward from elsewhere, such as Settings.
-    var requestedTab: MainTabs.Destination?
-    /// The weekly reminder was tapped. Home shows the week and clears this.
+    /// The tab in front. Kept here so it outlives a change of ledger.
+    var tab = MainTabs.Destination.map
+    /// What Money has pushed, deepest last. Empty at its first page.
+    var moneyPath: [LedgerRoute] = []
+    /// The weekly reminder was tapped. Money shows the week and clears this.
     var wantsWeek = false
-    /// The same for the reminder of a bill, which shows on this month's Home.
+    /// The same for the reminder of a bill, which shows on this month's Money.
     var wantsBills = false
 
     let calendar = Calendar.autoupdatingCurrent
@@ -64,10 +74,15 @@ final class AppModel {
     let statements = StatementModel()
     let nudge: NudgeModel
     let dueReminder: DueReminderModel
+    /// Where a visit's photo and thumbnail are.
+    let moments: MomentFiles
 
     @ObservationIgnored private var vault: LedgerVault?
+    @ObservationIgnored private var journalVault: JournalVault?
     /// Shared by the screen and by an automation that may run at the same moment.
     @ObservationIgnored private var opening: Task<LedgerVault, any Error>?
+    @ObservationIgnored private var openingJournal: Task<JournalVault, any Error>?
+    @ObservationIgnored private var readingCatalogue: Task<SeedCatalogue, Never>?
     @ObservationIgnored private var isChanging = false
     @ObservationIgnored private let configuration: LaunchConfiguration
     /// The last period asked for, while it loads.
@@ -85,6 +100,9 @@ final class AppModel {
         bankNotices = configuration.bankNotices
         nudge = NudgeModel(defaults: configuration.defaults, delivery: NotificationNudges())
         dueReminder = DueReminderModel(defaults: configuration.defaults, delivery: NotificationDues())
+        moments = MomentFiles(journalDirectory: configuration.journalDirectory)
+        tab = configuration.startTab
+        moneyPath = configuration.startPath
         gmail.app = self
         wallet.app = self
         for messages in messages { messages.app = self }
@@ -99,6 +117,13 @@ final class AppModel {
     /// Where real sources write, even while the sample is on screen.
     var personalStore: LedgerStore? { vault?.personal }
 
+    /// The journal that goes with the ledger on screen: the sample has its own.
+    /// It never holds an amount; ask `store` with the visits it gives.
+    var journal: JournalStore? { journalVault?.store(for: ledger) }
+
+    /// Where real visits are written, even while the sample is on screen.
+    var personalJournal: JournalStore? { journalVault?.personal }
+
     var spendingAccounts: [Account] { accounts.filter { !$0.isArchived } }
 
     // MARK: - Opening
@@ -106,10 +131,12 @@ final class AppModel {
     func open() async {
         do {
             let vault = try await openVault()
+            try await openJournal()
+            await loadCatalogue()
             await takeInWaiting()
             switch configuration.defaults.string(forKey: Self.ledgerKey).flatMap(LedgerKind.init) {
             case .demo?:
-                try await vault.loadDemo(calendar: calendar)
+                try await loadDemo(vault)
                 try await show(.demo)
             case .personal?:
                 try await show(.personal)
@@ -145,6 +172,66 @@ final class AppModel {
         return vault ?? opened
     }
 
+    /// The journal's two files. They can be read from the first unlock on, so an
+    /// automation may open them while the ledger is still sealed.
+    @discardableResult
+    func openJournal() async throws -> JournalVault {
+        if let journalVault { return journalVault }
+        let directory = configuration.journalDirectory
+        let task = openingJournal ?? Task.detached { try JournalVault(directory: directory) }
+        openingJournal = task
+        defer { openingJournal = nil }
+        let opened = try await task.value
+        if journalVault == nil { journalVault = opened }
+        return journalVault ?? opened
+    }
+
+    /// Reads the starter places from the app, once. Without them a payment still
+    /// counts; it only can't be placed by itself.
+    func loadCatalogue() async {
+        guard catalogue.places.isEmpty else { return }
+        let task = readingCatalogue ?? Task.detached { Self.readCatalogue() }
+        readingCatalogue = task
+        catalogue = await task.value
+    }
+
+    private nonisolated static func readCatalogue() -> SeedCatalogue {
+        let files = (Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: nil) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("places-") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .compactMap { try? Data(contentsOf: $0) }
+        return (try? SeedCatalogue(files: files)) ?? .empty
+    }
+
+    /// The sample ledger and the sample journal that stands on its payments.
+    private func loadDemo(_ vault: LedgerVault) async throws {
+        try await vault.loadDemo(calendar: calendar)
+        try await openJournal().loadDemo(alongside: vault.demo, calendar: calendar)
+    }
+
+    /// Ties photos to the payments behind them and takes in eating-out payments at
+    /// known places. Only ever the user's own ledger and journal, and safe to repeat.
+    private func keepJournal() async {
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        do {
+            let ledger = try await openVault().personal, journal = try await openJournal().personal
+            await loadCatalogue()
+            let changes = try await JournalKeeper.run(journal: journal, ledger: ledger, catalogue: catalogue, now: .now)
+            if !changes.isEmpty { journalRevision += 1 }
+        } catch {
+            // Each step can be repeated, and the next visit to the app does.
+        }
+    }
+
+    /// Brings Review forward from anywhere, such as a source in Settings.
+    func openReview() {
+        tab = .money
+        moneyPath = [.review]
+    }
+
+    /// A screen changed the journal, so the others catch up.
+    func journalChanged() { journalRevision += 1 }
+
     /// Moves waiting taps, messages and notifications into the personal ledger. While the
     /// iPhone is locked they stay where they are, and the next unlock or launch
     /// continues.
@@ -163,6 +250,8 @@ final class AppModel {
         } catch {
             // Still locked, or not readable now. The next launch tries again.
         }
+        // Whatever arrived, the journal gets its turn after it.
+        await keepJournal()
     }
 
     func startWithDemo() async {
@@ -171,7 +260,7 @@ final class AppModel {
         wantsBills = false
         await attemptAlone {
             guard let vault else { return }
-            try await vault.loadDemo(calendar: calendar)
+            try await loadDemo(vault)
             try await show(.demo)
         }
     }
@@ -188,8 +277,11 @@ final class AppModel {
         // A tapped reminder is about the week, whatever was open last.
         requestedPeriod = SpendingPeriod(wantsWeek ? .week : homeUnit, containing: try await store.currentDate(), calendar: calendar)
         let summaries = try await loadSummaries(from: store)
+        // A different ledger is a different place: Money starts at its first page.
+        if kind != ledger || phase != .ready { moneyPath = configuration.startPath }
         ledger = kind
         toast = nil
+        journalRevision += 1
         apply(summaries)
         configuration.defaults.set(kind.rawValue, forKey: Self.ledgerKey)
         phase = .ready
@@ -203,6 +295,9 @@ final class AppModel {
         requestedPeriod = nil
         cards = []
         reviewItems = []
+        tab = configuration.startTab
+        moneyPath = []
+        journalRevision += 1
         phase = .getStarted
     }
 
@@ -340,6 +435,7 @@ final class AppModel {
         do {
             undo = try await change(store)
         } catch {
+            failures += 1
             report(error)
             return .failed(error)
         }
@@ -425,6 +521,7 @@ final class AppModel {
             var kept = 0
             if keepingMyEntries { kept = try await vault.keepEntriesAddedInDemo(calendar: calendar) }
             try await vault.clearDemo()
+            try await clearDemoJournal()
             if try await vault.personal.entryCount() > 0 {
                 try await show(.personal)
                 toast = Toast(
@@ -438,6 +535,18 @@ final class AppModel {
         }
     }
 
+    /// Empties the sample journal, and removes the photos only it names. The
+    /// user's own journal isn't opened for this, and its photos stay.
+    private func clearDemoJournal() async throws {
+        let journals = try await openJournal()
+        var names = try await journals.demo.filesToSweep(discardedBefore: .distantFuture)
+        for moment in try await journals.demo.visits().compactMap(\.moment) {
+            names += [moment.fileName, moment.thumbName]
+        }
+        try await journals.clearDemo()
+        try await moments.remove(names)
+    }
+
     /// Leaves nothing on this iPhone, including anything typed into the sample.
     func eraseEverything() async {
         let interrupted = "Erasing didn’t finish, so some entries may still be here. Unlock your iPhone and erase again."
@@ -445,9 +554,14 @@ final class AppModel {
             guard let vault else { return }
             await gmail.load()
             // Every source refuses new payments until the ledger is empty.
+            let journals = try await openJournal(), moments = moments
             var erase = {
                 try await vault.clearDemo()
                 try await vault.personal.eraseAllRecords()
+                try await journals.clearDemo()
+                try await journals.personal.eraseAllRecords()
+                // Every photo, whichever journal it belonged to.
+                try await moments.removeAll()
             }
             for messages in messages {
                 let inner = erase

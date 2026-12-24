@@ -12,6 +12,7 @@ final class MessageFlowTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.opensOnMoney()
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
     }
 
@@ -50,7 +51,7 @@ final class MessageFlowTests: XCTestCase {
         back()
         tap(app.buttons["Done"])
 
-        app.tabBars.buttons.element(boundBy: 2).tap()
+        app.openReview()
         capture("sms-review")
         tap(app.staticTexts["Axis card ·· 4321"].firstMatch)
         capture("sms-account")
@@ -76,11 +77,11 @@ final class MessageFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Ananya Rao".uppercased()].waitForExistence(timeout: 90))
         capture("sms-person")
 
-        app.tabBars.buttons.element(boundBy: 1).tap()
+        app.openActivity()
         // One purchase from SMS and email, its refund, and the person.
         XCTAssertTrue(app.staticTexts["THIRD WAVE COFFEE"].waitForExistence(timeout: 90))
         capture("sms-activity")
-        app.tabBars.buttons.element(boundBy: 0).tap()
+        app.openMoney()
         XCTAssertTrue(app.staticTexts.matching(label("₹325")).firstMatch.waitForExistence(timeout: 90))
         capture("sms-today")
     }
@@ -120,7 +121,7 @@ final class MessageFlowTests: XCTestCase {
         back()
         tap(app.buttons["Done"])
 
-        app.tabBars.buttons.element(boundBy: 2).tap()
+        app.openReview()
         capture("notices-review")
         tap(app.staticTexts["Axis card ·· 4321"].firstMatch)
         addAccount("Axis Card", button: "add-held")
@@ -134,12 +135,12 @@ final class MessageFlowTests: XCTestCase {
             XCTAssertTrue(app.buttons["accept-alerts"].waitForNonExistence(timeout: 90))
         }
 
-        app.tabBars.buttons.element(boundBy: 1).tap()
+        app.openActivity()
         XCTAssertTrue(app.staticTexts.matching(label("₹425")).firstMatch.waitForExistence(timeout: 90))
         capture("notices-activity")
         expectOnePurchase()
 
-        app.tabBars.buttons.element(boundBy: 0).tap()
+        app.openMoney()
         tap(app.buttons["settings"])
         tap(app.buttons["sources"])
         tap(app.buttons["wallet-notifications"])
@@ -154,10 +155,10 @@ final class MessageFlowTests: XCTestCase {
     }
 
     private func expectOnePurchase(line: UInt = #line) {
-        app.tabBars.buttons.element(boundBy: 0).tap()
+        app.openMoney()
         XCTAssertTrue(app.staticTexts.matching(label("₹425")).firstMatch.waitForExistence(timeout: 90), line: line)
         XCTAssertFalse(app.staticTexts.matching(label("₹850")).firstMatch.exists, line: line)
-        app.tabBars.buttons.element(boundBy: 1).tap()
+        app.openActivity()
         let purchases = app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Third Wave Coffee'"))
         XCTAssertTrue(purchases.firstMatch.waitForExistence(timeout: 90), line: line)
         XCTAssertEqual(purchases.count, 1, line: line)
@@ -172,7 +173,7 @@ final class MessageFlowTests: XCTestCase {
         app.terminate()
         for _ in 1...2 {
             app.launch()
-            app.tabBars.buttons.element(boundBy: 2).tap()
+            app.openReview()
             XCTAssertTrue(app.staticTexts["Axis card ·· 4321"].waitForExistence(timeout: 90))
             XCTAssertEqual(app.buttons.matching(identifier: "review-item").count, 1)
             app.terminate()
@@ -219,7 +220,7 @@ final class MessageFlowTests: XCTestCase {
         capture("paste-read")
         addAccount("Axis Savings", button: "add-pasted")
 
-        app.tabBars.buttons.element(boundBy: 1).tap()
+        app.openActivity()
         XCTAssertTrue(app.staticTexts["BIG MARKET"].waitForExistence(timeout: 90))
         // The same message again: the account is remembered. Added, it would be a
         // question in Review.

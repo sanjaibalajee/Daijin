@@ -10,6 +10,8 @@ final class ShortcutsRunTests: XCTestCase {
         continueAfterFailure = false
 
         let app = XCUIApplication()
+
+        app.opensOnMoney()
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
         app.launchEnvironment["DAIJIN_TEST_NEXT_LAUNCH"] = "1"
         app.launch()
@@ -45,7 +47,7 @@ final class ShortcutsRunTests: XCTestCase {
         find(system.buttons["Done"]).tap()
 
         app.launch()
-        app.tabBars.buttons.element(boundBy: 1).tap()
+        app.openActivity()
         find(app.staticTexts["Third Wave Coffee"])
     }
 

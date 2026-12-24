@@ -27,7 +27,7 @@ struct BillEditor: View {
             Page {
                 AmountField(text: $amountText, isFocused: $isFocused)
                 if minimum == nil {
-                    Text("Check the minimum. It can’t be above the bill.").font(.subheadline).foregroundStyle(Color.secondaryInk)
+                    Text("Check the minimum. It can’t be above the bill.").type(.sub)
                 }
                 LabeledContent("Minimum") {
                     TextField("Optional", text: $minimumText)

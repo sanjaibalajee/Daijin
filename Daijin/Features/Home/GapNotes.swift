@@ -26,8 +26,7 @@ struct GapNotes: View {
 
     private func line(_ gap: SpendingGap) -> some View {
         Text(text(gap))
-            .font(.subheadline)
-            .foregroundStyle(Color.secondaryInk)
+            .type(.sub)
             .frame(minHeight: isAction(gap) ? 44 : 28, alignment: .leading)
             .contentShape(.rect)
     }

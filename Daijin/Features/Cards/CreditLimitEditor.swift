@@ -16,7 +16,6 @@ struct CreditLimitEditor: View {
     @State private var covered: Set<Account.ID> = []
     @State private var isPrepared = false
     @FocusState private var isFocused: Bool
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
 
     var body: some View {
         NavigationStack {
@@ -68,13 +67,11 @@ struct CreditLimitEditor: View {
         let isChosen = covered.contains(card.id)
         return Button { covered.formSymmetricDifference([card.id]) } label: {
             HStack(spacing: Space.medium) {
-                Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
-                    .imageScale(.large)
-                    .frame(width: iconWidth)
+                IconSlot { Image(systemName: isChosen ? "checkmark.circle.fill" : "circle").imageScale(.large) }
                     .foregroundStyle(isChosen ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.secondaryInk))
                 Text(card.fullName).multilineTextAlignment(.leading)
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: Row.target)
         }
         .foregroundStyle(.primary)
         .accessibilityAddTraits(isChosen ? .isSelected : [])

@@ -32,13 +32,11 @@ struct DuplicateDecisionSheet: View {
 
     private func record(_ row: EntryRow) -> some View {
         VStack(alignment: .leading, spacing: Space.half) {
-            EntryRowView(row: row)
+            EntryRowView(row: row, hasCaption: true)
             Text("\(row.sources.map(\.title).formatted(.list(type: .and))), \(row.when)")
-                .font(.subheadline)
-                .foregroundStyle(Color.secondaryInk)
+                .type(.sub)
             Text(row.account.fullName)
-                .font(.subheadline)
-                .foregroundStyle(Color.secondaryInk)
+                .type(.sub)
         }
         .padding(.vertical, Space.small)
     }

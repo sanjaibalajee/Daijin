@@ -1,6 +1,6 @@
 import XCTest
 
-/// Home by week and month, on the sample ledger.
+/// Money by week and month, on the sample ledger.
 @MainActor
 final class HomeFlowTests: XCTestCase {
     private var app: XCUIApplication!
@@ -9,11 +9,12 @@ final class HomeFlowTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.opensOnMoney()
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
     }
 
-    /// Every screen of Home, for looking at in light, dark and large text.
+    /// Every screen of Money, for looking at in light, dark and large text.
     func testScreens() {
         app.launch()
         XCTAssertTrue(total.waitForExistence(timeout: 90))
@@ -81,7 +82,7 @@ final class HomeFlowTests: XCTestCase {
         XCTAssertFalse(budget.exists)
     }
 
-    /// Each figure on Home opens a list with the same figure on top.
+    /// Each figure on Money opens a list with the same figure on top.
     func testFiguresOpenTheirPayments() {
         app.launch()
         XCTAssertTrue(total.waitForExistence(timeout: 90))

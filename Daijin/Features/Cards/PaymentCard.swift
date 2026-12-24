@@ -21,29 +21,29 @@ struct PaymentCard: View {
             if let lastFour = account.lastFour {
                 HStack(spacing: Space.small) {
                     HStack(spacing: 3) {
-                        ForEach(0..<4, id: \.self) { _ in Circle().frame(width: 4, height: 4) }
+                        ForEach(0..<4, id: \.self) { _ in Circle().frame(width: Space.half, height: Space.half) }
                     }
                     .opacity(0.7)
                     Text(lastFour).monospacedDigit()
                 }
             }
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        // Like print on a real card, and VoiceOver reads all of it.
+        // Like print on a real card: it stops growing with the card, never drops
+        // below 13 pt, and VoiceOver reads all of it.
+        .shrinksToFit(.body)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .foregroundStyle(look == .solid ? Color.ground : Color.primary)
-        .padding(20)
+        .padding(Space.page)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .aspectRatio(1.586, contentMode: .fit)
         .background { shape.fill(fill) }
-        .overlay { if look == .outline { shape.strokeBorder(Color.primary.opacity(0.22), lineWidth: 1) } }
+        .overlay { if look == .outline { shape.strokeBorder(Color.secondaryInk, lineWidth: 1) } }
         .contentShape(shape)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
     }
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 18, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.photo, style: .continuous) }
 
     private var fill: Color {
         switch look {

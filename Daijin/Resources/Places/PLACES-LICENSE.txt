@@ -11,7 +11,7 @@ Database Contents License (DbCL) 1.0:
     https://opendatacommons.org/licenses/dbcl/1-0/
 
 In short: you may copy, share and adapt this data as long as you credit the
-sources named in NOTICE, keep this licence on the data and on any database
+sources named in PLACES-NOTICE.txt, keep this licence on the data and on any database
 derived from it, and keep such a database open. The link above has the full
 terms, and they are what counts.
 

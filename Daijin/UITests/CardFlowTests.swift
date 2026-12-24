@@ -1,6 +1,6 @@
 import XCTest
 
-/// The cards on Home and their pages on the sample ledger, and limits and bills
+/// The cards on Money and their pages on the sample ledger, and limits and bills
 /// arriving from a pretend mailbox.
 @MainActor
 final class CardFlowTests: XCTestCase {
@@ -9,6 +9,7 @@ final class CardFlowTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.opensOnMoney()
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
     }
 
@@ -26,7 +27,7 @@ final class CardFlowTests: XCTestCase {
         }
     }
 
-    /// From the bill on Home to its card, paying it, and taking that back.
+    /// From the bill on Money to its card, paying it, and taking that back.
     func testABillIsPaidFromItsCard() {
         openSample()
         let bill = app.buttons["next-bill"]
@@ -101,7 +102,7 @@ final class CardFlowTests: XCTestCase {
     }
 
     /// Limits and bills in mail wait in Review, and only saving them shows them.
-    /// The reminder about such a bill opens it on Home.
+    /// The reminder about such a bill opens it on Money.
     func testBillsAndLimitsFromMailWaitForAYes() {
         app.launchEnvironment["DAIJIN_NUDGE_SOON"] = "1"
         importMail("cards", payments: 3, accounts: ["Axis Credit Card", "Axis Bank"]) {
@@ -111,7 +112,7 @@ final class CardFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["period-total"].waitForExistence(timeout: 90))
         XCTAssertFalse(app.buttons["next-bill"].exists)
 
-        app.tabBars.buttons.element(boundBy: 2).tap()
+        app.openReview()
         XCTAssertTrue(app.buttons["review-item"].firstMatch.waitForExistence(timeout: 90))
         capture("mail-review")
         tap(app.buttons.matching(NSPredicate(format: "identifier == 'review-item' AND label CONTAINS 'limit'")).firstMatch)
@@ -127,7 +128,7 @@ final class CardFlowTests: XCTestCase {
         tap(app.buttons["save-bill"])
         XCTAssertTrue(app.buttons["save-bill"].waitForNonExistence(timeout: 90))
 
-        app.tabBars.buttons.element(boundBy: 0).tap()
+        app.openMoney()
         let bill = app.buttons["next-bill"]
         scroll(to: bill)
         XCTAssertTrue(bill.label.contains("₹12,400.50, due"), bill.label)
@@ -160,7 +161,7 @@ final class CardFlowTests: XCTestCase {
     func testPaymentsToPeopleAreOneQuestion() {
         importMail("people", payments: 5, accounts: ["Axis Bank"])
         XCTAssertTrue(app.buttons["undecided"].label.contains("₹6,630"), app.buttons["undecided"].label)
-        app.tabBars.buttons.element(boundBy: 2).tap()
+        app.openReview()
         tap(app.buttons["people"])
         XCTAssertTrue(app.buttons["person-row"].firstMatch.waitForExistence(timeout: 90))
         capture("people")
@@ -185,7 +186,7 @@ final class CardFlowTests: XCTestCase {
         scroll(to: app.buttons["people-transfers"])
         tap(app.buttons["people-transfers"])
         XCTAssertTrue(app.buttons["people-transfers"].waitForNonExistence(timeout: 90))
-        app.tabBars.buttons.element(boundBy: 0).tap()
+        app.openMoney()
         let counted = NSPredicate(format: "label CONTAINS '₹1,726'")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: counted, object: app.buttons["period-total"])], timeout: 90), .completed)
         XCTAssertFalse(app.buttons["undecided"].exists)
@@ -193,7 +194,7 @@ final class CardFlowTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// From a first start to Home, with every number in the mail given an account.
+    /// From a first start to Money, with every number in the mail given an account.
     private func importMail(_ name: String, payments: Int, accounts: [String], preview: () -> Void = {}) {
         app.launchEnvironment["DAIJIN_FAKE_GMAIL"] = name
         app.launch()
@@ -217,7 +218,7 @@ final class CardFlowTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         tap(app.navigationBars.buttons.firstMatch)
         tap(app.buttons["Done"])
-        app.tabBars.buttons.element(boundBy: 0).tap()
+        app.openMoney()
     }
 
     /// iOS may ask for permission first, and takes its time under load.

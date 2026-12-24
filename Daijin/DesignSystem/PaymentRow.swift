@@ -1,36 +1,24 @@
 import DaijinCore
 import SwiftUI
 
-/// A payment read from a source that isn't in the ledger yet. Laid out like
+/// A payment read from a source that isn't in the ledger yet. The same line as
 /// `EntryRowView`, so it looks the way it will once it is.
 struct PaymentRow: View {
     var payment: ObservationCandidate
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
-    @Environment(\.dynamicTypeSize) private var typeSize
+    var hasCaption = false
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small))
-            : AnyLayout(HStackLayout(spacing: Space.medium))
-        layout {
-            Image(systemName: symbol)
-                .frame(width: iconWidth)
-                .accessibilityHidden(true)
-            HStack(alignment: .firstTextBaseline, spacing: Space.small) {
-                Text(name).lineLimit(2)
-                Text(payment.eventAt.formatted(.dateTime.day().month(.abbreviated)))
-                    .font(.subheadline)
-                    .foregroundStyle(Color.secondaryInk)
-                    .fixedSize()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            AmountText(money: isArriving ? payment.amount : payment.amount.magnitude, showsPlusSign: isArriving)
-                .foregroundStyle(isFailed || !payment.kind.isCategorizable ? Color.secondaryInk : Color.primary)
-                .strikethrough(isFailed)
-        }
-        .padding(.vertical, typeSize.isAccessibilitySize ? 12 : 0)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(spokenDetail)
+        PaymentLine(
+            symbol: symbol,
+            name: name,
+            day: payment.eventAt,
+            amount: isArriving ? payment.amount : payment.amount.magnitude,
+            showsPlusSign: isArriving,
+            isCounted: !isFailed && payment.kind.isCategorizable,
+            isFailed: isFailed,
+            spokenDetail: spokenDetail,
+            hasCaption: hasCaption
+        )
     }
 
     /// Outgoing amounts read as plain prices; arriving money carries a plus.

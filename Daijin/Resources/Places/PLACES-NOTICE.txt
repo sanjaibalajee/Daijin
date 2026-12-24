@@ -26,4 +26,4 @@ were filtered to food and drink places in Chennai and Bengaluru, matched to
 OpenStreetMap, merged, scored, cut down to a few hundred per city and edited by
 hand: some names and categories were corrected, places were added and removed.
 
-The result is licensed under ODbL 1.0: see LICENSE in this folder.
+The result is licensed under ODbL 1.0: see PLACES-LICENSE.txt in this folder.

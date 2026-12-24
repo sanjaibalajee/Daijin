@@ -14,7 +14,7 @@ struct SettingsView: View {
                 NavigationLink("Sources") {
                     SourcesView {
                         dismiss()
-                        model.requestedTab = .review
+                        model.openReview()
                     }
                 }
                 .accessibilityIdentifier("sources")

@@ -1,10 +1,10 @@
 import DaijinCore
 import SwiftUI
 
-/// A week or a month: how much, on what, how it was paid, and what came in.
+/// The Money tab. A week or a month: how much, on what, how it was paid, and
+/// what came in. Review and Activity open from here.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
-    @State private var path: [LedgerRoute] = []
     @State private var sheet: Sheet?
 
     private enum Sheet: String, Identifiable {
@@ -13,12 +13,14 @@ struct HomeView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        @Bindable var model = model
+        NavigationStack(path: $model.moneyPath) {
             ScrollView {
                 if let report = model.report {
                     let isCurrent = report.period.contains(model.now)
                     VStack(alignment: .leading, spacing: Space.extraLarge) {
-                        VStack(alignment: .leading, spacing: Space.small) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ReviewLink(count: model.reviewItems.count)
                             if isCurrent { bills(urgent: true) }
                             PeriodControl(period: report.period)
                             SpentSoFar(report: report) { sheet = .budget }
@@ -35,14 +37,14 @@ struct HomeView: View {
                         }
                         HomeSections(report: report)
                     }
-                    .padding(.horizontal, Space.large)
+                    .padding(.horizontal, Space.page)
                     .padding(.vertical, Space.small)
                     .frame(maxWidth: 640)
                     .frame(maxWidth: .infinity)
                 }
             }
             .background(Color.ground)
-            .navigationTitle("Home")
+            .navigationTitle("Money")
             .navigationBarTitleDisplayMode(.inline)
             .marksSample(model.isDemo)
             .toolbar {
@@ -79,7 +81,7 @@ struct HomeView: View {
     private func openReminder() {
         guard model.wantsWeek || model.wantsBills else { return }
         guard !model.isDemo else {
-            // The other ledger brings its own Home, which carries on from here.
+            // The other ledger brings its own Money, which carries on from here.
             Task { await model.startPersonal() }
             return
         }
@@ -87,7 +89,7 @@ struct HomeView: View {
         model.wantsWeek = false
         model.wantsBills = false
         sheet = nil
-        path = []
+        model.moneyPath = []
         Task {
             // `model.now` may still be from the last visit.
             await model.refresh()
@@ -96,9 +98,29 @@ struct HomeView: View {
     }
 }
 
+// MARK: - Review
+
+/// What waits for a look, with how many. Not there when nothing does.
+private struct ReviewLink: View {
+    var count: Int
+
+    var body: some View {
+        if count > 0 {
+            NavigationLink(value: LedgerRoute.review) {
+                FigureRow(name: "Review", figure: "\(count)", icon: "tray")
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(count == 1 ? "Review, 1 to look at" : "Review, \(count) to look at")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("review")
+        }
+    }
+}
+
 // MARK: - Period
 
-/// Week or month, and the steps through them.
+/// Week or month, the steps through them, and which one this is.
 private struct PeriodControl: View {
     var period: SpendingPeriod
     @Environment(AppModel.self) private var model
@@ -106,50 +128,77 @@ private struct PeriodControl: View {
     private var isCurrent: Bool { period.contains(model.now) }
 
     var body: some View {
-        VStack(spacing: Space.half) {
-            Picker("Period", selection: unit) {
-                Text("Week").tag(SpendingPeriod.Unit.week)
-                Text("Month").tag(SpendingPeriod.Unit.month)
-            }
-            .pickerStyle(.segmented)
-            HStack(spacing: 0) {
-                Button("Earlier", systemImage: "chevron.left") { show(period.previous(model.calendar)) }
-                    .buttonStyle(StepStyle(alignment: .leading))
-                    .accessibilityIdentifier("earlier")
-                Button { show(SpendingPeriod(period.unit, containing: model.now, calendar: model.calendar)) } label: {
-                    Text(period.title)
-                        .fontWeight(.semibold)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(.rect)
+        VStack(alignment: .leading, spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    units
+                    Spacer(minLength: Space.medium)
+                    steps
                 }
-                .buttonStyle(TitleStyle())
-                .disabled(isCurrent)
-                .accessibilityHint(isCurrent ? "" : "Returns to now")
-                .accessibilityIdentifier("period")
-                Button("Later", systemImage: "chevron.right") { show(period.next(model.calendar)) }
-                    .buttonStyle(StepStyle(alignment: .trailing))
-                    .disabled(isCurrent)
-                    .accessibilityIdentifier("later")
+                // The largest text needs a line for each.
+                VStack(alignment: .leading, spacing: 0) {
+                    units
+                    steps
+                }
             }
+            Button { show(SpendingPeriod(period.unit, containing: model.now, calendar: model.calendar)) } label: {
+                Text(period.title)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(TitleStyle())
+            .disabled(isCurrent)
+            .accessibilityHint(isCurrent ? "" : "Returns to now")
+            .accessibilityIdentifier("period")
         }
-        .sensoryFeedback(.selection, trigger: period)
+        .sensoryFeedback(Haptic.selection, trigger: period)
     }
 
-    /// Switching keeps to the same days as far as it can.
-    private var unit: Binding<SpendingPeriod.Unit> {
-        Binding { period.unit } set: { unit in
+    private var units: some View {
+        HStack(spacing: Space.medium) {
+            unit(.week, "Week")
+            unit(.month, "Month")
+        }
+    }
+
+    private var steps: some View {
+        HStack(spacing: 0) {
+            Button("Earlier", systemImage: "chevron.left") { show(period.previous(model.calendar)) }
+                .buttonStyle(StepStyle())
+                .accessibilityIdentifier("earlier")
+            Button("Later", systemImage: "chevron.right") { show(period.next(model.calendar)) }
+                .buttonStyle(StepStyle())
+                .disabled(isCurrent)
+                .accessibilityIdentifier("later")
+        }
+    }
+
+    /// Two words, the chosen one in ink. Switching keeps to the same days as far as it can.
+    private func unit(_ unit: SpendingPeriod.Unit, _ title: String) -> some View {
+        let isChosen = period.unit == unit
+        return Button {
+            guard !isChosen else { return }
             let other = SpendingPeriod(unit, containing: isCurrent ? model.now : period.interval.start, calendar: model.calendar)
             Task { await model.show(other, remembersUnit: true) }
+        } label: {
+            Text(title)
+                .fontWeight(isChosen ? .semibold : .regular)
+                .foregroundStyle(isChosen ? Color.primary : Color.secondaryInk)
+                .frame(minHeight: Row.target)
+                .contentShape(.rect)
         }
+        .buttonStyle(TitleStyle())
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
     private func show(_ period: SpendingPeriod) { Task { await model.show(period) } }
 }
 
-/// An arrow at the edge, with room around it for a finger.
+/// An arrow with room around it for a finger. The pair stands at the page's edge.
 private struct StepStyle: ButtonStyle {
-    var alignment: Alignment
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -157,15 +206,15 @@ private struct StepStyle: ButtonStyle {
             .labelStyle(.iconOnly)
             .foregroundStyle(.primary)
             .opacity(!isEnabled ? 0.25 : configuration.isPressed ? 0.5 : 1)
-            .frame(minWidth: 56, minHeight: 44, alignment: alignment)
+            .frame(minWidth: Row.target, minHeight: Row.target, alignment: .trailing)
             .contentShape(.rect)
     }
 }
 
-/// Stays black while there is nowhere to return to.
+/// Keeps its own ink, also while there is nowhere to return to.
 private struct TitleStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(.primary).opacity(configuration.isPressed ? 0.5 : 1)
+        configuration.label.opacity(configuration.isPressed ? 0.5 : 1)
     }
 }
 
@@ -210,7 +259,6 @@ private struct SpentSoFar: View {
                 }
             }
             .zIndex(1)
-            Rectangle().fill(Color.surfaceRaised).frame(height: 1)
         }
         .stepsThroughTime(from: period)
     }
@@ -248,10 +296,10 @@ private struct SpentSoFar: View {
     private func line(_ text: String, symbol: String? = nil) -> some View {
         HStack(spacing: Space.half) {
             if let symbol { Image(systemName: symbol).imageScale(.small) }
-            Text(text).monospacedDigit().contentTransition(.numericText())
+            Text(text).monospacedDigit().rollsDigits(text)
         }
         .foregroundStyle(Color.secondaryInk)
-        .frame(minHeight: 44)
+        .frame(minHeight: Row.target)
         .contentShape(.rect)
     }
 }
@@ -397,13 +445,10 @@ private struct HomeSections: View {
                 ForEach(report.merchants.prefix(Self.few)) { MerchantLink(merchant: $0, period: period) }
             }
         }
-        if !report.recent.isEmpty {
-            HomeSection("Latest", all: .evidence(.spent(period.title, LedgerFilter(interval: period.interval)))) {
-                ForEach(report.recent) { row in
-                    NavigationLink(value: LedgerRoute.entry(row.id)) {
-                        EntryRowView(row: row, showsDate: true).frame(minHeight: 52)
-                    }
-                }
+        // Always there: it is the way to Activity, which has every entry.
+        HomeSection("Latest", all: .activity, id: "activity") {
+            ForEach(report.recent) { row in
+                NavigationLink(value: LedgerRoute.entry(row.id)) { EntryRowView(row: row, showsDate: true) }
             }
         }
     }
@@ -434,13 +479,13 @@ struct HomeSection<Content: View>: View {
                 Spacer(minLength: Space.medium)
                 if let all {
                     NavigationLink(value: all) {
-                        Text(allName).foregroundStyle(Color.secondaryInk).frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                        Text(allName).foregroundStyle(Color.secondaryInk).frame(minWidth: Row.target, minHeight: Row.target, alignment: .trailing)
                     }
                     .accessibilityLabel("\(allName), \(title)")
                     .accessibilityIdentifier(id)
                 }
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: Row.target)
             content
         }
         .buttonStyle(PressableStyle())

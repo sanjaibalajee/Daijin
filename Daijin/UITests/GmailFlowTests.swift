@@ -9,6 +9,7 @@ final class GmailFlowTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.opensOnMoney()
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
     }
 
@@ -59,7 +60,7 @@ final class GmailFlowTests: XCTestCase {
         tap(app.buttons["Add 1 payment"])
         XCTAssertTrue(app.staticTexts["Bank emails"].waitForExistence(timeout: 90))
 
-        app.tabBars.buttons.element(boundBy: 1).tap()
+        app.openActivity()
         XCTAssertTrue(app.staticTexts["DECATHLON"].waitForExistence(timeout: 90))
         XCTAssertEqual(app.staticTexts.matching(identifier: "DECATHLON").count, 1)
         capture("gmail-activity")
@@ -153,7 +154,7 @@ final class GmailFlowTests: XCTestCase {
             app.navigationBars.buttons.firstMatch.tap()
             tap(app.navigationBars.buttons.firstMatch)
             tap(app.buttons["Done"])
-            app.tabBars.buttons.element(boundBy: 1).tap()
+            app.openActivity()
             if remains {
                 XCTAssertTrue(app.staticTexts["DECATHLON"].waitForExistence(timeout: 90))
             } else {

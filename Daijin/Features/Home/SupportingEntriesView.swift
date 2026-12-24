@@ -5,6 +5,8 @@ extension View {
     func ledgerDestinations() -> some View {
         navigationDestination(for: LedgerRoute.self) { route in
             switch route {
+            case .review: ReviewView()
+            case .activity: ActivityView()
             case .entry(let id): EntryDetailView(entryID: id)
             case .categories(let period): CategoriesView(period: period)
             case .history(let period): HistoryView(period: period)
@@ -61,8 +63,7 @@ struct SupportingEntriesView: View {
                         Spacer()
                         if let figure = group.figure { Text(figure).monospacedDigit() }
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(Color.secondaryInk)
+                    .type(.sub)
                     .textCase(nil)
                 }
             }

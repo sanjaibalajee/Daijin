@@ -52,14 +52,11 @@ struct BarRow: View {
     var icon: String?
     var part: Money
     var whole: Money
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: Space.medium) {
-            if let icon, !typeSize.isAccessibilitySize {
-                Image(systemName: icon).frame(width: iconWidth).accessibilityHidden(true)
-            }
+            if let icon, !typeSize.isAccessibilitySize { IconSlot(icon) }
             VStack(alignment: .leading, spacing: Space.small) {
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.half))
@@ -69,7 +66,7 @@ struct BarRow: View {
                     Text(figure)
                         .monospacedDigit()
                         .foregroundStyle(Color.secondaryInk)
-                        .contentTransition(.numericText())
+                        .rollsDigits(figure)
                         .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
                 }
                 ThinBar(part, of: whole)
@@ -77,7 +74,7 @@ struct BarRow: View {
         }
         .multilineTextAlignment(.leading)
         .padding(.vertical, Space.small)
-        .frame(minHeight: 56)
+        .frame(minHeight: Row.height)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
@@ -120,20 +117,15 @@ struct UndecidedRow: View {
     }
 }
 
-/// One way of paying, with the shade it has in the bar above.
+/// One way of paying, with the mark it has in the bar above.
 struct WayRow: View {
     var part: WaySpending
     var period: SpendingPeriod
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
 
     var body: some View {
         NavigationLink(value: LedgerRoute.evidence(.part(part.way.title, of: period.interval, LedgerFilter(interval: period.interval, way: part.way)))) {
             HStack(spacing: Space.medium) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(part.way.shade)
-                    .frame(width: 14, height: 14)
-                    .frame(width: iconWidth)
-                    .accessibilityHidden(true)
+                IconSlot { WayMark(way: part.way).frame(width: Space.medium, height: Space.row) }
                 FigureRow(name: part.way.title, figure: part.total.figure)
             }
         }
@@ -236,27 +228,28 @@ struct HistoryView: View {
             VStack(alignment: .leading, spacing: Space.extraLarge) {
                 if history.contains(where: { $0.flow.hasMoneyIn }) {
                     HStack(spacing: Space.large) {
-                        key("In") { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.primary, lineWidth: 1.5) }
-                        key("Out") { RoundedRectangle(cornerRadius: 4).fill(Color.primary) }
+                        key("In") { RoundedRectangle(cornerRadius: Radius.bar).strokeBorder(Color.primary, lineWidth: 1.5) }
+                        key("Out") { RoundedRectangle(cornerRadius: Radius.bar).fill(Color.primary) }
                     }
                     .accessibilityHidden(true)
                 }
                 FlowBars(history: history, selection: $selection)
                 if let item = history.first(where: { $0.period == selection }) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(item.period.title).fontWeight(.semibold).frame(minHeight: 44).accessibilityAddTraits(.isHeader)
+                        Text(item.period.title).fontWeight(.semibold).frame(minHeight: Row.target).accessibilityAddTraits(.isHeader)
                         FlowRows(flow: item.flow, period: item.period)
                         if item.isPartial {
-                            Text("Records start partway").font(.subheadline).foregroundStyle(Color.secondaryInk).frame(minHeight: 28)
+                            Text("Records start partway").type(.sub).frame(minHeight: 28)
                         }
                     }
                     .buttonStyle(PressableStyle())
                 }
             }
-            .padding(Space.large)
+            .padding(.horizontal, Space.page)
+            .padding(.vertical, Space.large)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
-            .animation(.snappy, value: selection)
+            .motion(Motion.quick, value: selection)
         }
         .background(Color.ground)
         .navigationTitle(period.unit == .month ? "Months" : "Weeks")
@@ -267,8 +260,8 @@ struct HistoryView: View {
 
     private func key(_ name: String, @ViewBuilder _ mark: () -> some View) -> some View {
         HStack(spacing: Space.small) {
-            mark().frame(width: 14, height: 14)
-            Text(name).font(.subheadline).foregroundStyle(Color.secondaryInk)
+            mark().frame(width: Space.medium, height: Space.row)
+            Text(name).type(.sub)
         }
     }
 
@@ -308,8 +301,7 @@ struct MerchantsView: View {
                             ForEach(merchants) { MerchantLink(merchant: $0, period: period).navigationLinkIndicatorVisibility(.hidden) }
                         } header: {
                             Text(title(kind))
-                                .font(.subheadline)
-                                .foregroundStyle(Color.secondaryInk)
+                                .type(.sub)
                                 .textCase(nil)
                         }
                     }
@@ -345,16 +337,15 @@ private struct MerchantRow: View {
             Text(name).lineLimit(2).layoutPriority(1)
             if let often {
                 Text(often)
-                    .font(.subheadline)
+                    .type(.sub)
                     .monospacedDigit()
-                    .foregroundStyle(Color.secondaryInk)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: Space.small) }
             AmountText(money: merchant.total).fixedSize()
         }
-        .padding(.vertical, typeSize.isAccessibilitySize ? 12 : 0)
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
+        .frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
