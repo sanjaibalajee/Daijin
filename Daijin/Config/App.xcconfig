@@ -1,0 +1,4 @@
+// The app target's settings file. Each part reads its own private file, which
+// git ignores, and builds cleanly without it.
+#include "Google.xcconfig"
+#include "Supabase.xcconfig"

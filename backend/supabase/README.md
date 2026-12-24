@@ -27,6 +27,11 @@ Nothing here has run against a real Supabase project yet. What was proven locall
    with Sign in with Apple and download the `.p8` once. Note the Key ID and the Team ID.
 3. **Apple provider.** Authentication > Sign In / Providers > Apple: enable, and put `com.sanjaibalajee.daijin` in
    *Client IDs*. Leave the secret key and the OAuth fields empty: the app sends Apple's ID token itself.
+   Turn on **Allow users without an email** (`email_optional = true` in `config.toml`). Daijin asks Apple for no name
+   and no email, so the token has no address in it, and without this switch every sign-in is refused with
+   `provider_email_needs_verification`. Nothing in Supabase drops an address from a token that has one, so the app
+   refuses such a token itself: someone who once shared their email with this App ID (an earlier build, a test) must
+   first remove Daijin under Settings > Apple Account > Sign in with Apple on their iPhone.
 4. **Signing keys.** Project Settings > JWT signing keys must show an asymmetric key in use. If it shows only the
    legacy JWT secret, click *Migrate JWT secret*, then *Rotate keys*. The functions refuse sessions signed with the
    old shared secret.
@@ -52,12 +57,17 @@ Nothing here has run against a real Supabase project yet. What was proven locall
 9. **Report mail.** Database > Webhooks > create: table `reports`, event *Insert*, type *Supabase Edge Functions*,
    function `report-notify`, method POST, and under HTTP headers *Add secret key*.
 10. **Data API.** Settings > Data API > exposed schemas: `public` only. Never add `private`.
-11. **The app.** Create `Daijin/Config/Supabase.local.xcconfig` (git-ignored by `*.local.xcconfig`):
+11. **The app.** Copy `Daijin/Config/Supabase.local.example.xcconfig` to `Supabase.local.xcconfig` beside it
+    (git-ignored by `*.local.xcconfig`) and fill it in:
     ```
     SUPABASE_HOST = <ref>.supabase.co
     SUPABASE_PUBLISHABLE_KEY = <the publishable key from Settings > API Keys>
+    DAIJIN_ENTITLEMENTS = Config/Daijin.entitlements
     ```
-    The host only, without `https://`: in an xcconfig `//` starts a comment. Never put a secret key in the app.
+    The host only, without `https://`: in an xcconfig `//` starts a comment. Never put a secret key in the app; a
+    build that is given one treats the server as not set up. The third line signs the app with the Sign in with
+    Apple entitlement. It needs a paid Apple Developer Program team and step 2; leave it out on a free team, where
+    the app still installs and everything but signing in works.
 
 Moderating: a report arrives by mail. Three different people hide a visit by themselves. To put it back, in the SQL
 editor set `visits.hidden_at` to null and the reports' `status` to `dismissed`. The word list is
@@ -107,6 +117,16 @@ Someone who is not signed in can read nothing and call nothing.
   Apple's name, address or category.
 - **Edge Functions:** `apple-token` with `{"authorization_code": "..."}` once after sign-in; `delete-account` with
   `{"confirm": "delete"}`. Both need the user's session.
+- **How the phone does it** (`Daijin/App/Social/SupabaseSocial.swift`; every key it sends and reads is in
+  `DaijinCore/Social/SupabaseRows.swift`, and a test holds them against these migrations). Sign-in is
+  `POST /auth/v1/token?grant_type=id_token` with Apple's token and the unhashed nonce. The publishable key goes in
+  the `apikey` header only; the user's token is the bearer. A visit is `upsert_place` and then an upsert of `visits`
+  on `id` with `deleted_at: null`. A tombstone is a `PATCH` of `deleted_at` filtered by `id` and `user_id`, so one
+  for a visit the server never had changes no row. A paw is an insert into `reactions` with
+  `Prefer: resolution=ignore-duplicates` on `visit_id,user_id`; the rule's `42501` is read as "that visit is not
+  there". Taking it back is a `DELETE` by the same two ids. Photos go up with `x-upsert: false` and
+  `image/jpeg`, and come down through a signed link that lasts a minute. Nothing is retried by the client library
+  and it never refreshes on a timer; the app's outbox decides when to try again.
 
 Known limits: a visit whose time is moved to less than two hours ago stops being readable by friends until the two
 hours pass again, and their phones keep the old copy until then. Deleted visits stay as tombstones; nothing purges
@@ -124,12 +144,14 @@ The first needs only a local Postgres 15 or newer (no Docker, no Supabase). It s
 `tests/rules_test.sql` and removes the server. `tests/rules_test.sql` prints TAP by itself and rolls back, so it is
 also meant to run under `supabase test db`; that has not been tried.
 
-**Proven locally** (Postgres 17, 253 checks): every migration applies to an empty database; the seed applies; every
+**Proven locally** (Postgres 17, 260 checks): every migration applies to an empty database; the seed applies; every
 rule in the table above, in both directions for blocks; a pending request gives nothing; only the person asked can
 accept; the two-hour wait, for rows, places and files; three distinct reporters hide a visit; `changes_since` never
 returns another person's hidden, deleted or not-yet-visible visit, and does not miss a visit that turns visible, or a
 friendship accepted, after the cursor; no column or function argument is named after an amount, paise, rupees, a card
-or an account. Each of fifteen deliberately broken rules made the suite fail.
+or an account. Each of fifteen deliberately broken rules made the suite fail. The phone's own statements are in
+there as written above: the same paw twice is one paw and no error, a stranger's is `42501`, and a tombstone for a
+missing or somebody else's visit changes nothing.
 
 **Not proven without a real project:**
 
@@ -139,4 +161,8 @@ or an account. Each of fifteen deliberately broken rules made the suite fail.
   there), signed-in requests through the Data API, and `supabase db push`, `config.toml` and `supabase test db`.
 - The three `index.ts` files (Deno, `npm:@supabase/server@1`), Apple's token and revoke endpoints, Resend, and the
   Database Webhook. Their logic is tested with fakes; the wiring is not.
-- Sign in with Apple end to end.
+- Sign in with Apple end to end, including that a token without an email is taken once *Allow users without an
+  email* is on.
+- The phone's adapter. `SupabaseSocial` compiles against supabase-swift 2.56.0 and its requests were read against
+  the SQL, but it has never talked to a server: the status and error words it maps (Storage's `Duplicate` and
+  `not_found`, the auth server's codes) are from the libraries' sources and documentation.

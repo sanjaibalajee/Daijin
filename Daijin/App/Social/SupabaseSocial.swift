@@ -1,0 +1,475 @@
+import Auth
+import DaijinCore
+import Foundation
+import Functions
+import os
+import PostgREST
+import Storage
+
+/// The places server in `backend/supabase/`, reached over HTTPS.
+///
+/// A thin carrier: `SupabaseRows` in the core says what every request and
+/// answer looks like, and this moves them. It sends a visit's place, time, one
+/// line and two photos, a handle and a name, and nothing from the ledger.
+///
+/// Nothing the server or the network said is kept, shown or logged. A failure
+/// leaves here as one of the five `SocialError`s, and the log gets that word.
+actor SupabaseSocial: SocialBackend {
+    /// Where the server is, and the key that tells it which app is asking.
+    nonisolated struct Configuration: Hashable, Sendable {
+        /// `abcdefghijklmnopqrst.supabase.co`: no scheme, no path.
+        let host: String
+        /// The publishable key. It is meant to ship inside an app; what a
+        /// signed-in user may do is decided by the server's row rules.
+        let key: String
+        let url: URL
+
+        init?(host: String?, key: String?) {
+            guard
+                let host = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                let key = key?.trimmingCharacters(in: .whitespacesAndNewlines),
+                host.wholeMatch(of: /[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+/) != nil,
+                key.utf8.count >= 16, key.utf8.allSatisfy({ (33...126).contains($0) }),
+                !Self.isSecret(key),
+                let url = URL(string: "https://\(host)")
+            else { return nil }
+            self.host = host
+            self.key = key
+            self.url = url
+        }
+
+        /// What the build was given through `Config/Supabase.local.xcconfig`.
+        init?(bundle: Bundle = .main) {
+            self.init(
+                host: bundle.object(forInfoDictionaryKey: "DaijinSupabaseHost") as? String,
+                key: bundle.object(forInfoDictionaryKey: "DaijinSupabaseKey") as? String
+            )
+        }
+
+        /// A key that walks past every rule on the server must never be in an
+        /// app. A build that was given one counts as not set up.
+        private static func isSecret(_ key: String) -> Bool {
+            if key.hasPrefix("sb_secret_") { return true }
+            let parts = key.split(separator: ".")
+            guard parts.count == 3 else { return false }
+            var claims = String(parts[1]).replacing("-", with: "+").replacing("_", with: "/")
+            claims += String(repeating: "=", count: (4 - claims.utf8.count % 4) % 4)
+            guard let data = Data(base64Encoded: claims) else { return false }
+            return String(decoding: data, as: UTF8.self).contains("service_role")
+        }
+    }
+
+    /// Whether this build knows a server. Without one the app has no friends
+    /// to offer and should say so, not show a sign-in that can't work.
+    nonisolated static var isConfigured: Bool { Configuration(bundle: .main) != nil }
+
+    private nonisolated static let installedKey = "social.installed"
+    private nonisolated static let sessionKey = "daijin.social.session"
+
+    private let auth: AuthClient
+    private let database: PostgrestClient
+    private let storage: SupabaseStorageClient
+    private let functions: FunctionsClient
+    private let network: URLSession
+    private let log = Logger(subsystem: "Daijin", category: "Social")
+
+    /// `nil` when this build has no server.
+    init?(bundle: Bundle = .main, defaults: UserDefaults = .standard) {
+        guard let configuration = Configuration(bundle: bundle) else { return nil }
+        self.init(configuration: configuration, defaults: defaults)
+    }
+
+    init(configuration: Configuration, defaults: UserDefaults = .standard) {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.timeoutIntervalForRequest = 30
+        settings.httpCookieStorage = nil
+        settings.urlCache = nil
+        let network = URLSession(configuration: settings)
+        self.network = network
+
+        // The key names the app and goes in its own header. It is never sent
+        // as the bearer: that place is for the signed-in user's own token.
+        let headers = ["apikey": configuration.key]
+
+        // The session lives in the Keychain, which outlasts the app. An app
+        // that was deleted and installed again must not still be signed in.
+        let keychain = KeychainLocalStorage(service: "com.sanjaibalajee.daijin.social", accessGroup: nil)
+        if !defaults.bool(forKey: Self.installedKey) {
+            try? keychain.remove(key: Self.sessionKey)
+            defaults.set(true, forKey: Self.installedKey)
+        }
+
+        let auth = AuthClient(
+            url: configuration.url.appending(path: "auth/v1"), headers: headers, storageKey: Self.sessionKey, localStorage: keychain,
+            fetch: { try await network.data(for: $0) },
+            // The token is renewed when a request needs it, not on a timer.
+            autoRefreshToken: false, emitLocalSessionAsInitialSession: true
+        )
+        self.auth = auth
+
+        // Everything but signing in goes out as the signed-in user. Without a
+        // session this throws before anything is sent.
+        let signed: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { request in
+            var request = request
+            request.setValue("Bearer \(try await auth.session.accessToken)", forHTTPHeaderField: "Authorization")
+            return try await network.data(for: request)
+        }
+
+        database = PostgrestClient(
+            url: configuration.url.appending(path: "rest/v1"), headers: headers, fetch: signed, encoder: JSONEncoder(), decoder: JSONDecoder(),
+            // The outbox and the sync decide when to try again.
+            retryEnabled: false
+        )
+        storage = SupabaseStorageClient(configuration: StorageClientConfiguration(
+            url: configuration.url.appending(path: "storage/v1"), headers: headers,
+            session: StorageHTTPSession(fetch: signed, upload: { request, data in
+                var request = request
+                request.setValue("Bearer \(try await auth.session.accessToken)", forHTTPHeaderField: "Authorization")
+                return try await network.upload(for: request, from: data)
+            }),
+            logger: nil
+        ))
+        functions = FunctionsClient(url: configuration.url.appending(path: "functions/v1"), headers: headers, fetch: signed)
+    }
+
+    // MARK: - Session
+
+    func session() async throws -> SocialSession? {
+        guard let id = try? userID() else { return nil }
+        do {
+            let profile = try await attempt { try await self.profile(of: id) }
+            return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName)
+        } catch SocialError.signedOut {
+            // The app forgets everything about friends when this says no one
+            // is signed in, so only the sign-in server's own word counts.
+            guard await sessionIsOver() else { return SocialSession(userID: id) }
+            try? await auth.signOut(scope: .local)
+            return nil
+        } catch {
+            // Offline: still signed in on this phone, the handle comes later.
+            return SocialSession(userID: id)
+        }
+    }
+
+    func signIn(with credential: AppleCredential) async throws -> SocialSession {
+        // Daijin asks Apple for no email. A token that has one anyway (the
+        // person once shared it with this app) would leave it on the server.
+        guard !credential.identityTokenCarriesEmail else {
+            log.error("Sign-in stopped: Apple's token carries an email address.")
+            throw SocialError.refused
+        }
+        let id: SocialProfile.ID
+        do {
+            let session = try await auth.signInWithIdToken(
+                credentials: OpenIDConnectCredentials(provider: .apple, idToken: credential.identityToken, nonce: credential.nonce)
+            )
+            id = Self.identifier(of: session)
+        } catch {
+            throw translated(error, .signIn)
+        }
+        if let code = credential.authorizationCode, !code.isEmpty { await keepAppleToken(code) }
+        do {
+            let profile = try await attempt { try await self.profile(of: id) }
+            return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName)
+        } catch {
+            // Half signed in is worse than not: without knowing whether there
+            // is a profile the app would offer to make one over an old one.
+            try? await auth.signOut(scope: .local)
+            throw error
+        }
+    }
+
+    func signOut() async throws {
+        do {
+            // Forgets the session here first, then tells the server.
+            try await auth.signOut(scope: .local)
+        } catch {
+            let word = word(for: error)
+            log.notice("Signed out on this phone; the server wasn't told: \(word, privacy: .public)")
+        }
+    }
+
+    func saveProfile(_ draft: ProfileDraft) async throws -> SocialProfile {
+        let row = SupabaseRows.ProfileWrite(draft, userID: try userID())
+        return try await attempt {
+            let table = SupabaseRows.Table.profiles
+            let data = try await self.body(
+                self.database.from(table.rawValue).upsert(row, onConflict: table.conflictColumns).select(SupabaseRows.profileColumns)
+            )
+            guard let profile = try SupabaseRows.profiles(from: data).first else { throw SocialError.refused }
+            return profile
+        }
+    }
+
+    func deleteAccount() async throws {
+        _ = try userID()
+        try await attempt {
+            try await self.functions.invoke(
+                SupabaseRows.EdgeFunction.deleteAccount.rawValue, options: FunctionInvokeOptions(body: SupabaseRows.DeleteAccountBody())
+            )
+        }
+        try? await auth.signOut(scope: .local)
+    }
+
+    // MARK: - Up
+
+    func push(_ change: SocialChange) async throws {
+        let user = try userID()
+        switch change {
+        case .visit(let upload) where upload.isDeleted:
+            let removal = SupabaseRows.VisitRemoval(upload, userID: user, at: .now)
+            try await attempt {
+                _ = try await self.body(
+                    self.database.from(SupabaseRows.Table.visits.rawValue).update(removal, returning: .minimal)
+                        .eq("id", value: removal.id).eq("user_id", value: removal.userID)
+                )
+            }
+        case .visit(let upload):
+            try await attempt {
+                let answer = try await self.body(
+                    self.database.rpc(SupabaseRows.Function.upsertPlace.rawValue, params: SupabaseRows.PlaceArguments(upload.place))
+                )
+                let row = SupabaseRows.VisitWrite(upload, userID: user, placeID: try SupabaseRows.placeID(from: answer))
+                let table = SupabaseRows.Table.visits
+                _ = try await self.body(self.database.from(table.rawValue).upsert(row, onConflict: table.conflictColumns, returning: .minimal))
+            }
+        case .reaction(let change) where change.isRemoved:
+            let row = SupabaseRows.ReactionWrite(change, userID: user)
+            try await attempt {
+                _ = try await self.body(
+                    self.database.from(SupabaseRows.Table.reactions.rawValue).delete(returning: .minimal)
+                        .eq("visit_id", value: row.visitID).eq("user_id", value: row.userID)
+                )
+            }
+        case .reaction(let change):
+            let row = SupabaseRows.ReactionWrite(change, userID: user)
+            try await attempt(.paw) {
+                let table = SupabaseRows.Table.reactions
+                _ = try await self.body(
+                    self.database.from(table.rawValue).upsert(row, onConflict: table.conflictColumns, returning: .minimal, ignoreDuplicates: true)
+                )
+            }
+        }
+    }
+
+    func uploadPhoto(from file: URL, to path: String) async throws {
+        let user = try userID()
+        // The server checks all three as well. Asking it would cost an upload.
+        guard path.hasPrefix(user.rawValue + "/") else { throw SocialError.refused }
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { throw SocialError.notFound }
+        guard data.count <= SocialPaths.photoByteLimit, data.starts(with: [0xFF, 0xD8, 0xFF]) else { throw SocialError.refused }
+        try await attempt {
+            _ = try await self.storage.from(SupabaseRows.bucket).upload(
+                path, data: data,
+                // A path is used once, so what is under it never changes.
+                options: FileOptions(cacheControl: "31536000", contentType: SupabaseRows.photoContentType, upsert: false)
+            )
+        }
+    }
+
+    func removePhotos(at paths: [String]) async throws {
+        let user = try userID()
+        let own = paths.filter { $0.hasPrefix(user.rawValue + "/") }
+        guard !own.isEmpty else { return }
+        try await attempt {
+            _ = try await self.storage.from(SupabaseRows.bucket).remove(paths: own)
+        }
+    }
+
+    func registerPushToken(_ registration: PushRegistration) async throws {
+        let row = SupabaseRows.PushTokenWrite(registration, userID: try userID())
+        try await attempt {
+            let table = SupabaseRows.Table.pushTokens
+            _ = try await self.body(self.database.from(table.rawValue).upsert(row, onConflict: table.conflictColumns, returning: .minimal))
+        }
+    }
+
+    // MARK: - Down
+
+    func changes(after cursor: SocialCursor?, limit: Int) async throws -> SocialChanges {
+        _ = try userID()
+        return try await attempt {
+            let arguments = SupabaseRows.ChangesArguments(after: cursor, limit: limit)
+            return try SupabaseRows.changes(from: try await self.body(self.database.rpc(SupabaseRows.Function.changesSince.rawValue, params: arguments)))
+        }
+    }
+
+    func fetchPhoto(at path: String, to file: URL) async throws {
+        _ = try userID()
+        try await attempt {
+            // A link that works for a minute, for this one file. It holds a
+            // token, so it stays in this function.
+            let link = try await self.storage.from(SupabaseRows.bucket).createSignedURL(path: path, expiresIn: 60)
+            let (arrived, response) = try await self.network.download(from: link)
+            defer { try? FileManager.default.removeItem(at: arrived) }
+            guard let status = (response as? HTTPURLResponse)?.statusCode else { throw SocialError.offline }
+            guard status == 200 else { throw SupabaseFailure.status(status) }
+            let size = try arrived.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size > 0, size <= SocialPaths.photoByteLimit else { throw SocialError.notFound }
+
+            let files = FileManager.default
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if files.fileExists(atPath: file.path(percentEncoded: false)) { try files.removeItem(at: file) }
+            try files.moveItem(at: arrived, to: file)
+        }
+    }
+
+    // MARK: - People
+
+    func findProfiles(handlePrefix: String) async throws -> [SocialProfile] {
+        var prefix = handlePrefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if prefix.hasPrefix("@") { prefix.removeFirst() }
+        guard prefix.count >= 2 else { return [] }
+        _ = try userID()
+        return try await attempt {
+            try SupabaseRows.profiles(
+                from: try await self.body(self.database.rpc(SupabaseRows.Function.findProfiles.rawValue, params: SupabaseRows.HandlePrefix(prefix)))
+            )
+        }
+    }
+
+    func requestFriend(_ id: SocialProfile.ID) async throws -> Friendship.Status {
+        try SupabaseRows.friendStatus(from: try await call(.requestFriend, SupabaseRows.Target(id)))
+    }
+
+    func acceptFriend(_ id: SocialProfile.ID) async throws {
+        _ = try await call(.acceptFriend, SupabaseRows.Other(id))
+    }
+
+    @discardableResult
+    func removeFriend(_ id: SocialProfile.ID) async throws -> Bool {
+        try SupabaseRows.removed(from: try await call(.removeFriend, SupabaseRows.Other(id)))
+    }
+
+    func block(_ id: SocialProfile.ID) async throws {
+        _ = try await call(.blockUser, SupabaseRows.Target(id))
+    }
+
+    func unblock(_ id: SocialProfile.ID) async throws {
+        _ = try await call(.unblockUser, SupabaseRows.Target(id))
+    }
+
+    func blockedProfiles() async throws -> [BlockedProfile] {
+        _ = try userID()
+        return try await attempt {
+            try SupabaseRows.blocked(from: try await self.body(self.database.rpc(SupabaseRows.Function.blockedProfiles.rawValue)))
+        }
+    }
+
+    func report(_ report: SocialReport) async throws {
+        _ = try await call(.report, SupabaseRows.ReportArguments(report))
+    }
+
+    // MARK: - Carrying
+
+    /// Calls a function and hands back its answer unread. An answer that
+    /// can't be read afterwards counts as the call not having got through.
+    private func call(_ function: SupabaseRows.Function, _ arguments: some Encodable & Sendable) async throws -> Data {
+        _ = try userID()
+        return try await attempt {
+            try await self.body(self.database.rpc(function.rawValue, params: arguments))
+        }
+    }
+
+    private func body(_ request: PostgrestBuilder) async throws -> Data {
+        let response: PostgrestResponse<Void> = try await request.execute()
+        return response.data
+    }
+
+    /// The user's own profile row, if they have made one.
+    private func profile(of id: SocialProfile.ID) async throws -> SocialProfile? {
+        let rows = try await body(
+            database.from(SupabaseRows.Table.profiles.rawValue).select(SupabaseRows.profileColumns).eq("id", value: id.rawValue)
+        )
+        return try SupabaseRows.profiles(from: rows).first
+    }
+
+    /// Hands Apple's one-time code to the server, which keeps what it buys so
+    /// that deleting the account can also end it at Apple. Signing in doesn't
+    /// wait on it: without it the account is still deleted here in full.
+    private func keepAppleToken(_ code: String) async {
+        do {
+            try await functions.invoke(
+                SupabaseRows.EdgeFunction.appleToken.rawValue,
+                options: FunctionInvokeOptions(body: SupabaseRows.AppleTokenBody(authorizationCode: code))
+            )
+        } catch {
+            let word = word(for: error)
+            log.error("Apple's code wasn't kept for deleting the account later: \(word, privacy: .public)")
+        }
+    }
+
+    /// Whether the sign-in server itself says this session has ended.
+    private func sessionIsOver() async -> Bool {
+        do {
+            try await auth.refreshSession()
+            return false
+        } catch {
+            return translated(error, .plain) == .signedOut
+        }
+    }
+
+    private func userID() throws -> SocialProfile.ID {
+        guard let session = auth.currentSession else { throw SocialError.signedOut }
+        return Self.identifier(of: session)
+    }
+
+    private nonisolated static func identifier(of session: Session) -> SocialProfile.ID {
+        SocialProfile.ID(session.user.id.uuidString.lowercased())
+    }
+
+    // MARK: - What went wrong
+
+    private enum Attempt {
+        case plain
+        case signIn
+        /// Giving a paw, where "not allowed" can only mean the visit is gone.
+        case paw
+    }
+
+    private func attempt<Value>(_ kind: Attempt = .plain, _ work: () async throws -> Value) async throws -> Value {
+        do {
+            return try await work()
+        } catch {
+            throw translated(error, kind)
+        }
+    }
+
+    /// Reduces any failure to what can be done about it. Only codes and status
+    /// numbers are read; the words that came with them go no further.
+    private func translated(_ error: any Error, _ kind: Attempt) -> SocialError {
+        switch error {
+        case let error as SocialError:
+            return error
+        case let error as PostgrestError:
+            return kind == .paw ? SupabaseFailure.paw(code: error.code) : SupabaseFailure.database(code: error.code)
+        case let error as StorageError:
+            return SupabaseFailure.storage(status: error.statusCode, word: error.error)
+        case let error as FunctionsError:
+            if case .httpError(let code, _) = error { return SupabaseFailure.status(code) }
+            return .offline
+        case let error as HTTPError:
+            return SupabaseFailure.status(error.response.statusCode)
+        case let error as AuthError:
+            switch error {
+            case .api(_, let code, _, let response):
+                return SupabaseFailure.auth(code: code.rawValue, status: response.statusCode, signingIn: kind == .signIn)
+            case .sessionMissing, .refreshDiscarded:
+                return kind == .signIn ? .refused : .signedOut
+            default:
+                return kind == .signIn ? .refused : .offline
+            }
+        case is URLError, is CancellationError:
+            return .offline
+        default:
+            let domain = (error as NSError).domain, code = (error as NSError).code
+            log.error("Unexpected failure: \(domain, privacy: .public) \(code, privacy: .public)")
+            return .offline
+        }
+    }
+
+    /// The one word a failure comes down to, for the log.
+    private func word(for error: any Error) -> String {
+        String(describing: translated(error, .plain))
+    }
+}

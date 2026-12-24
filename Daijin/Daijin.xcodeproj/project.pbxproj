@@ -9,6 +9,10 @@
 /* Begin PBXBuildFile section */
 		DA1100000000000000000001 /* DaijinCore in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000002 /* DaijinCore */; };
 		DA1100000000000000000071 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000072 /* GoogleSignIn */; };
+		DA1100000000000000000081 /* Auth in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000082 /* Auth */; };
+		DA1100000000000000000083 /* Functions in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000084 /* Functions */; };
+		DA1100000000000000000085 /* PostgREST in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000086 /* PostgREST */; };
+		DA1100000000000000000087 /* Storage in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000088 /* Storage */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -24,8 +28,11 @@
 /* Begin PBXFileReference section */
 		DA1100000000000000000004 /* Daijin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Daijin.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DA1100000000000000000005 /* DaijinUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DaijinUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DA1100000000000000000090 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
+		DA1100000000000000000091 /* Daijin.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Daijin.entitlements; sourceTree = "<group>"; };
 		DA1100000000000000000074 /* Google.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Google.xcconfig; sourceTree = "<group>"; };
 		DA1100000000000000000075 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		DA1100000000000000000092 /* Supabase.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Supabase.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -68,6 +75,10 @@
 			files = (
 				DA1100000000000000000001 /* DaijinCore in Frameworks */,
 				DA1100000000000000000071 /* GoogleSignIn in Frameworks */,
+				DA1100000000000000000081 /* Auth in Frameworks */,
+				DA1100000000000000000083 /* Functions in Frameworks */,
+				DA1100000000000000000085 /* PostgREST in Frameworks */,
+				DA1100000000000000000087 /* Storage in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -107,8 +118,11 @@
 		DA1100000000000000000076 /* Config */ = {
 			isa = PBXGroup;
 			children = (
+				DA1100000000000000000090 /* App.xcconfig */,
+				DA1100000000000000000091 /* Daijin.entitlements */,
 				DA1100000000000000000074 /* Google.xcconfig */,
 				DA1100000000000000000075 /* Info.plist */,
+				DA1100000000000000000092 /* Supabase.xcconfig */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -139,6 +153,10 @@
 			packageProductDependencies = (
 				DA1100000000000000000002 /* DaijinCore */,
 				DA1100000000000000000072 /* GoogleSignIn */,
+				DA1100000000000000000082 /* Auth */,
+				DA1100000000000000000084 /* Functions */,
+				DA1100000000000000000086 /* PostgREST */,
+				DA1100000000000000000088 /* Storage */,
 			);
 			productName = Daijin;
 			productReference = DA1100000000000000000004 /* Daijin.app */;
@@ -196,6 +214,7 @@
 			packageReferences = (
 				DA1100000000000000000013 /* XCLocalSwiftPackageReference "../Packages/DaijinCore" */,
 				DA1100000000000000000073 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
+				DA1100000000000000000089 /* XCRemoteSwiftPackageReference "supabase-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = DA1100000000000000000012 /* Products */;
@@ -299,7 +318,7 @@
 		};
 		DA1100000000000000000063 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = DA1100000000000000000074 /* Google.xcconfig */;
+			baseConfigurationReference = DA1100000000000000000090 /* App.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -327,7 +346,7 @@
 		};
 		DA1100000000000000000064 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = DA1100000000000000000074 /* Google.xcconfig */;
+			baseConfigurationReference = DA1100000000000000000090 /* App.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -423,6 +442,14 @@
 				minimumVersion = 9.2.0;
 			};
 		};
+		DA1100000000000000000089 /* XCRemoteSwiftPackageReference "supabase-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/supabase/supabase-swift.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.56.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -434,6 +461,26 @@
 			isa = XCSwiftPackageProductDependency;
 			package = DA1100000000000000000073 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
 			productName = GoogleSignIn;
+		};
+		DA1100000000000000000082 /* Auth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DA1100000000000000000089 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Auth;
+		};
+		DA1100000000000000000084 /* Functions */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DA1100000000000000000089 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Functions;
+		};
+		DA1100000000000000000086 /* PostgREST */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DA1100000000000000000089 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = PostgREST;
+		};
+		DA1100000000000000000088 /* Storage */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DA1100000000000000000089 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Storage;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -1,0 +1,11 @@
+// Copy to Supabase.local.xcconfig. From the Supabase dashboard: Settings > API Keys.
+// The host only, without "https://": in this file "//" starts a comment.
+SUPABASE_HOST = abcdefghijklmnopqrst.supabase.co
+// The publishable key ("sb_publishable_..."). Never the secret key: everything
+// in the app can be read by whoever has the app.
+SUPABASE_PUBLISHABLE_KEY = sb_publishable_example
+
+// Sign in with Apple needs a paid Apple Developer Program membership and the
+// capability switched on for the App ID. A free team can't sign an app that
+// asks for it, so it stays off until this line is uncommented:
+// DAIJIN_ENTITLEMENTS = Config/Daijin.entitlements

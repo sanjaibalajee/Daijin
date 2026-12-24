@@ -630,6 +630,21 @@ select t.is(t.changed('chitra', $$delete from public.reactions where visit_id = 
   'a reaction can be taken back only by whoever left it');
 select t.is(t.err('farid', $$insert into public.reactions (visit_id, user_id) values (t.id('v_old'), t.id('farid'))$$),
   null, 'farid leaves a paw too');
+-- The phone's own statements: an insert that ignores a paw already there, and a
+-- delete by both ids.
+select t.is(
+  t.err('bala', $$insert into public.reactions (visit_id, user_id, kind) values (t.id('v_old'), t.id('bala'), 'paw')
+                  on conflict (visit_id, user_id) do nothing$$),
+  null, 'the phone gives the same paw again without an error');
+select t.is(t.rows('bala', $$select 1 from public.reactions where visit_id = t.id('v_old') and user_id = t.id('bala')$$), 1::bigint,
+  'and it is still one paw');
+select t.is(
+  t.err('esha', $$insert into public.reactions (visit_id, user_id, kind) values (t.id('v_old'), t.id('esha'), 'paw')
+                  on conflict (visit_id, user_id) do nothing$$),
+  '42501', 'the same statement from a stranger is refused, which the phone reads as a visit that is not there');
+select t.is(
+  t.changed('chitra', $$delete from public.reactions where visit_id = t.id('v_old') and user_id = t.id('chitra')$$),
+  0::bigint, 'taking back a paw that was never given changes nothing');
 
 -- ---------------------------------------------------------------------------
 -- Saved places and device tokens: the owner only
@@ -872,6 +887,17 @@ select t.is(t.changed('ana', $$update public.visits set deleted_at = now() where
   'the owner marks a visit deleted');
 select t.is((select note from public.visits where id = t.id('v_wait')), null,
   'which drops its note on the server');
+-- The phone's tombstone is an update by id and owner, so it never makes a row.
+select t.is(
+  t.changed('ana', $$update public.visits set deleted_at = now()
+                     where id = '00000000-0000-4000-8000-00000000dead' and user_id = t.id('ana')$$),
+  0::bigint, 'a tombstone for a visit the server never had changes nothing');
+select t.is(
+  t.changed('bala', $$update public.visits set deleted_at = now() where id = t.id('v_old') and user_id = t.id('bala')$$),
+  0::bigint, 'nor does one for somebody else''s visit');
+select t.is(
+  t.changed('ana', $$update public.visits set deleted_at = now() where id = t.id('v_wait') and user_id = t.id('ana')$$),
+  1::bigint, 'the same tombstone sent again is taken');
 select t.is(t.rows('bala', $$select 1 from public.visits where id = t.id('v_wait')$$), 0::bigint,
   'a friend cannot read a deleted visit');
 select t.is(t.rows('ana', $$select 1 from public.visits where id = t.id('v_wait')$$), 1::bigint,

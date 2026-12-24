@@ -4,6 +4,10 @@
 <dict>
 	<key>GIDClientID</key>
 	<string>$(GOOGLE_CLIENT_ID)</string>
+	<key>DaijinSupabaseHost</key>
+	<string>$(SUPABASE_HOST)</string>
+	<key>DaijinSupabaseKey</key>
+	<string>$(SUPABASE_PUBLISHABLE_KEY)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

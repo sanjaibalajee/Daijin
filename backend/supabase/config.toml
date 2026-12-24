@@ -34,6 +34,10 @@ enable_signup = false
 [auth.external.apple]
 enabled = true
 client_id = "com.sanjaibalajee.daijin"
+# Daijin asks Apple for no name and no email, so the ID token carries no email
+# address. Without this the sign-in is refused for want of one. In the
+# dashboard it is "Allow users without an email" under the Apple provider.
+email_optional = true
 
 [storage]
 file_size_limit = "1MiB"

@@ -1,0 +1,10 @@
+// Friends need a server, and each person who builds Daijin brings their own.
+// Put the project's host and publishable key in Supabase.local.xcconfig, which
+// git ignores. Without one the app works fully and Friends says it isn't set up.
+SUPABASE_HOST =
+SUPABASE_PUBLISHABLE_KEY =
+// Empty means the app is signed without an entitlements file, which is what a
+// free developer team needs. See Supabase.local.example.xcconfig.
+DAIJIN_ENTITLEMENTS =
+#include? "Supabase.local.xcconfig"
+CODE_SIGN_ENTITLEMENTS = $(DAIJIN_ENTITLEMENTS)
