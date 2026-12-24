@@ -1,6 +1,6 @@
 # Daijin (`expense27`)
 
-Daijin is a privacy-first iPhone spending tracker for India (INR) covering credit cards (Axis, HSBC), Apple Pay taps, UPI, debit cards, Gmail alerts, and bank statements. The git repository slug is `expense27`; the app, Swift modules, and user-facing product name are **Daijin**.
+Daijin is a privacy-first iPhone map journal and spending tracker for India (INR). You pay somewhere, take one real photo, and the visit lands on your map; the money side covers credit cards (Axis, HSBC), Apple Pay taps, UPI, debit cards, Gmail alerts, and bank statements. The git repository slug is `expense27`; the app, Swift modules, and user-facing product name are **Daijin**.
 
 ## Verification commands
 
@@ -16,6 +16,9 @@ Daijin is a privacy-first iPhone spending tracker for India (INR) covering credi
 - **Single spending total**: Today, Activity, budgets, and insights must compute spending from one shared ledger query. Card repayments and own-account transfers are movements, not spending; failed and future/scheduled payments add zero.
 - **Privacy & logs**: Discard raw SMS/email bodies by default after parsing. Never log raw financial text, card numbers, account numbers, OAuth tokens, or personal statement rows.
 - **Demo isolation**: Sample/demo data must stay strictly separated from real entries; clearing demo data must never delete real records.
+- **Amounts stay on the iPhone**: Nothing sent to a server carries an amount, an account, a card number, a bank's merchant text or an email. Types that are uploaded have no field for them, and a test checks the encoded keys. The journal store never holds an amount; totals for a place come from the ledger's spending query.
+- **Real photos, never auto-sent**: Photos are taken in the app. A photo is kept and shared only after the user has looked at it.
+- **Past visits only**: Never share or upload live location.
 - **Minimum OS**: Target **iOS 18.0+** (Swift 6 strict concurrency). Gate iOS 26+ Liquid Glass and newer APIs behind `#available(iOS 26, *)` with clean native iOS 18 fallbacks.
 
 ## Pull requests
@@ -31,6 +34,7 @@ Daijin is a privacy-first iPhone spending tracker for India (INR) covering credi
 ## Progressive disclosure (read only when relevant)
 
 - Product spec, data model, build sequence, and readiness tests: [`BUILD_PLAN.md`](BUILD_PLAN.md)
+- The map journal, friends, sign-in and the server, with the order of work and the to-do list: [`research/places/README.md`](research/places/README.md)
 - Installed iOS / SwiftUI / HIG / App Intents / Concurrency / Testing skills: [`skills/SOURCES.md`](skills/SOURCES.md)
 - Gmail & iCloud forwarding analysis: [`research/mail/README.md`](research/mail/README.md)
 - What real Axis and HSBC emails contain (payments, limits, bills, money in) and their traps: [`research/mail/bank-emails.md`](research/mail/bank-emails.md)
