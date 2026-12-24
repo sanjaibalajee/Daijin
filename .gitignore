@@ -26,3 +26,6 @@ Google.local.xcconfig
 !.env.example
 /backend/supabase/.temp/
 /backend/supabase/.branches/
+
+# Agents work in their own checkouts here.
+/.claude/worktrees/
