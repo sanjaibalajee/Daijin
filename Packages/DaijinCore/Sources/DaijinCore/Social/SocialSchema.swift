@@ -1,0 +1,323 @@
+import Foundation
+import GRDB
+
+enum SocialSchema {
+    static var migrator: DatabaseMigrator {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v1.social") { db in
+            // Like the journal, no table here has a column for what anything
+            // cost, and a test keeps it that way.
+            try db.execute(sql: """
+                CREATE TABLE socialInfo (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    kind TEXT NOT NULL CHECK (kind IN ('personal', 'demo')),
+                    createdAt TEXT NOT NULL
+                ) STRICT;
+
+                -- Who is signed in, their profile, and how far this phone has read.
+                CREATE TABLE signedIn (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    userID TEXT NOT NULL,
+                    handle TEXT,
+                    displayName TEXT,
+                    avatarPath TEXT,
+                    signedInAt TEXT NOT NULL,
+                    -- Visits from before this are shared only when the user says so.
+                    sharingSince TEXT,
+                    cursorAt TEXT,
+                    cursorID TEXT,
+                    feedSeenAt TEXT,
+                    -- After the server couldn't be reached: how often, and when to try again.
+                    failures INTEGER NOT NULL DEFAULT 0,
+                    retryAt TEXT
+                ) STRICT;
+
+                CREATE TABLE profile (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    handle TEXT NOT NULL,
+                    displayName TEXT NOT NULL,
+                    avatarPath TEXT
+                ) STRICT;
+
+                -- The server's whole list, replaced on every read.
+                CREATE TABLE friendship (
+                    userID TEXT PRIMARY KEY NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('pending', 'accepted')),
+                    requestedByMe INTEGER NOT NULL,
+                    createdAt TEXT NOT NULL,
+                    acceptedAt TEXT
+                ) STRICT;
+
+                CREATE TABLE blockedProfile (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    handle TEXT NOT NULL,
+                    displayName TEXT NOT NULL,
+                    blockedAt TEXT NOT NULL
+                ) STRICT;
+
+                -- Places by the server's identifier, as the server describes them.
+                CREATE TABLE sharedPlace (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    provider TEXT NOT NULL CHECK (provider IN ('seed', 'apple', 'manual')),
+                    providerPlaceID TEXT,
+                    name TEXT NOT NULL,
+                    latitude REAL NOT NULL,
+                    longitude REAL NOT NULL,
+                    city TEXT,
+                    category TEXT
+                ) STRICT;
+                CREATE INDEX sharedPlace_provider ON sharedPlace(provider, providerPlaceID);
+
+                -- Friends' visits, and this user's own as the server has them.
+                CREATE TABLE sharedVisit (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    userID TEXT NOT NULL,
+                    placeID TEXT NOT NULL,
+                    visitedAt TEXT NOT NULL,
+                    visibleAt TEXT NOT NULL,
+                    note TEXT,
+                    photoPath TEXT,
+                    thumbPath TEXT,
+                    updatedAt TEXT NOT NULL,
+                    hidden INTEGER NOT NULL
+                ) STRICT;
+                CREATE INDEX sharedVisit_userID ON sharedVisit(userID);
+                CREATE INDEX sharedVisit_placeID ON sharedVisit(placeID);
+                CREATE INDEX sharedVisit_visitedAt ON sharedVisit(visitedAt);
+
+                -- At most one per person and visit, so the reactions of a visit are a set.
+                CREATE TABLE reaction (
+                    visitID TEXT NOT NULL REFERENCES sharedVisit(id) ON DELETE CASCADE,
+                    userID TEXT NOT NULL,
+                    kind TEXT NOT NULL CHECK (kind = 'paw'),
+                    createdAt TEXT NOT NULL,
+                    PRIMARY KEY (visitID, userID)
+                ) STRICT;
+
+                -- What this phone still owes the server, one row per journal visit.
+                CREATE TABLE outbox (
+                    visitID TEXT PRIMARY KEY NOT NULL,
+                    remoteID TEXT NOT NULL UNIQUE,
+                    -- The visit as it should be on the server, and as the server last confirmed it.
+                    wanted TEXT NOT NULL,
+                    sent TEXT,
+                    removal INTEGER NOT NULL,
+                    -- The journal's file names the two paths were made for.
+                    photoName TEXT NOT NULL,
+                    thumbName TEXT NOT NULL,
+                    photoSentAt TEXT,
+                    thumbSentAt TEXT,
+                    -- Paths of an earlier photo, to be removed from the server.
+                    stalePaths TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    pendingSince TEXT,
+                    -- Set before the first call, so a crash can't hide that the server may know the visit.
+                    touchedAt TEXT,
+                    -- A tombstone of this phone's own may still come back in a read.
+                    goneAt TEXT,
+                    -- Deleted from another phone. Not sent again until the user changes the visit.
+                    withdrawnAt TEXT,
+                    attempts INTEGER NOT NULL,
+                    nextAttemptAt TEXT
+                ) STRICT;
+
+                -- A paw given or taken back and not yet confirmed.
+                CREATE TABLE pawOutbox (
+                    visitID TEXT PRIMARY KEY NOT NULL,
+                    isOn INTEGER NOT NULL,
+                    queuedAt TEXT NOT NULL,
+                    attempts INTEGER NOT NULL,
+                    nextAttemptAt TEXT
+                ) STRICT;
+                """)
+        }
+        return migrator
+    }
+
+    /// Everything but the row that says which file this is.
+    static func deleteAllRecords(_ db: Database) throws {
+        for table in ["pawOutbox", "outbox", "reaction", "sharedVisit", "sharedPlace", "blockedProfile", "friendship", "profile", "signedIn"] {
+            try db.execute(sql: "DELETE FROM \(table)")
+        }
+    }
+}
+
+/// The single row that says which social file this is.
+struct SocialInfo: Codable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "socialInfo"
+
+    var id = 1
+    var kind: LedgerKind
+    var createdAt: Date
+}
+
+/// The single row for whoever is signed in on this phone.
+struct SignedIn: Codable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "signedIn"
+
+    var id = 1
+    var userID: SocialProfile.ID
+    var handle: String?
+    var displayName: String?
+    var avatarPath: String?
+    var signedInAt: Date
+    var sharingSince: Date?
+    var cursorAt: String?
+    var cursorID: String?
+    var feedSeenAt: Date?
+    var failures = 0
+    var retryAt: Date?
+
+    var session: SocialSession { SocialSession(userID: userID, handle: handle, displayName: displayName) }
+    var cursor: SocialCursor? {
+        cursorAt.flatMap { at in cursorID.map { SocialCursor(at: at, id: $0) } }
+    }
+}
+
+/// One journal visit's standing with the server.
+struct OutboxRow: Codable, Hashable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "outbox"
+
+    var visitID: Visit.ID
+    var remoteID: SharedVisit.ID
+    var wanted: VisitUpload
+    var sent: VisitUpload?
+    var removal: Bool
+    var photoName: String
+    var thumbName: String
+    var photoSentAt: Date?
+    var thumbSentAt: Date?
+    var stalePaths: [String]
+    var revision: Int
+    var pendingSince: Date?
+    var touchedAt: Date?
+    var goneAt: Date?
+    var withdrawnAt: Date?
+    var attempts: Int
+    var nextAttemptAt: Date?
+
+    var isPending: Bool { pendingSince != nil }
+}
+
+struct PawRow: Codable, Hashable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "pawOutbox"
+
+    var visitID: SharedVisit.ID
+    var isOn: Bool
+    var queuedAt: Date
+    var attempts: Int
+    var nextAttemptAt: Date?
+}
+
+struct StoredReaction: Codable, Hashable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "reaction"
+
+    var visitID: SharedVisit.ID
+    var userID: SocialProfile.ID
+    var kind: Reaction.Kind
+    var createdAt: Date
+}
+
+// The wire types use the server's key names, so their rows are written out by
+// hand in the column names this file uses everywhere else.
+
+extension SocialProfile: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "profile"
+
+    public init(row: Row) throws {
+        self.init(id: row["id"], handle: row["handle"], displayName: row["displayName"], avatarPath: row["avatarPath"])
+    }
+
+    public func encode(to container: inout PersistenceContainer) throws {
+        container["id"] = id
+        container["handle"] = handle
+        container["displayName"] = displayName
+        container["avatarPath"] = avatarPath
+    }
+}
+
+extension Friendship: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "friendship"
+
+    public init(row: Row) throws {
+        self.init(
+            userID: row["userID"], status: Status(rawValue: row["status"]) ?? .pending, isRequestedByMe: row["requestedByMe"],
+            createdAt: row["createdAt"], acceptedAt: row["acceptedAt"]
+        )
+    }
+
+    public func encode(to container: inout PersistenceContainer) throws {
+        container["userID"] = userID
+        container["status"] = status.rawValue
+        container["requestedByMe"] = isRequestedByMe
+        container["createdAt"] = createdAt
+        container["acceptedAt"] = acceptedAt
+    }
+}
+
+extension BlockedProfile: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "blockedProfile"
+
+    public init(row: Row) throws {
+        self.init(id: row["id"], handle: row["handle"], displayName: row["displayName"], blockedAt: row["blockedAt"])
+    }
+
+    public func encode(to container: inout PersistenceContainer) throws {
+        container["id"] = id
+        container["handle"] = handle
+        container["displayName"] = displayName
+        container["blockedAt"] = blockedAt
+    }
+}
+
+extension SharedPlace: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "sharedPlace"
+
+    public init(row: Row) throws {
+        self.init(
+            id: row["id"],
+            reference: PlaceReference(
+                provider: PlaceReference.Provider(rawValue: row["provider"]) ?? .manual, providerPlaceID: row["providerPlaceID"],
+                name: row["name"], coordinate: Coordinate(latitude: row["latitude"], longitude: row["longitude"]), city: row["city"],
+                category: row["category"]
+            )
+        )
+    }
+
+    public func encode(to container: inout PersistenceContainer) throws {
+        container["id"] = id
+        container["provider"] = reference.provider.rawValue
+        container["providerPlaceID"] = reference.providerPlaceID
+        container["name"] = reference.name
+        container["latitude"] = reference.latitude
+        container["longitude"] = reference.longitude
+        container["city"] = reference.city
+        container["category"] = reference.category
+    }
+}
+
+/// Reactions live in their own table, so a visit read back from a row has none
+/// until the store adds them.
+extension SharedVisit: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "sharedVisit"
+
+    public init(row: Row) throws {
+        self.init(
+            id: row["id"], userID: row["userID"], placeID: row["placeID"], visitedAt: row["visitedAt"], visibleAt: row["visibleAt"],
+            note: row["note"], photoPath: row["photoPath"], thumbPath: row["thumbPath"], updatedAt: row["updatedAt"], isHidden: row["hidden"]
+        )
+    }
+
+    public func encode(to container: inout PersistenceContainer) throws {
+        container["id"] = id
+        container["userID"] = userID
+        container["placeID"] = placeID
+        container["visitedAt"] = visitedAt
+        container["visibleAt"] = visibleAt
+        container["note"] = note
+        container["photoPath"] = photoPath
+        container["thumbPath"] = thumbPath
+        container["updatedAt"] = updatedAt
+        container["hidden"] = isHidden
+    }
+}

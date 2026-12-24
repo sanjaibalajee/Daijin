@@ -1,0 +1,228 @@
+import Foundation
+import GRDB
+import Testing
+@testable import DaijinCore
+
+@Suite("What leaves the phone for friends (made-up people and places only)")
+struct SocialWireTests {
+    private let asha = SocialProfile(id: .init(SocialPaths.uuid(named: "asha")), handle: "asha_t", displayName: "Asha", avatarPath: nil)
+    private let visitID = SharedVisit.ID(SocialPaths.uuid(named: "visit"))
+
+    private var upload: VisitUpload {
+        VisitUpload(
+            id: visitID, place: PlaceReference(Spots.kiosk), visitedAt: Fixture.date(15, 13), note: "Filter coffee",
+            photoPath: SocialPaths.photo(user: asha.id, visit: visitID, token: "abc123def456"),
+            thumbPath: SocialPaths.thumb(user: asha.id, visit: visitID, token: "abc123def456")
+        )
+    }
+
+    private var shared: SharedVisit {
+        SharedVisit(
+            id: visitID, userID: asha.id, placeID: .init(SocialPaths.uuid(named: "place")), visitedAt: Fixture.date(15, 13),
+            visibleAt: Fixture.date(15, 15), note: "Filter coffee", photoPath: upload.photoPath, thumbPath: upload.thumbPath,
+            updatedAt: Fixture.date(15, 14), reactions: [Reaction(userID: asha.id, createdAt: Fixture.date(15, 16))]
+        )
+    }
+
+    // MARK: - No money, no bank, no ledger
+
+    @Test("No type that leaves the phone has a key for an amount, an account, a card, a shop's bank name, an email or a ledger entry")
+    func wireKeys() throws {
+        let place = SharedPlace(id: shared.placeID, reference: PlaceReference(Spots.kiosk))
+        let friendship = Friendship(userID: asha.id, status: .accepted, isRequestedByMe: true, createdAt: Fixture.date(1), acceptedAt: Fixture.date(2))
+        let everything: [(String, any Encodable)] = [
+            ("profile", asha),
+            ("profile with a picture", SocialProfile(id: asha.id, handle: "asha_t", displayName: "Asha", avatarPath: "\(asha.id.rawValue)/avatar-abc123.jpg")),
+            ("draft", ProfileDraft(handle: "asha_t", displayName: "Asha", adultConfirmedAt: Fixture.now, consentAt: Fixture.now)),
+            ("session", SocialSession(userID: asha.id, handle: "asha_t", displayName: "Asha")),
+            ("credential", AppleCredential(identityToken: "token", nonce: "nonce", authorizationCode: "code")),
+            ("friendship", friendship),
+            ("place reference", PlaceReference(Spots.kiosk)),
+            ("seed reference", PlaceReference(SeedPlace(id: "che_0007", name: "Kaapi Kiosk", category: .cafe, coordinate: Spots.mylapore, city: .chennai).place(now: Fixture.now))),
+            ("place", place),
+            ("upload", upload),
+            ("tombstone", upload.tombstone),
+            ("reaction", Reaction(userID: asha.id, createdAt: Fixture.now)),
+            ("reaction change", ReactionChange(visitID: visitID, isRemoved: true)),
+            ("visit", shared),
+            ("report", SocialReport.visit(visitID, reason: "Not a place")),
+            ("blocked", BlockedProfile(id: asha.id, handle: "asha_t", displayName: "Asha", blockedAt: Fixture.now)),
+            ("push registration", PushRegistration(deviceID: "device-0001", token: Data(repeating: 0xAB, count: 32), environment: .sandbox)),
+            ("cursor", SocialCursor(at: "1", id: visitID.rawValue)),
+            ("changes", SocialChanges(
+                visits: [shared], tombstones: [.init(id: visitID)], places: [place], profiles: [asha], friendships: [friendship],
+                nextCursor: SocialCursor(at: "1", id: visitID.rawValue), hasMore: true, serverTime: Fixture.now
+            )),
+        ]
+        var seen: Set<String> = []
+        for (name, value) in everything {
+            let keys = try AmountWords.keys(of: value)
+            #expect(!keys.isEmpty, "\(name) encodes to nothing")
+            #expect(WireWords.found(in: keys).isEmpty, "\(name) has a key it must not have")
+            seen.formUnion(keys)
+        }
+        // The checker does catch what it is there for.
+        #expect(try !WireWords.found(in: AmountWords.keys(of: Money.inr(paise: 425_00))).isEmpty)
+        #expect(WireWords.found(in: ["merchantKey", "entryID", "note", "cardLast4", "discarded", "photo_path"]) == ["cardLast4", "discarded", "entryID", "merchantKey"])
+        // And the keys are the server's own, so the live adapter sends these types as they are.
+        #expect(seen.isSuperset(of: [
+            "id", "handle", "display_name", "avatar_path", "adult_confirmed_at", "consent_at", "user_id", "id_token", "nonce",
+            "authorization_code", "status", "requested_by_me", "created_at", "accepted_at", "provider", "provider_place_id", "name", "lat",
+            "lng", "city", "category", "place", "visited_at", "note", "photo_path", "thumb_path", "deleted", "kind", "visit_id", "removed",
+            "place_id", "visible_at", "updated_at", "hidden", "reactions", "target_type", "target_id", "reason", "blocked_at", "device_id",
+            "apns_token", "environment", "at", "visits", "tombstones", "places", "profiles", "friendships", "next_cursor", "has_more",
+            "server_time",
+        ]))
+        #expect(try AmountWords.keys(of: upload) == [
+            "id", "place", "visited_at", "note", "photo_path", "thumb_path", "deleted", "provider", "name", "lat", "lng", "city", "category",
+        ])
+    }
+
+    @Test("No table of the social file has a column money or a bank could go in")
+    func noAmountColumns() async throws {
+        let store = try SocialStore.inMemory(now: Fixture.now)
+        let columns = try await store.writer.read { db in
+            try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").flatMap { table in
+                try db.columns(in: table).map { "\(table).\($0.name)" }
+            }
+        }
+        #expect(columns.contains("outbox.wanted") && columns.contains("sharedVisit.note") && columns.count > 60)
+        #expect(WireWords.found(in: columns).isEmpty)
+    }
+
+    @Test("A visit's place is named by the journal's place, never by what the bank printed")
+    func placeNameComesFromThePlace() async throws {
+        let journal = try await JournalStore.fixture()
+        let ledger = try await LedgerStore.fixture()
+        let visit = try await journal.addVisit(at: Spots.kiosk.id, startedAt: Fixture.date(15, 13), note: "Filter coffee", origin: .photo, moment: Spots.photo(), now: Fixture.now)
+        let entry = try await ledger.add(paise: 185_00, merchant: "UPI-KAAPIKIOSK9876@OKBANK", at: Fixture.date(15, 13))
+        try await ledger.linkVisit(visit.id, to: entry, now: Fixture.now)
+
+        let store = try SocialStore.inMemory(now: Fixture.now)
+        try await store.begin(SocialSession(userID: asha.id, handle: "asha_t", displayName: "Asha"), sharingSince: nil, now: Fixture.now)
+        #expect(try await store.queue(visit, at: Spots.kiosk, now: Fixture.now) == .queued)
+        let wanted = try #require(try await store.outboxRow(visit.id)).wanted
+        #expect(wanted.place.name == "Kaapi Kiosk" && wanted.place.provider == .manual && wanted.place.providerPlaceID == nil)
+        let text = String(decoding: try JSONEncoder().encode(wanted), as: UTF8.self)
+        for secret in ["KAAPIKIOSK9876", "OKBANK", "Axis", entry.rawValue] {
+            #expect(!text.contains(secret))
+        }
+    }
+
+    // MARK: - The server's shapes
+
+    @Test("A page from the server reads straight into the wire types")
+    func decodesTheServersPage() throws {
+        // As `changes_since` builds it.
+        let json = """
+            {
+              "visits": [{
+                "id": "0b0e4a52-3c1f-4d7e-9a57-0d6f2f6f8a11", "user_id": "5a3c9d1e-7b2f-4c8a-9e61-2f4b6d8a0c13",
+                "place_id": "9d8c7b6a-5e4f-4a3b-8c2d-1e0f9a8b7c6d", "visited_at": "2026-12-15T07:30:00Z", "visible_at": "2026-12-15T09:30:00Z",
+                "note": "Filter coffee", "photo_path": "5a3c9d1e-7b2f-4c8a-9e61-2f4b6d8a0c13/0b0e4a52-3c1f-4d7e-9a57-0d6f2f6f8a11-abc123def456.jpg",
+                "thumb_path": "5a3c9d1e-7b2f-4c8a-9e61-2f4b6d8a0c13/0b0e4a52-3c1f-4d7e-9a57-0d6f2f6f8a11-abc123def456-t.jpg",
+                "updated_at": "2026-12-15T07:31:00Z", "hidden": false,
+                "reactions": [{"user_id": "7e6d5c4b-3a2f-4e1d-8c9b-0a1b2c3d4e5f", "kind": "paw", "created_at": "2026-12-15T10:00:00Z"}]
+              }],
+              "tombstones": [{"id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"}],
+              "places": [{
+                "id": "9d8c7b6a-5e4f-4a3b-8c2d-1e0f9a8b7c6d", "provider": "seed", "provider_place_id": "che_0007", "name": "Kaapi Kiosk",
+                "lat": 13.0339, "lng": 80.2676, "city": "chennai", "category": "cafe"
+              }, {
+                "id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d", "provider": "manual", "provider_place_id": null, "name": "Terrace Tea",
+                "lat": 12.97, "lng": 77.59, "city": null, "category": null
+              }],
+              "profiles": [{"id": "5a3c9d1e-7b2f-4c8a-9e61-2f4b6d8a0c13", "handle": "asha_t", "display_name": "Asha", "avatar_path": null}],
+              "friendships": [{
+                "user_id": "5a3c9d1e-7b2f-4c8a-9e61-2f4b6d8a0c13", "status": "accepted", "requested_by_me": true,
+                "created_at": "2026-12-01T05:00:00Z", "accepted_at": "2026-12-01T06:00:00Z"
+              }],
+              "next_cursor": {"at": "2026-12-15T09:30:00.123456+00:00", "id": "0b0e4a52-3c1f-4d7e-9a57-0d6f2f6f8a11"},
+              "has_more": false, "server_time": "2026-12-16T12:30:00Z"
+            }
+            """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let page = try decoder.decode(SocialChanges.self, from: Data(json.utf8))
+        #expect(page.visits.first?.reactions.first?.kind == .paw && page.visits.first?.note == "Filter coffee")
+        #expect(page.visits.first?.visibleAt == page.visits.first.map { $0.visitedAt + 7200 })
+        #expect(page.tombstones.map(\.id.rawValue) == ["1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"])
+        #expect(page.places.first?.reference == PlaceReference(provider: .seed, providerPlaceID: "che_0007", name: "Kaapi Kiosk", coordinate: Spots.mylapore, city: "chennai", category: "cafe"))
+        #expect(page.places.last?.reference.provider == .manual && page.places.last?.reference.placeCategory == .other)
+        #expect(page.friendships.first?.status == .accepted && page.friendships.first?.isRequestedByMe == true)
+        // The cursor is the server's text, finer than a date, handed back as it came.
+        #expect(page.nextCursor == SocialCursor(at: "2026-12-15T09:30:00.123456+00:00", id: "0b0e4a52-3c1f-4d7e-9a57-0d6f2f6f8a11"))
+        #expect(!page.hasMore)
+
+        // A place goes up and comes back as one flat object.
+        let place = try #require(page.places.first)
+        let encoder = JSONEncoder()
+        #expect(try decoder.decode(SharedPlace.self, from: encoder.encode(place)) == place)
+        #expect(try AmountWords.keys(of: place) == ["id", "provider", "provider_place_id", "name", "lat", "lng", "city", "category"])
+    }
+
+    @Test("Identifiers and photo paths have the shape the server insists on")
+    func pathsAndIdentifiers() {
+        let journalID = Visit.ID("3F2504E0-4F89-41D3-9A0C-0305E82C3301")
+        let remote = SocialPaths.remoteID(for: journalID)
+        #expect(remote.rawValue == "3f2504e0-4f89-41d3-9a0c-0305e82c3301")
+        // Anything else still gets a lowercase UUID, the same one every time.
+        let odd = SocialPaths.remoteID(for: .init("lunch on the 15th"))
+        #expect(SocialPaths.isLowercaseUUID(odd.rawValue) && odd == SocialPaths.remoteID(for: .init("lunch on the 15th")) && odd != remote)
+
+        let token = SocialPaths.randomToken()
+        #expect(token.count == 12 && token != SocialPaths.randomToken())
+        let photo = SocialPaths.photo(user: asha.id, visit: remote, token: token), thumb = SocialPaths.thumb(user: asha.id, visit: remote, token: token)
+        #expect(photo == "\(asha.id.rawValue)/3f2504e0-4f89-41d3-9a0c-0305e82c3301-\(token).jpg" && thumb == photo.replacing(".jpg", with: "-t.jpg"))
+        #expect(SocialPaths.isPhotoPath(photo, user: asha.id, visit: remote, thumb: false) && SocialPaths.isPhotoPath(thumb, user: asha.id, visit: remote, thumb: true))
+        #expect(!SocialPaths.isPhotoPath(thumb, user: asha.id, visit: remote, thumb: false) && !SocialPaths.isPhotoPath(photo, user: asha.id, visit: odd, thumb: false))
+        #expect(SocialPaths.isSample("sample-chai.jpg") && !SocialPaths.isSample(photo))
+
+        // An Apple place sends its identifier and the user's own name; a long name is cut to what the server takes.
+        let apple = Place(name: String(repeating: "Long ", count: 30), coordinate: Spots.mylapore, category: .bakery, origin: .apple, appleID: "I1A2B3C", createdAt: Fixture.now)
+        let reference = PlaceReference(apple)
+        #expect(reference.provider == .apple && reference.providerPlaceID == "I1A2B3C" && reference.name.count <= 80 && reference.category == "bakery")
+        #expect(PushRegistration(deviceID: "device-0001", token: Data([0x0A, 0xFF]), environment: .production).token == "0aff")
+        #expect("\(AppleCredential.scripted("asha"))" == "AppleCredential(private)")
+    }
+
+    // MARK: - Who sees a visit
+
+    @Test("A visit is shared when it has a place and a kept photo and its audience is friends")
+    func sharePolicy() {
+        func visit(at place: Place? = Spots.kiosk, photo: Moment? = Spots.photo(), audience: Visit.Audience? = nil, on date: Date = Fixture.date(15, 13)) -> Visit {
+            Visit(
+                placeID: place?.id, startedAt: date, origin: .photo, audience: audience ?? Visit.defaultAudience(at: place?.category),
+                isAudienceChosen: audience != nil, moment: photo, createdAt: date
+            )
+        }
+        func shares(_ visit: Visit, at place: Place? = Spots.kiosk, since: Date? = nil) -> Bool {
+            SharePolicy.shares(visit, at: place, sharingSince: since, now: Fixture.now)
+        }
+        #expect(shares(visit()))
+        // Until the user chooses, a bar or a brewery is "Only me" and a café is friends.
+        #expect(!shares(visit(at: Spots.brewery), at: Spots.brewery))
+        #expect(shares(visit(at: Spots.brewery, audience: .friends), at: Spots.brewery))
+        #expect(!shares(visit(audience: .onlyMe)))
+        #expect(!shares(visit(photo: nil)))
+        #expect(!shares(visit(at: nil), at: nil))
+        // A place that isn't the visit's doesn't make it shareable.
+        #expect(!shares(visit(), at: Spots.tiffin))
+        var sample = Spots.photo()
+        sample.fileName = "sample-chai.jpg"
+        #expect(!shares(visit(photo: sample)))
+        var deleted = visit()
+        deleted.deletedAt = Fixture.now
+        #expect(!shares(deleted))
+        // Past visits only.
+        #expect(!shares(visit(on: Fixture.now + 3600)) && shares(visit(on: Fixture.now + 60)))
+
+        // "Not my earlier visits": only what started since, and an earlier one the user picked afterwards.
+        let line = Fixture.date(16, 9)
+        #expect(!shares(visit(), since: line) && shares(visit(on: Fixture.date(16, 10)), since: line))
+        var picked = visit(audience: .friends)
+        #expect(!shares(picked, since: line))
+        picked.updatedAt = Fixture.date(16, 11)
+        #expect(shares(picked, since: line))
+    }
+}
