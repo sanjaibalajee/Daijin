@@ -1,0 +1,369 @@
+import XCTest
+
+/// Friends, on the pretend server: the sample's friends, and signing in from
+/// the user's own ledger with `DAIJIN_FAKE_FRIENDS`. Nobody in here is real.
+@MainActor
+final class FriendsFlowTests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
+    }
+
+    /// The feed, a photo, a friend's page, People, and the account's pages:
+    /// photos and words, and not one rupee sign.
+    func testTheSamplesFriendsAreThereAndNoScreenHasAnAmount() {
+        opensSample()
+        XCTAssertTrue(week("This week").waitForExistence(timeout: 90))
+        let photo = app.buttons.matching(identifier: "friend-photo").firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["sample-mark"].exists)
+        expectNoAmount("feed")
+        capture("feed")
+
+        photo.tap()
+        let lines = any("photo-lines").firstMatch
+        XCTAssertTrue(lines.waitForExistence(timeout: 90))
+        expectNoAmount("photo")
+        capture("photo")
+        tap(app.buttons["photo-close"])
+
+        tap(app.buttons.matching(identifier: "visit-author").firstMatch)
+        XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons.matching(identifier: "person-photo").firstMatch.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["person-summary"].label.hasPrefix("@"), app.staticTexts["person-summary"].label)
+        expectNoAmount("person")
+        capture("person")
+        back()
+
+        tap(app.buttons["friends-people"])
+        XCTAssertTrue(app.buttons["request-accept"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["invite"].exists)
+        expectNoAmount("people")
+        capture("people")
+        back()
+
+        tap(app.buttons["friends-account"])
+        XCTAssertTrue(app.buttons["account-shares"].waitForExistence(timeout: 90))
+        expectNoAmount("account")
+        tap(app.buttons["account-agreement"])
+        XCTAssertTrue(app.staticTexts["What you paid"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["Never shared"].exists)
+        expectNoAmount("agreement")
+        back()
+        tap(app.buttons["account-shares"])
+        XCTAssertTrue(any("own-share").firstMatch.waitForExistence(timeout: 90))
+        expectNoAmount("shares")
+        capture("shares")
+    }
+
+    /// A place in the feed opens on the map, with that place's own sheet.
+    func testAPlaceOpensOnTheMap() {
+        opensSample()
+        let visit = app.buttons.matching(identifier: "friend-visit").firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 90))
+        let label = visit.label
+        reach(visit)
+        visit.tap()
+        XCTAssertTrue(app.hasInFront("Map"))
+        XCTAssertTrue(app.staticTexts["place-name"].waitForExistence(timeout: 90))
+        XCTAssertTrue(label.hasPrefix(app.staticTexts["place-name"].label), "\(label) isn't \(app.staticTexts["place-name"].label)")
+    }
+
+    /// Apple's button, then 18, what is shared, a handle that is taken, one
+    /// that isn't allowed, one that is free, and earlier visits. "Only me" and
+    /// a brewery stay out of what friends see. Signing out leaves the journal.
+    func testSigningInAndOut() {
+        app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "visits"
+        app.launchArguments += ["-startTab", "friends"]
+        app.launch()
+        tap(app.buttons["start-personal"])
+        let apple = app.buttons["apple-sign-in"]
+        XCTAssertTrue(apple.waitForExistence(timeout: 90))
+        capture("signed-out")
+        apple.tap()
+
+        tap(app.buttons["adult-yes"])
+        for words in ["Your photo", "The place", "The time", "What you had", "What you paid", "Your cards", "Bank messages", "Where you are now"] {
+            XCTAssertTrue(app.staticTexts[words].waitForExistence(timeout: 90), words)
+        }
+        tap(app.buttons["agree"])
+
+        let next = app.buttons["name-continue"], check = any("handle-check").firstMatch
+        tap(app.textFields["profile-name"])
+        app.textFields["profile-name"].typeText("Ilango")
+        XCTAssertFalse(next.isEnabled)
+        let handle = app.textFields["profile-handle"]
+        handle.tap()
+        handle.typeText("Asha")
+        expect(check, "label CONTAINS 'is taken'")
+        XCTAssertFalse(next.isEnabled)
+        handle.typeText(delete(4) + "daijin_fan")
+        expect(check, "label CONTAINS 'is free'")
+        next.tap()
+        expect(check, "label CONTAINS 'doesn’t allow'")
+        handle.tap()
+        handle.typeText(delete(10) + "ilango")
+        expect(check, "label CONTAINS 'is free'")
+        capture("handle")
+        next.tap()
+
+        let share = app.buttons["earlier-yes"]
+        XCTAssertTrue(share.waitForExistence(timeout: 90))
+        // The brewery and the visit that is "Only me" aren't counted.
+        XCTAssertTrue(app.staticTexts["Your journal has 2 visits with a photo that friends could see."].exists)
+        XCTAssertTrue(app.buttons["earlier-no"].isSelected)
+        share.tap()
+        capture("earlier")
+        tap(app.buttons["setup-done"])
+
+        XCTAssertTrue(app.buttons.matching(identifier: "friend-photo").firstMatch.waitForExistence(timeout: 90))
+        tap(app.buttons["friends-account"])
+        tap(app.buttons["account-shares"])
+        XCTAssertTrue(own("Cappuccino").waitForExistence(timeout: 90))
+        expect(any("sharing").firstMatch, "label CONTAINS 'Friends see this from'")
+        capture("waiting")
+        for _ in 0..<4 where !own("Croissant").exists { app.swipeUp() }
+        XCTAssertTrue(own("Croissant").exists)
+        app.swipeUp()
+        XCTAssertFalse(own("Secret cake").exists)
+        XCTAssertFalse(own("Wheat beer").exists)
+        back()
+
+        tap(app.buttons["sign-out"])
+        confirm("Sign out")
+        XCTAssertTrue(apple.waitForExistence(timeout: 90))
+        XCTAssertFalse(app.buttons["friend-photo"].exists)
+        expectJournal("4 visits")
+    }
+
+    /// The tab's number is the one person waiting. Accepted, their visit is in the feed.
+    func testARequestAcceptedBringsTheirVisits() {
+        opensSample()
+        let row = app.buttons["feed-requests"]
+        XCTAssertTrue(row.waitForExistence(timeout: 90))
+        XCTAssertEqual(row.label, "Rohan Kapoor wants to be friends")
+        XCTAssertFalse(author("Rohan Kapoor").exists)
+        row.tap()
+        tap(app.buttons["request-accept"])
+        XCTAssertTrue(app.buttons["request-accept"].waitForNonExistence(timeout: 90))
+        XCTAssertTrue(any("person").matching(NSPredicate(format: "label BEGINSWITH 'Rohan Kapoor'")).firstMatch.waitForExistence(timeout: 90))
+        back()
+        XCTAssertTrue(app.buttons.matching(identifier: "friend-photo").firstMatch.waitForExistence(timeout: 90))
+        XCTAssertFalse(row.exists)
+        for _ in 0..<10 where !author("Rohan Kapoor").exists { app.swipeUp() }
+        XCTAssertTrue(author("Rohan Kapoor").exists)
+    }
+
+    /// Someone found by handle is asked, and the list says so.
+    func testFindingSomeoneByHandle() {
+        opensSample()
+        tap(app.buttons["friends-people"])
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 90))
+        field.tap()
+        field.typeText("nik")
+        let add = app.buttons.matching(identifier: "person-action").firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 90))
+        XCTAssertEqual(add.label, "Add Nikhil Das")
+        add.tap()
+        XCTAssertTrue(app.staticTexts["Asked"].waitForExistence(timeout: 90))
+        capture("asked")
+    }
+
+    /// A paw is given and taken back, and the ones on the user's own visits have names.
+    func testAPaw() {
+        opensSample()
+        let paw = app.buttons.matching(identifier: "paw").firstMatch
+        XCTAssertTrue(paw.waitForExistence(timeout: 90))
+        reach(paw)
+        XCTAssertEqual(paw.value as? String, "Not given")
+        paw.tap()
+        expect(paw, "value == 'Given'")
+        capture("paw")
+        paw.tap()
+        expect(paw, "value == 'Not given'")
+
+        tap(app.buttons["friends-account"])
+        tap(app.buttons["account-shares"])
+        let given = any("sharing").matching(NSPredicate(format: "label CONTAINS 'left a paw'")).firstMatch
+        for _ in 0..<6 where !given.exists { app.swipeUp() }
+        XCTAssertTrue(given.label.contains("Asha and Kabir left a paw"), given.label)
+    }
+
+    /// Blocked, a person and their visits are gone at once, and the list has them.
+    func testBlockingHidesAPersonAndTheirVisits() {
+        opensSample()
+        let menu = app.buttons.matching(NSPredicate(format: "identifier == 'person-menu' AND label == 'More about Asha'")).firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 90))
+        menu.tap()
+        tap(app.buttons["block"])
+        capture("block")
+        confirm("Block")
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 90))
+        XCTAssertTrue(app.buttons.matching(identifier: "friend-photo").firstMatch.waitForExistence(timeout: 90))
+        for _ in 0..<6 {
+            XCTAssertFalse(author("Asha Raman").exists)
+            app.swipeUp()
+        }
+        tap(app.buttons["friends-account"])
+        tap(app.buttons["account-blocked"])
+        XCTAssertTrue(any("blocked-person").firstMatch.waitForExistence(timeout: 90))
+        XCTAssertTrue(any("blocked-person").firstMatch.label.contains("Asha Raman"))
+        capture("blocked")
+        tap(app.buttons["unblock"])
+        XCTAssertTrue(app.staticTexts["blocked-empty"].waitForExistence(timeout: 90))
+    }
+
+    func testReportingAVisit() {
+        opensSample()
+        tap(app.buttons.matching(identifier: "person-menu").firstMatch)
+        tap(app.buttons["report"])
+        let send = app.buttons["report-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 90))
+        XCTAssertFalse(send.isEnabled)
+        app.buttons.matching(identifier: "report-reason").firstMatch.tap()
+        XCTAssertTrue(send.isEnabled)
+        capture("report")
+        send.tap()
+        XCTAssertTrue(app.staticTexts["report-sent"].waitForExistence(timeout: 90))
+        tap(app.buttons["report-done"])
+        XCTAssertTrue(app.staticTexts["report-sent"].waitForNonExistence(timeout: 90))
+    }
+
+    /// The sample's brewery visit never was with friends. One that is goes with "Only me".
+    func testOnlyMeNeverShowsUnderWhatFriendsSee() {
+        opensSample()
+        tap(app.buttons["friends-account"])
+        tap(app.buttons["account-shares"])
+        let newest = any("own-share").firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 90))
+        XCTAssertTrue(newest.label.contains("Chai"), newest.label)
+        tap(app.buttons.matching(identifier: "share-menu").firstMatch)
+        tap(app.buttons["share-only-me"])
+        XCTAssertTrue(own("Chai").waitForNonExistence(timeout: 90))
+        for _ in 0..<14 {
+            XCTAssertFalse(own("Wheat beer").exists)
+            XCTAssertFalse(own("Chai").exists)
+            app.swipeUp()
+        }
+    }
+
+    /// Deleting the account asks once, says what goes, and leaves the journal alone.
+    func testDeletingTheAccount() {
+        opensSample()
+        tap(app.buttons["friends-account"])
+        tap(app.buttons["delete-account"])
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'every visit and photo you shared'")).firstMatch.waitForExistence(timeout: 90))
+        capture("delete")
+        confirm("Delete account")
+        XCTAssertTrue(app.buttons["apple-sign-in"].waitForExistence(timeout: 90))
+        expectJournal("25 visits")
+
+        // Nothing of the old account is left: signing in asks from the start.
+        app.tabBars.buttons["Friends"].firstMatch.tap()
+        tap(app.buttons["apple-sign-in"])
+        XCTAssertTrue(app.buttons["adult-yes"].waitForExistence(timeout: 90))
+        tap(app.buttons["setup-close"])
+        XCTAssertTrue(app.buttons["apple-sign-in"].waitForExistence(timeout: 90))
+    }
+
+    /// A build without a server says so and offers nothing that can't work.
+    func testWithoutAServerFriendsSaysSo() {
+        app.launchArguments += ["-startTab", "friends"]
+        app.launch()
+        tap(app.buttons["start-personal"])
+        XCTAssertTrue(app.staticTexts["Friends isn’t set up in this build of Daijin"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.buttons["apple-sign-in"].exists)
+    }
+
+    /// The two lines other screens will carry: who else has been to a place,
+    /// and who sees a visit.
+    func testTheLinesForOtherScreens() {
+        opensSample(screen: "lines")
+        let both = any("both-been-here")
+        XCTAssertTrue(both.firstMatch.waitForExistence(timeout: 90))
+        XCTAssertGreaterThan(both.matching(NSPredicate(format: "label CONTAINS 'You and Asha have both been here'")).count, 0)
+        capture("lines")
+        for _ in 0..<4 { app.swipeUp() }
+        let lines = any("sharing")
+        XCTAssertGreaterThan(lines.matching(NSPredicate(format: "label CONTAINS 'Friends see this from'")).count, 0)
+        XCTAssertGreaterThan(lines.matching(NSPredicate(format: "label CONTAINS 'left a paw'")).count, 0)
+        capture("lines-below")
+    }
+
+    // MARK: - Helpers
+
+    private func opensSample(screen: String? = nil) {
+        app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
+        app.launchArguments += ["-startTab", "friends"]
+        if let screen { app.launchArguments += ["-friendsScreen", screen] }
+        app.launch()
+    }
+
+    private func any(_ identifier: String) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: identifier)
+    }
+
+    private func week(_ title: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "identifier == 'feed-week' AND label == %@", title)).firstMatch
+    }
+
+    private func author(_ name: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == 'visit-author' AND label == %@", name)).firstMatch
+    }
+
+    private func own(_ note: String) -> XCUIElement {
+        any("own-share").matching(NSPredicate(format: "label CONTAINS %@", note)).firstMatch
+    }
+
+    private func expectNoAmount(_ screen: String, line: UInt = #line) {
+        let amounts = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '₹'"))
+        XCTAssertEqual(amounts.count, 0, "An amount on \(screen)", line: line)
+    }
+
+    /// The journal is another file: its count is what it was.
+    private func expectJournal(_ count: String, line: UInt = #line) {
+        app.mapTab.tap()
+        tap(app.buttons["map-profile"], line: line)
+        expect(any("profile-header").firstMatch, "label CONTAINS '\(count)'", line: line)
+        tap(app.buttons["Done"], line: line)
+    }
+
+    private func expect(_ element: XCUIElement, _ format: String, line: UInt = #line) {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: format), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 60), .completed, "\(element.exists ? element.label : "missing"): \(format)", line: line)
+    }
+
+    /// The answer in a confirmation, which has the same words as the row behind it.
+    private func confirm(_ title: String, line: UInt = #line) {
+        let sheet = app.sheets.buttons[title].firstMatch
+        if sheet.waitForExistence(timeout: 5) { return sheet.tap() }
+        let all = app.buttons.matching(NSPredicate(format: "label == %@", title))
+        XCTAssertGreaterThan(all.count, 0, "No answer \(title)", line: line)
+        all.element(boundBy: all.count - 1).tap()
+    }
+
+    private func reach(_ element: XCUIElement) {
+        for _ in 0..<6 where !element.isHittable || element.frame.maxY > app.frame.maxY - 120 { app.swipeUp(velocity: .slow) }
+    }
+
+    private func back() { app.navigationBars.buttons.firstMatch.tap() }
+
+    private func delete(_ count: Int) -> String { String(repeating: XCUIKeyboardKey.delete.rawValue, count: count) }
+
+    private func tap(_ element: XCUIElement, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 90), "Missing \(element)", line: line)
+        element.tap()
+    }
+
+    private func capture(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.6)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

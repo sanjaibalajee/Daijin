@@ -45,7 +45,7 @@ final class AppModel {
     /// Counts changes that were not saved, for the other haptic.
     private(set) var failures = 0
     /// Changes whenever the journal might have. Map and Journal reload when it does.
-    private(set) var journalRevision = 0
+    private(set) var journalRevision = 0 { didSet { social.journalChanged() } }
     /// The starter places, read once from the app. Empty until then.
     private(set) var catalogue = SeedCatalogue.empty
     /// A problem to show the user. Never contains amounts or merchant names.
@@ -88,6 +88,8 @@ final class AppModel {
     let statements = StatementModel()
     let nudge: NudgeModel
     let dueReminder: DueReminderModel
+    /// Friends: who is signed in, what they shared, and what goes to them.
+    let social: SocialModel
     /// Where a visit's photo and thumbnail are.
     let moments: MomentFiles
     /// Where the iPhone is, once the user allowed it.
@@ -117,6 +119,7 @@ final class AppModel {
         bankNotices = configuration.bankNotices
         nudge = NudgeModel(defaults: configuration.defaults, delivery: NotificationNudges())
         dueReminder = DueReminderModel(defaults: configuration.defaults, delivery: NotificationDues())
+        social = SocialModel(configuration: configuration)
         moments = MomentFiles(journalDirectory: configuration.journalDirectory)
         locator = Locator(pretending: configuration.location)
         tab = configuration.startTab
@@ -125,6 +128,7 @@ final class AppModel {
         wallet.app = self
         for messages in messages { messages.app = self }
         statements.app = self
+        social.attach(to: self)
     }
 
     var isDemo: Bool { ledger == .demo }
@@ -329,6 +333,7 @@ final class AppModel {
         apply(summaries)
         configuration.defaults.set(kind.rawValue, forKey: Self.ledgerKey)
         phase = .ready
+        social.show(kind)
     }
 
     private func returnToStart() {
@@ -343,6 +348,7 @@ final class AppModel {
         moneyPath = []
         journalRevision += 1
         phase = .getStarted
+        social.close()
     }
 
     // MARK: - Reading
@@ -350,6 +356,7 @@ final class AppModel {
     /// Picks up a new day or week when the app returns to the foreground.
     func refresh() async {
         guard phase == .ready else { return }
+        social.comeForward()
         await nudge.extend(calendar: calendar)
         await takeInWaiting()
         await attempt { try await reload() }
@@ -589,6 +596,7 @@ final class AppModel {
         }
         try await journals.clearDemo()
         try await moments.remove(names)
+        try await social.clearSample()
     }
 
     /// Leaves nothing on this iPhone, including anything typed into the sample.
@@ -597,6 +605,8 @@ final class AppModel {
         await attemptAlone(ifInterrupted: interrupted) {
             guard let vault else { return }
             await gmail.load()
+            // Before the journal is emptied, which would read as taking every visit back.
+            try await social.eraseEverything()
             // Every source refuses new payments until the ledger is empty.
             let journals = try await openJournal(), moments = moments
             var erase = {

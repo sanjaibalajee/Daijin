@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// The three places: the map, the journal and the money. Capture is a button on
-/// the map, never a tab.
+/// The four places: the map, the journal, the money and friends. Capture is a
+/// button on the map, never a tab.
 struct MainTabs: View {
-    enum Destination: String, Hashable { case map, journal, money }
+    enum Destination: String, Hashable { case map, journal, money, friends }
 
     @Environment(AppModel.self) private var model
 
@@ -14,8 +14,12 @@ struct MainTabs: View {
             Tab(value: Destination.money) { HomeView() } label: { label("Money", "indianrupeesign.circle") }
                 // What waits in Review. Zero hides the badge.
                 .badge(model.reviewItems.count)
+            Tab(value: Destination.friends) { FriendsView() } label: { label("Friends", "person.2") }
+                // Who asked to be a friend and waits for an answer.
+                .badge(model.social.badge)
         }
-        .minimizesTabBar()
+        // Signed out, Friends has nothing to scroll that would bring the bar back.
+        .minimizesTabBar(model.tab != .friends || model.social.phase == .ready)
         // A reminder is about money, whatever was in front.
         .onChange(of: model.wantsWeek || model.wantsBills, initial: true) { _, wants in
             if wants { model.tab = .money }

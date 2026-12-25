@@ -1,0 +1,390 @@
+import DaijinCore
+import SwiftUI
+
+/// The steps after Apple's sheet, one question to a screen: 18 or over, what is
+/// shared, a handle and a name, and whether earlier visits go along. Nothing is
+/// shared before the last one is answered.
+struct SignInFlow: View {
+    @Environment(AppModel.self) private var app
+    @State private var path: [SocialModel.Step] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            if let setup = app.social.setup {
+                screen(setup.first)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Not now", systemImage: "xmark") { Task { await app.social.abandonSetup() } }
+                                .accessibilityIdentifier("setup-close")
+                        }
+                    }
+                    .navigationDestination(for: SocialModel.Step.self) { screen($0) }
+            }
+        }
+        .background(Color.ground)
+        .presentsProblems()
+        #if DEBUG
+        .task { path = FriendsDebug.steps }
+        #endif
+    }
+
+    @ViewBuilder
+    private func screen(_ step: SocialModel.Step) -> some View {
+        switch step {
+        case .adult: AdultStep { path.append(.agreement) }
+        case .agreement: AgreementStep { path.append(.name) }
+        case .name:
+            NameStep {
+                // Nothing to ask about without earlier visits. They stay private.
+                if app.social.setup?.earlierCount == 0 {
+                    Task { await app.social.finishSetup(sharingEarlier: false) }
+                } else {
+                    path.append(.earlier)
+                }
+            }
+        case .earlier: EarlierStep()
+        }
+    }
+}
+
+/// A heading, what belongs to it, and the button at the bottom.
+private struct StepPage<Content: View, Action: View>: View {
+    var title: String
+    @ViewBuilder var content: Content
+    @ViewBuilder var action: Action
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.large) {
+                Text(title)
+                    .type(.display)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("step-title")
+                content
+            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Space.page)
+            .padding(.top, Space.medium)
+            .padding(.bottom, Space.large)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(Color.ground)
+        .bottomAction { action.padding(.bottom, Space.small) }
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - 18 or over
+
+private struct AdultStep: View {
+    var next: () -> Void
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        StepPage(title: "Are you 18 or older?") {
+            Text("Friends is for adults. The map, the journal and your money work without it.")
+                .foregroundStyle(Color.secondaryInk)
+        } action: {
+            VStack(spacing: Space.small) {
+                WideButton("I’m 18 or older") {
+                    app.social.confirmAdult()
+                    next()
+                }
+                .accessibilityIdentifier("adult-yes")
+                QuietButton("I’m not") { Task { await app.social.abandonSetup() } }
+                    .accessibilityIdentifier("adult-no")
+            }
+        }
+    }
+}
+
+// MARK: - What is shared
+
+private struct AgreementStep: View {
+    var next: () -> Void
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        StepPage(title: "What friends see") {
+            Agreement()
+        } action: {
+            WideButton("Agree") {
+                app.social.agree()
+                next()
+            }
+            .accessibilityIdentifier("agree")
+        }
+    }
+}
+
+/// The same list, from the account page.
+struct AgreementPage: View {
+    var body: some View {
+        ScrollView {
+            Agreement()
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Space.page)
+                .padding(.vertical, Space.medium)
+        }
+        .background(Color.ground)
+        .navigationTitle("What Daijin shares")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Exactly what leaves this iPhone for friends, and what never does.
+private struct Agreement: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.large) {
+            group("Shared", [
+                ("camera", "Your photo"), ("mappin", "The place"), ("clock", "The time"), ("fork.knife", "What you had"),
+            ])
+            group("Never shared", [
+                ("indianrupeesign", "What you paid"), ("creditcard", "Your cards"), ("message", "Bank messages"), ("location", "Where you are now"),
+            ])
+            VStack(alignment: .leading, spacing: Space.small) {
+                Text("Friends see a visit two hours after it’s sent, never sooner.")
+                Text("Cafés, restaurants, bakeries and dessert places are shared. Other places stay with you unless you choose.")
+                Text("“Only me” keeps any visit to yourself.")
+            }
+            .foregroundStyle(Color.secondaryInk)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func group(_ title: String, _ rows: [(symbol: String, name: String)]) -> some View {
+        VStack(alignment: .leading, spacing: Space.half) {
+            Text(title).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+            ForEach(rows, id: \.name) { row in
+                HStack(spacing: Space.medium) {
+                    IconSlot(row.symbol)
+                    Text(row.name)
+                }
+                // Read, never tapped, so closer than rows are.
+                .frame(minHeight: Row.target - Space.small)
+            }
+        }
+    }
+}
+
+// MARK: - Handle and name
+
+private struct NameStep: View {
+    var next: () -> Void
+    @Environment(AppModel.self) private var app
+    @State private var form = ProfileForm()
+
+    var body: some View {
+        StepPage(title: "Your name") {
+            ProfileFields(form: form)
+        } action: {
+            WideButton("Continue") {
+                Task { if await form.save(with: app.social) { next() } }
+            }
+            .disabled(!form.canSave)
+            .accessibilityIdentifier("name-continue")
+        }
+    }
+}
+
+/// A handle and a name being typed, and what the server says about them.
+@Observable
+final class ProfileForm {
+    enum Check: Equatable {
+        case none, asking, free, taken
+        /// The server's list of words said no, to the handle or to the name.
+        case refused
+        case unreachable
+    }
+
+    var name: String
+    var handle: String
+    private(set) var check = Check.none
+    private(set) var isSaving = false
+    /// The handle the user has now, which is theirs to keep.
+    private let current: String
+
+    init(name: String = "", handle: String = "") {
+        self.name = name
+        self.handle = handle
+        current = handle
+    }
+
+    static let handleLength = 3...20
+    static let nameLimit = 40
+
+    private var cleanName: String { name.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+
+    var canSave: Bool {
+        !cleanName.isEmpty && Self.handleLength.contains(handle.count) && check != .taken && check != .refused && !isSaving
+    }
+
+    /// Small letters, digits and underscores are all a handle can be.
+    func tidy() {
+        let typed = String(handle.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }.prefix(Self.handleLength.upperBound))
+        if typed != handle { handle = typed }
+        if name.count > Self.nameLimit { name = String(name.prefix(Self.nameLimit)) }
+    }
+
+    /// Asks whether the handle is free, after a pause in the typing.
+    func ask(_ social: SocialModel) async {
+        check = .none
+        guard Self.handleLength.contains(handle.count), handle != current else { return }
+        check = .asking
+        do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+        let asked = handle
+        do {
+            let isTaken = try await social.isTaken(asked)
+            if asked == handle, !Task.isCancelled { check = isTaken ? .taken : .free }
+        } catch {
+            if asked == handle, !Task.isCancelled { check = .unreachable }
+        }
+    }
+
+    /// Whether it was saved. What the server says otherwise stands under the fields.
+    func save(with social: SocialModel) async -> Bool {
+        guard canSave else { return false }
+        isSaving = true
+        defer { isSaving = false }
+        do {
+            try await social.saveProfile(handle: handle, name: cleanName)
+            return true
+        } catch {
+            check = switch error as? SocialError {
+            case .conflict: .taken
+            case .refused: .refused
+            default: .unreachable
+            }
+            return false
+        }
+    }
+
+    /// A name typed anew may pass where the last one didn't.
+    func nameChanged() {
+        if check == .refused { check = .none }
+    }
+}
+
+struct ProfileFields: View {
+    @Bindable var form: ProfileForm
+    @Environment(AppModel.self) private var app
+    @FocusState private var focus: Field?
+
+    private enum Field { case name, handle }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.medium) {
+            TextField("Name", text: $form.name)
+                .type(.title)
+                .textContentType(.name)
+                .textInputAutocapitalization(.words)
+                .submitLabel(.next)
+                .focused($focus, equals: .name)
+                .onSubmit { focus = .handle }
+                .frame(minHeight: Row.height)
+                .accessibilityIdentifier("profile-name")
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text("@").type(.title).foregroundStyle(form.handle.isEmpty ? Color.secondaryInk : .primary).accessibilityHidden(true)
+                TextField("handle", text: $form.handle)
+                    .type(.title)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.asciiCapable)
+                    .submitLabel(.done)
+                    .focused($focus, equals: .handle)
+                    .accessibilityLabel("Handle")
+                    .accessibilityIdentifier("profile-handle")
+            }
+            .frame(minHeight: Row.height)
+            Label {
+                Text(words)
+            } icon: {
+                if let symbol { Image(systemName: symbol) }
+            }
+            .foregroundStyle(Color.secondaryInk)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("handle-check")
+        }
+        .onChange(of: form.handle) { form.tidy() }
+        .onChange(of: form.name) {
+            form.tidy()
+            form.nameChanged()
+        }
+        .task(id: form.handle) { await form.ask(app.social) }
+        .onAppear { if form.name.isEmpty { focus = .name } }
+    }
+
+    private var symbol: String? {
+        switch form.check {
+        case .free: "checkmark"
+        case .taken, .refused: "xmark"
+        case .unreachable: "wifi.slash"
+        case .none, .asking: nil
+        }
+    }
+
+    private var words: String {
+        switch form.check {
+        case .free: "@\(form.handle) is free"
+        case .taken: "@\(form.handle) is taken"
+        case .refused: "Daijin doesn’t allow a word in that name or handle"
+        case .unreachable: "Daijin couldn’t reach the server. Try again."
+        case .asking: "Checking"
+        case .none: form.handle.isEmpty || ProfileForm.handleLength.contains(form.handle.count)
+            ? "People find you by your handle" : "At least 3 letters, numbers or _"
+        }
+    }
+}
+
+// MARK: - Earlier visits
+
+private struct EarlierStep: View {
+    @Environment(AppModel.self) private var app
+    @State private var shares = false
+    @State private var isWorking = false
+
+    var body: some View {
+        StepPage(title: "Your earlier visits") {
+            VStack(alignment: .leading, spacing: Space.medium) {
+                Text(words).foregroundStyle(Color.secondaryInk).fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 0) {
+                    choice("Keep them to myself", false, "earlier-no")
+                    choice("Share them with friends", true, "earlier-yes")
+                }
+            }
+        } action: {
+            WideButton("Done") {
+                isWorking = true
+                Task {
+                    await app.social.finishSetup(sharingEarlier: shares)
+                    isWorking = false
+                }
+            }
+            .disabled(isWorking)
+            .accessibilityIdentifier("setup-done")
+        }
+        .navigationBarBackButtonHidden()
+        // Keeps the bar, so the heading stands where it did.
+        .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
+    }
+
+    private var words: String {
+        let setup = app.social.setup
+        if setup?.isReturning == true { return "Visits you shared before are taken back, unless you share your earlier visits now." }
+        return switch setup?.earlierCount ?? 0 {
+        case 0: "Your journal has no earlier visits friends could see."
+        case 1: "Your journal has 1 visit with a photo that friends could see."
+        case let count: "Your journal has \(count) visits with a photo that friends could see."
+        }
+    }
+
+    private func choice(_ name: String, _ value: Bool, _ identifier: String) -> some View {
+        Button { shares = value } label: { ChoiceRow(name: name, isChosen: shares == value) }
+            .buttonStyle(PressableStyle())
+            .accessibilityAddTraits(shares == value ? .isSelected : [])
+            .accessibilityIdentifier(identifier)
+    }
+}

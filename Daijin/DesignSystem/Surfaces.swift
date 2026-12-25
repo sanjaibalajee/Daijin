@@ -50,11 +50,12 @@ extension View {
         }
     }
 
-    /// Lets the tab bar shrink while reading, where the system supports it.
+    /// Lets the tab bar shrink while reading, where the system supports it. A page
+    /// with nothing to scroll passes `false`, or the bar would stay as it was left.
     @ViewBuilder
-    func minimizesTabBar() -> some View {
+    func minimizesTabBar(_ minimizes: Bool = true) -> some View {
         if #available(iOS 26, *) {
-            tabBarMinimizeBehavior(.onScrollDown)
+            tabBarMinimizeBehavior(minimizes ? .onScrollDown : .never)
         } else {
             self
         }

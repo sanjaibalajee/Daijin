@@ -27,6 +27,12 @@ across), `-mapPlace "Kaapi Kadai"` (opens that place's sheet), `-mapDetent mediu
 first photo), `-mapSheet search` or `profile`, and `-mapQuery text`. `DAIJIN_FAKE_LOCATION=12.97,77.59` pretends the iPhone
 is there without asking for location, and `DAIJIN_KEEP_MOTION=1` leaves animations on under a test ledger.
 
+Friends screens open with `-startTab friends` and `-friendsScreen people` (or `search` with `-friendsQuery text`, `person`,
+`stranger`, `account`, `edit`, `shares`, `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`, `lines`). The sample ledger is signed in to
+a pretend server. `DAIJIN_FAKE_FRIENDS=1` gives a test ledger of the user's own one too, signed out, and
+`DAIJIN_FAKE_FRIENDS=visits` also puts four made-up visits in its journal. There `-friendsStep adult` (or `agreement`, `name`,
+`earlier`) signs in and stops at that step. No Apple sheet appears and nothing leaves the Mac.
+
 To run against a pretend mailbox, set the environment variables `DAIJIN_TEST_LEDGER=anything` and
 `DAIJIN_FAKE_GMAIL=alerts` (or `signed`, `cards`, `people`, `empty`, `adverts`, `expiring`, `offline`, `refused`, `slow`). Every
 alert in it is synthetic. `DAIJIN_OPEN_SAMPLE=1` opens the sample ledger and its journal, and `DAIJIN_NUDGE_SOON=1` sends
@@ -55,10 +61,11 @@ Friends need a server, and it is the builder's own: a Supabase project set up fr
 
 `SupabaseSocial.isConfigured` says whether the build has a server. The app makes its backend like this:
 
-- Sample ledger, UI tests and previews: `ScriptedSocial(now:catalogue:)`, which never touches a network.
+- Sample ledger: `ScriptedSocial(now:catalogue:)`, which never touches a network, filled by `SampleFriends`.
 - The user's own ledger with a server: `SupabaseSocial()`, with `SharedPhotos(journalDirectory:)` handing over the pictures
   and `AppleSignIn.credential()` for the sign-in sheet.
 - The user's own ledger without one: no backend. Friends says it isn't set up.
+- A test ledger (`DAIJIN_TEST_LEDGER`) never reaches a real server, also in a build that has one.
 
 ## Connect a source through Shortcuts
 
@@ -104,10 +111,11 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 
 ## Layout
 
-- `App/` — App entry point, the three tabs (`Map`, `Journal`, `Money`), dependency wiring, `MomentFiles`, which finds a visit's
+- `App/` — App entry point, the four tabs (`Map`, `Journal`, `Money`, `Friends`), dependency wiring, `MomentFiles`, which finds a visit's
   photo, and `Locator`, which asks where the iPhone is, and only once the locate button is tapped
 - `App/Social/` — The places server's side of the app: `SupabaseSocial` (the server over HTTPS), `AppleSignIn`, and
-  `SharedPhotos` with `PhotoShrinker`, which make the two JPEGs that go up. No screens
+  `SharedPhotos` with `PhotoShrinker`, which make the two JPEGs that go up. `SocialModel` is what the screens talk to, and
+  `SampleFriends` the sample's pretend people. `App/SocialActions.swift` has what Friends asks of the rest of the app
 - `DesignSystem/` — Tokens (`Type.swift`: six kinds of text; `Motion.swift`: four curves and the haptics; `Theme.swift`: space,
   corners, row sizes), the card-free `Page`, the cat, Liquid Glass controls, reusable rows, and what every tab shows a visit
   with: `MomentPhoto`, the black `PhotoViewer` with its zoom transition, and the stamps (`StampMark`)
@@ -118,6 +126,8 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - `Features/Journal/` — This month's visits: the photo when there is one, and two lines. The grid, viewer and recap are not built yet
 - `Features/Home/` — The `Money` tab. Review's row, then a week or month: total, budget, chart, categories, ways to pay, money in and out, habits, merchants, and the entries behind every figure
 - `Features/Cards/` — The user's cards with limit, bill and due date, a card's own page, and the sheets that save a bill or a limit
+- `Features/Friends/` — The `Friends` tab: friends' visits by week, people and requests, a person's page, the sign-in steps, the
+  account with "What friends see", reporting and blocking. `BothBeenHere` and `SharingLine` are for other screens
 - `Features/Activity/` — Unified ledger list, search/filters, transaction evidence & split controls. Opens from "Latest" on Money
 - `Features/Review/` — Unknown merchants, possible duplicates, transfers/refunds, card bills and limits, and all payments to people at once. Opens from the first row of Money, and the Money tab carries its count
 - `Features/Settings/` — Accounts, sources, Gmail connection and preview, the sources that use Shortcuts, statements, remembered merchants, demo, export/erase
@@ -194,6 +204,19 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   that is still a question in Review counts once.
 - `CashFlow` counts money in, and spending as `SpendingLedger` does. Refunds, own transfers and card repayments are not money in.
 - `DueReminderModel` hands iOS two notices for each card's newest bill while it is unpaid: some days ahead, and on the day. They never say how much or which card.
+- `SocialModel` holds one line at a time: a file, a server and the `SocialSync` between them. The sample's and the user's own
+  are different files, servers and picture folders. It is handed the journal and never the ledger.
+- When the journal changes, `SocialModel` queues what may be shared and sends it. It reads and sends again when the app comes
+  forward and when the feed is pulled down. A visit goes up at once, and the server shows it to
+  friends two hours after the visit or after it arrived, whichever is later.
+- Joining shares nothing from before. That is the last question of the sign-in, "No" unless changed, and until it is answered
+  nothing is sent. Changing it later is in the Friends account.
+- Signing out or deleting the account empties the Friends file and its pictures, and touches neither journal nor ledger.
+  "Erase my ledger" signs out first, then empties the journal: the other way round would take back every shared visit. The
+  account stays on the server until it is deleted in Friends.
+- A friend's picture is a `Moment` named by its path on the server. `MomentFiles.elsewhere` fetches it through
+  `SocialSync.photo(at:)`, so `MomentPhoto` and the photo viewer show it like any other.
+- A friend's place opens on the map when the map knows it, and otherwise in `SpotSheet`. Neither adds it to the journal.
 - Friends talk to `SocialBackend` in `DaijinCore` and never to a network library. `SupabaseSocial` is the real one: it
   sends what `SupabaseRows` spells out (a place, a time, one line, two photo paths, a handle and a name) and reduces every
   failure to a `SocialError`. Nothing the server said is shown or logged, and nothing from the ledger is ever sent.
@@ -206,5 +229,6 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 Phases 1 to 6 of [`BUILD_PLAN.md`](../BUILD_PLAN.md) are implemented. Gmail sign-in and forwarded Axis alerts work on an
 iPhone, and the email reader was checked against a year of real Axis and HSBC mail. Not tested yet: Apple Pay with a real tap,
 notifications, SMS and Mail automations with real messages on an iPhone (also while locked), statements with a real file, the weekly
-and the bill reminder on an iPhone, and whether forwarding from iCloud keeps the bank's signature. `App/Social/` compiles and
-its requests were read against the SQL, but nothing in it has run against a real Supabase project or a real Apple sign-in.
+and the bill reminder on an iPhone, and whether forwarding from iCloud keeps the bank's signature. Friends works
+against its pretend server, and the real one's requests were read against the SQL. Nothing in it has run against a real
+Supabase project or a real Apple sign-in.

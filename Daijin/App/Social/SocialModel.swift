@@ -1,0 +1,772 @@
+import DaijinCore
+import Foundation
+import Observation
+
+/// Friends, as the screens see them: who is signed in, what friends shared,
+/// who asks, and where the user's own visits stand.
+///
+/// The sample ledger has pretend friends of its own (`SampleFriends`); the
+/// user's own ledger talks to the real server when the build has one. The two
+/// never share a file, a picture or a session. Nothing in here has ever seen
+/// an amount: it is handed the journal and never the ledger.
+@Observable
+final class SocialModel {
+    enum Phase: Equatable {
+        /// Not read yet.
+        case opening
+        /// This build has no server, so there is nobody to be friends with.
+        case unavailable
+        case signedOut
+        /// Signed in, with a step of the sign-in still to do.
+        case unfinished
+        /// Signed in, but the server has to say who this is before anything shows.
+        case unreachable
+        case ready
+    }
+
+    /// The steps after Apple's sheet, in order.
+    enum Step: Hashable {
+        case adult, agreement, name, earlier
+    }
+
+    /// A sign-in under way. While there is one, its screens are in front.
+    struct Setup: Equatable {
+        var first: Step
+        var adultConfirmedAt: Date?
+        /// Has been here before, so only the question about earlier visits is left.
+        var isReturning: Bool { first == .earlier }
+        /// Visits in the journal that friends would see if the user says so.
+        var earlierCount = 0
+    }
+
+    private(set) var phase = Phase.opening
+    private(set) var setup: Setup?
+    private(set) var isSigningIn = false
+    /// The user's own profile, once there is one.
+    private(set) var me: MyProfile?
+    private(set) var weeks: [FeedWeek] = []
+    private(set) var friends: [SocialProfile] = []
+    private(set) var incoming: [FriendRequest] = []
+    private(set) var outgoing: [FriendRequest] = []
+    private(set) var blocked: [BlockedProfile] = []
+    /// The last read didn't get through. What is on screen is from before.
+    private(set) var isOffline = false
+    /// Changes whenever anything here might have. Views that ask for more reload when it does.
+    private(set) var revision = 0
+    /// What Apple answered about places friends went to, by its identifier.
+    /// Asked again after every launch and never written down.
+    private(set) var appleAnswers: [String: AppleAnswer] = [:]
+    /// The user's own places, for telling that a friend went to one of them.
+    private(set) var ownPlaces: [Place] = []
+
+    /// One open connection: a file, a server and what carries between them.
+    private struct Line {
+        let kind: LedgerKind
+        let store: SocialStore
+        let backend: any SocialBackend
+        let sync: SocialSync
+    }
+
+    @ObservationIgnored private(set) weak var app: AppModel?
+    @ObservationIgnored private var line: Line?
+    /// The user's own line, kept while the sample is on screen.
+    @ObservationIgnored private var personal: Line?
+    @ObservationIgnored private var vault: SocialVault?
+    @ObservationIgnored private var openingVault: Task<SocialVault, any Error>?
+    /// Work happens one piece after another, so two reads never cross.
+    @ObservationIgnored private var last: Task<Void, Never>?
+    @ObservationIgnored private var noting: Task<Void, Never>?
+    /// Which ledger is on screen, counted, so an answer for the last one is dropped.
+    @ObservationIgnored private var turn = 0
+    @ObservationIgnored private let journalDirectory: URL
+    @ObservationIgnored private let defaults: UserDefaults
+
+    private static let askEarlierKey = "social.askEarlier"
+    private static let joinedKey = "social.joinedAt"
+    private static let adultKey = "social.adultAt"
+    private static let consentKey = "social.consentAt"
+    private static let feedLimit = 300
+
+    init(configuration: LaunchConfiguration) {
+        journalDirectory = configuration.journalDirectory
+        defaults = configuration.defaults
+    }
+
+    func attach(to app: AppModel) {
+        self.app = app
+        // A friend's picture is named by its path on the server.
+        app.moments.elsewhere = { [weak self] path in await self?.picture(at: path) }
+        #if DEBUG
+        FriendsDebug.begin(app)
+        #endif
+    }
+
+    /// What the tab shows as its number: people waiting for an answer, no more.
+    var badge: Int { phase == .ready ? incoming.count : 0 }
+    var handle: String { me?.session.handle ?? "" }
+    var displayName: String { me?.session.displayName ?? "" }
+    var isSample: Bool { line?.kind == .demo }
+
+    /// The sample lives in its own time.
+    private var clock: Date { line?.kind == .demo ? app?.now ?? .now : .now }
+
+    // MARK: - Opening
+
+    /// The ledger on screen changed, or was opened.
+    func show(_ kind: LedgerKind) {
+        close()
+        phase = .opening
+        let turn = turn
+        Task {
+            await inTurn {
+                do {
+                    switch kind {
+                    case .demo: try await self.openSample(turn)
+                    case .personal: try await self.openPersonal(turn)
+                    }
+                } catch {
+                    if self.turn == turn { self.phase = .unreachable }
+                }
+            }
+        }
+    }
+
+    /// Nothing is on screen any more. What is stored stays.
+    func close() {
+        turn += 1
+        noting?.cancel()
+        line = nil
+        setup = nil
+        phase = .opening
+        forgetScreens()
+    }
+
+    private func forgetScreens() {
+        me = nil
+        weeks = []
+        friends = []
+        incoming = []
+        outgoing = []
+        blocked = []
+        isOffline = false
+        revision += 1
+    }
+
+    /// Beside the journal's folder, and as readable while the iPhone is locked.
+    private func openVault() async throws -> SocialVault {
+        if let vault { return vault }
+        let name = journalDirectory.lastPathComponent
+        let folder = name == "Journal" ? "Friends" : name.replacing("-journal", with: "") + "-friends"
+        let directory = journalDirectory.deletingLastPathComponent().appending(path: folder, directoryHint: .isDirectory)
+        let task = openingVault ?? Task.detached { try SocialVault(directory: directory) }
+        openingVault = task
+        defer { openingVault = nil }
+        let opened = try await task.value
+        if vault == nil { vault = opened }
+        return vault ?? opened
+    }
+
+    /// Pictures made for sending and fetched from friends. The sample has a
+    /// folder of its own: signing out there must not empty the real one.
+    private func photos(for kind: LedgerKind) -> SharedPhotos {
+        let name = journalDirectory.lastPathComponent == "Journal" ? "SharedPhotos" : "SharedPhotos-" + journalDirectory.lastPathComponent
+        return SharedPhotos(
+            journalDirectory: journalDirectory,
+            cache: URL.cachesDirectory.appending(path: kind == .demo ? name + "-sample" : name, directoryHint: .isDirectory)
+        )
+    }
+
+    /// Pretend friends on a pretend server, with the sample person signed in
+    /// already. They start afresh every time the sample opens.
+    private func openSample(_ turn: Int) async throws {
+        guard let app, let journal = app.journal, journal.kind == .demo else { return }
+        let vault = try await openVault()
+        try await vault.clearDemo()
+        let now = app.now
+        let server = SampleFriends.server(now: now, catalogue: app.catalogue)
+        let photos = photos(for: .demo)
+        let sync = SocialSync(store: vault.demo, backend: server, photos: photos, cache: photos)
+        try await sync.signIn(with: SampleFriends.credential, sharingEarlierVisits: true, now: now)
+        let me = try await sync.saveProfile(SampleFriends.draft(now: now))
+        await SampleFriends.settleIn(on: server, as: me.id, journal: journal, now: now)
+        try await sync.pull(now: now)
+        guard self.turn == turn else { return }
+        line = Line(kind: .demo, store: vault.demo, backend: server, sync: sync)
+        phase = .ready
+        await reload()
+    }
+
+    private func openPersonal(_ turn: Int) async throws {
+        guard let line = try await personalLine() else {
+            if self.turn == turn { phase = .unavailable }
+            return
+        }
+        guard self.turn == turn else { return }
+        self.line = line
+        await recognise()
+        if phase == .ready { await round() }
+    }
+
+    private func personalLine() async throws -> Line? {
+        if let personal { return personal }
+        guard let backend = await personalBackend() else { return nil }
+        let vault = try await openVault()
+        let photos = photos(for: .personal)
+        personal = Line(
+            kind: .personal, store: vault.personal, backend: backend,
+            sync: SocialSync(store: vault.personal, backend: backend, photos: photos, cache: photos)
+        )
+        return personal
+    }
+
+    private func personalBackend() async -> (any SocialBackend)? {
+        #if DEBUG
+        if let pretend = await SocialRehearsal.backend(for: app) { return pretend }
+        // A test ledger never reaches a real server.
+        if ProcessInfo.processInfo.environment["DAIJIN_TEST_LEDGER"] != nil { return nil }
+        #endif
+        return SupabaseSocial()
+    }
+
+    /// Finds out who is signed in and which screen that means.
+    private func recognise() async {
+        guard let line else { return }
+        do {
+            guard try await line.sync.restore(now: clock) != nil else { return signedOut() }
+            var session = try await line.store.session()
+            if session?.hasProfile != true {
+                // Offline the session comes without a name. Only the server
+                // can say that there really is no profile yet.
+                try await line.sync.pull(now: clock)
+                session = try await line.store.session()
+            }
+            guard session?.hasProfile == true, !defaults.bool(forKey: Self.askEarlierKey) else {
+                phase = .unfinished
+                return
+            }
+            phase = .ready
+            await reload()
+        } catch SocialError.signedOut {
+            signedOut()
+        } catch {
+            phase = .unreachable
+        }
+    }
+
+    private func signedOut() {
+        setup = nil
+        forgetScreens()
+        phase = .signedOut
+    }
+
+    // MARK: - In turn
+
+    private func inTurn(_ work: @escaping () async -> Void) async {
+        let before = last
+        let task = Task {
+            await before?.value
+            await work()
+        }
+        last = task
+        await task.value
+    }
+
+    /// The app came to the front.
+    func comeForward() {
+        guard phase == .ready || phase == .unreachable else { return }
+        Task { await refresh(force: false) }
+    }
+
+    /// Reads what is new and sends what waits. Pulling down asks for it, and
+    /// then a failure from before isn't waited out.
+    func refresh(force: Bool = true) async {
+        await inTurn {
+            if self.phase == .unreachable { await self.recognise() }
+            if self.phase == .ready { await self.round(force: force) }
+        }
+    }
+
+    private func round(force: Bool = false) async {
+        guard let line, let journal = journal(for: line) else { return }
+        let turn = turn
+        do {
+            var isStopped = false
+            switch line.kind {
+            case .demo:
+                try await line.sync.push(now: clock, force: force)
+                try await line.sync.pull(now: clock)
+            case .personal:
+                let (pulled, pushed) = try await line.sync.refresh(journal: journal, now: clock, force: force)
+                if pushed.stoppedBy == .signedOut { throw SocialError.signedOut }
+                isStopped = pulled == nil || pushed.stoppedBy == .offline
+                // The answer to what was sent, with the time friends will see it.
+                if pushed.confirmed > 0, !isStopped { try await line.sync.pull(now: clock) }
+                // Taken back from another phone: the switch here says so too.
+                for id in pulled?.withdrawn ?? [] { _ = try? await journal.setAudience(.onlyMe, for: id) }
+                if pulled?.withdrawn.isEmpty == false, self.turn == turn { app?.journalChanged() }
+            }
+            guard self.turn == turn else { return }
+            isOffline = isStopped
+        } catch SocialError.signedOut {
+            guard self.turn == turn else { return }
+            await recognise()
+            return
+        } catch SocialError.offline {
+            if self.turn == turn { isOffline = true }
+        } catch {
+            // Tried again with the next round.
+        }
+        await reload()
+    }
+
+    /// Something in the journal changed. Several changes in a row are looked at once.
+    func journalChanged() {
+        guard phase == .ready else { return }
+        noting?.cancel()
+        noting = Task {
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            await inTurn { await self.takeInJournal() }
+        }
+    }
+
+    private func takeInJournal() async {
+        guard phase == .ready, let line, let journal = journal(for: line) else { return }
+        do {
+            switch line.kind {
+            case .demo:
+                guard let server = line.backend as? ScriptedSocial, let account = me else { return }
+                if await SampleFriends.follow(journal, on: server, as: account.session.userID, since: account.sharingSince) {
+                    try await line.sync.pull(now: clock)
+                }
+            case .personal:
+                if try await line.sync.noteAll(in: journal, now: clock) > 0 {
+                    // It shows as on its way before it is.
+                    await reload()
+                    if try await line.sync.push(now: clock).confirmed > 0 { try await line.sync.pull(now: clock) }
+                }
+            }
+        } catch {
+            // It is written down, and goes with the next round.
+        }
+        await reload()
+    }
+
+    /// The journal that belongs to this line, and never the other one.
+    private func journal(for line: Line) -> JournalStore? {
+        line.kind == .demo ? app?.journal.flatMap { $0.kind == .demo ? $0 : nil } : app?.personalJournal
+    }
+
+    /// Reads the file again for the screens.
+    private func reload() async {
+        guard let line, phase == .ready else { return }
+        let turn = turn, calendar = app?.calendar ?? .autoupdatingCurrent
+        do {
+            let me = try await line.store.myProfile()
+            let weeks = try await line.store.feed(calendar: calendar, limit: Self.feedLimit)
+            let friends = try await line.store.friends()
+            let requests = try await line.store.requests()
+            let blocked = try await line.store.blocked()
+            let places = try await journal(for: line)?.places() ?? []
+            guard self.turn == turn, phase == .ready else { return }
+            self.me = me
+            self.weeks = weeks
+            self.friends = friends
+            incoming = requests.incoming
+            outgoing = requests.outgoing
+            self.blocked = blocked
+            ownPlaces = places
+            revision += 1
+        } catch {
+            // What is on screen stays. The next round reads again.
+        }
+    }
+
+    // MARK: - Signing in and out
+
+    /// Apple's sheet, then the steps that are left. The pretend servers take a
+    /// made-up credential, and Apple is never asked.
+    func signIn() async {
+        guard let line, !isSigningIn else { return }
+        isSigningIn = true
+        defer { isSigningIn = false }
+        do {
+            let credential = if line.backend is ScriptedSocial { SampleFriends.credential } else { try await AppleSignIn.credential() }
+            // Earlier visits stay private until the question about them is answered.
+            let session = try await line.sync.signIn(with: credential, sharingEarlierVisits: line.kind == .demo, now: clock)
+            guard self.line?.kind == line.kind else { return }
+            if line.kind == .demo, session.hasProfile {
+                phase = .ready
+                await refresh()
+                return
+            }
+            defaults.set(true, forKey: Self.askEarlierKey)
+            defaults.set(clock, forKey: Self.joinedKey)
+            phase = .unfinished
+            await continueSetup()
+        } catch {
+            tell(error, [.refused: "Daijin couldn’t sign you in. Try again."])
+        }
+    }
+
+    /// Opens the steps, at the first one that is still to do.
+    func continueSetup() async {
+        guard let line else { return }
+        let hasProfile = (try? await line.store.session())?.hasProfile == true
+        setup = Setup(first: hasProfile ? .earlier : .adult, earlierCount: await earlierCount())
+    }
+
+    /// Visits with a photo that friends would see if earlier ones are shared.
+    private func earlierCount() async -> Int {
+        guard let line, let journal = journal(for: line) else { return 0 }
+        let places = Dictionary(((try? await journal.places()) ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return ((try? await journal.visits()) ?? []).count { visit in
+            SharePolicy.shares(visit, at: visit.placeID.flatMap { places[$0] }, sharingSince: nil, now: .now)
+        }
+    }
+
+    func confirmAdult() {
+        setup?.adultConfirmedAt = .now
+        defaults.set(Date.now, forKey: Self.adultKey)
+    }
+
+    func agree() {
+        defaults.set(Date.now, forKey: Self.consentKey)
+    }
+
+    /// The user backs out before the end. Nothing was shared yet.
+    func abandonSetup() async {
+        setup = nil
+        await signOut()
+    }
+
+    /// Whether someone else has this handle.
+    func isTaken(_ handle: String) async throws -> Bool {
+        guard let line else { throw SocialError.signedOut }
+        return try await line.sync.findProfiles(handlePrefix: handle).contains { $0.handle == handle }
+    }
+
+    /// Makes the profile, or changes its handle and name.
+    func saveProfile(handle: String, name: String) async throws {
+        guard let line else { throw SocialError.signedOut }
+        // When these were said on this iPhone. On another one than the first
+        // they aren't known, and the server only has to have a time.
+        let adult = defaults.object(forKey: Self.adultKey) as? Date ?? .now
+        let consent = defaults.object(forKey: Self.consentKey) as? Date ?? .now
+        try await line.sync.saveProfile(ProfileDraft(handle: handle, displayName: name, adultConfirmedAt: adult, consentAt: consent))
+        await reload()
+    }
+
+    /// The last step: the answer about earlier visits, and in.
+    func finishSetup(sharingEarlier: Bool) async {
+        guard let line else { return }
+        do {
+            try await line.sync.setSharesEarlierVisits(sharingEarlier, now: joinedAt)
+        } catch {
+            return tell(error)
+        }
+        defaults.removeObject(forKey: Self.askEarlierKey)
+        phase = .ready
+        await reload()
+        setup = nil
+        await refresh()
+        if line.kind == .demo { await inTurn { await self.takeInJournal() } }
+    }
+
+    /// Changes the answer about visits from before joining.
+    func setSharesEarlier(_ shares: Bool) async {
+        guard let line else { return }
+        guard await attempt([:], { try await $0.setSharesEarlierVisits(shares, now: self.joinedAt) }) else { return }
+        await reload()
+        guard self.line?.kind == line.kind else { return }
+        await inTurn { await self.takeInJournal() }
+    }
+
+    private var joinedAt: Date {
+        // The sample person joined two weeks ago.
+        isSample ? clock - 14 * 86_400 : defaults.object(forKey: Self.joinedKey) as? Date ?? clock
+    }
+
+    /// Ends the session and removes everything about friends from this iPhone.
+    /// The journal and the ledger are other files and stay as they are.
+    func signOut() async {
+        guard let line else { return }
+        await inTurn {
+            try? await line.sync.signOut(now: self.clock)
+            self.forgetAnswers(of: line)
+            if self.line?.kind == line.kind { self.signedOut() }
+        }
+    }
+
+    /// Removes the account and everything of it on the server. Says so when
+    /// the server can't be reached, because then nothing was removed.
+    @discardableResult
+    func deleteAccount() async -> Bool {
+        guard let line else { return false }
+        guard await attempt([.offline: "Daijin couldn’t reach the server, so your account is still there. Try again."], {
+            try await $0.deleteAccount()
+        }) else { return false }
+        forgetAnswers(of: line)
+        if self.line?.kind == line.kind { signedOut() }
+        return true
+    }
+
+    private func forgetAnswers(of line: Line) {
+        guard line.kind == .personal else { return }
+        for key in [Self.askEarlierKey, Self.joinedKey, Self.adultKey, Self.consentKey] { defaults.removeObject(forKey: key) }
+    }
+
+    /// For "erase everything": signs out, then leaves nothing about friends on
+    /// this iPhone, the sample's included. The account itself stays on the
+    /// server until it is deleted there.
+    func eraseEverything() async throws {
+        noting?.cancel()
+        await last?.value
+        if let line = try await personalLine() {
+            try await line.sync.signOut(now: .now)
+            try await line.sync.eraseEverything()
+            forgetAnswers(of: line)
+        } else {
+            try await openVault().personal.eraseAllRecords()
+        }
+        photos(for: .personal).removeAll()
+        try await clearSample()
+        close()
+    }
+
+    /// The sample was cleared, and its pretend friends go with it.
+    func clearSample() async throws {
+        if line?.kind == .demo { close() }
+        try await openVault().clearDemo()
+        photos(for: .demo).removeAll()
+    }
+
+    // MARK: - People
+
+    func find(_ handle: String) async throws -> [SocialProfile] {
+        guard let line else { throw SocialError.signedOut }
+        return try await line.sync.findProfiles(handlePrefix: handle)
+    }
+
+    enum Tie {
+        case friend, askedMe, askedByMe, stranger
+    }
+
+    func tie(with id: SocialProfile.ID) -> Tie {
+        if friends.contains(where: { $0.id == id }) { return .friend }
+        if incoming.contains(where: { $0.id == id }) { return .askedMe }
+        return outgoing.contains { $0.id == id } ? .askedByMe : .stranger
+    }
+
+    @discardableResult
+    func ask(_ id: SocialProfile.ID) async -> Bool {
+        await change([
+            .refused: "You can’t ask them right now. After a request is declined, wait a week.",
+            .notFound: "They’re no longer on Daijin.",
+        ]) { try await $0.requestFriend(id, now: self.clock) }
+    }
+
+    @discardableResult
+    func accept(_ id: SocialProfile.ID) async -> Bool {
+        await change([.notFound: "They took their request back."]) { try await $0.acceptFriend(id, now: self.clock) }
+    }
+
+    /// Unfriends, declines, or takes a request back.
+    @discardableResult
+    func remove(_ id: SocialProfile.ID) async -> Bool {
+        await change { try await $0.removeFriend(id, now: self.clock) }
+    }
+
+    @discardableResult
+    func block(_ id: SocialProfile.ID) async -> Bool {
+        await change { try await $0.block(id, now: self.clock) }
+    }
+
+    @discardableResult
+    func unblock(_ id: SocialProfile.ID) async -> Bool {
+        await change { try await $0.unblock(id, now: self.clock) }
+    }
+
+    func refreshBlocked() async {
+        guard let line, (try? await line.sync.refreshBlocked()) != nil else { return }
+        await reload()
+    }
+
+    /// Whether the moderator was told.
+    func report(_ report: SocialReport) async -> Bool {
+        await attempt([
+            .refused: "That report wasn’t accepted. You may have sent many today.",
+            .notFound: "That’s no longer there, so there is nothing to report.",
+        ]) { try await $0.report(report) }
+    }
+
+    /// Everything a person's page shows, or `nil` for someone this phone
+    /// doesn't know.
+    func page(of id: SocialProfile.ID) async -> FriendPage? {
+        guard let line else { return nil }
+        return try? await line.store.friendPage(id)
+    }
+
+    /// Gives a paw, or takes it back. It shows at once and is sent after.
+    func setPaw(_ isOn: Bool, on id: SharedVisit.ID) async {
+        guard let line, await attempt([.notFound: "That visit is no longer there."], { try await $0.setPaw(isOn, on: id, now: self.clock) }) else { return }
+        await reload()
+        await inTurn { _ = try? await line.sync.push(now: self.clock) }
+    }
+
+    func markSeen() async {
+        try? await line?.store.markFeedSeen(now: clock)
+    }
+
+    // MARK: - Pictures and places
+
+    /// The file of a friend's picture, fetched the first time.
+    private func picture(at path: String) async -> URL? {
+        guard let line else { return nil }
+        return try? await line.sync.photo(at: path)
+    }
+
+    /// Asks Apple what one of its places is called and where it is.
+    func lookUp(_ appleID: String?) async {
+        guard let appleID, appleAnswers[appleID] == nil, let answer = await AppleAnswer.fetch(appleID) else { return }
+        appleAnswers[appleID] = answer
+    }
+
+    /// Friends who have been to a place, for a page about it.
+    func companions(at place: Place) async -> [PlaceCompanion] {
+        guard phase == .ready, let line else { return [] }
+        return (try? await line.store.companions(at: place)) ?? []
+    }
+
+    // MARK: - The user's own visits
+
+    /// Where one of the user's own visits stands.
+    enum Sharing: Equatable {
+        /// Nobody is signed in, so there is nobody to share with.
+        case off
+        case onlyYou
+        /// Friends could see it, and don't: no photo, no place, or from before joining.
+        case notShared
+        /// Not with the server yet.
+        case sending
+        case waiting(until: Date)
+        /// Friends see it, and these gave it a paw.
+        case shared(paws: [String])
+        /// Being taken back.
+        case removing
+    }
+
+    /// One of the user's own visits the way friends see it.
+    struct OwnShare: Identifiable {
+        var id: SharedVisit.ID
+        var moment: Moment?
+        var spot: SharedSpot
+        /// The journal's visit, when this iPhone has it.
+        var visit: Visit?
+        var visitedAt: Date
+        var note: String
+        var sharing: Sharing
+    }
+
+    func sharing(of visit: Visit) async -> Sharing {
+        guard phase == .ready, let line, let journal = journal(for: line), let me else { return .off }
+        let place: Place? = if let id = visit.placeID { try? await journal.place(id) } else { nil }
+        let status = (try? await line.store.shareStatus(of: visit.id)) ?? .notShared
+        if status == .removing { return .removing }
+        guard SharePolicy.audience(of: visit, at: place) == .friends else { return .onlyYou }
+        let remote = SocialPaths.remoteID(for: visit.id)
+        if let known = (try? await line.store.friendPage(me.session.userID))?.visits.first(where: { $0.id == remote }) {
+            return sharing(of: known)
+        }
+        return status == .waiting ? .sending : .notShared
+    }
+
+    private func sharing(of item: FeedItem) -> Sharing {
+        guard item.visit.visibleAt <= clock else { return .waiting(until: item.visit.visibleAt) }
+        let names = item.visit.reactions.compactMap { paw in friends.first { $0.id == paw.userID }?.firstName }
+        return .shared(paws: names)
+    }
+
+    /// Everything of the user's that friends see or soon will, newest first.
+    func ownShares() async -> [OwnShare] {
+        guard phase == .ready, let line, let journal = journal(for: line), let me else { return [] }
+        do {
+            let visits = try await journal.visits()
+            let places = Dictionary(try await journal.places().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let byRemote = Dictionary(visits.map { (SocialPaths.remoteID(for: $0.id), $0) }, uniquingKeysWith: { first, _ in first })
+            func spot(_ visit: Visit?) -> SharedSpot? { visit?.placeID.flatMap { places[$0] }.map(SharedSpot.init) }
+
+            var shares: [OwnShare] = []
+            var listed: Set<SharedVisit.ID> = []
+            for item in try await line.store.friendPage(me.session.userID)?.visits ?? [] {
+                listed.insert(item.id)
+                let visit = byRemote[item.id]
+                var state = sharing(of: item)
+                if let visit, try await line.store.shareStatus(of: visit.id) == .removing { state = .removing }
+                shares.append(OwnShare(
+                    id: item.id, moment: visit?.moment ?? item.moment, spot: spot(visit) ?? SharedSpot(item), visit: visit,
+                    visitedAt: item.visit.visitedAt, note: item.visit.note ?? "", sharing: state
+                ))
+            }
+            for visit in visits {
+                let id = SocialPaths.remoteID(for: visit.id)
+                guard !listed.contains(id), let spot = spot(visit), try await line.store.shareStatus(of: visit.id) == .waiting else { continue }
+                shares.append(OwnShare(
+                    id: id, moment: visit.moment, spot: spot, visit: visit, visitedAt: visit.startedAt, note: visit.note, sharing: .sending
+                ))
+            }
+            return shares.sorted { ($1.visitedAt, $0.id.rawValue) < ($0.visitedAt, $1.id.rawValue) }
+        } catch {
+            return []
+        }
+    }
+
+    /// Takes one back: "Only me" in the journal, or straight from the server
+    /// for a visit this iPhone's journal doesn't have.
+    func stopSharing(_ share: OwnShare) async {
+        guard let line else { return }
+        do {
+            if let visit = share.visit, let journal = journal(for: line) {
+                try await journal.setAudience(.onlyMe, for: visit.id)
+                app?.journalChanged()
+            } else {
+                try await line.sync.withdraw(share.id, now: clock)
+                await refresh()
+            }
+        } catch {
+            tell(error)
+        }
+    }
+
+    // MARK: - What went wrong
+
+    /// One change to who is whose friend, then the screens catch up.
+    private func change(_ words: [SocialError: String] = [:], _ work: (SocialSync) async throws -> Void) async -> Bool {
+        let isDone = await attempt(words, work)
+        await reload()
+        return isDone
+    }
+
+    private func attempt(_ words: [SocialError: String] = [:], _ work: (SocialSync) async throws -> Void) async -> Bool {
+        guard let line else { return false }
+        do {
+            try await work(line.sync)
+            return true
+        } catch {
+            tell(error, words)
+            return false
+        }
+    }
+
+    /// Says it plainly, once. Closing Apple's sheet is not a failure.
+    private func tell(_ error: any Error, _ words: [SocialError: String] = [:]) {
+        if error is CancellationError { return }
+        let problem = error as? SocialError
+        app?.problem = problem.flatMap { words[$0] } ?? (error as? any LocalizedError)?.errorDescription ?? "Daijin couldn’t do that. Try again."
+        if problem == .signedOut { Task { await inTurn { await self.recognise() } } }
+    }
+}
+
+extension SocialProfile {
+    /// "Asha", for a sentence.
+    var firstName: String { displayName.split(separator: " ").first.map(String.init) ?? displayName }
+}

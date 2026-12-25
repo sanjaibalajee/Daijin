@@ -13,6 +13,9 @@ final class MomentFiles {
     let directory: URL
     private let bundle: Bundle
     private let cache = NSCache<NSString, UIImage>()
+    /// Finds a picture that isn't the journal's: a friend's, named by its path on
+    /// the server and fetched the first time it is asked for.
+    var elsewhere: ((String) async -> URL?)?
 
     init(journalDirectory: URL, bundle: Bundle = .main) {
         directory = journalDirectory.appending(path: "Moments", directoryHint: .isDirectory)
@@ -64,7 +67,8 @@ final class MomentFiles {
     private func picture(named name: String, side: CGFloat) async -> UIImage? {
         let pixels = Self.pixels(side), key = Self.key(name, pixels)
         if let image = cache.object(forKey: key) { return image }
-        guard let url = url(named: name) else { return nil }
+        let remote = name.contains("/") ? await elsewhere?(name) : nil
+        guard let url = remote ?? url(named: name) else { return nil }
         let image = await Task.detached(priority: .userInitiated) { Self.decode(url, pixels: pixels) }.value
         if let image { cache.setObject(image, forKey: key, cost: pixels * pixels * 4) }
         return image
