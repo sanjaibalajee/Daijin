@@ -49,10 +49,41 @@ public struct CaptureWindow: Identifiable, Hashable, Codable, Sendable {
         isOpen(at: moment) ? min(Self.length, closesAt.timeIntervalSince(moment)) : 0
     }
 
-    /// Where the tap was, for `PlaceMatcher`.
+    /// Where the tap was, for `PlaceMatcher`. `nil` when Shortcuts handed over
+    /// a location it couldn't vouch for.
     public var fix: PlaceMatcher.Fix? {
-        coordinate.map { PlaceMatcher.Fix(coordinate: $0, accuracy: accuracy ?? 65) }
+        coordinate.map { PlaceMatcher.Fix(coordinate: $0, accuracy: accuracy ?? 65) }.flatMap { $0.isUsable ? $0 : nil }
     }
+
+    /// Whether another report so close in time is about the same payment: the
+    /// same shop, or no shop named by one of them. Two shops that are plainly
+    /// different are two payments.
+    func isSamePayment(as other: CaptureWindow) -> Bool {
+        guard abs(openedAt.timeIntervalSince(other.openedAt)) <= Self.samePayment else { return false }
+        guard let mine = merchantKey, let theirs = other.merchantKey, !mine.isEmpty, !theirs.isEmpty else { return true }
+        return Self.isSameShop(mine, theirs)
+    }
+
+    /// Two reports this close together may be one payment: the tap and the
+    /// bank's message about it, or a declined card and the one that worked.
+    static let samePayment: TimeInterval = 3 * 60
+
+    /// A bank cuts a name short or adds the city to it. It is still the shop.
+    static func isSameShop(_ key: String, _ other: String) -> Bool {
+        if key == other || MerchantLikeness(key, [other]).isSameShop { return true }
+        let mine = key.split(separator: " ").map(String.init), theirs = other.split(separator: " ").map(String.init)
+        return max(PlaceMatcher.likeness(mine, theirs), PlaceMatcher.likeness(theirs, mine)) >= PlaceMatcher.strongName
+    }
+}
+
+/// What opening a capture window came to.
+public struct WindowOpening: Hashable, Sendable {
+    /// The window that stands for the payment: the one just opened, or the one
+    /// an earlier report of the same payment opened.
+    public var window: CaptureWindow
+    /// `true` only the first time a payment is reported, and only while its
+    /// half hour is running. Ask for the photo then, and never otherwise.
+    public var shouldPrompt: Bool
 }
 
 extension CaptureWindow: FetchableRecord, PersistableRecord {

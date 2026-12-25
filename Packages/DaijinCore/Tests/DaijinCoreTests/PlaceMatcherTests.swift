@@ -16,7 +16,7 @@ struct PlaceMatcherTests {
     }
 
     private func match(
-        at fix: PlaceMatcher.Fix? = nil, _ shop: String? = nil, among candidates: [PlaceCandidate]? = nil, remembered: [String: Place.ID] = [:]
+        at fix: PlaceMatcher.Fix? = nil, _ shop: String? = nil, among candidates: [PlaceCandidate]? = nil, remembered: RememberedShops = [:]
     ) -> PlaceMatch {
         PlaceMatcher.match(fix: fix, shopName: shop, candidates: candidates ?? all, remembered: remembered)
     }
@@ -131,7 +131,7 @@ struct PlaceMatcherTests {
     @Test("A shop the user placed before is that place again")
     func remembered() {
         let key = MerchantIdentity(name: "SRI VELAN ENTERPRISES").key
-        let answers = [key: Spots.tiffin.id]
+        let answers: RememberedShops = [key: Spots.tiffin.id]
         #expect(match("Sri Velan Enterprises Pvt Ltd", remembered: answers) == .winner(.init("tiffin")))
         // Even next door to another place, and without the place among the candidates.
         #expect(match(at: fix(Spots.mylapore), "SRI VELAN ENTERPRISES", remembered: answers) == .winner(.init("tiffin")))
@@ -141,12 +141,85 @@ struct PlaceMatcherTests {
 
     @Test("A remembered answer holds only near the place it was about")
     func rememberedElsewhere() {
-        let answers = [MerchantIdentity(name: "SRI VELAN ENTERPRISES").key: Spots.tiffin.id]
+        let answers: RememberedShops = [MerchantIdentity(name: "SRI VELAN ENTERPRISES").key: Spots.tiffin.id]
         // The same company runs a brewery across town.
         let atBrewery = fix(Spots.brewery.coordinate.moved(east: 6))
         #expect(match(at: atBrewery, "SRI VELAN ENTERPRISES", remembered: answers) == .winner(.init("brewery")))
         // A payment gateway stands for many shops, so nothing is remembered for it.
         #expect(match("Razorpay", remembered: [MerchantIdentity(name: "Razorpay").key: Spots.kiosk.id]) == PlaceMatch.none)
+    }
+
+    @Test("Without a location, an answer is used only when it can mean one place")
+    func rememberedBranches() {
+        func outlet(_ id: String, _ coordinate: Coordinate, isChain: Bool = false) -> PlaceCandidate {
+            PlaceCandidate(
+                Place(id: .init(id), name: "Filter House", coordinate: coordinate, category: .cafe, origin: .manual, createdAt: Fixture.now), isChain: isChain
+            )
+        }
+        let adyar = outlet("fh-adyar", Spots.brewery.coordinate.moved(north: 60))
+        let mylapore = outlet("fh-mylapore", Spots.mylapore.moved(north: 400))
+        let key = MerchantIdentity(name: "FILTER HOUSE").key
+        let one: RememberedShops = [key: adyar.id]
+        #expect(match("FILTER HOUSE", among: [adyar], remembered: one) == .winner(adyar.id))
+
+        // The user has been to two branches: the name alone says neither.
+        let both: RememberedShops = [key: adyar.id, key: mylapore.id]
+        #expect(match("FILTER HOUSE", among: all + [adyar, mylapore], remembered: both) == .choices([adyar.id, mylapore.id]))
+        // Standing near one of them does.
+        let nearMylapore = fix(mylapore.place.coordinate.moved(east: 10))
+        #expect(match(at: nearMylapore, "FILTER HOUSE", among: all + [adyar, mylapore], remembered: both) == .winner(mylapore.id))
+        #expect(match(at: fix(adyar.place.coordinate), "FILTER HOUSE", among: all + [adyar, mylapore], remembered: both) == .winner(adyar.id))
+
+        // One answer, and another outlet by that name on the map: a question again.
+        #expect(match("FILTER HOUSE", among: [adyar, mylapore], remembered: one) == .choices([adyar.id, mylapore.id]))
+        // One answer about a place known to be one of several branches.
+        let branch = outlet("fh-adyar", adyar.place.coordinate, isChain: true)
+        #expect(match("FILTER HOUSE", among: [branch], remembered: one) == .choices([branch.id]))
+        #expect(match("FILTER HOUSE", among: [branch]) == .choices([branch.id]), "A chain's name never picks the branch")
+        #expect(match(at: fix(branch.place.coordinate.moved(east: 5)), "FILTER HOUSE", among: [branch], remembered: one) == .winner(branch.id))
+    }
+
+    // MARK: - What a fix can tell
+
+    @Test("A fix this rough can't tell two outlets apart, so both are offered and neither is taken")
+    func insideTheCircle() {
+        func place(_ id: String, _ name: String, north: Double) -> PlaceCandidate {
+            PlaceCandidate(Place(id: .init(id), name: name, coordinate: Spots.mylapore.moved(north: north), category: .cafe, origin: .manual, createdAt: Fixture.now))
+        }
+        let near = place("a", "Filter House", north: 8), twin = place("b", "Filter House", north: -45)
+        let rough = fix(Spots.mylapore, accuracy: 40)
+        #expect(match(at: rough, among: [near, twin]) == .choices([near.id, twin.id]))
+        #expect(match(at: rough, "FILTER HOUSE", among: [near, twin]) == .choices([near.id, twin.id]))
+        #expect(match(at: rough, "SRI VELAN ENTERPRISES", among: [near, twin]) == .choices([near.id, twin.id]))
+
+        // Unless the shop's name is one of theirs and not the other's.
+        let other = place("c", "Mango Tree Tiffin Room", north: -45)
+        #expect(match(at: rough, "FILTER HOUSE", among: [near, other]) == .winner(near.id))
+        #expect(match(at: rough, "MANGO TREE ", among: [near, other]) == .winner(other.id))
+        #expect(match(at: rough, "SRI VELAN ENTERPRISES", among: [near, other]) == .choices([near.id, other.id]))
+
+        // A sharp fix does tell them apart.
+        #expect(match(at: fix(Spots.mylapore, accuracy: 10), among: [near, twin]) == .winner(near.id))
+        #expect(fix(Spots.mylapore, accuracy: 40).circle == 60 && fix(Spots.mylapore, accuracy: 5).circle == 20)
+    }
+
+    @Test("A fix that Core Location couldn't make is no fix")
+    func invalidFix() {
+        let candidates = [kiosk, brewery, garage]
+        let answers: RememberedShops = [MerchantIdentity(name: "SRI VELAN ENTERPRISES").key: Spots.brewery.id]
+        for accuracy in [-1.0, -65, .nan, .infinity] {
+            let door = PlaceMatcher.Fix(coordinate: Spots.mylapore.moved(north: 8), accuracy: accuracy)
+            #expect(!door.isUsable, "\(accuracy)")
+            // Read as sharp, it would put the user at the kiosk's door.
+            #expect(match(at: door, nil, among: candidates) == PlaceMatch.none, "\(accuracy)")
+            #expect(match(at: door, "SRI VELAN ENTERPRISES", among: candidates) == PlaceMatch.none, "\(accuracy)")
+            #expect(match(at: door, "HOP YARD BR", among: candidates) == match("HOP YARD BR", among: candidates), "\(accuracy)")
+            #expect(match(at: door, "SRI VELAN ENTERPRISES", among: candidates, remembered: answers) == .winner(.init("brewery")), "\(accuracy)")
+            let window = CaptureWindow(sourceItemID: "t", openedAt: Fixture.now, coordinate: Spots.mylapore, accuracy: accuracy)
+            #expect(window.fix == nil, "\(accuracy)")
+        }
+        #expect(CaptureWindow(sourceItemID: "t", openedAt: Fixture.now, coordinate: Spots.mylapore).fix?.accuracy == 65)
+        #expect(PlaceMatcher.Fix(coordinate: Coordinate(latitude: 123, longitude: 80), accuracy: 10).isUsable == false)
     }
 
     // MARK: - Shape

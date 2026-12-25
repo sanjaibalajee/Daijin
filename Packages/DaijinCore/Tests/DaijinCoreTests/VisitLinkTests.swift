@@ -132,6 +132,35 @@ struct VisitLinkTests {
         #expect(try await store.visitSpending(for: visits[2...]) == .zero)
     }
 
+    @Test("A refund tied to a visit's payment comes off what the visit cost, as it does in Money")
+    func refunds() async throws {
+        let store = try await LedgerStore.fixture()
+        let dinner = try await cafe(store, paise: 640_00, "Mango Tree Tiffin Room"), coffee = try await cafe(store)
+        // The dinner came back in full, part of the coffee did, and one refund is tied to nothing.
+        let whole = try await store.insertRaw(.refund, .confirmed, amount: .inr(paise: 640_00), merchant: "Mango Tree Tiffin Room", at: Fixture.date(16, 10))
+        let part = try await store.insertRaw(.refund, .confirmed, amount: .inr(paise: 30_00), merchant: "Kaapi Kiosk", at: Fixture.date(16, 11))
+        let loose = try await store.insertRaw(.refund, .confirmed, amount: .inr(paise: 50_00), merchant: "Kaapi Kiosk", at: Fixture.date(16, 12))
+        try await store.writer.write { db in
+            try EntryLink(kind: .refundOf, from: whole, to: dinner, state: .accepted, createdAt: Fixture.now).insert(db)
+            try EntryLink(kind: .refundOf, from: part, to: coffee, state: .accepted, createdAt: Fixture.now).insert(db)
+            // A guess nobody agreed to takes nothing off.
+            try EntryLink(kind: .refundOf, from: loose, to: coffee, state: .dismissed, createdAt: Fixture.now).insert(db)
+        }
+        try await store.linkVisit(Self.first, to: dinner)
+        try await store.linkVisit(Self.second, to: coffee)
+
+        #expect(try await store.visitSpending(for: [Self.first]) == .zero)
+        #expect(try await store.visitSpending(for: [Self.second]) == SpendingTotal(confirmed: .inr(paise: 150_00), awaiting: .zero))
+        let payments = try await store.visitPayments(for: [Self.first, Self.second])
+        #expect(payments[Self.first] == VisitPayment(entryID: dinner, spent: .zero))
+        #expect(payments[Self.second] == VisitPayment(entryID: coffee, spent: SpendingTotal(confirmed: .inr(paise: 150_00), awaiting: .zero)))
+        // Both visits together are Money's own figure, but for the refund no visit has.
+        #expect(try await store.visitSpending(for: [Self.first, Self.second]).confirmed == .inr(paise: 150_00))
+        #expect(try await store.spending().confirmed == .inr(paise: 100_00))
+        let filtered = try await store.activity(matching: LedgerFilter(visitIDs: [Self.first]), calendar: Fixture.calendar)
+        #expect(filtered.rowCount == 2 && filtered.total == .zero)
+    }
+
     @Test("Visits narrow the same filter as Activity, together with its other conditions")
     func filter() async throws {
         let store = try await LedgerStore.fixture()

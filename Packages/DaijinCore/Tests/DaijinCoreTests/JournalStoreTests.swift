@@ -185,7 +185,9 @@ struct JournalStoreTests {
         #expect(try await store.journal(monthContaining: Fixture.now, calendar: calendar).flatMap(\.rows).count == 1)
         #expect(try await store.lastVisit()?.visit.id.rawValue == "keep")
         #expect(try await store.visit(gone.id)?.isDeleted == true, "The row waits for the sweep and for undo")
-        #expect(try await store.filesToSweep(discardedBefore: .distantFuture) == ["gone.heic", "gone.thumb.heic"])
+        #expect(try await store.contents().discarded.map(\.name) == ["gone.heic", "gone.thumb.heic"])
+        // A sweep that leaves the last hour alone leaves the undo alone too.
+        #expect(try await store.filesToSweep(discardedBefore: Fixture.date(15, 13)).isEmpty)
         await #expect(throws: JournalError.visitNotFound) { try await store.deleteVisit(gone.id, now: Fixture.now) }
         await #expect(throws: JournalError.visitNotFound) { try await store.setNote("x", for: gone.id, now: Fixture.now) }
 
@@ -195,20 +197,77 @@ struct JournalStoreTests {
         await #expect(throws: JournalError.changedSinceUndo) { try await store.undo(undo) }
     }
 
-    @Test("Undo after the files were swept brings the visit back without its photo, and an older undo is refused")
-    func undoAfterSweep() async throws {
+    @Test("Undo works with a real clock, which is finer than what the file keeps")
+    func undoWithARealClock() async throws {
+        let store = try await JournalStore.fixture()
+        let gone = try await visit(store, "gone", photo: "gone")
+        // As `Date.now` reads: a fraction of a millisecond past the second.
+        let moment = Fixture.date(15, 14).addingTimeInterval(0.123_456_7)
+        #expect(moment.timeIntervalSinceReferenceDate != (moment.timeIntervalSinceReferenceDate * 1_000).rounded() / 1_000)
+        let undo = try await store.deleteVisit(gone.id, now: moment)
+        #expect(try await store.visits().isEmpty)
+        try await store.undo(undo, now: moment + 2.000_4)
+        #expect(try await store.visits().map(\.id) == [gone.id])
+        #expect(try await store.visit(gone.id)?.moment?.fileName == "gone.heic")
+        #expect(try await store.contents().discarded.isEmpty)
+        await #expect(throws: JournalError.changedSinceUndo) { try await store.undo(undo) }
+    }
+
+    @Test("Handing files out for sweeping ends the undo in the same step, so no visit comes back pointing at a removed file")
+    func undoEndsAtTheSweep() async throws {
         let store = try await JournalStore.fixture()
         let gone = try await visit(store, "gone", note: "Idli", photo: "gone")
+        let plain = try await visit(store, "plain", on: Fixture.date(14, 9), origin: .payment)
+        let late = try await visit(store, "late", on: Fixture.date(16, 9), photo: "late")
         let first = try await store.deleteVisit(gone.id, now: Fixture.date(15, 14))
         try await store.undo(first, now: Fixture.date(15, 14))
         let second = try await store.deleteVisit(gone.id, now: Fixture.date(15, 15))
         await #expect(throws: JournalError.changedSinceUndo) { try await store.undo(first) }
+        let third = try await store.deleteVisit(plain.id, now: Fixture.date(15, 16))
+        // Deleted after the moment the sweep reaches back to.
+        let fourth = try await store.deleteVisit(late.id, now: Fixture.date(16, 13))
 
-        try await store.didSweep(try await store.filesToSweep(discardedBefore: Fixture.date(16)))
-        try await store.undo(second, now: Fixture.date(16))
-        let back = try #require(try await store.visit(gone.id))
-        #expect(!back.isDeleted && back.moment == nil && back.note == "Idli")
+        let names = try await store.filesToSweep(discardedBefore: Fixture.date(16))
+        #expect(names == ["gone.heic", "gone.thumb.heic"])
+        // The files may be gone from here on, before `didSweep` is ever called.
+        await #expect(throws: JournalError.changedSinceUndo) { try await store.undo(second, now: Fixture.date(16)) }
+        // A delete that old is final with or without a photo.
+        await #expect(throws: JournalError.changedSinceUndo) { try await store.undo(third, now: Fixture.date(16)) }
+        let row = try #require(try await store.visit(gone.id))
+        #expect(row.isDeleted && row.moment == nil && row.note == "Idli")
+        for visit in try await store.contents().visits where !visit.isDeleted {
+            #expect(visit.moment.map { !names.contains($0.fileName) && !names.contains($0.thumbName) } != false)
+        }
+
+        // Stopped before the files were removed: they are named again.
+        #expect(try await store.filesToSweep(discardedBefore: Fixture.date(16)) == names)
+        try await store.didSweep(names)
+        #expect(try await store.filesToSweep(discardedBefore: Fixture.date(16)).isEmpty)
+
+        // The newer delete is untouched by all this.
+        try await store.undo(fourth, now: Fixture.date(16, 14))
+        #expect(try await store.visit(late.id)?.moment?.fileName == "late.heic")
+        #expect(try await store.contents().discarded.isEmpty)
         await #expect(throws: JournalError.visitNotFound) { try await store.deleteVisit(.init("never"), now: Fixture.now) }
+    }
+
+    @Test("Erasing names the photo files its rows referred to, in the same step, and never a sample picture")
+    func erasingNamesFiles() async throws {
+        let store = try await JournalStore.fixture(kind: .demo)
+        var sample = Spots.photo()
+        sample.fileName = "sample-chai.jpg"
+        sample.thumbName = "sample-chai.jpg"
+        try await store.addVisit(id: .init("s"), at: Spots.kiosk.id, startedAt: Fixture.now, origin: .photo, moment: sample, now: Fixture.now)
+        try await visit(store, "kept", photo: "kept")
+        try await visit(store, "retaken", photo: "old")
+        try await store.setMoment(Spots.photo("new"), for: .init("retaken"), now: Fixture.now)
+        try await visit(store, "gone", photo: "gone")
+        _ = try await store.deleteVisit(.init("gone"), now: Fixture.now)
+
+        let names = try await store.eraseAllRecords()
+        #expect(names == ["gone", "kept", "new", "old"].flatMap { ["\($0).heic", "\($0).thumb.heic"] })
+        #expect(try await store.contents().isEmpty)
+        #expect(try await store.eraseAllRecords().isEmpty)
     }
 
     // MARK: - Saved places and remembered shops
@@ -227,42 +286,121 @@ struct JournalStoreTests {
         await #expect(throws: JournalError.placeNotFound) { try await store.savePlace(.init("nowhere"), now: Fixture.now) }
     }
 
-    @Test("The answer to \"which place is this shop?\" is kept by the shop's key, and the newest counts")
+    @Test("An answer to \"which place is this shop?\" is kept for each place given, and never for a payment gateway")
     func rememberedShops() async throws {
         let store = try await JournalStore.fixture()
         let key = MerchantIdentity(name: "SRI VELAN ENTERPRISES PVT LTD").key
-        try await store.rememberShop(key, at: Spots.kiosk.id, now: Fixture.date(10))
+        #expect(try await store.rememberShop(key, at: Spots.kiosk.id, now: Fixture.date(10)))
         try await store.rememberShop("hop yard", at: Spots.brewery.id, now: Fixture.date(10))
+        // The same company runs a second place. One answer doesn't erase the other.
         try await store.rememberShop(key, at: Spots.tiffin.id, now: Fixture.date(12))
-        try await store.rememberShop("", at: Spots.kiosk.id, now: Fixture.date(12))
-        #expect(try await store.rememberedShops() == ["sri velan enterprises": Spots.tiffin.id, "hop yard": Spots.brewery.id])
+        try await store.rememberShop(key, at: Spots.kiosk.id, now: Fixture.date(13))
+        // Nothing is remembered for no shop at all, or for a gateway that stands for many.
+        #expect(try await store.rememberShop("", at: Spots.kiosk.id, now: Fixture.date(12)) == false)
+        #expect(try await store.rememberShop(MerchantIdentity(name: "Razorpay").key, at: Spots.kiosk.id, now: Fixture.date(12)) == false)
+        #expect(try await store.rememberShop("paytm", at: Spots.kiosk.id, now: Fixture.date(12)) == false)
+
+        let shops = try await store.rememberedShops()
+        #expect(shops.merchantKeys == ["hop yard", "sri velan enterprises"])
+        #expect(shops.places(for: key) == [Spots.tiffin.id, Spots.kiosk.id])
+        #expect(shops.places(for: "hop yard") == [Spots.brewery.id] && shops.places(for: "razorpay").isEmpty)
+        #expect(shops == ["hop yard": Spots.brewery.id, key: Spots.tiffin.id, key: Spots.kiosk.id])
+
+        // A correction: the wrong place is forgotten, the right one stays.
+        try await store.forgetShop(key, at: Spots.kiosk.id)
+        #expect(try await store.rememberedShops() == ["hop yard": Spots.brewery.id, key: Spots.tiffin.id])
         try await store.forgetShop("hop yard")
-        #expect(try await store.rememberedShops().keys.sorted() == ["sri velan enterprises"])
+        #expect(try await store.rememberedShops().merchantKeys == ["sri velan enterprises"])
         await #expect(throws: JournalError.placeNotFound) { try await store.rememberShop("x", at: .init("nowhere"), now: Fixture.now) }
     }
 
     // MARK: - Capture windows
 
-    @Test("A payment opens a window once, however often it is reported")
+    @Test("A payment opens a window and asks once, however often and by whomever it is reported")
     func openingWindows() async throws {
         let store = try await JournalStore.fixture()
         let paid = Fixture.date(15, 13)
-        let tap = CaptureWindow(sourceItemID: "tap-1", openedAt: paid, coordinate: Spots.mylapore, accuracy: 30)
-        #expect(try await store.openWindow(tap) == tap)
-        #expect(try await store.openWindow(CaptureWindow(sourceItemID: "tap-1", openedAt: paid + 600)) == tap, "A replay changes nothing")
+        let tap = CaptureWindow(sourceItemID: "tap-1", openedAt: paid, coordinate: Spots.mylapore, accuracy: 30, merchantKey: "kaapi kiosk")
+        #expect(try await store.openWindow(tap, now: paid + 5) == WindowOpening(window: tap, shouldPrompt: true))
+        let replay = try await store.openWindow(CaptureWindow(sourceItemID: "tap-1", openedAt: paid + 600), now: paid + 10)
+        #expect(replay == WindowOpening(window: tap, shouldPrompt: false), "A replay changes nothing")
 
-        // The bank's message about the same payment joins it, and adds the shop.
-        let joined = try await store.openWindow(CaptureWindow(sourceItemID: "sms-1", openedAt: paid + 40, merchantKey: "kaapi kiosk"))
-        #expect(joined.sourceItemID == "tap-1" && joined.merchantKey == "kaapi kiosk" && joined.coordinate == Spots.mylapore && joined.accuracy == 30)
+        // The bank's message about the same payment, with the city added to the name.
+        let message = CaptureWindow(sourceItemID: "sms-1", openedAt: paid + 40, merchantKey: "kaapi kiosk mylapore")
+        #expect(try await store.openWindow(message, now: paid + 45) == WindowOpening(window: tap, shouldPrompt: false))
+        #expect(try await store.openWindow(message, now: paid + 50) == WindowOpening(window: tap, shouldPrompt: false))
+        // And an email that names no shop.
+        #expect(try await store.openWindow(CaptureWindow(sourceItemID: "mail-1", openedAt: paid + 90), now: paid + 95).shouldPrompt == false)
         #expect(try await store.window("sms-1") == nil)
-        #expect(try await store.openWindows(at: paid + 60) == [joined])
+        #expect(try await store.openWindows(at: paid + 100) == [tap])
 
-        // Another payment ten minutes later has a window of its own, shown first.
-        let later = CaptureWindow(sourceItemID: "tap-2", openedAt: paid + 600, merchantKey: "mango tree")
-        try await store.openWindow(later)
-        #expect(try await store.openWindows(at: paid + 700).map(\.sourceItemID) == ["tap-2", "tap-1"])
-        #expect(try await store.openWindows(at: paid + 30 * 60).map(\.sourceItemID) == ["tap-2"])
+        // Another shop a minute later is another payment, with a window of its own.
+        let other = CaptureWindow(sourceItemID: "tap-2", openedAt: paid + 60, merchantKey: "mango tree")
+        #expect(try await store.openWindow(other, now: paid + 61) == WindowOpening(window: other, shouldPrompt: true))
+        #expect(try await store.window("tap-1")?.merchantKey == "kaapi kiosk")
+        // So is the same shop ten minutes later.
+        let later = CaptureWindow(sourceItemID: "tap-3", openedAt: paid + 600, merchantKey: "kaapi kiosk")
+        #expect(try await store.openWindow(later, now: paid + 601).shouldPrompt)
+        #expect(try await store.openWindows(at: paid + 700).map(\.sourceItemID) == ["tap-3", "tap-2", "tap-1"])
+        #expect(try await store.openWindows(at: paid + 30 * 60).map(\.sourceItemID) == ["tap-3", "tap-2"])
         #expect(try await store.openWindows(at: paid + 3_600).isEmpty)
+
+        // A message read after its half hour opens no prompt.
+        let stale = CaptureWindow(sourceItemID: "mail-9", openedAt: paid + 7_200, merchantKey: "hop yard")
+        #expect(try await store.openWindow(stale, now: paid + 7_200 + CaptureWindow.length) == WindowOpening(window: stale, shouldPrompt: false))
+    }
+
+    @Test("A message about a tap that named no shop doesn't ask again, and its shop isn't written onto the tap's window")
+    func keylessTap() async throws {
+        let store = try await JournalStore.fixture()
+        let paid = Fixture.date(15, 13)
+        let tap = CaptureWindow(sourceItemID: "tap-1", openedAt: paid)
+        #expect(try await store.openWindow(tap, now: paid + 1).shouldPrompt)
+        // It may be the bank's word about the tap, or a subscription that renewed just then.
+        let message = try await store.openWindow(CaptureWindow(sourceItemID: "sms-1", openedAt: paid + 40, merchantKey: "streamflix"), now: paid + 41)
+        #expect(message == WindowOpening(window: tap, shouldPrompt: false))
+        #expect(try await store.window("tap-1")?.merchantKey == nil)
+
+        // Where the tap was is worth keeping when the message's window came first.
+        let first = CaptureWindow(sourceItemID: "sms-2", openedAt: paid + 3_600, merchantKey: "mango tree")
+        try await store.openWindow(first, now: paid + 3_601)
+        let located = try await store.openWindow(
+            CaptureWindow(sourceItemID: "tap-2", openedAt: paid + 3_630, coordinate: Spots.mylapore, accuracy: 20), now: paid + 3_631
+        )
+        #expect(!located.shouldPrompt && located.window.sourceItemID == "sms-2" && located.window.merchantKey == "mango tree")
+        #expect(located.window.coordinate == Spots.mylapore && located.window.accuracy == 20)
+    }
+
+    @Test("The bank's message after the photo was taken, or after the prompt was sent away, opens nothing")
+    func usedWindowsStillAnswer() async throws {
+        let store = try await JournalStore.fixture()
+        let paid = Fixture.date(15, 13)
+        try await store.openWindow(CaptureWindow(sourceItemID: "tap-1", openedAt: paid, merchantKey: "kaapi kiosk"), now: paid)
+        // A quick photo, twenty seconds after the tap.
+        let shot = try await store.addVisit(
+            id: .init("v1"), at: Spots.kiosk.id, startedAt: paid + 20, origin: .photo, moment: Spots.photo(at: paid + 20), window: "tap-1", now: paid + 20
+        )
+        let message = try await store.openWindow(CaptureWindow(sourceItemID: "sms-1", openedAt: paid + 40, merchantKey: "kaapi kiosk"), now: paid + 41)
+        #expect(!message.shouldPrompt && message.window.sourceItemID == "tap-1" && message.window.visitID == shot.id)
+        #expect(try await store.openWindows(at: paid + 60).isEmpty)
+
+        try await store.openWindow(CaptureWindow(sourceItemID: "tap-2", openedAt: paid + 600, merchantKey: "mango tree"), now: paid + 600)
+        try await store.closeWindow("tap-2", now: paid + 620)
+        // The bank cut the name short.
+        let second = try await store.openWindow(CaptureWindow(sourceItemID: "sms-2", openedAt: paid + 640, merchantKey: "mango tree t"), now: paid + 641)
+        #expect(!second.shouldPrompt && second.window.sourceItemID == "tap-2" && second.window.closedAt == paid + 620)
+        #expect(try await store.openWindows(at: paid + 650).isEmpty)
+        #expect(try await store.contents().windows.map(\.sourceItemID) == ["tap-1", "tap-2"])
+    }
+
+    @Test("Two names are one shop when the bank cut one short or added to it, and not when they share a common word", arguments: [
+        ("kaapi kiosk", "kaapi kiosk", true), ("mango tree t", "mango tree tiffin room", true), ("mango tree", "mango tree restaurant", true),
+        ("third wave coffee", "third wave coffee bengaluru", true), ("third wave coffee", "blue tokai coffee", false),
+        ("kaapi kiosk", "sri velan enterprises", false), ("hop yard", "mango tree", false),
+    ])
+    func sameShop(key: String, other: String, expected: Bool) {
+        #expect(CaptureWindow.isSameShop(key, other) == expected)
+        #expect(CaptureWindow.isSameShop(other, key) == expected)
     }
 
     @Test("A window closes when its photo is taken or the user sends it away")
@@ -286,10 +424,6 @@ struct JournalStoreTests {
         #expect(try await store.window("tap-2")?.closedAt == paid + 720)
         #expect(try await store.openWindows(at: paid + 730).isEmpty)
         #expect(try await store.windowsAwaitingLink().map(\.sourceItemID) == ["tap-1"])
-
-        // A report a minute after a used window is a new payment's.
-        let next = try await store.openWindow(CaptureWindow(sourceItemID: "tap-3", openedAt: paid + 60))
-        #expect(next.sourceItemID == "tap-3")
 
         try await store.markWindowLinked("tap-1", now: paid + 900)
         #expect(try await store.windowsAwaitingLink().isEmpty)

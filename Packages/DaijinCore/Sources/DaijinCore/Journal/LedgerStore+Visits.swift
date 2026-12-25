@@ -42,8 +42,10 @@ public struct VisitLink: Hashable, Codable, Sendable, FetchableRecord, Persistab
 /// The payment behind a visit, and what it adds to spending.
 public struct VisitPayment: Hashable, Sendable {
     public var entryID: LedgerEntry.ID
-    /// Zero for a payment that failed, is still to come, or turned out to be a
-    /// transfer. The visit is still marked as paid for.
+    /// The payment's line of the shared spending query, with the refunds tied
+    /// to it taken off. Zero for a payment that failed, is still to come, was
+    /// refunded in full or turned out to be a transfer. The visit is still
+    /// marked as paid for.
     public var spent: SpendingTotal
 }
 
@@ -53,9 +55,25 @@ public struct EatingOutPayment: Identifiable, Hashable, Sendable {
     public var merchantKey: String
     public var merchantName: String
     public var occurredAt: Date
-    /// `false` when all that is known is the day. Such a payment is never joined
-    /// to a photo by time alone.
+    /// `true` only when the payment's own time is known: a tap, or a time the
+    /// bank printed. `false` for a day, and for a message stamped with the time
+    /// it arrived. Such a payment is never joined to a photo by time alone.
     public var isTimeExact: Bool
+
+    public var id: LedgerEntry.ID { entryID }
+}
+
+/// A payment that may be the one behind a visit, for the user to pick from.
+public struct VisitCandidate: Identifiable, Hashable, Sendable {
+    public var entryID: LedgerEntry.ID
+    public var merchantName: String
+    public var occurredAt: Date
+    public var isTimeExact: Bool
+    /// What it adds to spending, refunds taken off, as `VisitPayment.spent`.
+    public var spent: SpendingTotal
+    /// The visit it stands behind now: the one asked about, or another one
+    /// that would lose it if this is picked.
+    public var linkedVisitID: Visit.ID?
 
     public var id: LedgerEntry.ID { entryID }
 }
@@ -76,6 +94,15 @@ extension LedgerStore {
             link.entryID = entryID
             link.sourceItemID = sourceItemID ?? link.sourceItemID
             try link.update(db)
+        }
+    }
+
+    /// Points a visit's link at another entry, and forgets the tap or message
+    /// it was captured from: that evidence is the first entry's, not this one's.
+    func moveVisit(_ visitID: Visit.ID, to entryID: LedgerEntry.ID) async throws {
+        try await writer.write { db in
+            guard try LedgerEntry.exists(db, key: entryID) else { throw LedgerError.entryNotFound }
+            try db.execute(sql: "UPDATE visitLink SET entryID = ?, sourceItemID = NULL WHERE visitID = ?", arguments: [entryID, visitID])
         }
     }
 
@@ -103,13 +130,13 @@ extension LedgerStore {
     // MARK: - Money for visits
 
     /// What stands behind each of these visits. A visit without a payment is
-    /// left out. Every figure is a line of `SpendingLedger`, the same as Money.
+    /// left out. Every figure is made of lines of `SpendingLedger`, the same as
+    /// Money: the payment's own, and those of the refunds tied to it.
     public func visitPayments(for visitIDs: some Collection<Visit.ID>) async throws -> [Visit.ID: VisitPayment] {
         let ids = Set(visitIDs)
         return try await writer.read { db in
             let links = try VisitLink.filter(ids.sorted { $0.rawValue < $1.rawValue }.contains(Column("visitID"))).fetchAll(db)
-            let lines = try SpendingLedger.fetchLines(db, matching: LedgerFilter(visitIDs: ids))
-            let spent = Dictionary(lines.map { ($0.entryID, SpendingTotal(confirmed: $0.confirmed, awaiting: $0.awaiting)) }, uniquingKeysWith: { first, _ in first })
+            let spent = try Self.spent(db, matching: LedgerFilter(visitIDs: ids), on: Set(links.map(\.entryID)))
             return Dictionary(uniqueKeysWithValues: links.map {
                 ($0.visitID, VisitPayment(entryID: $0.entryID, spent: spent[$0.entryID] ?? .zero))
             })
@@ -117,28 +144,167 @@ extension LedgerStore {
     }
 
     /// "Spent here", a week's or a month's figure: the shared spending total over
-    /// the entries behind these visits, each counted once.
+    /// the entries behind these visits and the refunds tied to them, each
+    /// counted once. A dinner refunded in full adds nothing, here as in Money.
     public func visitSpending(for visitIDs: some Collection<Visit.ID>) async throws -> SpendingTotal {
         try await spending(matching: LedgerFilter(visitIDs: Set(visitIDs)))
     }
 
+    /// What each of `entries` adds to spending under `filter`, with the lines
+    /// of its refunds added to its own.
+    private static func spent(
+        _ db: Database, matching filter: LedgerFilter, on entries: Set<LedgerEntry.ID>
+    ) throws -> [LedgerEntry.ID: SpendingTotal] {
+        let lines = try SpendingLedger.fetchLines(db, matching: filter)
+        let refunded = try refundedPurchases(db, of: lines.filter { !entries.contains($0.entryID) }.map(\.entryID))
+        return try Dictionary(grouping: lines) { refunded[$0.entryID] ?? $0.entryID }
+            .filter { entries.contains($0.key) }
+            .mapValues { try SpendingLedger.total(of: $0) }
+    }
+
+    /// The purchase each of these refunds gives money back for, as
+    /// `LedgerFilter.visitIDs` counts them.
+    private static func refundedPurchases(_ db: Database, of refunds: [LedgerEntry.ID]) throws -> [LedgerEntry.ID: LedgerEntry.ID] {
+        let ids = refunds.sorted { $0.rawValue < $1.rawValue }
+        guard !ids.isEmpty else { return [:] }
+        let links = try EntryLink
+            .filter(Column("kind") == EntryLink.Kind.refundOf.rawValue && Column("state") == EntryLink.State.accepted.rawValue)
+            .filter(ids.contains(Column("fromEntryID")))
+            .order(Column("createdAt"), Column("id"))
+            .fetchAll(db)
+        return Dictionary(links.map { ($0.fromEntryID, $0.toEntryID) }, uniquingKeysWith: { first, _ in first })
+    }
+
     // MARK: - Payments that may be visits
+
+    /// A payment's time counts as its own within this of a tap or a time the
+    /// bank printed. A date the user changed by hand is further off.
+    static let exactTimeSlack: TimeInterval = 2 * 60
 
     /// Purchases in "Cafés & eating out" without a visit, oldest first. Food
     /// delivery, payments to people, failed and scheduled payments are not here.
     public func unlinkedEatingOutPayments() async throws -> [EatingOutPayment] {
         try await writer.read { db in
-            try LedgerEntry.fetchAll(db, sql: """
-                SELECT e.* FROM ledgerEntry e
-                WHERE e.kind = 'purchase' AND e.categoryID = ? AND e.lifecycle IN ('provisional', 'confirmed', 'posted')
-                    AND NOT EXISTS (SELECT 1 FROM visitLink l WHERE l.entryID = e.id)
-                ORDER BY e.occurredAt, e.id
-                """, arguments: [SpendingCategory.cafes]).map { entry in
-                    EatingOutPayment(
-                        entryID: entry.id, merchantKey: entry.merchantKey, merchantName: entry.merchantName, occurredAt: entry.occurredAt,
-                        isTimeExact: try Self.evidence(db, for: entry.id).contains(where: \.isTimely)
-                    )
-                }
+            try Self.payments(db, where: """
+                \(Self.eatingOut) AND NOT EXISTS (SELECT 1 FROM visitLink l WHERE l.entryID = e.id)
+                """)
         }
+    }
+
+    /// Every purchase in "Cafés & eating out" that counts, with or without a
+    /// visit, oldest first.
+    func eatingOutPayments() async throws -> [EatingOutPayment] {
+        try await writer.read { db in try Self.payments(db, where: Self.eatingOut) }
+    }
+
+    /// Money that left for something bought or for someone, of any category,
+    /// between two moments: what may be the bill for a photo, and what stands
+    /// in the way of guessing which one is. Declined and scheduled payments,
+    /// transfers and card bills are not here.
+    func outgoingPayments(from start: Date, to end: Date) async throws -> [EatingOutPayment] {
+        try await writer.read { db in
+            try Self.payments(db, where: "\(Self.outgoing) AND e.occurredAt >= \(start) AND e.occurredAt <= \(end)")
+        }
+    }
+
+    /// Linked entries whose payment was declined or reversed.
+    func declinedLinkedEntries() async throws -> Set<LedgerEntry.ID> {
+        try await writer.read { db in
+            Set(try LedgerEntry.ID.fetchAll(db, sql: """
+                SELECT e.id FROM ledgerEntry e
+                WHERE e.lifecycle = 'failed' AND EXISTS (SELECT 1 FROM visitLink l WHERE l.entryID = e.id)
+                """))
+        }
+    }
+
+    /// The payment that went through after this one was declined: the only
+    /// one at the same shop in the minutes that followed, both with a time of
+    /// their own. `nil` when there is none, or more than one.
+    func retry(ofDeclined entryID: LedgerEntry.ID, within window: TimeInterval) async throws -> LedgerEntry.ID? {
+        try await writer.read { db in
+            guard let declined = try LedgerEntry.fetchOne(db, key: entryID), declined.lifecycle == .failed, !declined.merchantKey.isEmpty,
+                  Self.isTimeExact(declined, try Self.evidence(db, for: entryID)) else { return nil }
+            let retries = try Self.payments(db, where: """
+                \(Self.outgoing) AND e.id <> \(entryID)
+                    AND e.occurredAt >= \(declined.occurredAt) AND e.occurredAt <= \(declined.occurredAt + window)
+                """).filter { $0.isTimeExact && CaptureWindow.isSameShop($0.merchantKey, declined.merchantKey) }
+            return retries.count == 1 ? retries[0].entryID : nil
+        }
+    }
+
+    /// Payments that could be the one behind a visit that started at
+    /// `startedAt`, oldest first: any money that left from half an hour before
+    /// it to three hours after, or on that day where only the day is known.
+    /// Of any category, because a bill often has none yet.
+    ///
+    /// - Parameter live: The visits the journal still shows. A payment behind
+    ///   a deleted visit is offered as nobody's.
+    func visitCandidates(
+        around startedAt: Date, before lead: TimeInterval, after reach: TimeInterval, sameDay: TimeInterval, among live: Set<Visit.ID>
+    ) async throws -> [VisitCandidate] {
+        try await writer.read { db in
+            let near = try Self.payments(db, where: """
+                \(Self.outgoing) AND e.occurredAt >= \(startedAt - sameDay) AND e.occurredAt <= \(startedAt + max(reach, sameDay))
+                """).filter { payment in
+                    payment.isTimeExact
+                        ? (startedAt - lead...startedAt + reach).contains(payment.occurredAt)
+                        : abs(payment.occurredAt.timeIntervalSince(startedAt)) <= sameDay
+                }
+            guard !near.isEmpty else { return [] }
+            let ids = Set(near.map(\.entryID))
+            let sorted = ids.sorted { $0.rawValue < $1.rawValue }
+            // The same lines as a visit's amount, so the figure picked is the figure shown.
+            let lines = try SQLRequest<SpendingLine>(literal: """
+                \(SpendingLedger.lines(matching: .everything)) AND (e.id IN \(sorted) OR e.id IN (
+                    SELECT r.fromEntryID FROM entryLink r WHERE r.kind = 'refundOf' AND r.state = 'accepted' AND r.toEntryID IN \(sorted)
+                ))
+                """).fetchAll(db)
+            let refunded = try Self.refundedPurchases(db, of: lines.filter { !ids.contains($0.entryID) }.map(\.entryID))
+            let spent = try Dictionary(grouping: lines) { refunded[$0.entryID] ?? $0.entryID }.mapValues { try SpendingLedger.total(of: $0) }
+            let holders = Dictionary(
+                try VisitLink.filter(sorted.contains(Column("entryID"))).order(Column("createdAt"), Column("visitID")).fetchAll(db)
+                    .filter { live.contains($0.visitID) }.map { ($0.entryID, [$0.visitID]) },
+                uniquingKeysWith: +
+            )
+            return near.map {
+                VisitCandidate(
+                    entryID: $0.entryID, merchantName: $0.merchantName, occurredAt: $0.occurredAt, isTimeExact: $0.isTimeExact,
+                    spent: spent[$0.entryID] ?? .zero, linkedVisitID: holders[$0.entryID]?.first
+                )
+            }
+        }
+    }
+
+    // MARK: - Shared pieces
+
+    /// A purchase that counts, filed under "Cafés & eating out".
+    private static let eatingOut: SQL = """
+        e.kind = 'purchase' AND e.categoryID = \(SpendingCategory.cafes) AND e.lifecycle IN ('provisional', 'confirmed', 'posted')
+        """
+
+    /// Money that left for a shop or a person and counts, or may yet.
+    private static let outgoing: SQL = """
+        e.kind IN ('purchase', 'unresolved') AND e.amountMinor < 0 AND e.lifecycle IN ('provisional', 'confirmed', 'posted')
+        """
+
+    /// Entries of the `ledgerEntry` table aliased as `e`, oldest first, each
+    /// with whether its time is its own.
+    private static func payments(_ db: Database, where condition: SQL) throws -> [EatingOutPayment] {
+        let entries = try SQLRequest<LedgerEntry>(literal: "SELECT e.* FROM ledgerEntry e WHERE \(condition) ORDER BY e.occurredAt, e.id").fetchAll(db)
+        let evidence = Dictionary(grouping: try SQLRequest<PaymentObservation>(literal: """
+            SELECT o.* FROM observation o JOIN ledgerEntry e ON e.id = o.entryID WHERE \(condition)
+            """).fetchAll(db), by: \.entryID)
+        return entries.map { entry in
+            EatingOutPayment(
+                entryID: entry.id, merchantKey: entry.merchantKey, merchantName: entry.merchantName, occurredAt: entry.occurredAt,
+                isTimeExact: isTimeExact(entry, evidence[entry.id] ?? [])
+            )
+        }
+    }
+
+    /// Whether the entry's time is the payment's own, to the minute: a tap's or
+    /// one the bank printed. A message stamped with when it arrived is not.
+    static func isTimeExact(_ entry: LedgerEntry, _ evidence: [PaymentObservation]) -> Bool {
+        evidence.contains { $0.isTimed && abs($0.eventAt.timeIntervalSince(entry.occurredAt)) <= exactTimeSlack }
     }
 }

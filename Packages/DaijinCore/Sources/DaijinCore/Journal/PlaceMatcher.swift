@@ -4,13 +4,42 @@ import Foundation
 public struct PlaceCandidate: Identifiable, Hashable, Sendable {
     public var place: Place
     public var altNames: [String]
+    /// One of several branches, so the shop's name alone never says which one.
+    public var isChain: Bool
 
     public var id: Place.ID { place.id }
 
-    public init(_ place: Place, altNames: [String] = []) {
+    public init(_ place: Place, altNames: [String] = [], isChain: Bool = false) {
         self.place = place
         self.altNames = altNames
+        self.isChain = isChain
     }
+}
+
+/// The user's answers to "which place is this shop?", by `MerchantIdentity.key`.
+/// A shop with branches has one answer for each branch the user has been to.
+public struct RememberedShops: Hashable, Sendable, ExpressibleByDictionaryLiteral {
+    private var answers: [String: [Place.ID]]
+
+    public init(_ answers: [String: [Place.ID]] = [:]) {
+        self.answers = answers.mapValues { places in
+            var seen: Set<Place.ID> = []
+            return places.filter { seen.insert($0).inserted }
+        }.filter { !$0.value.isEmpty }
+    }
+
+    /// `["kaapi kiosk": place]`. A key written twice has two places.
+    public init(dictionaryLiteral elements: (String, Place.ID)...) {
+        self.init(Dictionary(elements.map { ($0.0, [$0.1]) }, uniquingKeysWith: +))
+    }
+
+    /// Every place the user gave for this shop, in the order they were given.
+    public func places(for merchantKey: String) -> [Place.ID] {
+        answers[merchantKey] ?? []
+    }
+
+    public var isEmpty: Bool { answers.isEmpty }
+    public var merchantKeys: [String] { answers.keys.sorted() }
 }
 
 /// What `PlaceMatcher` makes of the evidence.
@@ -37,6 +66,24 @@ public enum PlaceMatcher {
             self.coordinate = coordinate
             self.accuracy = accuracy
         }
+
+        /// Core Location reports a fix it couldn't make with an accuracy below
+        /// zero. Such a fix, or one that isn't a number, says nothing about
+        /// where the user is and is treated as no fix at all.
+        public var isUsable: Bool {
+            accuracy.isFinite && accuracy >= 0 && coordinate.latitude.isFinite && coordinate.longitude.isFinite
+                && abs(coordinate.latitude) <= 90 && abs(coordinate.longitude) <= 180
+        }
+
+        /// Places this near can't be told apart by the fix: either may be where
+        /// the user stands.
+        var circle: Double { max(PlaceMatcher.sharpestCircle, 1.5 * accuracy) }
+
+        /// A remembered answer holds this near the place it was about.
+        var answerReach: Double { max(150, 2 * accuracy) }
+
+        /// Beyond this a place isn't where the user is, whatever it is called.
+        var farthest: Double { max(300, 5 * accuracy) }
     }
 
     /// At least this sure before a place is taken without asking.
@@ -45,29 +92,33 @@ public enum PlaceMatcher {
     static let clearLead = 0.2
     /// Below this a place isn't worth offering.
     static let worthOffering = 0.15
+    /// However sharp a fix claims to be, places within this many metres of it
+    /// are next door to each other.
+    static let sharpestCircle = 20.0
+    /// A name this like a place's is that place's name: every word the bank
+    /// printed is in it, and they are most of it.
+    static let strongName = 0.85
 
     /// - Parameters:
     ///   - fix: Where the shutter was pressed, or what Shortcuts handed over at the tap.
     ///   - shopName: As a bank prints it: often cut to 11 characters, or the
     ///     name of the company behind the shop.
     ///   - remembered: The user's earlier answers, by `MerchantIdentity.key`.
+    ///     With a fix, an answer holds only near the place it was about. Without
+    ///     one, only when it is the shop's single answer and nothing says the
+    ///     shop has other branches. A payment gateway is never remembered.
     public static func match(
-        fix: Fix?, shopName: String?, candidates: [PlaceCandidate], remembered: [String: Place.ID] = [:]
+        fix: Fix?, shopName: String?, candidates: [PlaceCandidate], remembered: RememberedShops = [:]
     ) -> PlaceMatch {
-        let shop = shopName.map(MerchantIdentity.init(name:))
-        if let shop, shop.canBeRemembered, let answer = remembered[shop.key] {
-            guard let fix else { return .winner(answer) }
-            // A chain has many branches. The answer holds only near the one it was about.
-            if let place = candidates.first(where: { $0.id == answer }),
-               place.place.coordinate.distance(to: fix.coordinate) <= max(150, 2 * fix.accuracy) {
-                return .winner(answer)
-            }
+        let fix = fix.flatMap { $0.isUsable ? $0 : nil }
+        if let shopName, let answer = rememberedPlace(for: shopName, fix: fix, candidates: candidates, remembered: remembered) {
+            return .winner(answer)
         }
 
         let inReach = candidates.compactMap { candidate -> Evidence? in
             let distance = fix.map { candidate.place.coordinate.distance(to: $0.coordinate) }
             // With a fix, a place far from it isn't where the user is, whatever it is called.
-            if let fix, let distance, distance > max(300, 5 * fix.accuracy) { return nil }
+            if let fix, let distance, distance > fix.farthest { return nil }
             return Evidence(candidate: candidate, distance: distance, likeness: shopName.map { nameLikeness($0, to: candidate) } ?? 0)
         }
         let namesOne = inReach.contains { $0.likeness >= fits }
@@ -82,8 +133,45 @@ public enum PlaceMatcher {
 
         guard let best = ranked.first else { return .none }
         let next = ranked.dropFirst().first?.score ?? 0
-        if best.score >= sureEnough, best.score - next >= clearLead { return .winner(best.id) }
+        // A chain's name fits every branch, listed here or not. Only a fix says which.
+        let isOneOfMany = fix == nil && inReach.contains { $0.candidate.id == best.id && $0.candidate.isChain }
+        if best.score >= sureEnough, best.score - next >= clearLead, !isOneOfMany, !isCrowded(around: best.id, fix: fix, inReach) {
+            return .winner(best.id)
+        }
         return .choices(ranked.prefix(3).map(\.id))
+    }
+
+    /// The place a shop was said to be, where that answer can be trusted here.
+    private static func rememberedPlace(
+        for shopName: String, fix: Fix?, candidates: [PlaceCandidate], remembered: RememberedShops
+    ) -> Place.ID? {
+        let shop = MerchantIdentity(name: shopName)
+        guard shop.canBeRemembered else { return nil }
+        let answers = remembered.places(for: shop.key)
+        if let fix {
+            // A chain has many branches. An answer holds only near the one it was about.
+            let near = answers.filter { answer in
+                candidates.first { $0.id == answer }.map { $0.place.coordinate.distance(to: fix.coordinate) <= fix.answerReach } ?? false
+            }
+            return near.count == 1 ? near[0] : nil
+        }
+        // Nothing says where the user is, so the name has to mean one place only.
+        guard answers.count == 1, let answer = answers.first else { return nil }
+        let isBranch = candidates.contains { candidate in
+            candidate.id == answer ? candidate.isChain : nameLikeness(shopName, to: candidate) >= strongName
+        }
+        return isBranch ? nil : answer
+    }
+
+    /// Whether the fix leaves it open which of several places the user is at.
+    /// Two places both inside its circle are told apart by the shop's name or
+    /// by the user, never by which one is a few metres nearer.
+    private static func isCrowded(around best: Place.ID, fix: Fix?, _ inReach: [Evidence]) -> Bool {
+        guard let fix else { return false }
+        let inside = inReach.filter { ($0.distance ?? .infinity) <= fix.circle }
+        guard inside.count > 1, let mine = inside.first(where: { $0.candidate.id == best }) else { return false }
+        let isNamed = mine.likeness >= fits && !inside.contains { $0.candidate.id != best && $0.likeness >= fits }
+        return !isNamed
     }
 
     private struct Evidence {
@@ -138,14 +226,14 @@ public enum PlaceMatcher {
     }
 
     /// Words half the places in a city have in their name.
-    private static let common: Set<String> = [
+    static let common: Set<String> = [
         "the", "and", "cafe", "coffee", "restaurant", "restaurants", "kitchen", "bar", "bakery", "hotel", "house", "food", "foods", "co",
         "tiffin", "room", "corner", "centre", "center", "point", "stall", "shop", "store", "stores", "mess", "bhavan", "sweets",
     ]
 
     private static func weight(_ word: String) -> Double { common.contains(word) ? 0.3 : 1 }
 
-    private static func likeness(_ shop: [String], _ place: [String]) -> Double {
+    static func likeness(_ shop: [String], _ place: [String]) -> Double {
         guard !place.isEmpty else { return 0 }
         let placeWeight = place.reduce(0) { $0 + weight($1) }
 

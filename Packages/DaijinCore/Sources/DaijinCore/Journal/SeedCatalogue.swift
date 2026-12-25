@@ -59,7 +59,7 @@ public struct SeedPlace: Identifiable, Hashable, Sendable {
 
     /// For `PlaceMatcher`, with every name it goes by.
     public var candidate: PlaceCandidate {
-        PlaceCandidate(place(now: .distantPast), altNames: altNames + (brand.map { [$0] } ?? []))
+        PlaceCandidate(place(now: .distantPast), altNames: altNames + (brand.map { [$0] } ?? []), isChain: isChain)
     }
 }
 
