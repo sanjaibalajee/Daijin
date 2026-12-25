@@ -43,10 +43,15 @@ final class MessageModel {
     /// Reads one message in memory. Returns `true` once its payment is safely on
     /// disk, `false` when there was nothing to keep, and throws otherwise.
     func save(_ read: (_ now: Date) -> BankDelivery.Reading) throws -> Bool {
+        try keep(read) != nil
+    }
+
+    /// The same, handing back what was kept: parsed fields only.
+    func keep(_ read: (_ now: Date) -> BankDelivery.Reading) throws -> BankDelivery? {
         guard inbox.isOn else { throw MessageInboxError.turnedOff }
-        guard case .keep(let delivery) = read(.now) else { return false }
+        guard case .keep(let delivery) = read(.now) else { return nil }
         try inbox.save(delivery)
-        return true
+        return delivery
     }
 
     /// Moves waiting messages into the ledger. Returns whether it changed.

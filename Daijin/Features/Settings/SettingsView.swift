@@ -47,6 +47,8 @@ struct SettingsRows: View {
                 .accessibilityIdentifier("weekly-reminder")
             NavigationLink("Bill reminder") { DueReminderView() }
                 .accessibilityIdentifier("bill-reminder")
+            NavigationLink("Photo reminder") { PhotoReminderView() }
+                .accessibilityIdentifier("photo-reminder")
         }
         NavigationLink("Remembered merchants") { MerchantMemoryView() }
         NavigationLink("Export and erase") { DataView() }

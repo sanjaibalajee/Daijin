@@ -53,17 +53,56 @@ def output_of(trigger, detail=None):
     }
 
 
-def shortcut(team, name, trigger, choices, intent, fields):
-    """`choices` has one entry for each automation. Any of them runs the action."""
-    action = {
-        "AppIntentDescriptor": {
-            "AppIntentIdentifier": intent, "BundleIdentifier": BUNDLE, "Name": "Daijin", "TeamIdentifier": team,
-        },
-        "UUID": stable_id(name + ".action"),
-        # Nothing on the lock screen when it runs.
-        "ShowWhenRun": False,
+def output_of_action(action_id, name):
+    """What an earlier action of the same shortcut made, such as a location."""
+    return {
+        "Value": {"OutputName": name, "OutputUUID": action_id, "Type": "ActionOutput"},
+        "WFSerializationType": "WFTextTokenAttachment",
     }
-    action.update({field: output_of(trigger, detail) for field, detail in fields.items()})
+
+
+def daijin_action(team, action_id, intent, parameters):
+    return {
+        "WFWorkflowActionIdentifier": f"{BUNDLE}.{intent}",
+        "WFWorkflowActionParameters": {
+            "AppIntentDescriptor": {
+                "AppIntentIdentifier": intent, "BundleIdentifier": BUNDLE, "Name": "Daijin", "TeamIdentifier": team,
+            },
+            "UUID": action_id,
+            # Nothing on the lock screen when it runs.
+            "ShowWhenRun": False,
+            **parameters,
+        },
+    }
+
+
+def location_actions(team, name):
+    """Where the tap was, handed over after the tap itself is saved.
+
+    Shortcuts stops a shortcut at the first action that fails, and it can't
+    always get a location, least of all on a locked iPhone. So the tap is
+    recorded first, by an action that needs no location. Only then comes
+    Get Current Location, and an action that passes it on.
+    """
+    current = stable_id(name + ".location")
+    return [
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getcurrentlocation",
+            "WFWorkflowActionParameters": {"UUID": current},
+        },
+        daijin_action(team, stable_id(name + ".location.action"), "AddTapLocationIntent", {
+            "location": output_of_action(current, "Current Location"),
+        }),
+    ]
+
+
+def shortcut(team, name, trigger, choices, intent, fields, passes_location=False):
+    """`choices` has one entry for each automation. Any of them runs the action."""
+    actions = [daijin_action(
+        team, stable_id(name + ".action"), intent, {field: output_of(trigger, detail) for field, detail in fields.items()},
+    )]
+    if passes_location:
+        actions += location_actions(team, name)
     return {
         "WFWorkflowClientVersion": "4000",
         "WFWorkflowMinimumClientVersion": 900,
@@ -79,9 +118,7 @@ def shortcut(team, name, trigger, choices, intent, fields):
             "WFTriggerUUID": stable_id(f"{name}.trigger.{number}"),
             "WFTriggerSerializedParameters": parameters,
         } for number, parameters in enumerate(choices)],
-        "WFWorkflowActions": [{
-            "WFWorkflowActionIdentifier": f"{BUNDLE}.{intent}", "WFWorkflowActionParameters": action,
-        }],
+        "WFWorkflowActions": actions,
     }
 
 
@@ -108,6 +145,8 @@ SHORTCUTS = {
     "Daijin Apple Pay": (
         "WFWalletTransactionTrigger", [{}], "RecordWalletTapIntent",
         {"amount": "Amount", "merchant": "Merchant", "card": "Card or Pass"},
+        # The place of the photo that follows is found from where the tap was.
+        True,
     ),
     "Daijin Wallet": ("WFNotificationTrigger", [WALLET], "AddWalletNotificationIntent", NOTICE),
     # The bank's app is chosen in Shortcuts.

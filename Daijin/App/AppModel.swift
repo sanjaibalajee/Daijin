@@ -53,9 +53,6 @@ final class AppModel {
     /// Screens that could show `problem`, frontmost last. Managed by `presentsProblems()`.
     var problemPresenters: [UUID] = []
 
-    /// How often capture was asked for, from the button on the map or anywhere
-    /// else. The camera is not built yet; this is where it will start.
-    private(set) var captureRequests = 0
     /// A place another screen wants shown on the map. The map takes it and clears it.
     var placeToShow: Place.ID?
     /// The place of a visit added just now. Its pin lands on the map, once.
@@ -94,6 +91,8 @@ final class AppModel {
     let moments: MomentFiles
     /// Where the iPhone is, once the user allowed it.
     let locator: Locator
+    /// The camera, the half hour after a payment, and the reminder for it.
+    let capture: CaptureModel
 
     @ObservationIgnored private var vault: LedgerVault?
     @ObservationIgnored private var journalVault: JournalVault?
@@ -122,12 +121,18 @@ final class AppModel {
         social = SocialModel(configuration: configuration)
         moments = MomentFiles(journalDirectory: configuration.journalDirectory)
         locator = Locator(pretending: configuration.location)
+        capture = CaptureModel(
+            defaults: configuration.defaults, camera: configuration.camera,
+            // A test never reaches Apple's servers, whatever it photographs.
+            nearby: configuration.location == nil ? AppleNearbyPlaces() : NoNearbyPlaces()
+        )
         tab = configuration.startTab
         moneyPath = configuration.startPath
         gmail.app = self
         wallet.app = self
         for messages in messages { messages.app = self }
         statements.app = self
+        capture.app = self
         social.attach(to: self)
     }
 
@@ -154,6 +159,7 @@ final class AppModel {
         do {
             let vault = try await openVault()
             try await openJournal()
+            await sweepJournal()
             await loadCatalogue()
             await takeInWaiting()
             switch configuration.defaults.string(forKey: Self.ledgerKey).flatMap(LedgerKind.init) {
@@ -175,6 +181,7 @@ final class AppModel {
             // failure: `unlocked` opens the ledger as soon as it can be read.
             phase = UIApplication.shared.isProtectedDataAvailable ? .failed : .opening
         }
+        await capture.refresh()
         await nudge.extend(calendar: calendar)
     }
 
@@ -233,7 +240,7 @@ final class AppModel {
 
     /// Ties photos to the payments behind them and takes in eating-out payments at
     /// known places. Only ever the user's own ledger and journal, and safe to repeat.
-    private func keepJournal() async {
+    func keepJournal() async {
         guard UIApplication.shared.isProtectedDataAvailable else { return }
         do {
             let ledger = try await openVault().personal, journal = try await openJournal().personal
@@ -256,9 +263,24 @@ final class AppModel {
 
     // MARK: - The map, from anywhere
 
-    /// The one way into capture: the map's button, a notice, a shortcut.
+    /// The one way into capture from a screen: the map's button and the strip.
+    /// With a payment's window open, the photo answers it.
     func startCapture() {
-        captureRequests += 1
+        capture.begin()
+    }
+
+    /// A photo was kept as a visit. Its payment is tied to it where there is
+    /// one, and nothing asks for that photo any more.
+    func captured(in kind: LedgerKind) async {
+        successes += 1
+        if kind == .personal { await keepJournal() }
+        await capture.windowUsed()
+    }
+
+    /// The camera or the save let the user down. Says so, and how to go on.
+    func captureFailed(_ message: String) {
+        failures += 1
+        problem = message
     }
 
     /// Brings the map forward with this place's sheet open.
@@ -272,6 +294,30 @@ final class AppModel {
     func visitAdded(at place: Place.ID) {
         arrival = Arrival(place: place, count: (arrival?.count ?? 0) + 1)
         journalRevision += 1
+    }
+
+    // MARK: - Photos that nothing shows any more
+
+    // Rows first, then files, always: `JournalStore` explains why.
+
+    /// Removes the files of photos that were deleted or replaced before this
+    /// launch, and any that no visit names. No undo from then is alive, so
+    /// every such delete is final.
+    private func sweepJournal() async {
+        guard let journal = journalVault?.personal, let sample = journalVault?.demo else { return }
+        do {
+            let names = try await journal.filesToSweep(discardedBefore: .now)
+            if !names.isEmpty {
+                try await moments.remove(names)
+                try await journal.didSweep(names)
+            }
+            let kept = try await journal.visits().compactMap(\.moment) + sample.visits().compactMap(\.moment)
+            try await moments.removeStrays(keeping: Set(kept.flatMap { [$0.fileName, $0.thumbName] }))
+            // A window that old is nobody's any more.
+            try await journal.pruneWindows(openedBefore: .now - 30 * 86_400)
+        } catch {
+            // The same names are handed out at the next launch.
+        }
     }
 
     /// The city the user last picked on the map, for a journal without visits.
@@ -359,6 +405,7 @@ final class AppModel {
         social.comeForward()
         await nudge.extend(calendar: calendar)
         await takeInWaiting()
+        await capture.refresh()
         await attempt { try await reload() }
     }
 
@@ -589,12 +636,8 @@ final class AppModel {
     /// Empties the sample journal, and removes the photos only it names. The
     /// user's own journal isn't opened for this, and its photos stay.
     private func clearDemoJournal() async throws {
-        let journals = try await openJournal()
-        var names = try await journals.demo.filesToSweep(discardedBefore: .distantFuture)
-        for moment in try await journals.demo.visits().compactMap(\.moment) {
-            names += [moment.fileName, moment.thumbName]
-        }
-        try await journals.clearDemo()
+        // The rows go first and say which files they named.
+        let names = try await openJournal().clearDemo()
         try await moments.remove(names)
         try await social.clearSample()
     }
@@ -612,9 +655,10 @@ final class AppModel {
             var erase = {
                 try await vault.clearDemo()
                 try await vault.personal.eraseAllRecords()
-                try await journals.clearDemo()
-                try await journals.personal.eraseAllRecords()
-                // Every photo, whichever journal it belonged to.
+                // The rows go first and say which files they named.
+                let names = try await journals.clearDemo() + journals.personal.eraseAllRecords()
+                try await moments.remove(names)
+                // And whatever else is in the folder, such as a file half written.
                 try await moments.removeAll()
             }
             for messages in messages {
@@ -624,6 +668,7 @@ final class AppModel {
             try await wallet.forget(whileErasing: erase)
             gmail.forget()
             statements.forget()
+            capture.forget()
             await nudge.forget(calendar: calendar)
             await dueReminder.forget(calendar: calendar)
             try await vault.updateBackupPolicy()

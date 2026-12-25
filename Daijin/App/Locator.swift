@@ -4,8 +4,8 @@ import Observation
 
 /// Whether Daijin may know where the iPhone is, and where that was last.
 ///
-/// Asked for "When In Use" and only when the user taps locate on the map (or,
-/// later, the shutter). Nothing here keeps a history or leaves the iPhone.
+/// Asked for "When In Use" and only when the user taps locate on the map or
+/// opens the camera. Nothing here keeps a history or leaves the iPhone.
 @Observable
 final class Locator: NSObject, CLLocationManagerDelegate {
     enum Access: Equatable {
@@ -23,6 +23,9 @@ final class Locator: NSObject, CLLocationManagerDelegate {
     let isPretending: Bool
 
     @ObservationIgnored private let manager: CLLocationManager?
+    /// The newest fix since `startFixing`, and when it came.
+    @ObservationIgnored private var newest: (fix: PlaceMatcher.Fix, at: Date)?
+    @ObservationIgnored private var isFixing = false
 
     init(pretending coordinate: Coordinate? = nil) {
         isPretending = coordinate != nil
@@ -45,6 +48,59 @@ final class Locator: NSObject, CLLocationManagerDelegate {
     /// The map found the user, which is fresher than what the system remembered.
     func found(_ coordinate: Coordinate) {
         if !isPretending { lastKnown = coordinate }
+    }
+
+    // MARK: - A fix for the shutter
+
+    /// Starts looking for where the iPhone is, while the camera is open. Does
+    /// nothing unless the user allowed location: the question is `ask()`'s.
+    func startFixing() {
+        guard let manager, access == .allowed, !isFixing else { return }
+        isFixing = true
+        newest = nil
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.startUpdatingLocation()
+    }
+
+    func stopFixing() {
+        guard isFixing else { return }
+        isFixing = false
+        manager?.stopUpdatingLocation()
+    }
+
+    /// Where the iPhone is now, and how many metres that may be off by. Waits
+    /// a moment for a first or a better fix, and gives `nil` when location is
+    /// off or nothing came: the user then says where they are.
+    func fix(waitingUpTo patience: Duration = .seconds(3)) async -> PlaceMatcher.Fix? {
+        if isPretending { return lastKnown.map { PlaceMatcher.Fix(coordinate: $0, accuracy: 10) } }
+        guard access == .allowed else { return nil }
+        startFixing()
+        let deadline = ContinuousClock.now + patience
+        while ContinuousClock.now < deadline {
+            // Good enough to tell two doors apart, and not from before the camera opened.
+            if let newest, newest.fix.accuracy <= 35 { return newest.fix }
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { break }
+        }
+        return newest?.fix
+    }
+
+    private func took(_ coordinate: Coordinate, accuracy: Double, at time: Date) {
+        let fix = PlaceMatcher.Fix(coordinate: coordinate, accuracy: accuracy)
+        // An old reading the system kept is no fix for this photo.
+        guard isFixing, fix.isUsable, time.timeIntervalSinceNow > -30 else { return }
+        newest = (fix, time)
+        lastKnown = coordinate
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let last = locations.last else { return }
+        let coordinate = Coordinate(latitude: last.coordinate.latitude, longitude: last.coordinate.longitude)
+        let accuracy = last.horizontalAccuracy, time = last.timestamp
+        Task { @MainActor in took(coordinate, accuracy: accuracy, at: time) }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: any Error) {
+        // No fix this time. The user picks the place.
     }
 
     private func read() {

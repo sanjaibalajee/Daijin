@@ -33,12 +33,17 @@ final class WalletModel {
 
     // MARK: - Taps
 
-    /// Returns once the tap is safely on disk, and throws otherwise.
-    func save(amount: String?, merchant: String?, card: String?, time: Date?) throws {
+    /// Returns the tap once it is safely on disk, and throws otherwise.
+    @discardableResult
+    func save(amount: String?, merchant: String?, card: String?, time: Date?) throws -> WalletTap? {
         let now = Date.now
+        var saved: WalletTap?
         try inbox.save {
-            WalletTap(amountText: amount, merchantText: merchant, cardLabel: card, time: time, receivedAt: now, accountID: $0)
+            let tap = WalletTap(amountText: amount, merchantText: merchant, cardLabel: card, time: time, receivedAt: now, accountID: $0)
+            saved = tap
+            return tap
         }
+        return saved
     }
 
     /// Moves waiting taps into the ledger. Returns whether it changed.

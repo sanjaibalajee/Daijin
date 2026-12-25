@@ -86,8 +86,44 @@ struct NotificationNudges: NudgeDelivery {
     static func isNudge(_ identifier: String) -> Bool { identifier.hasPrefix(prefix) }
 }
 
-/// Opens the week, or Home with its bill on top, when a reminder is tapped. Also
-/// when that starts the app.
+/// What asks for the photo after a payment. iOS does it in the app.
+protocol CapturePrompts: ReminderDelivery {
+    /// Asks, once, for the photo of the payment behind this window.
+    func post(for windowID: String, until closesAt: Date) async
+}
+
+/// Hands "Take your photo" to iOS. One at a time: a newer one replaces it.
+struct NotificationCapturePrompts: CapturePrompts {
+    private nonisolated static let identifier = "capture-window"
+    private nonisolated static let windowKey = "window"
+
+    func post(for windowID: String, until closesAt: Date) async {
+        let content = UNMutableNotificationContent()
+        // Seen by anyone near a locked iPhone: never what was paid, or where.
+        content.title = "Daijin"
+        content.body = "Take your photo"
+        content.sound = .default
+        content.userInfo = [Self.windowKey: windowID]
+        // Half an hour is all there is, so it may break through a Focus where
+        // the app is allowed to. Without that it is an ordinary notification.
+        let settings = await center.notificationSettings()
+        content.interruptionLevel = settings.timeSensitiveSetting == .enabled ? .timeSensitive : .active
+        try? await center.add(UNNotificationRequest(identifier: Self.identifier, content: content, trigger: nil))
+    }
+
+    func clearDelivered() {
+        center.removeDeliveredNotifications(withIdentifiers: [Self.identifier])
+        center.removePendingNotificationRequests(withIdentifiers: [Self.identifier])
+    }
+
+    static func isCapture(_ identifier: String) -> Bool { identifier == self.identifier }
+
+    /// The window a tapped notification was about.
+    nonisolated static func windowID(in userInfo: [AnyHashable: Any]) -> String? { userInfo[windowKey] as? String }
+}
+
+/// Opens the week, Home with its bill on top, or the camera, when a
+/// notification is tapped. Also when that starts the app.
 final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NudgeTap()
     private weak var app: AppModel?
@@ -103,9 +139,13 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
     ) {
         let identifier = response.notification.request.identifier
         let isTap = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+        let windowID = NotificationCapturePrompts.windowID(in: response.notification.request.content.userInfo)
         Task { @MainActor in
             guard isTap else { return }
-            if NotificationNudges.isNudge(identifier) {
+            if NotificationCapturePrompts.isCapture(identifier) {
+                // Straight to the camera, before anything else is drawn.
+                app?.capture.openFromNotice(windowID)
+            } else if NotificationNudges.isNudge(identifier) {
                 app?.tab = .money
                 app?.wantsWeek = true
             } else if NotificationDues.isDue(identifier) {

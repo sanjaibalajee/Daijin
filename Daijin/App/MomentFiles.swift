@@ -1,6 +1,8 @@
+import CryptoKit
 import DaijinCore
 import ImageIO
 import UIKit
+import UniformTypeIdentifiers
 
 /// Finds the files behind a `Moment` and hands out pictures of them.
 ///
@@ -89,6 +91,83 @@ final class MomentFiles {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
     }
 
+    // MARK: - Writing
+
+    /// The longest edge of a kept photo and of its thumbnail, in pixels.
+    nonisolated static let photoEdge = 2_048
+    nonisolated static let thumbEdge = 400
+
+    /// Writes a photo the camera took as two files in `Moments/`: about 2,048
+    /// pixels on its long edge, and a 400-pixel thumbnail. Each is written
+    /// under a temporary name and moved into place, so a file with a photo's
+    /// name is always whole. The caller adds the row after this returns.
+    ///
+    /// Only pixels are carried over, turned upright: where the photo was
+    /// taken, the iPhone's model and everything else the camera wrote into the
+    /// file stay behind.
+    func write(_ data: Data, id: String = UUID().uuidString) async throws -> WrittenPhoto {
+        let directory = directory
+        return try await Task.detached(priority: .userInitiated) { try Self.encode(data, id: id, into: directory) }.value
+    }
+
+    private nonisolated static func encode(_ data: Data, id: String, into directory: URL) throws -> WrittenPhoto {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let photo = scaled(source, to: photoEdge), let thumb = scaled(source, to: thumbEdge)
+        else { throw MomentFilesError.unreadable }
+        let fileName = try put(photo, named: id, quality: 0.82, in: directory)
+        do {
+            let thumbName = try put(thumb, named: "\(id).thumb", quality: 0.7, in: directory)
+            let bytes = try Data(contentsOf: directory.appending(path: fileName, directoryHint: .notDirectory))
+            return WrittenPhoto(
+                fileName: fileName, thumbName: thumbName, pixelWidth: photo.width, pixelHeight: photo.height, byteCount: bytes.count,
+                sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            )
+        } catch {
+            // Half a photo is no photo.
+            try? FileManager.default.removeItem(at: directory.appending(path: fileName, directoryHint: .notDirectory))
+            throw error
+        }
+    }
+
+    private nonisolated static func scaled(_ source: CGImageSource, to edge: Int) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    /// HEIC, or JPEG where the system can't make one. Returns the file's name.
+    private nonisolated static func put(_ image: CGImage, named name: String, quality: Double, in directory: URL) throws -> String {
+        for type in [UTType.heic, .jpeg] {
+            let fileName = "\(name).\(type.preferredFilenameExtension ?? "heic")"
+            let temporary = directory.appending(path: ".\(UUID().uuidString).tmp", directoryHint: .notDirectory)
+            guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, type.identifier as CFString, 1, nil) else { continue }
+            // The image and how hard to squeeze it. No metadata is handed over.
+            CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+            guard CGImageDestinationFinalize(destination) else {
+                try? FileManager.default.removeItem(at: temporary)
+                continue
+            }
+            do {
+                // Readable from the first unlock on, like the journal that names it.
+                try FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: temporary.path(percentEncoded: false)
+                )
+                let final = directory.appending(path: fileName, directoryHint: .notDirectory)
+                try FileManager.default.moveItem(at: temporary, to: final)
+                return fileName
+            } catch {
+                try? FileManager.default.removeItem(at: temporary)
+                throw error
+            }
+        }
+        throw MomentFilesError.notWritten
+    }
+
     // MARK: - Removing
 
     /// Removes these photos. Samples belong to the app and are left alone, and a
@@ -103,6 +182,27 @@ final class MomentFiles {
         }.value
     }
 
+    /// Removes photo files no row names: the app ended between writing the
+    /// files and the row, or halfway through a file. Only names the camera's
+    /// photos get, and only an hour after they were written, so a photo being
+    /// kept right now is never touched.
+    func removeStrays(keeping named: Set<String>) async throws {
+        let directory = directory
+        try await Task.detached(priority: .utility) {
+            let manager = FileManager.default
+            guard manager.fileExists(atPath: directory.path(percentEncoded: false)) else { return }
+            for url in try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey]) {
+                let name = url.lastPathComponent
+                let stem = name.split(separator: ".").first.map(String.init) ?? ""
+                guard !named.contains(name), UUID(uuidString: stem) != nil,
+                      let written = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                      written < .now - 3_600
+                else { continue }
+                try manager.removeItem(at: url)
+            }
+        }.value
+    }
+
     /// Removes every photo taken on this iPhone.
     func removeAll() async throws {
         let directory = directory
@@ -112,4 +212,21 @@ final class MomentFiles {
             try FileManager.default.removeItem(at: directory)
         }.value
     }
+}
+
+/// The two files of a photo that was just kept, and the facts its row holds.
+nonisolated struct WrittenPhoto: Sendable {
+    var fileName: String
+    var thumbName: String
+    var pixelWidth: Int
+    var pixelHeight: Int
+    var byteCount: Int
+    /// Of the photo file as it is on disk.
+    var sha256: String
+}
+
+nonisolated enum MomentFilesError: Error {
+    /// What the camera handed over is no picture.
+    case unreadable
+    case notWritten
 }

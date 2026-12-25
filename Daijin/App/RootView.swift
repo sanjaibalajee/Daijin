@@ -23,6 +23,14 @@ struct RootView: View {
         }
         // One screen gives way to the next softly. Nothing inside counts up.
         .animation(Motion.fade, value: model.phase)
+        // The camera comes up over whatever is there, also while the app opens.
+        .fullScreenCover(item: Bindable(model.capture).session) { session in
+            CaptureView(session: session)
+                .environment(model)
+        }
+        #if DEBUG
+        .onChange(of: model.phase, initial: true) { model.capture.applyDebug() }
+        #endif
         .task { await model.open() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refresh() } }
