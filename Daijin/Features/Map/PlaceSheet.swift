@@ -34,6 +34,8 @@ private struct PlaceCard: View {
     /// How tall the sheet is right now, also while it is dragged.
     @State private var sheetHeight: CGFloat = 0
     @State private var viewing: PhotoViewing?
+    /// The visit whose page is open over the sheet.
+    @State private var opened: VisitRef?
     @State private var details: AppleDetails?
     @Namespace private var photos
 
@@ -115,6 +117,8 @@ private struct PlaceCard: View {
             map.canvas.cover(size.width + size.height)
         }
         .photoViewer($viewing, in: photos)
+        .visitSheet($opened)
+        .visitUndoBar()
         .task(id: LoadKey(journal: app.journalRevision, ledger: app.revision)) { await load() }
         .task { details = await AppleDetails.fetch(for: place) }
         #if DEBUG
@@ -291,7 +295,14 @@ private struct PlaceCard: View {
             }
             .frame(minHeight: Row.target)
             ForEach(shown) { visit in
-                VisitLine(visit: visit, payment: loaded.payments[visit.id], now: app.now)
+                let line = VisitLine(visit: visit, payment: loaded.payments[visit.id], now: app.now)
+                Button { opened = VisitRef(id: visit.id) } label: { line }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(line.spoken)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("Opens the visit")
+                    .accessibilityIdentifier("place-visit")
             }
         }
     }
@@ -390,7 +401,7 @@ private struct UnvisitedHeader: CustomPresentationDetent {
 }
 
 /// One visit: the day, what was had, and what it cost, with a check when a
-/// payment stands behind it.
+/// payment stands behind it. The row opens the visit's page.
 private struct VisitLine: View {
     var visit: Visit
     var payment: VisitPayment?
@@ -419,9 +430,7 @@ private struct VisitLine: View {
         }
         .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
         .frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(spoken)
-        .accessibilityIdentifier("place-visit")
+        .contentShape(.rect)
     }
 
     /// "13 Dec", with the year once it isn't this one.
@@ -431,7 +440,8 @@ private struct VisitLine: View {
         return visit.startedAt.formatted(isThisYear ? format : format.year(.twoDigits))
     }
 
-    private var spoken: String {
+    /// What VoiceOver says for the row, which is a button into the visit.
+    var spoken: String {
         let paid: String? = payment.map { $0.besideAPhoto.map { "paid \($0)" } ?? "paid" }
         return [visit.startedAt.formatted(.dateTime.day().month(.wide).year()), visit.note, paid]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")

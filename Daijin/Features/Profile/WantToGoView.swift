@@ -1,0 +1,67 @@
+import DaijinCore
+import SwiftUI
+
+/// The places saved for later, last saved first. A place opens on the map,
+/// and a swipe takes it off the list.
+struct WantToGoView: View {
+    /// Closes the profile, before the map shows the place.
+    var close: () -> Void
+    @Environment(AppModel.self) private var app
+    @State private var places: [Place]?
+
+    var body: some View {
+        Page {
+            ForEach(places ?? []) { place in
+                Button {
+                    close()
+                    app.showPlace(place.id)
+                } label: {
+                    PlaceLine(symbol: place.category.symbol, name: place.name, detail: place.neighbourhood)
+                }
+                .buttonStyle(PressableStyle())
+                .swipeActions {
+                    Button("Remove", role: .destructive) { remove(place) }.tint(.red)
+                }
+                .accessibilityHint("Shows the place on the map")
+                .accessibilityIdentifier("saved-place")
+            }
+        }
+        .overlay {
+            if places?.isEmpty == true {
+                VStack(spacing: Space.medium) {
+                    CatView(pose: .sit).frame(width: 132)
+                    Text("Nothing saved yet").foregroundStyle(Color.secondaryInk)
+                }
+                .accessibilityIdentifier("saved-empty")
+            }
+        }
+        .navigationTitle("Want to go")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: app.journalRevision) { await load() }
+    }
+
+    private func load() async {
+        guard let journal = app.journal else { return }
+        do {
+            let saved = try await journal.savedPlaces()
+            guard !Task.isCancelled, journal.kind == app.ledger else { return }
+            places = saved
+        } catch is CancellationError {
+            return
+        } catch {
+            app.problem = "Your saved places couldn’t be loaded. Unlock your iPhone and try again."
+        }
+    }
+
+    private func remove(_ place: Place) {
+        guard let journal = app.journal else { return }
+        Task {
+            do {
+                try await journal.unsavePlace(place.id)
+                app.journalChanged()
+            } catch {
+                app.problem = "The place couldn’t be removed. Unlock your iPhone and try again."
+            }
+        }
+    }
+}

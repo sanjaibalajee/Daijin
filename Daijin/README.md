@@ -40,6 +40,11 @@ a pretend server. `DAIJIN_FAKE_FRIENDS=1` gives a test ledger of the user's own 
 `DAIJIN_FAKE_FRIENDS=visits` also puts four made-up visits in its journal. There `-friendsStep adult` (or `agreement`, `name`,
 `earlier`) signs in and stops at that step. No Apple sheet appears and nothing leaves the Mac.
 
+The Journal has its own: `-journalLayout grid`, `-journalBack 2` (months before now), `-journalVisit "Pasta"` (opens the page
+of the first visit in that month whose place or note says so), `-journalSheet recap`, `photo`, `unplaced`, or `payment` and
+`place` on a visit's page, `-journalEnd 1` (both start scrolled to their end), `-recapPage 3`, and `-profilePage stamps` or
+`saved` together with `-mapSheet profile`.
+
 To run against a pretend mailbox, set the environment variables `DAIJIN_TEST_LEDGER=anything` and
 `DAIJIN_FAKE_GMAIL=alerts` (or `signed`, `cards`, `people`, `empty`, `adverts`, `expiring`, `offline`, `refused`, `slow`). Every
 alert in it is synthetic. `DAIJIN_OPEN_SAMPLE=1` opens the sample ledger and its journal, and `DAIJIN_NUDGE_SOON=1` sends
@@ -122,21 +127,28 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   photo and writes a new one, and `Locator`, which asks where the iPhone is, and only once the locate button is tapped or the
   camera opens. Capture lives here too: `Camera.swift` (the `CameraService` protocol, the live `CaptureService` actor around
   `AVCaptureSession`, and `ScriptedCamera`, which hands back the sample pictures), `CaptureModel` (a payment's half hour, the
-  strip and the reminder), `CaptureSession` (one opening of the camera, up to the kept visit) and `PlaceFinder`
+  strip and the reminder), `CaptureSession` (one opening of the camera, up to the kept visit) and `PlaceFinder`.
+  `JournalActions` has every change the Journal and a visit's page make, with the offer to undo a delete (`VisitOffer`)
 - `App/Social/` — The places server's side of the app: `SupabaseSocial` (the server over HTTPS), `AppleSignIn`, and
   `SharedPhotos` with `PhotoShrinker`, which make the two JPEGs that go up. `SocialModel` is what the screens talk to, and
   `SampleFriends` the sample's pretend people. `App/SocialActions.swift` has what Friends asks of the rest of the app
 - `DesignSystem/` — Tokens (`Type.swift`: six kinds of text; `Motion.swift`: four curves and the haptics; `Theme.swift`: space,
   corners, row sizes), the card-free `Page`, the cat, Liquid Glass controls, reusable rows, and what every tab shows a visit
-  with: `MomentPhoto`, the black `PhotoViewer` with its zoom transition, and the stamps (`StampMark`)
+  with: `MomentPhoto`, the black `PhotoViewer` with its zoom transition, the stamps (`StampMark`), and `visitUndoBar()`,
+  "Visit deleted" with its Undo
 - `Features/Map/` — The city, muted, with Apple's own places hidden. `MapCanvas` owns the `MKMapView`, `PinArt` draws every pin
   as a plain image, `MapModel` decides what is shown, `MapChrome` is the glass on top (city, search, profile, locate, capture,
   the week or the capture strip). `PlaceSheet` is a place at three heights and `PlaceSearch` the search sheet
 - `Features/Capture/` — The black camera screen (`CaptureView`: viewfinder, shutter with its ring, flip, flash, and the stamp
   landing), the look before keeping (`LookView`: photo, place or choices, what you had, `Keep` and `Retake`, and the search
   for a place) and `CaptureStrip`, which the map shows while a payment waits for its photo
-- `Features/Profile/` — The sheet behind the map's profile button: the city, places and visits, "Amounts: Only you", and Settings
-- `Features/Journal/` — This month's visits: the photo when there is one, and two lines. The grid, viewer and recap are not built yet
+- `Features/Profile/` — The sheet behind the map's profile button: the city, places and visits, "Stamps" (every place with
+  its marks), "Want to go" (the saved places), "Amounts: Only you", and Settings
+- `Features/Journal/` — A month of visits as a feed of photos or a grid of them (`JournalView`, `JournalMonth`, `VisitCaption`),
+  with eating-out payments that have no place yet as quiet rows. A month without photos is always a feed. `VisitPage` is one
+  visit: what you had, the payment behind it, the place, "Only me" and delete. `PaymentPicker` and `PlacePicker` are its two
+  sheets
+- `Features/Recap/` — A month looked back on, page by page (`RecapView`, `RecapMonth`), and the picture to share (`RecapPoster`)
 - `Features/Home/` — The `Money` tab. Review's row, then a week or month: total, budget, chart, categories, ways to pay, money in and out, habits, merchants, and the entries behind every figure
 - `Features/Cards/` — The user's cards with limit, bill and due date, a card's own page, and the sheets that save a bill or a limit
 - `Features/Friends/` — The `Friends` tab: friends' visits by week, people and requests, a person's page, the sign-in steps, the
@@ -204,6 +216,18 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   remove the files the journals name as they empty.
 - From Apple's search only a place's identifier, the name the user picked and the coordinate are kept. Its area and
   category are asked for again each time the place is shown (`AppleDetails`).
+- The Journal shows one month (`JournalMonth.load`): the journal's visits, the ledger's `visitPayments` for them, and the
+  month's `unlinkedEatingOutPayments`. Picking a place for one of those makes a visit there, ties it with
+  `JournalKeeper.link` and remembers the shop (`AppModel.place(_:at:)`).
+- A visit's page opens by its identifier: pushed in the Journal (`JournalRoute.visit`), or as a sheet from anywhere with
+  `.visitSheet($visit)`, as the place sheet does. Which payment stands behind a visit only ever changes through
+  `JournalKeeper.link` and `unlink` (`AppModel.linkPayment`, `unlinkPayment`), the user's word, which the keeper keeps.
+- `AppModel.removeVisit` leaves the row and the photo for a while and offers Undo (`VisitOffer`, shown by `visitUndoBar()`).
+  Once the files were swept the offer says it is too late, and nothing else.
+- A recap opens with `.recap($request)` for any month. Its counts are the journal's (`recap`, `Stamp.stamps`), its one
+  amount the ledger's `visitSpending`. The picture on its last page is made from `RecapPoster.Content`, which has a title,
+  counts and photos and no amount. It is handed to the share sheet as a file in the temporary folder, which is removed when
+  the recap closes. The cost page counts visits only: an eating-out payment without a place is on Money and not in it.
 - `AppModel.tab` is the tab in front and `AppModel.moneyPath` what Money has pushed. A reminder, or "Open Review" in a
   source's settings, changes those two and nothing else.
 - `SpendingLedger.lines(matching:)` in `DaijinCore` is the only definition of spending. Views only add up lines and days that came from it.

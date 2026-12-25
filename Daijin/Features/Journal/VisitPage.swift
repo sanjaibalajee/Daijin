@@ -1,0 +1,420 @@
+import DaijinCore
+import SwiftUI
+
+/// A visit by its identifier, for a sheet.
+struct VisitRef: Identifiable, Hashable {
+    var id: Visit.ID
+}
+
+extension View {
+    /// Opens a visit's page as a sheet, from anywhere outside the Journal.
+    func visitSheet(_ visit: Binding<VisitRef?>) -> some View {
+        sheet(item: visit) { ref in
+            NavigationStack { VisitPage(visitID: ref.id, isSheet: true) }
+        }
+    }
+}
+
+/// One visit: its photo, where and when, what you had and the payment behind
+/// it, then its place and who sees it. All of it can be changed, and the visit
+/// deleted.
+struct VisitPage: View {
+    var visitID: Visit.ID
+    /// In a sheet of its own, which then needs a way out.
+    var isSheet = false
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var loaded: Loaded?
+    @State private var note = ""
+    @State private var isLeaving = false
+    @State private var sheet: Sheet?
+    @State private var viewing: PhotoViewing?
+    @FocusState private var isWriting: Bool
+    @Namespace private var photos
+
+    private enum Sheet: String, Identifiable {
+        case payment, place
+        var id: Self { self }
+    }
+
+    /// What one read of the two files found. Replaced as a whole.
+    private struct Loaded: Equatable {
+        var visit: Visit
+        var place: Place?
+        /// What was had here most often, as chips.
+        var usual: [String] = []
+        var payment: VisitPayment?
+        /// The shop's name on that payment.
+        var paidAt: String?
+    }
+
+    private struct LoadKey: Equatable {
+        var journal: Int
+        var ledger: Int
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let loaded {
+                    if let moment = loaded.visit.moment { photo(moment, loaded) }
+                    headline(loaded)
+                    what(loaded)
+                    payment(loaded)
+                    settings(loaded)
+                }
+            }
+            .padding(.horizontal, Space.page)
+            .padding(.top, Space.small)
+            .padding(.bottom, Space.extraLarge)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Color.ground)
+        #if DEBUG
+        .defaultScrollAnchor(JournalDebug.startsAtEnd ? .bottom : .top)
+        #endif
+        // One visit and nothing else: the tabs come back with the Journal.
+        .toolbarVisibility(.hidden, for: .tabBar)
+        .navigationTitle(loaded?.place?.name ?? "Visit")
+        .navigationBarTitleDisplayMode(.inline)
+        // The place is the headline.
+        .toolbar(removing: .title)
+        .toolbar {
+            if isSheet {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("visit-done")
+                }
+            }
+        }
+        .task(id: LoadKey(journal: app.journalRevision, ledger: app.revision)) { await load() }
+        .photoViewer($viewing, in: photos)
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .payment: PaymentPicker(visitID: visitID, current: loaded?.payment?.entryID)
+            case .place:
+                PlacePicker(title: "Place", city: loaded?.place?.city) { place in
+                    Task { await app.setPlace(place, for: visitID) }
+                }
+            }
+        }
+        .onChange(of: isWriting) { _, writing in if !writing { saveNote() } }
+        .onChange(of: note) { _, text in tidy(text) }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { saveNote() } }
+        .onDisappear { saveNote() }
+        .presentsProblems()
+    }
+
+    // MARK: - Photo, place and time
+
+    private func photo(_ moment: Moment, _ loaded: Loaded) -> some View {
+        Button {
+            let photo = ViewedPhoto(
+                id: visitID, moment: moment, place: name(loaded), time: loaded.visit.startedAt, note: loaded.visit.note,
+                area: loaded.place?.neighbourhood, amount: loaded.payment?.besideAPhoto
+            )
+            viewing = PhotoViewing(photos: [photo], first: visitID)
+        } label: {
+            MomentPhoto(moment: moment, place: name(loaded))
+        }
+        .buttonStyle(.plain)
+        .photoSource(visitID, in: photos)
+        .accessibilityHint("Opens the photo")
+        .padding(.bottom, Space.medium)
+    }
+
+    private func name(_ loaded: Loaded) -> String { loaded.place?.name ?? "Place not known" }
+
+    /// The place, which opens on the map, and when it was.
+    private func headline(_ loaded: Loaded) -> some View {
+        Button { showOnMap(loaded.place) } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: Space.small) {
+                    Text(name(loaded))
+                        .type(.display)
+                        .shrinksToFit(.display, lines: 2)
+                        .multilineTextAlignment(.leading)
+                    if loaded.place != nil {
+                        Image(systemName: "chevron.right")
+                            .font(TextRole.stamp.font)
+                            .foregroundStyle(Color.secondaryInk)
+                            .accessibilityHidden(true)
+                    }
+                }
+                Text(whenAndWhere(loaded)).type(.sub).multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressableStyle())
+        .disabled(loaded.place == nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(loaded.place == nil ? "" : "Shows the place on the map")
+        .accessibilityIdentifier("visit-place")
+    }
+
+    /// "24 Dec, 4:15 PM · Mylapore"
+    private func whenAndWhere(_ loaded: Loaded) -> String {
+        [loaded.visit.startedAt.stamp, loaded.place?.neighbourhood].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    // MARK: - What you had
+
+    @ViewBuilder
+    private func what(_ loaded: Loaded) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
+            IconSlot("fork.knife").foregroundStyle(Color.secondaryInk)
+            // Grows with what was had instead of hiding the end of it.
+            TextField("What did you have?", text: $note, axis: .vertical)
+                .focused($isWriting)
+                .submitLabel(.done)
+                .accessibilityIdentifier("visit-note")
+        }
+        .padding(.vertical, Space.small)
+        .frame(minHeight: Row.height)
+        .padding(.top, Space.small)
+        let offered = chips(loaded)
+        if !offered.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: Space.small) {
+                    ForEach(offered, id: \.self) { dish in
+                        Button { add(dish.uppercasedFirst) } label: { Chip(title: dish.uppercasedFirst) }
+                            .buttonStyle(PressableStyle())
+                            .accessibilityHint("Adds it to what you had")
+                            .accessibilityIdentifier("visit-chip")
+                    }
+                }
+                .padding(.horizontal, Space.page)
+            }
+            .scrollIndicators(.hidden)
+            // The chips run to the screen's edges; the first one stands on the margin.
+            .padding(.horizontal, -Space.page)
+            .padding(.bottom, Space.small)
+        }
+    }
+
+    /// What fits in the two lines under a photo, as when the photo was taken.
+    private static let longestNote = 80
+
+    /// The return key says done. A note is one line of words, however it wraps.
+    /// Only while writing: a longer note from elsewhere isn't cut by being opened.
+    private func tidy(_ text: String) {
+        guard isWriting else { return }
+        if text.contains(where: \.isNewline) {
+            note = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            isWriting = false
+        } else if text.count > Self.longestNote {
+            note = String(text.prefix(Self.longestNote))
+        }
+    }
+
+    /// What was had here before and isn't written down for this visit yet.
+    private func chips(_ loaded: Loaded) -> [String] {
+        loaded.usual.filter {
+            note.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) == nil && note.count + $0.count + 2 <= Self.longestNote
+        }
+    }
+
+    private func add(_ chip: String) {
+        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        note = text.isEmpty ? chip : "\(text), \(chip)"
+        saveNote()
+    }
+
+    // MARK: - The payment
+
+    @ViewBuilder
+    private func payment(_ loaded: Loaded) -> some View {
+        if let payment = loaded.payment {
+            Button { sheet = .payment } label: { PaidRow(shop: loaded.paidAt ?? "Paid", amount: payment.besideAPhoto) }
+                .buttonStyle(PressableStyle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(["Paid", loaded.paidAt, payment.besideAPhoto].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Change or remove the payment")
+                .accessibilityIdentifier("visit-payment")
+        } else {
+            Button { sheet = .payment } label: { ActionRow(symbol: "plus", title: "Add the payment") }
+                .buttonStyle(PressableStyle())
+                .accessibilityIdentifier("visit-add-payment")
+        }
+    }
+
+    // MARK: - Its place, who sees it, and delete
+
+    @ViewBuilder
+    private func settings(_ loaded: Loaded) -> some View {
+        Button { sheet = .place } label: {
+            ActionRow(symbol: "mappin.and.ellipse", title: loaded.place == nil ? "Choose the place" : "Change the place")
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityIdentifier("visit-change-place")
+
+        Toggle(isOn: onlyMe(loaded)) {
+            HStack(spacing: Space.medium) {
+                IconSlot("lock")
+                Text("Only me")
+            }
+        }
+        .tint(Color.secondaryInk)
+        .frame(minHeight: Row.height)
+        .accessibilityIdentifier("visit-only-me")
+
+        Color.clear.frame(height: Space.small).accessibilityHidden(true)
+
+        Button(role: .destructive) { delete() } label: {
+            ActionRow(symbol: "trash", title: "Delete visit").foregroundStyle(.red)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("visit-delete")
+    }
+
+    /// Follows the kind of place until it is set here.
+    private func onlyMe(_ loaded: Loaded) -> Binding<Bool> {
+        Binding {
+            loaded.visit.audience == .onlyMe
+        } set: { onlyMe in
+            self.loaded?.visit.audience = onlyMe ? .onlyMe : .friends
+            Task { await app.setOnlyMe(onlyMe, for: visitID) }
+        }
+    }
+
+    // MARK: - Doing
+
+    private func load() async {
+        guard !isLeaving, let journal = app.journal, let ledger = app.store else { return }
+        do {
+            guard let visit = try await journal.visit(visitID), !visit.isDeleted else {
+                // Deleted from somewhere else: there is nothing left to show.
+                if !isLeaving {
+                    isLeaving = true
+                    dismiss()
+                }
+                return
+            }
+            var next = Loaded(visit: visit)
+            if let placeID = visit.placeID, let page = try await journal.placePage(placeID) {
+                next.place = page.place
+                next.usual = page.usual
+            }
+            // The journal names the visit; the ledger says what stands behind it.
+            next.payment = try await ledger.visitPayments(for: [visitID])[visitID]
+            if let payment = next.payment {
+                next.paidAt = try? await ledger.detail(for: payment.entryID).row.entry.merchantName
+            }
+            guard !Task.isCancelled, journal.kind == app.ledger else { return }
+            // What is being typed is newer than what was read.
+            if loaded == nil || !isWriting { note = visit.note }
+            loaded = next
+            #if DEBUG
+            applyDebug()
+            #endif
+        } catch is CancellationError {
+            return
+        } catch {
+            app.problem = "This visit couldn’t be loaded. Unlock your iPhone and try again."
+        }
+    }
+
+    private func saveNote() {
+        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isLeaving, let loaded, text != loaded.visit.note else { return }
+        self.loaded?.visit.note = text
+        Task { await app.setNote(text, for: visitID) }
+    }
+
+    private func showOnMap(_ place: Place?) {
+        guard let place else { return }
+        if isSheet { dismiss() }
+        app.showPlace(place.id)
+    }
+
+    private func delete() {
+        guard !isLeaving else { return }
+        isLeaving = true
+        isWriting = false
+        Task {
+            if await app.removeVisit(visitID) { dismiss() } else { isLeaving = false }
+        }
+    }
+
+    #if DEBUG
+    private func applyDebug() {
+        guard !JournalDebug.isVisitSpent else { return }
+        JournalDebug.isVisitSpent = true
+        switch JournalDebug.sheet {
+        case "payment": sheet = .payment
+        case "place": sheet = .place
+        default: break
+        }
+    }
+    #endif
+}
+
+private extension String {
+    /// "vada" was written after a comma. As a chip it starts a line.
+    var uppercasedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
+/// Something had here before, one tap away. Drawn as in the camera's look step.
+private struct Chip: View {
+    var title: String
+
+    var body: some View {
+        Text(title)
+            .font(TextRole.sub.font)
+            .lineLimit(1)
+            .padding(.horizontal, Space.row)
+            .padding(.vertical, Space.half)
+            .frame(minHeight: 34)
+            .overlay { Capsule().strokeBorder(Color.secondaryInk.opacity(0.6)) }
+            .frame(minHeight: Row.target)
+            .contentShape(.rect)
+    }
+}
+
+/// The payment behind the visit: its check, the shop as the bank names it, and
+/// the amount.
+private struct PaidRow: View {
+    var shop: String
+    var amount: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let line = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.medium))
+        HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
+            IconSlot("checkmark")
+            line {
+                Text(shop)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let amount { Text(amount).type(.sub).monospacedDigit().fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true) }
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
+        .frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
+        .contentShape(.rect)
+    }
+}
+
+/// Something to do, as a row: its symbol and what it is called.
+struct ActionRow: View {
+    var symbol: String
+    var title: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
+            IconSlot(symbol)
+            Text(title).multilineTextAlignment(.leading)
+        }
+        .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
+        .frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
+        .contentShape(.rect)
+    }
+}
