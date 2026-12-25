@@ -1,0 +1,84 @@
+import DaijinCore
+import SwiftUI
+
+/// The profile, from the map: where the user is at home, how much of it they
+/// have seen, who sees amounts, and Settings as it is.
+struct ProfileView: View {
+    /// The city the map is on, for a journal that has no visits yet.
+    var city: City
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var counts: Counts?
+
+    private struct Counts: Equatable {
+        var city: City
+        var places = 0
+        var visits = 0
+    }
+
+    var body: some View {
+        NavigationStack {
+            Page {
+                header
+                FigureRow(name: "Amounts", figure: "Only you", icon: "lock")
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("profile-amounts")
+                Gap()
+                SettingsRows { dismiss() }
+            }
+            .ledgerDestinations()
+            .navigationTitle(app.isDemo ? "Sample profile" : "Profile")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task(id: app.journalRevision) { await load() }
+        }
+        .presentsProblems()
+    }
+
+    private var header: some View {
+        HStack(spacing: Space.medium) {
+            Image(systemName: "person")
+                .type(.title)
+                .fontWeight(.light)
+                .foregroundStyle(Color.secondaryInk)
+                .frame(width: 64, height: 64)
+                .background(Color.surfaceRaised, in: .circle)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text((counts?.city ?? city).name).type(.title)
+                Text(summary).type(.sub).monospacedDigit()
+            }
+        }
+        .padding(.vertical, Space.medium)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("profile-header")
+    }
+
+    /// "12 places · 25 visits"
+    private var summary: String {
+        guard let counts, counts.visits > 0 else { return "No visits yet" }
+        let places = counts.places == 1 ? "1 place" : "\(counts.places) places"
+        let visits = counts.visits == 1 ? "1 visit" : "\(counts.visits) visits"
+        return "\(places) · \(visits)"
+    }
+
+    private func load() async {
+        guard let journal = app.journal else { return }
+        do {
+            let pins = try await journal.mapPins()
+            let last = try await journal.lastVisit(asOf: app.now)
+            guard !Task.isCancelled, journal.kind == app.ledger else { return }
+            counts = Counts(
+                city: last?.place.city ?? city,
+                places: pins.count { $0.visitCount > 0 },
+                visits: pins.reduce(0) { $0 + $1.visitCount }
+            )
+        } catch {
+            // The header then says nothing about counts, and Settings still works.
+        }
+    }
+}

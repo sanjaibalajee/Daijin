@@ -46,6 +46,11 @@ final class MomentFiles {
         await picture(named: moment.thumbName, side: side)
     }
 
+    /// The same by the thumbnail's name, which is all a pin on the map knows.
+    func thumbnail(named name: String, side: CGFloat) async -> UIImage? {
+        await picture(named: name, side: side)
+    }
+
     /// The photo itself, no larger than it will be shown.
     func photo(of moment: Moment, side: CGFloat) async -> UIImage? {
         await picture(named: moment.fileName, side: side)

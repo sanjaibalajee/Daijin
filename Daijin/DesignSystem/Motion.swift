@@ -25,6 +25,14 @@ enum Motion {
     static func gentle(_ token: Animation, reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) -> Animation {
         reduceMotion ? fade : token
     }
+
+    /// The same tokens for UIKit views, such as the pins on the map.
+    static func animate(_ token: Animation, _ changes: @escaping () -> Void, completion: (() -> Void)? = nil) {
+        UIView.animate(gentle(token), changes: changes, completion: completion)
+    }
+
+    /// How long `fade` takes, for a step that has to wait for one.
+    static let fadeDuration: Duration = .milliseconds(200)
 }
 
 /// What the hand feels. Always through `sensoryFeedback`.

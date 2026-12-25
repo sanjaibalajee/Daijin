@@ -2,48 +2,124 @@ import DaijinCore
 import MapKit
 import SwiftUI
 
-/// The city, muted, with Apple's own places hidden. Pins, the place sheet and
-/// capture come with the next steps; until then this shows the map and nothing
-/// that pretends to be them.
+/// The first tab: the city with every place the user has been to or wants to
+/// go, the cat on the last one, and the way into search, profile and capture.
 struct MapView: View {
-    @Environment(AppModel.self) private var model
-    @State private var city = City.chennai
-    @State private var position = MapCameraPosition.region(City.chennai.region)
+    @Environment(AppModel.self) private var app
+    @State private var map: MapModel?
 
     var body: some View {
-        // The map runs under the status bar and the tab bar, but still knows
-        // where they are, so the city sits in the clear part and Apple's
-        // credit stays readable above the tabs.
+        ZStack {
+            if let map {
+                MapScreen(map: map)
+            } else {
+                Color.ground.ignoresSafeArea()
+            }
+        }
+        // The canvas is made once and not with every redraw of the tabs.
+        .onAppear { if map == nil { map = MapModel(app: app) } }
+    }
+}
+
+private struct MapScreen: View {
+    @Bindable var map: MapModel
+    @Environment(AppModel.self) private var app
+    @State private var wantsLocation = false
+    @State private var isLocationOff = false
+
+    private struct LoadKey: Equatable {
+        var journal: Int
+        var ledger: Int
+    }
+
+    var body: some View {
+        // The map runs under the status bar and the tab bar, and is told where
+        // they and the controls are, so Apple's credit stays readable.
         GeometryReader { screen in
-            Map(position: $position)
-                .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
-                .mapControlVisibility(.hidden)
-                .safeAreaPadding(screen.safeAreaInsets)
+            MapCanvasView(canvas: map.canvas, margins: margins(in: screen.safeAreaInsets))
                 .ignoresSafeArea()
         }
-        .accessibilityLabel("Map of \(city.name)")
-        .accessibilityIdentifier("map")
-        .task { await showLastCity() }
+        .overlay { MapChrome(map: map, locate: locate) }
+        .sheet(item: $map.sheet) { sheet in
+            switch sheet {
+            case .place: PlaceSheet(map: map)
+            case .search: PlaceSearchSheet(map: map)
+            case .profile: ProfileView(city: map.city)
+            }
+        }
+        .onChange(of: map.sheet) { map.sheetChanged() }
+        .task(id: LoadKey(journal: app.journalRevision, ledger: app.revision)) {
+            await map.load()
+            showAsked()
+        }
+        .onChange(of: app.placeToShow) { showAsked() }
+        .onChange(of: app.locator.access, initial: true) { _, access in
+            guard access == .allowed, !app.locator.isPretending else { return }
+            map.canvas.showUser()
+            if wantsLocation {
+                wantsLocation = false
+                map.locate()
+            }
+        }
+        .alert("Location is off for Daijin", isPresented: $isLocationOff) {
+            Button("Open Settings") {
+                if let settings = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(settings) }
+            }
+            Button("Not now", role: .cancel) {}
+        }
+        .sensoryFeedback(Haptic.selection, trigger: map.selections)
+        .sensoryFeedback(Haptic.cat, trigger: map.catLandings)
     }
 
-    /// Opens on the city of the last visit. Set once and without a flight, so
-    /// the map never moves under a finger.
-    private func showLastCity() async {
-        guard let place = try? await model.journal?.lastVisit(asOf: model.now)?.place,
-              let last = place.city ?? City.containing(place.coordinate), last != city
-        else { return }
-        city = last
-        position = .region(last.region)
+    /// Room for the top row of controls, and the bottom one above the tab bar.
+    private func margins(in safeArea: EdgeInsets) -> EdgeInsets {
+        EdgeInsets(
+            top: safeArea.top + Row.target + Space.medium,
+            leading: Space.page,
+            bottom: safeArea.bottom + MapChrome.captureSide + Space.medium,
+            trailing: Space.page
+        )
+    }
+
+    /// Location is asked for here and nowhere earlier.
+    private func locate() {
+        switch app.locator.access {
+        case .allowed: map.locate()
+        case .unknown:
+            wantsLocation = true
+            app.locator.ask()
+        case .refused: isLocationOff = true
+        }
+    }
+
+    /// Another tab asked for a place, or a debug launch did.
+    private func showAsked() {
+        if let id = app.placeToShow {
+            app.placeToShow = nil
+            map.show(id)
+        }
+        #if DEBUG
+        guard !MapDebug.isSpent else { return }
+        MapDebug.isSpent = true
+        if let name = UserDefaults.standard.string(forKey: "mapPlace") { map.show(named: name) }
+        switch UserDefaults.standard.string(forKey: "mapSheet") {
+        case "search": map.sheet = .search
+        case "profile": map.sheet = .profile
+        default: break
+        }
+        #endif
     }
 }
 
-extension City {
-    /// The whole city at a glance: about 28 km from top to bottom.
-    var region: MKCoordinateRegion {
-        MKCoordinateRegion(center: centre.location, latitudinalMeters: 28_000, longitudinalMeters: 28_000)
-    }
+#if DEBUG
+/// Debug launch arguments for looking at a screen without tapping there:
+/// `-mapCity bengaluru`, `-mapSpan 1500` (metres across), `-mapPlace "Kaapi Kadai"`,
+/// `-mapDetent medium|large`, `-mapPhoto 1`, `-mapSheet search|profile`, `-mapQuery text`.
+enum MapDebug {
+    /// They apply to the first map of a launch only.
+    static var isSpent = false
+    static var detent: String? { UserDefaults.standard.string(forKey: "mapDetent") }
+    static var opensPhoto: Bool { UserDefaults.standard.bool(forKey: "mapPhoto") }
+    static var query: String { UserDefaults.standard.string(forKey: "mapQuery") ?? "" }
 }
-
-extension Coordinate {
-    var location: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
-}
+#endif

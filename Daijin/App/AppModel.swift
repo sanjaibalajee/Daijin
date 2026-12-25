@@ -53,6 +53,20 @@ final class AppModel {
     /// Screens that could show `problem`, frontmost last. Managed by `presentsProblems()`.
     var problemPresenters: [UUID] = []
 
+    /// How often capture was asked for, from the button on the map or anywhere
+    /// else. The camera is not built yet; this is where it will start.
+    private(set) var captureRequests = 0
+    /// A place another screen wants shown on the map. The map takes it and clears it.
+    var placeToShow: Place.ID?
+    /// The place of a visit added just now. Its pin lands on the map, once.
+    private(set) var arrival: Arrival?
+
+    struct Arrival: Equatable {
+        var place: Place.ID
+        /// Tells two visits to the same place apart.
+        var count: Int
+    }
+
     /// The tab in front. Kept here so it outlives a change of ledger.
     var tab = MainTabs.Destination.map
     /// What Money has pushed, deepest last. Empty at its first page.
@@ -76,6 +90,8 @@ final class AppModel {
     let dueReminder: DueReminderModel
     /// Where a visit's photo and thumbnail are.
     let moments: MomentFiles
+    /// Where the iPhone is, once the user allowed it.
+    let locator: Locator
 
     @ObservationIgnored private var vault: LedgerVault?
     @ObservationIgnored private var journalVault: JournalVault?
@@ -89,6 +105,7 @@ final class AppModel {
     @ObservationIgnored private var requestedPeriod: SpendingPeriod?
     private static let ledgerKey = "activeLedger"
     private static let unitKey = "homeUnit"
+    private static let cityKey = "mapCity"
 
     init(configuration: LaunchConfiguration) {
         self.configuration = configuration
@@ -101,6 +118,7 @@ final class AppModel {
         nudge = NudgeModel(defaults: configuration.defaults, delivery: NotificationNudges())
         dueReminder = DueReminderModel(defaults: configuration.defaults, delivery: NotificationDues())
         moments = MomentFiles(journalDirectory: configuration.journalDirectory)
+        locator = Locator(pretending: configuration.location)
         tab = configuration.startTab
         moneyPath = configuration.startPath
         gmail.app = self
@@ -231,6 +249,32 @@ final class AppModel {
 
     /// A screen changed the journal, so the others catch up.
     func journalChanged() { journalRevision += 1 }
+
+    // MARK: - The map, from anywhere
+
+    /// The one way into capture: the map's button, a notice, a shortcut.
+    func startCapture() {
+        captureRequests += 1
+    }
+
+    /// Brings the map forward with this place's sheet open.
+    func showPlace(_ id: Place.ID) {
+        tab = .map
+        placeToShow = id
+    }
+
+    /// A visit was added at this place: the map reloads, its pin lands (or
+    /// bumps, if it was there) and the cat moves over.
+    func visitAdded(at place: Place.ID) {
+        arrival = Arrival(place: place, count: (arrival?.count ?? 0) + 1)
+        journalRevision += 1
+    }
+
+    /// The city the user last picked on the map, for a journal without visits.
+    var chosenCity: City? {
+        get { configuration.defaults.string(forKey: Self.cityKey).flatMap(City.init(rawValue:)) }
+        set { configuration.defaults.set(newValue?.rawValue, forKey: Self.cityKey) }
+    }
 
     /// Moves waiting taps, messages and notifications into the personal ledger. While the
     /// iPhone is locked they stay where they are, and the next unlock or launch

@@ -13,6 +13,8 @@ struct LaunchConfiguration {
     /// The tab in front when the app opens, and what `Money` has pushed.
     var startTab = MainTabs.Destination.map
     var startPath: [LedgerRoute] = []
+    /// Stands in for the iPhone's location, so a test never meets the system's question.
+    var location: Coordinate?
     var defaults: UserDefaults
     var gmail: GmailModel
     var wallet: WalletModel
@@ -28,7 +30,8 @@ struct LaunchConfiguration {
         // UI tests run against their own folder so they never touch a real ledger.
         if let name = testLedger, !name.isEmpty {
             // A test waits for every animation to end, dozens of times.
-            UIView.setAnimationsEnabled(false)
+            // `DAIJIN_KEEP_MOTION` leaves them on, to look at how things move.
+            if ProcessInfo.processInfo.environment["DAIJIN_KEEP_MOTION"] == nil { UIView.setAnimationsEnabled(false) }
             // Straight to the sample, to look at a screen without tapping there.
             if ProcessInfo.processInfo.environment["DAIJIN_OPEN_SAMPLE"] != nil {
                 UserDefaults(suiteName: "uitests.\(name)")?.set("demo", forKey: "activeLedger")
@@ -38,6 +41,7 @@ struct LaunchConfiguration {
                 journalDirectory: base.appending(path: "UITests/\(name)-journal", directoryHint: .isDirectory),
                 startTab: start.tab,
                 startPath: start.path,
+                location: pretendLocation,
                 defaults: UserDefaults(suiteName: "uitests.\(name)") ?? .standard,
                 // Tests never reach Google, whatever they tap.
                 gmail: .rehearsal(ProcessInfo.processInfo.environment["DAIJIN_FAKE_GMAIL"] ?? ""),
@@ -96,6 +100,12 @@ struct LaunchConfiguration {
     }
 
     #if DEBUG
+    /// `DAIJIN_FAKE_LOCATION=12.97,77.59`: where the iPhone pretends to be.
+    private static var pretendLocation: Coordinate? {
+        let parts = (ProcessInfo.processInfo.environment["DAIJIN_FAKE_LOCATION"] ?? "").split(separator: ",").compactMap { Double($0) }
+        return parts.count == 2 ? Coordinate(latitude: parts[0], longitude: parts[1]) : nil
+    }
+
     /// An automation launches the app without a test's environment. A test that
     /// needs this leaves its ledger's name behind, for exactly one such launch.
     private static var testLedger: String? {

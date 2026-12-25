@@ -22,6 +22,11 @@ The app opens on the map. Debug builds accept the launch argument `-startTab jou
 that tab, and `-startTab activity` or `-startTab review` for those pages inside Money. The tests of the money flows
 start on Money this way (`UITests/Shell.swift`).
 
+To look at a map screen without tapping there, debug builds also take `-mapCity bengaluru`, `-mapSpan 1500` (metres
+across), `-mapPlace "Kaapi Kadai"` (opens that place's sheet), `-mapDetent medium` or `large`, `-mapPhoto 1` (opens its
+first photo), `-mapSheet search` or `profile`, and `-mapQuery text`. `DAIJIN_FAKE_LOCATION=12.97,77.59` pretends the iPhone
+is there without asking for location, and `DAIJIN_KEEP_MOTION=1` leaves animations on under a test ledger.
+
 To run against a pretend mailbox, set the environment variables `DAIJIN_TEST_LEDGER=anything` and
 `DAIJIN_FAKE_GMAIL=alerts` (or `signed`, `cards`, `people`, `empty`, `adverts`, `expiring`, `offline`, `refused`, `slow`). Every
 alert in it is synthetic. `DAIJIN_OPEN_SAMPLE=1` opens the sample ledger and its journal, and `DAIJIN_NUDGE_SOON=1` sends
@@ -79,10 +84,15 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 
 ## Layout
 
-- `App/` — App entry point, the three tabs (`Map`, `Journal`, `Money`), dependency wiring, and `MomentFiles`, which finds a visit's photo
+- `App/` — App entry point, the three tabs (`Map`, `Journal`, `Money`), dependency wiring, `MomentFiles`, which finds a visit's
+  photo, and `Locator`, which asks where the iPhone is, and only once the locate button is tapped
 - `DesignSystem/` — Tokens (`Type.swift`: six kinds of text; `Motion.swift`: four curves and the haptics; `Theme.swift`: space,
-  corners, row sizes), the card-free `Page`, the cat, Liquid Glass controls, reusable rows
-- `Features/Map/` — The city, muted, with Apple's own places hidden. Pins, the place sheet and capture are not built yet
+  corners, row sizes), the card-free `Page`, the cat, Liquid Glass controls, reusable rows, and what every tab shows a visit
+  with: `MomentPhoto`, the black `PhotoViewer` with its zoom transition, and the stamps (`StampMark`)
+- `Features/Map/` — The city, muted, with Apple's own places hidden. `MapCanvas` owns the `MKMapView`, `PinArt` draws every pin
+  as a plain image, `MapModel` decides what is shown, `MapChrome` is the glass on top (city, search, profile, locate, capture,
+  the week). `PlaceSheet` is a place at three heights and `PlaceSearch` the search sheet. The camera itself is not built yet
+- `Features/Profile/` — The sheet behind the map's profile button: the city, places and visits, "Amounts: Only you", and Settings
 - `Features/Journal/` — This month's visits: the photo when there is one, and two lines. The grid, viewer and recap are not built yet
 - `Features/Home/` — The `Money` tab. Review's row, then a week or month: total, budget, chart, categories, ways to pay, money in and out, habits, merchants, and the entries behind every figure
 - `Features/Cards/` — The user's cards with limit, bill and due date, a card's own page, and the sheets that save a bill or a limit
@@ -111,6 +121,14 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   only the photos it names. "Erase my ledger" empties both journals and removes every photo.
 - `MomentFiles` turns a photo's name into a file: one that starts with `sample-` ships with the app, any other is in
   `Journal/Moments/`. It decodes pictures off the main thread at the size asked for and keeps them in memory.
+- The map draws three kinds of place: the journal's own (`mapPins`), and the starter places the user has no history with.
+  It reloads when `AppModel.journalRevision` or the ledger's revision changes. A pin's picture depends on how close the map
+  is (`MapTier`): a dot, a round photo, a photo with its name.
+- `AppModel.startCapture()` is the one way into capture, from the map's button and later the strip. Today it only counts
+  the request (`captureRequests`). `AppModel.showPlace(_:)` brings the map forward with that place's sheet open, and
+  `AppModel.visitAdded(at:)` reloads the journal's screens and has that place's pin land with the cat.
+- From Apple's search only a place's identifier, the name the user picked and the coordinate are kept. Its area and
+  category are asked for again each time the place is shown (`AppleDetails`).
 - `AppModel.tab` is the tab in front and `AppModel.moneyPath` what Money has pushed. A reminder, or "Open Review" in a
   source's settings, changes those two and nothing else.
 - `SpendingLedger.lines(matching:)` in `DaijinCore` is the only definition of spending. Views only add up lines and days that came from it.

@@ -2,10 +2,12 @@ import SwiftUI
 
 extension View {
     /// Liquid Glass on iOS 26 and later, a standard material before that.
+    ///
+    /// - Parameter isInteractive: For a control: the glass answers the finger.
     @ViewBuilder
-    func floatingSurface(in shape: some InsettableShape = .capsule) -> some View {
+    func floatingSurface(in shape: some InsettableShape = .capsule, isInteractive: Bool = false) -> some View {
         if #available(iOS 26, *) {
-            glassEffect(.regular, in: shape)
+            glassEffect(.regular.interactive(isInteractive), in: shape)
         } else {
             background(.regularMaterial, in: shape)
                 .overlay { shape.strokeBorder(.separator) }
@@ -34,6 +36,17 @@ extension View {
                 .padding(.vertical, Space.small)
                 .frame(maxWidth: .infinity)
                 .background(floats ? Color.clear : Color.ground)
+        }
+    }
+
+    /// A sheet that leaves the map showing above it. Where there is glass the
+    /// system draws the sheet on it; before that it stands on the page's colour.
+    @ViewBuilder
+    func groundedSheet() -> some View {
+        if #available(iOS 26, *) {
+            self
+        } else {
+            presentationBackground(Color.ground)
         }
     }
 

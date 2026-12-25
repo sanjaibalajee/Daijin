@@ -28,8 +28,12 @@ struct DaijinApp: App {
         UITabBar.appearance().standardAppearance = bar
         // The map never scrolls, so its bar is always the "at the edge" one, and
         // before iOS 26 that would be a bar with nothing behind it over the map.
-        // The glass bar still draws the count in red there: not solved yet.
         UITabBar.appearance().scrollEdgeAppearance = bar
+        // The glass bar takes the count's colours from the item, not from the bar.
+        UITabBarItem.appearance().badgeColor = .label
+        for state in [UIControl.State.normal, .selected] {
+            UITabBarItem.appearance().setBadgeTextAttributes([.foregroundColor: UIColor.systemBackground], for: state)
+        }
     }
 
     var body: some Scene {
