@@ -289,8 +289,8 @@ final class CaptureFlowTests: XCTestCase {
 
         XCTAssertTrue(app.buttons["keep"].waitForExistence(timeout: 90))
         XCTAssertEqual(app.buttons["look-place"].label, "Third Wave Coffee")
-        // The amount is known, small and last.
-        XCTAssertEqual(label(of: "look-facts"), "Indiranagar · ₹425")
+        // The amount is known, small and last, and says the bank has yet to confirm it.
+        XCTAssertEqual(label(of: "look-facts"), "Indiranagar · ₹425 awaiting")
         capture("look-paid")
         app.buttons["keep"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["stamp-earned"].waitForExistence(timeout: 90))
@@ -342,7 +342,7 @@ final class CaptureFlowTests: XCTestCase {
         capture("choices-paid")
         jannal.tap()
         XCTAssertTrue(app.buttons["look-place"].waitForExistence(timeout: 90))
-        XCTAssertEqual(label(of: "look-facts"), "Mylapore · ₹425")
+        XCTAssertEqual(label(of: "look-facts"), "Mylapore · ₹425 awaiting")
         app.buttons["keep"].tap()
         tap(app.buttons["stamp-done"])
 
