@@ -11,7 +11,11 @@ struct AcknowledgementsView: View {
             notice("Sample photos", text: Self.samplePhotos ?? "Wikimedia Commons, CC0 1.0")
             notice("GRDB.swift 7.12.1", file: "GRDB-LICENSE", fallback: "MIT License. Copyright (C) 2015-2025 Gwendal Roué")
             notice("GoogleUtilities, network code", file: "LOGGER-LICENSE", fallback: "MIT License. Copyright (c) 2017 Landon J. Fuller")
+            notice("supabase-swift 2.56.0", file: "SUPABASE-LICENSE", fallback: "MIT License. Copyright (c) 2021 Supabase")
+            notice(Self.pointFree.formatted(.list(type: .and)), file: "POINTFREE-LICENSE", fallback: "MIT License. Copyright (c) 2021-2023 Point-Free, Inc.")
             notice(Self.google.formatted(.list(type: .and)), file: "APACHE-2.0-LICENSE", fallback: "Apache License 2.0")
+            // The Apache licence above is theirs too.
+            notice(Self.swift.formatted(.list(type: .and)), file: "SWIFT-PACKAGES-NOTICE", fallback: "Apache License 2.0. Copyright Apple Inc. and the project authors")
         }
         .navigationTitle("Acknowledgements")
         .navigationBarTitleDisplayMode(.inline)
@@ -22,6 +26,12 @@ struct AcknowledgementsView: View {
         "GoogleSignIn-iOS 9.2.0", "AppAuth-iOS 2.1.0", "GTMAppAuth 5.0.0", "gtm-session-fetcher 3.5.0",
         "GoogleUtilities 8.1.6", "App Check 11.3.2", "Google interop 101.0.0", "Promises 2.4.1",
     ]
+
+    /// What the places server's client brings along.
+    private static let pointFree = [
+        "swift-concurrency-extras 1.4.3", "swift-clocks 1.1.2", "xctest-dynamic-overlay 1.13.1", "swift-issue-reporting 2.1.2",
+    ]
+    private static let swift = ["swift-http-types 1.9.0", "swift-crypto 5.4.0", "swift-asn1 1.8.1"]
 
     private func notice(_ title: String, file: String, fallback: String) -> some View {
         notice(title, text: Self.text(file, "txt") ?? fallback)

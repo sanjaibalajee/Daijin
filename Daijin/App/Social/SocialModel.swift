@@ -106,6 +106,8 @@ final class SocialModel {
     var handle: String { me?.session.handle ?? "" }
     var displayName: String { me?.session.displayName ?? "" }
     var isSample: Bool { line?.kind == .demo }
+    /// Someone has an account here, whether or not the server can be reached.
+    var isSignedIn: Bool { [.ready, .unfinished, .unreachable].contains(phase) }
 
     /// The sample lives in its own time.
     private var clock: Date { line?.kind == .demo ? app?.now ?? .now : .now }

@@ -129,7 +129,7 @@ struct PersonView: View {
                 .frame(minHeight: Row.target)
                 ForEach(showsAllPlaces || places.count <= Self.fewPlaces + 1 ? places : Array(places.prefix(Self.fewPlaces))) { place in
                     let spot = SharedSpot(place)
-                    Button { if !app.showOnMap(spot) { spotShown = spot } } label: { PlaceRow(facts: app.social.facts(spot), visits: place.visitCount) }
+                    Button { if !app.showOnMap(spot) { spotShown = spot } } label: { FriendPlaceRow(facts: app.social.facts(spot), visits: place.visitCount) }
                         .buttonStyle(PressableStyle())
                         .accessibilityHint("Shows the place on the map")
                         .accessibilityIdentifier("person-place")
@@ -141,7 +141,7 @@ struct PersonView: View {
 }
 
 /// What kind of place, its name, and where.
-private struct PlaceRow: View {
+private struct FriendPlaceRow: View {
     var facts: SpotFacts
     var visits: Int
     @Environment(\.dynamicTypeSize) private var typeSize

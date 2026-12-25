@@ -164,7 +164,7 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   whenever the app comes forward. An eating-out payment at a known place becomes a visit that way. The starter places it
   knows are read once from `Resources/Places/places-*.json` (`AppModel.catalogue`).
 - The sample journal is loaded whenever the sample ledger is. Clearing the sample empties the sample journal and removes
-  only the photos it names. "Erase my ledger" empties both journals and removes every photo.
+  only the photos it names. "Erase everything" empties both journals and removes every photo.
 - `MomentFiles` turns a photo's name into a file: one that starts with `sample-` ships with the app, any other is in
   `Journal/Moments/`. It decodes pictures off the main thread at the size asked for and keeps them in memory.
 - The map draws three kinds of place: the journal's own (`mapPins`), and the starter places the user has no history with.
@@ -254,7 +254,7 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - Joining shares nothing from before. That is the last question of the sign-in, "No" unless changed, and until it is answered
   nothing is sent. Changing it later is in the Friends account.
 - Signing out or deleting the account empties the Friends file and its pictures, and touches neither journal nor ledger.
-  "Erase my ledger" signs out first, then empties the journal: the other way round would take back every shared visit. The
+  "Erase everything" signs out first, then empties the journal: the other way round would take back every shared visit. The
   account stays on the server until it is deleted in Friends.
 - A friend's picture is a `Moment` named by its path on the server. `MomentFiles.elsewhere` fetches it through
   `SocialSync.photo(at:)`, so `MomentPhoto` and the photo viewer show it like any other.

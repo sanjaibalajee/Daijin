@@ -35,8 +35,8 @@ for the four Point-Free packages, each with its own copyright line) and
 [`SWIFT-PACKAGES-NOTICE.txt`](Daijin/Resources/SWIFT-PACKAGES-NOTICE.txt), the
 NOTICE files of swift-http-types, swift-crypto and swift-asn1 word for word.
 Their licence is the Apache-2.0 text already shipped. Each licence was read in
-the checkout the build resolves, at the versions above. The three files are in
-the app bundle; the Acknowledgements screen does not list them yet.
+the checkout the build resolves, at the versions above. The Acknowledgements
+screen lists all three.
 
 ## Starter places data
 
