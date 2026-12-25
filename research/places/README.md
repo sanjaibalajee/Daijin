@@ -152,7 +152,23 @@ Stop after each step with tests passing.
 - [x] 6 Journal, viewer, stamps, recap
 - [x] 7 Friends with a pretend server
 - [x] 8 Sign-in and the real server (authentication)
-- [ ] 9 Screenshots and reviews
+- [ ] 9 Screenshots and reviews. In this order:
+  - [ ] Every screen test once on the combined code. Since the steps were put together only the ones that were touched ran.
+        Build once with `build-for-testing`, then `-parallel-testing-enabled NO test-without-building`, a class at a time.
+        The old money tests (`MessageFlow`, `ShortcutsRun`, `Statement`, `Wallet`) last ran at step 3.
+  - [ ] A Release build
+  - [ ] Pictures of the four tabs, a place with friends, a visit's page, the place search, adding a place and the camera's
+        look, in light, dark and the largest text. Look at them, then polish.
+  - [ ] The `reviewer` agent on the whole branch, then a pull request into `main`
+- [ ] Rough edges already known:
+  - [ ] The dark map has a navy cast, and pins can sit under the week strip
+  - [ ] "Sample" is a second capsule next to the city
+  - [ ] The photo viewer closes onto the photo it opened from, also after swiping far away, and doesn't name the friend
+  - [ ] The undo message may cover a caption; the camera's hint is partly hidden at the largest text
+  - [ ] The recap is blank for a moment on a cold start
+  - [ ] "Keep them to myself" takes back earlier shares when someone signs in again
+  - [ ] Shares still to be taken back are forgotten when everything is erased offline
+  - [ ] A second phone tells the server today's date for the agreement, not the day it was given
 - [ ] Later: Home and Lock Screen widget, "a year ago today", neighbourhood scratch map, shared table, printed year book,
       front-and-back photo, Google sign-in, a Live Activity for the window
 
