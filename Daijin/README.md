@@ -27,6 +27,13 @@ across), `-mapPlace "Kaapi Kadai"` (opens that place's sheet), `-mapDetent mediu
 first photo), `-mapSheet search` or `profile`, and `-mapQuery text`. `DAIJIN_FAKE_LOCATION=12.97,77.59` pretends the iPhone
 is there without asking for location, and `DAIJIN_KEEP_MOTION=1` leaves animations on under a test ledger.
 
+Capture has its own: `-captureState camera` (the camera, no payment), `window` (the camera with a payment's half hour
+running and the place named), `look` (the look before keeping, as at the first photo ever), `choices` (the look step with
+three places to pick from), `stamp` and `regular` (a kept visit's stamp landing) and `strip` (the map with the capture strip).
+`-capturePlace "Kaapi Kadai"` says which place it is about and `-capturePhoto cappuccino` which sample picture the pretend
+camera starts with. `-captureCamera refused` or `unavailable` shows the camera screen without a camera. The simulator has no
+camera, so it always gets the pretend one, as every test ledger does.
+
 To run against a pretend mailbox, set the environment variables `DAIJIN_TEST_LEDGER=anything` and
 `DAIJIN_FAKE_GMAIL=alerts` (or `signed`, `cards`, `people`, `empty`, `adverts`, `expiring`, `offline`, `refused`, `slow`). Every
 alert in it is synthetic. `DAIJIN_OPEN_SAMPLE=1` opens the sample ledger and its journal, and `DAIJIN_NUDGE_SOON=1` sends
@@ -85,13 +92,19 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 ## Layout
 
 - `App/` — App entry point, the three tabs (`Map`, `Journal`, `Money`), dependency wiring, `MomentFiles`, which finds a visit's
-  photo, and `Locator`, which asks where the iPhone is, and only once the locate button is tapped
+  photo and writes a new one, and `Locator`, which asks where the iPhone is, and only once the locate button is tapped or the
+  camera opens. Capture lives here too: `Camera.swift` (the `CameraService` protocol, the live `CaptureService` actor around
+  `AVCaptureSession`, and `ScriptedCamera`, which hands back the sample pictures), `CaptureModel` (a payment's half hour, the
+  strip and the reminder), `CaptureSession` (one opening of the camera, up to the kept visit) and `PlaceFinder`
 - `DesignSystem/` — Tokens (`Type.swift`: six kinds of text; `Motion.swift`: four curves and the haptics; `Theme.swift`: space,
   corners, row sizes), the card-free `Page`, the cat, Liquid Glass controls, reusable rows, and what every tab shows a visit
   with: `MomentPhoto`, the black `PhotoViewer` with its zoom transition, and the stamps (`StampMark`)
 - `Features/Map/` — The city, muted, with Apple's own places hidden. `MapCanvas` owns the `MKMapView`, `PinArt` draws every pin
   as a plain image, `MapModel` decides what is shown, `MapChrome` is the glass on top (city, search, profile, locate, capture,
-  the week). `PlaceSheet` is a place at three heights and `PlaceSearch` the search sheet. The camera itself is not built yet
+  the week or the capture strip). `PlaceSheet` is a place at three heights and `PlaceSearch` the search sheet
+- `Features/Capture/` — The black camera screen (`CaptureView`: viewfinder, shutter with its ring, flip, flash, and the stamp
+  landing), the look before keeping (`LookView`: photo, place or choices, what you had, `Keep` and `Retake`, and the search
+  for a place) and `CaptureStrip`, which the map shows while a payment waits for its photo
 - `Features/Profile/` — The sheet behind the map's profile button: the city, places and visits, "Amounts: Only you", and Settings
 - `Features/Journal/` — This month's visits: the photo when there is one, and two lines. The grid, viewer and recap are not built yet
 - `Features/Home/` — The `Money` tab. Review's row, then a week or month: total, budget, chart, categories, ways to pay, money in and out, habits, merchants, and the entries behind every figure
@@ -100,7 +113,7 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - `Features/Review/` — Unknown merchants, possible duplicates, transfers/refunds, card bills and limits, and all payments to people at once. Opens from the first row of Money, and the Money tab carries its count
 - `Features/Settings/` — Accounts, sources, Gmail connection and preview, the sources that use Shortcuts, statements, remembered merchants, demo, export/erase
 - `Features/GetStarted/`, `Features/Editor/` — First launch; add and edit sheet
-- `Intents/` — “Record Wallet tap”, “Add Wallet notification”, “Add bank app notification”, “Add bank SMS” and “Add bank email”, which the user's Shortcuts automations run, and sample actions that add nothing
+- `Intents/` — “Record Wallet tap”, “Add tap location”, “Add Wallet notification”, “Add bank app notification”, “Add bank SMS” and “Add bank email”, which the user's Shortcuts automations run, and sample actions that add nothing
 - `Shortcuts/` — Makes the ready shortcuts. Not shipped in the app
 - `Config/` — `Info.plist`, the Google client ID and your developer team
 - `Resources/` — Asset catalog, privacy manifest, licence text, the starter places (`Places/`) and the sample journal's
@@ -124,9 +137,38 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - The map draws three kinds of place: the journal's own (`mapPins`), and the starter places the user has no history with.
   It reloads when `AppModel.journalRevision` or the ledger's revision changes. A pin's picture depends on how close the map
   is (`MapTier`): a dot, a round photo, a photo with its name.
-- `AppModel.startCapture()` is the one way into capture, from the map's button and later the strip. Today it only counts
-  the request (`captureRequests`). `AppModel.showPlace(_:)` brings the map forward with that place's sheet open, and
-  `AppModel.visitAdded(at:)` reloads the journal's screens and has that place's pin land with the cat.
+- `AppModel.startCapture()` is the one way into capture from a screen: the map's button and the strip. `AppModel.showPlace(_:)`
+  brings the map forward with that place's sheet open, and `AppModel.visitAdded(at:)` reloads the journal's screens and has
+  that place's pin land with the cat.
+- The camera is a full-screen cover on `RootView`, shown while `AppModel.capture.session` is set. A `CaptureSession` holds
+  the photo in memory from the shutter to `Keep`. Only `Keep` writes: `MomentFiles.write` makes `<id>.heic` (2,048 pixels on
+  the long edge) and `<id>.thumb.heic` (400) from the pixels alone, each under a temporary name and then moved into place,
+  so no location or device data reaches a file. Then the visit's row is added with the file's SHA-256, and the fix in the
+  row only. `JournalKeeper` runs, the cover closes and the pin lands. A first or fifth visit shows its stamp landing first.
+  Between camera, look and stamp the new stage stands whole under the old one, which fades away (`uncovered(at:)`): fading
+  both left a black screen for as long as the new one took to draw. The sample ledger always gets the pretend camera, also on
+  an iPhone, and the user's own journal never does there.
+- The place of a photo comes from `PlaceFinder`: a fix from `Locator` taken while the camera is open (failing that, where
+  Shortcuts said the tap was), the journal's places, the starter places nearby and Apple's places to eat and drink, scored by
+  `PlaceMatcher`. A clear winner is taken. Otherwise up to three are offered with search, and the pick is remembered for the
+  payment's shop (`rememberShop`). From Apple only the identifier and the name are kept, with the user's own spot. A test
+  ledger never asks Apple. Without any place the visit is kept without one.
+- A payment opens a `CaptureWindow` in the user's own journal, keyed by the tap's or the message's own ID
+  (`CaptureModel.paymentReported`): every Apple Pay tap unless the shop is known for something else, and a bank message only
+  for a shop the user has placed before, paid at within the last half hour by the bank's clock. While it is open the map shows
+  `CaptureStrip` instead of the week, and the shutter's ring runs down. A second report of the same payment shares the window
+  and asks for nothing, and the same shop within half an hour is asked about once. A payment `JournalKeeper` has already tied
+  to a photo taken before it asks for nothing either.
+- Settings > Photo reminder is off until the user turns it on, which is when iOS asks about notifications. Then the first
+  report of a payment posts "Take your photo" and nothing else, time-sensitive where the app has that entitlement. Tapping
+  it opens the camera with animations off (`CaptureModel.openFromNotice`).
+- “Record Wallet tap” takes an optional Location. The ready Apple Pay shortcut records the tap first and only then runs Get
+  Current Location and “Add tap location”, because Shortcuts stops at an action that fails and a location is not always to be
+  had. A tap recorded without one gets its place from the shutter.
+- Photo files follow the journal's order: rows first, then files. A deleted visit's files stay until the next launch, when
+  `AppModel` sweeps what the user's own journal discarded (`filesToSweep`, remove, `didSweep`), and any photo file over an hour
+  old that no visit names, such as one written just before the app ended (`removeStrays`). Clearing the sample and erasing
+  remove the files the journals name as they empty.
 - From Apple's search only a place's identifier, the name the user picked and the coordinate are kept. Its area and
   category are asked for again each time the place is shown (`AppleDetails`).
 - `AppModel.tab` is the tab in front and `AppModel.moneyPath` what Money has pushed. A reminder, or "Open Review" in a
@@ -174,6 +216,8 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - Later adapters implement the protocols in `DaijinCore/Sources/ObservationSource.swift`.
 
 Phases 1 to 6 of [`BUILD_PLAN.md`](../BUILD_PLAN.md) are implemented. Gmail sign-in and forwarded Axis alerts work on an
-iPhone, and the email reader was checked against a year of real Axis and HSBC mail. Not tested yet: Apple Pay with a real tap,
+iPhone, and the email reader was checked against a year of real Axis and HSBC mail. Capture runs in the simulator with the
+pretend camera only: the real camera, the hardware buttons, a location handed over by Shortcuts and the notification on a
+locked iPhone need an iPhone. Not tested yet: Apple Pay with a real tap,
 notifications, SMS and Mail automations with real messages on an iPhone (also while locked), statements with a real file, the weekly
 and the bill reminder on an iPhone, and whether forwarding from iCloud keeps the bank's signature.

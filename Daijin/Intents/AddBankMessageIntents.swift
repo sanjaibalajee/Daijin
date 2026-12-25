@@ -124,19 +124,24 @@ enum BankMessageProblem: Error, CustomLocalizedStringResourceConvertible {
     static func answer(
         _ model: MessageModel, in app: AppModel, isEmpty text: String?, _ read: (Date) -> BankDelivery.Reading
     ) async throws -> IntentDialog {
-        let isSaved: Bool
+        let saved: BankDelivery?
         do {
             if model.inbox.isOn, text?.allSatisfy(\.isWhitespace) ?? true { throw empty }
-            isSaved = try model.save(read)
+            saved = try model.keep(read)
         } catch let problem as BankMessageProblem {
             throw problem
         } catch {
             throw error as? MessageInboxError == .turnedOff ? turnedOff : notSaved
         }
-        guard isSaved else { return "Nothing to add" }
+        guard let saved else { return "Nothing to add" }
         // It is on disk now. Adding it to the ledger may have to wait for the
         // iPhone to be unlocked, and that is fine.
         await app.takeInWaiting()
+        // A payment just made at a shop the user has placed before opens the
+        // half hour for its photo, as a tap does. Anything else asks for nothing.
+        if let report = saved.captureReport {
+            await app.capture.paymentReported(report, needsRememberedShop: true)
+        }
         return "Saved in Daijin"
     }
 }

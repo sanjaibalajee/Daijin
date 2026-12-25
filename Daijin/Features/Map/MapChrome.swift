@@ -2,7 +2,8 @@ import DaijinCore
 import SwiftUI
 
 /// The controls that float on the map: the city top left, search and profile
-/// top right, locate and capture bottom right, and the week above the tab bar.
+/// top right, locate and capture bottom right, and above the tab bar the week,
+/// or the capture strip while a payment waits for its photo.
 struct MapChrome: View {
     @Bindable var map: MapModel
     var locate: () -> Void
@@ -85,7 +86,12 @@ struct MapChrome: View {
 
     private var bottom: some View {
         HStack(alignment: .bottom, spacing: Space.medium) {
-            if let week = map.week {
+            if let window = app.capture.strip {
+                // A payment's half hour takes the week's place while it runs.
+                CaptureStrip(window: window)
+                    .padding(.bottom, (Self.captureSide - Row.target) / 2)
+                    .fades()
+            } else if let week = map.week {
                 WeekStrip(week: week) { app.tab = .journal }
                     // In line with the middle of the capture button.
                     .padding(.bottom, (Self.captureSide - Row.target) / 2)
@@ -109,6 +115,7 @@ struct MapChrome: View {
             }
         }
         .motion(Motion.fade, value: map.week)
+        .motion(Motion.fade, value: app.capture.strip?.sourceItemID)
     }
 }
 

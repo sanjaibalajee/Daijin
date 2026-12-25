@@ -15,6 +15,8 @@ struct LaunchConfiguration {
     var startPath: [LedgerRoute] = []
     /// Stands in for the iPhone's location, so a test never meets the system's question.
     var location: Coordinate?
+    /// The iPhone's camera, or one that hands back pictures the app ships.
+    var camera = CameraChoice.whatIsThere
     var defaults: UserDefaults
     var gmail: GmailModel
     var wallet: WalletModel
@@ -42,6 +44,8 @@ struct LaunchConfiguration {
                 startTab: start.tab,
                 startPath: start.path,
                 location: pretendLocation,
+                // Tests never open a real camera, wherever they run.
+                camera: .scripted,
                 defaults: UserDefaults(suiteName: "uitests.\(name)") ?? .standard,
                 // Tests never reach Google, whatever they tap.
                 gmail: .rehearsal(ProcessInfo.processInfo.environment["DAIJIN_FAKE_GMAIL"] ?? ""),
