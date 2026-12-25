@@ -40,7 +40,7 @@ struct SpotSheet: View {
                             Label("Want to go", systemImage: isSaved ? "bookmark.fill" : "bookmark")
                                 .frame(maxWidth: .infinity, minHeight: Row.target - 14)
                         }
-                        .disabled(isSaved)
+                        .disabled(isSaved || !facts.isNamed)
                         .accessibilityValue(isSaved ? "Saved" : "Not saved")
                         .accessibilityIdentifier("spot-save")
                         Button { directions(to: coordinate, name: facts.name) } label: {

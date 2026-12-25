@@ -11,9 +11,14 @@ struct MomentPhoto: View {
     @State private var image: UIImage?
     @State private var side: CGFloat = 0
 
+    /// The last try found nothing: a friend's photo that didn't get here.
+    @State private var isMissing = false
+
     private struct LoadKey: Equatable {
         var name: String
         var side: CGFloat
+        /// Counts up with every round of news from friends, while there is no picture.
+        var attempt: Int
     }
 
     var body: some View {
@@ -26,9 +31,12 @@ struct MomentPhoto: View {
             }
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { side = $0 }
-            .task(id: LoadKey(name: moment.fileName, side: side)) {
+            .task(id: LoadKey(name: moment.fileName, side: side, attempt: isMissing ? model.social.revision : 0)) {
                 guard side > 0 else { return }
-                image = await model.moments.photo(of: moment, side: side)
+                let loaded = await model.moments.photo(of: moment, side: side)
+                guard !Task.isCancelled else { return }
+                image = loaded
+                isMissing = loaded == nil
             }
             .accessibilityElement()
             .accessibilityLabel("Photo, \(place)")
@@ -42,11 +50,24 @@ extension Money {
     var wholeRupees: String { Money.inr(paise: (minorUnits + 50) / 100 * 100).formatted() }
 }
 
-extension VisitPayment {
-    /// What to print beside a visit: whole rupees, and only what the ledger
-    /// counts or still awaits. `nil` for a payment that adds nothing.
+extension SpendingTotal {
+    /// What to print beside a photo: whole rupees, and only what the ledger
+    /// counts or still awaits. `nil` for what adds nothing.
     var besideAPhoto: String? {
-        if spent.confirmed.minorUnits > 0 { return spent.confirmed.wholeRupees }
-        return spent.awaiting.minorUnits > 0 ? "\(spent.awaiting.wholeRupees) awaiting" : nil
+        if confirmed.minorUnits > 0 { return confirmed.wholeRupees }
+        return awaiting.minorUnits > 0 ? "\(awaiting.wholeRupees) awaiting" : nil
     }
+
+    /// The same when heard, where "awaiting" alone says little.
+    var spokenBesideAPhoto: String? {
+        if confirmed.minorUnits > 0 { return confirmed.wholeRupees }
+        return awaiting.minorUnits > 0 ? "\(awaiting.wholeRupees), awaiting confirmation" : nil
+    }
+}
+
+extension VisitPayment {
+    var besideAPhoto: String? { spent.besideAPhoto }
+
+    /// For VoiceOver, where the check beside the amount is a word.
+    var spoken: String { ["paid", spent.spokenBesideAPhoto].compactMap(\.self).joined(separator: " ") }
 }

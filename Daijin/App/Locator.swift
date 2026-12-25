@@ -71,12 +71,14 @@ final class Locator: NSObject, CLLocationManagerDelegate {
     /// Where the iPhone is now, and how many metres that may be off by. Waits
     /// a moment for a first or a better fix, and gives `nil` when location is
     /// off or nothing came: the user then says where they are.
+    ///
+    /// Only between `startFixing` and `stopFixing`. It never starts the search
+    /// itself, so none outlives the camera.
     func fix(waitingUpTo patience: Duration = .seconds(3)) async -> PlaceMatcher.Fix? {
         if isPretending { return lastKnown.map { PlaceMatcher.Fix(coordinate: $0, accuracy: 10) } }
-        guard access == .allowed else { return nil }
-        startFixing()
+        guard isFixing else { return nil }
         let deadline = ContinuousClock.now + patience
-        while ContinuousClock.now < deadline {
+        while isFixing, ContinuousClock.now < deadline {
             // Good enough to tell two doors apart, and not from before the camera opened.
             if let newest, newest.fix.accuracy <= 35 { return newest.fix }
             do { try await Task.sleep(for: .milliseconds(150)) } catch { break }

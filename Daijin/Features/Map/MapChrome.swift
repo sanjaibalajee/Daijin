@@ -126,16 +126,14 @@ private struct WeekStrip: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 0) {
-                Text("This week").fontWeight(.semibold)
-                Text(" · \(places)").foregroundStyle(Color.secondaryInk)
-                if week.spent.minorUnits > 0 {
-                    Text(" · \(week.spent.wholeRupees)").foregroundStyle(Color.secondaryInk).monospacedDigit()
-                }
+            // With money still awaiting there is more to say than room: the week then goes without its name.
+            ViewThatFits(in: .horizontal) {
+                line(isNamed: true)
+                if week.spent.awaiting.minorUnits > 0 { line(isNamed: false) }
+                line(isNamed: true).minimumScaleFactor(0.8)
             }
             .font(TextRole.sub.font)
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
             .padding(.horizontal, Space.medium)
             .frame(minHeight: Row.target)
             .contentShape(.capsule)
@@ -148,11 +146,27 @@ private struct WeekStrip: View {
         .accessibilityIdentifier("week-strip")
     }
 
+    private func line(isNamed: Bool) -> some View {
+        HStack(spacing: 0) {
+            if isNamed { Text("This week").fontWeight(.semibold) }
+            Text(((isNamed ? [""] : []) + [places] + figures).joined(separator: " · "))
+                .foregroundStyle(Color.secondaryInk)
+                .monospacedDigit()
+        }
+    }
+
     private var places: String { week.places == 1 ? "1 place" : "\(week.places) places" }
 
-    private var spoken: String {
-        week.spent.minorUnits > 0 ? "This week, \(places), \(week.spent.wholeRupees)" : "This week, \(places)"
+    /// What was spent, and what the bank hasn't confirmed yet, as on Money.
+    private var figures: [String] {
+        let spent = week.spent
+        return [
+            spent.confirmed.minorUnits > 0 ? spent.confirmed.wholeRupees : nil,
+            spent.awaiting.minorUnits > 0 ? "\(spent.awaiting.wholeRupees) awaiting" : nil,
+        ].compactMap(\.self)
     }
+
+    private var spoken: String { (["This week", places] + figures).joined(separator: ", ") }
 }
 
 /// A round control on glass, 44 points across.

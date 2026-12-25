@@ -397,6 +397,95 @@ struct SocialTakeBackTests {
         #expect(try await asha.store.shareStatus(of: coffee.id) == .shared)
     }
 
+    // MARK: - Two phones, and changes of mind
+
+    @Test("A visit taken back on one phone stays taken back when another phone edits it before it has heard the whole story")
+    func takenBackElsewhere() async throws {
+        let server = server()
+        let phone = try await Handset.joined("phone", as: "me", on: server), tablet = try await Handset.joined("tablet", as: "me", on: server)
+        let asha = try await Handset.joined("asha", on: server)
+        let id = Visit.ID.make()
+        try await phone.visit(id)
+        try await tablet.visit(id)
+        try await phone.share()
+        try await tablet.sync.pull(now: t)
+
+        // "Only me" on the tablet. The phone reads that while doing something else, and nobody looks at what it read.
+        try await tablet.journal.setAudience(.onlyMe, for: id, now: t)
+        try await tablet.share()
+        try await asha.sync.requestFriend(phone.me, now: t)
+        try await phone.sync.acceptFriend(asha.me, now: t)
+        #expect(await server.rows(of: phone.me).isEmpty)
+
+        // Another word in the note is not "share it again".
+        try await phone.journal.setNote("Filter coffee, two", for: id, now: t + 60)
+        #expect(try await phone.sync.note(id, in: phone.journal, now: t + 60) == .notShared)
+        #expect(try await phone.share(now: t + 60).confirmed == 0)
+        #expect(await server.rows(of: phone.me).isEmpty)
+        let visit = try #require(try await phone.journal.visit(id))
+        #expect(visit.audience == .onlyMe && visit.isAudienceChosen && visit.note == "Filter coffee, two")
+        // The journal knows now, and is told once.
+        #expect(try await phone.sync.takeWithdrawals(in: phone.journal, now: t + 60).isEmpty)
+
+        // The user's own switch brings it back.
+        try await phone.journal.setAudience(.friends, for: id, now: t + 120)
+        #expect(try await phone.share(now: t + 120).confirmed == 1)
+        #expect(await server.rows(of: phone.me).map(\.note) == ["Filter coffee, two"])
+
+        // Taken back on the tablet again, while the phone has it deleted with Undo still showing.
+        try await tablet.sync.pull(now: t + 120)
+        try await tablet.journal.setAudience(.friends, for: id, now: t + 130)
+        try await tablet.sync.noteAll(in: tablet.journal, now: t + 130)
+        try await tablet.journal.setAudience(.onlyMe, for: id, now: t + 140)
+        try await tablet.share(now: t + 140)
+        let undo = try await phone.journal.deleteVisit(id, now: t + 150)
+        try await phone.sync.refresh(journal: phone.journal, holding: { [id] }, now: t + 150)
+        try await phone.journal.undo(undo, now: t + 160)
+        #expect(try await phone.share(now: t + 160).confirmed == 0)
+        #expect(try await phone.journal.visit(id)?.audience == .onlyMe)
+        #expect(await server.rows(of: phone.me).isEmpty)
+    }
+
+    @Test("A deleted visit stays with friends while it can still be undone, and keeps its paws if it is")
+    func deleteAndUndo() async throws {
+        let server = server()
+        let me = try await Handset.joined("me", on: server), asha = try await Handset.joined("asha", on: server)
+        try await server.befriend(me, asha)
+        let coffee = try await me.visit()
+        try await me.share()
+        await server.passTwoHours()
+        try await asha.sync.pull(now: t)
+        try await asha.sync.setPaw(true, on: SocialPaths.remoteID(for: coffee.id), now: t)
+        try await asha.sync.push(now: t)
+
+        let undo = try await me.journal.deleteVisit(coffee.id, now: t)
+        #expect(try await me.sync.noteAll(in: me.journal, holding: { [undo.visitID] }, now: t) == 0)
+        try await me.sync.refresh(journal: me.journal, holding: { [undo.visitID] }, now: t)
+        try await me.journal.undo(undo, now: t)
+        #expect(try await me.share() == SocialSync.PushOutcome())
+        try await asha.sync.pull(now: t)
+        #expect(try await asha.feedNotes() == ["Filter coffee"])
+        #expect(try await me.store.paws(on: coffee.id).map(\.handle) == ["asha_test"])
+
+        // The offer passed: now it goes.
+        _ = try await me.journal.deleteVisit(coffee.id, now: t)
+        #expect(try await me.sync.noteAll(in: me.journal, now: t) == 1)
+        try await me.sync.push(now: t)
+        #expect(await server.rows(of: me.me).isEmpty)
+    }
+
+    @Test("Signing out doesn't wait for a server that doesn't answer, and still leaves nothing behind", .timeLimit(.minutes(1)))
+    func slowSignOut() async throws {
+        let server = ScriptedSocial(now: t, delay: .milliseconds(400))
+        let me = try await Handset.joined("me", on: server)
+        try await me.visit()
+        try await me.sync.noteAll(in: me.journal, now: t)
+        let clock = ContinuousClock()
+        let took = try await clock.measure { try await me.sync.signOut(now: t, patience: .milliseconds(20)) }
+        #expect(took < .milliseconds(390))
+        #expect(try await me.store.session() == nil)
+    }
+
     // MARK: - A long absence
 
     @Test("Away longer than the server remembers a deleted visit, the phone reads everything again and drops what is gone")

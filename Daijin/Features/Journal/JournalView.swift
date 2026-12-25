@@ -78,7 +78,7 @@ struct JournalView: View {
         .photoViewer($viewing, in: photos)
         .recap($recap)
         .sheet(item: $placing) { item in
-            PlacePicker(title: item.payment.merchantName, query: item.payment.merchantName) { place in
+            PlacePicker(title: item.payment.merchantName, hint: item.payment.merchantName, startsTyping: false) { place in
                 Task { await model.place(item.payment, at: place) }
             }
         }

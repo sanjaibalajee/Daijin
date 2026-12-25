@@ -150,6 +150,27 @@ extension LedgerStore {
         try await spending(matching: LedgerFilter(visitIDs: Set(visitIDs)))
     }
 
+    /// What one payment adds to spending, refunds taken off: the figure to
+    /// show for a payment that no visit stands for yet.
+    public func spending(on entryID: LedgerEntry.ID) async throws -> SpendingTotal {
+        try await writer.read { db in try Self.spent(db, on: [entryID])[entryID] ?? .zero }
+    }
+
+    /// As above for several payments, each with the lines of its own refunds.
+    private static func spent(_ db: Database, on entries: Set<LedgerEntry.ID>) throws -> [LedgerEntry.ID: SpendingTotal] {
+        let ids = entries.sorted { $0.rawValue < $1.rawValue }
+        guard !ids.isEmpty else { return [:] }
+        let lines = try SQLRequest<SpendingLine>(literal: """
+            \(SpendingLedger.lines(matching: .everything)) AND (e.id IN \(ids) OR e.id IN (
+                SELECT r.fromEntryID FROM entryLink r WHERE r.kind = 'refundOf' AND r.state = 'accepted' AND r.toEntryID IN \(ids)
+            ))
+            """).fetchAll(db)
+        let refunded = try refundedPurchases(db, of: lines.filter { !entries.contains($0.entryID) }.map(\.entryID))
+        return try Dictionary(grouping: lines) { refunded[$0.entryID] ?? $0.entryID }
+            .filter { entries.contains($0.key) }
+            .mapValues { try SpendingLedger.total(of: $0) }
+    }
+
     /// What each of `entries` adds to spending under `filter`, with the lines
     /// of its refunds added to its own.
     private static func spent(
@@ -254,13 +275,7 @@ extension LedgerStore {
             let ids = Set(near.map(\.entryID))
             let sorted = ids.sorted { $0.rawValue < $1.rawValue }
             // The same lines as a visit's amount, so the figure picked is the figure shown.
-            let lines = try SQLRequest<SpendingLine>(literal: """
-                \(SpendingLedger.lines(matching: .everything)) AND (e.id IN \(sorted) OR e.id IN (
-                    SELECT r.fromEntryID FROM entryLink r WHERE r.kind = 'refundOf' AND r.state = 'accepted' AND r.toEntryID IN \(sorted)
-                ))
-                """).fetchAll(db)
-            let refunded = try Self.refundedPurchases(db, of: lines.filter { !ids.contains($0.entryID) }.map(\.entryID))
-            let spent = try Dictionary(grouping: lines) { refunded[$0.entryID] ?? $0.entryID }.mapValues { try SpendingLedger.total(of: $0) }
+            let spent = try Self.spent(db, on: ids)
             let holders = Dictionary(
                 try VisitLink.filter(sorted.contains(Column("entryID"))).order(Column("createdAt"), Column("visitID")).fetchAll(db)
                     .filter { live.contains($0.visitID) }.map { ($0.entryID, [$0.visitID]) },

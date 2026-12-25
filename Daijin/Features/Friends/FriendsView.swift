@@ -11,9 +11,6 @@ enum FriendsRoute: Hashable {
     case blocked
     /// The list agreed to at sign-in, to read again.
     case agreement
-    #if DEBUG
-    case lines
-    #endif
 }
 
 /// The fourth tab: what friends had, week by week. Signed out it is the cat and
@@ -40,9 +37,6 @@ struct FriendsView: View {
                     case .shares: OwnSharesView()
                     case .blocked: BlockedView()
                     case .agreement: AgreementPage()
-                    #if DEBUG
-                    case .lines: FriendsLinesPage()
-                    #endif
                     }
                 }
         }
@@ -57,10 +51,9 @@ struct FriendsView: View {
     private var content: some View {
         let social = app.social
         switch social.phase {
-        case .opening:
+        case .opening, .unavailable:
+            // Without a server there is no tab to see this on.
             Color.ground.ignoresSafeArea()
-        case .unavailable:
-            CatPage(line: "Friends isn’t set up in this build of Daijin", pose: .sleep)
         case .signedOut:
             CatPage(line: "See where your friends eat") {
                 if social.isSigningIn {

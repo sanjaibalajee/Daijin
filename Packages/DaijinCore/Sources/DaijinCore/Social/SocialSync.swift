@@ -29,8 +29,8 @@ public actor SocialSync {
         public var pageCount = 0
         public var visitCount = 0
         public var tombstoneCount = 0
-        /// The user's own visits that were deleted from another phone. They
-        /// are no longer shared; the app may set them to "Only me".
+        /// The user's own visits that were taken back from another phone. They
+        /// are no longer shared, and `takeWithdrawals` tells the journal.
         public var withdrawn: [Visit.ID] = []
     }
 
@@ -130,10 +130,25 @@ public actor SocialSync {
     /// Visits that were waiting to be taken back are sent first, once. What
     /// doesn't get through is kept, as identifiers only, and sent when the
     /// same person signs in on this phone again.
-    public func signOut(now: Date = .now) async throws {
-        _ = try? await run(now: now, force: true, onlyRemovals: true)
-        try? await backend.signOut()
+    ///
+    /// - Parameter patience: How long each of the two things the server is
+    ///   told may take. On a bad network the phone goes on without it.
+    public func signOut(now: Date = .now, patience: Duration = .seconds(5)) async throws {
+        await Self.within(patience) { _ = try? await self.run(now: now, force: true, onlyRemovals: true) }
+        let backend = backend
+        await Self.within(patience) { try? await backend.signOut() }
         try await endSession(now: now)
+    }
+
+    /// Calls `work` off when it takes longer than this.
+    private static func within(_ patience: Duration, _ work: @escaping @Sendable () async -> Void) async {
+        let working = Task { await work() }
+        let watch = Task {
+            try await Task.sleep(for: patience)
+            working.cancel()
+        }
+        await withTaskCancellationHandler { await working.value } onCancel: { working.cancel() }
+        watch.cancel()
     }
 
     /// Deletes the account on the server, then erases everything about friends
@@ -176,6 +191,7 @@ public actor SocialSync {
     @discardableResult
     public func note(_ visitID: Visit.ID, in journal: JournalStore, now: Date = .now) async throws -> ShareDecision {
         guard journal.kind == .personal, store.kind == .personal else { return .notShared }
+        try await takeWithdrawals(in: journal, now: now)
         guard let visit = try await journal.visit(visitID) else { return try await store.queueRemoval(of: visitID, now: now) }
         let place = try await place(of: visit, in: journal)
         return try await store.queue(visit, at: place, now: now)
@@ -184,12 +200,21 @@ public actor SocialSync {
     /// Looks at every visit in the journal, deleted ones too, and at visits
     /// the journal no longer has. Returns how many were queued. Run after
     /// signing in and at launch; it is what makes a missed `note` harmless.
+    ///
+    /// - Parameter held: Visits to leave as they are for now: one deleted just
+    ///   now, while its Undo still shows. Taking it back would cost its paws.
+    ///   Asked for once the journal has been read, so a delete made while the
+    ///   network was slow is held as well.
     @discardableResult
-    public func noteAll(in journal: JournalStore, now: Date = .now) async throws -> Int {
+    public func noteAll(
+        in journal: JournalStore, holding held: @Sendable () async -> Set<Visit.ID> = { [] }, now: Date = .now
+    ) async throws -> Int {
         guard journal.kind == .personal, store.kind == .personal else { return 0 }
+        try await takeWithdrawals(in: journal, now: now)
         let visits = try await journal.writer.read { db in try Visit.order(Column("startedAt"), Column("id")).fetchAll(db) }
+        let held = await held()
         var queued = 0
-        for visit in visits {
+        for visit in visits where !held.contains(visit.id) {
             let decision = try await store.queue(visit, at: try await place(of: visit, in: journal), now: now)
             if decision == .queued || decision == .removalQueued { queued += 1 }
         }
@@ -198,6 +223,29 @@ public actor SocialSync {
             if try await store.queueRemoval(of: row.visitID, now: now) == .removalQueued { queued += 1 }
         }
         return queued
+    }
+
+    /// Sets every visit that was taken back from another phone to "Only me" in
+    /// the journal. Until that has happened nothing sends such a visit again,
+    /// whatever else is changed about it; afterwards the user's own switch
+    /// decides, as for any visit. Call it after anything that read from the
+    /// server. Returns the visits the journal has now changed.
+    @discardableResult
+    public func takeWithdrawals(in journal: JournalStore, now: Date = .now) async throws -> [Visit.ID] {
+        guard journal.kind == .personal, store.kind == .personal else { return [] }
+        var changed: [Visit.ID] = []
+        for id in try await store.withdrawnVisits() {
+            if let visit = try await journal.visit(id) {
+                // Deleted here as well. An Undo may bring it back, and then it is still taken back.
+                if visit.isDeleted { continue }
+                if visit.audience != .onlyMe || !visit.isAudienceChosen {
+                    try await journal.setAudience(.onlyMe, for: id, now: now)
+                    changed.append(id)
+                }
+            }
+            try await store.withdrawalTaken(id)
+        }
+        return changed
     }
 
     /// The user's own visits that the server has and `journal` doesn't: shared
@@ -398,14 +446,16 @@ public actor SocialSync {
     /// The usual round: read, look at the journal, send. Being offline is not
     /// an error here; it is in the outcome.
     @discardableResult
-    public func refresh(journal: JournalStore, now: Date = .now, force: Bool = false) async throws -> (pull: PullOutcome?, push: PushOutcome) {
+    public func refresh(
+        journal: JournalStore, holding held: @Sendable () async -> Set<Visit.ID> = { [] }, now: Date = .now, force: Bool = false
+    ) async throws -> (pull: PullOutcome?, push: PushOutcome) {
         var pulled: PullOutcome?
         do {
             pulled = try await pull(now: now)
         } catch SocialError.offline {
             // The outbox still gets its turn, and its own backoff.
         }
-        try await noteAll(in: journal, now: now)
+        try await noteAll(in: journal, holding: held, now: now)
         return (pulled, try await push(now: now, force: force))
     }
 

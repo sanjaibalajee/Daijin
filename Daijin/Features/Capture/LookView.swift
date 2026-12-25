@@ -37,7 +37,11 @@ struct LookStage: View {
         }
         .frame(maxWidth: 640)
         .safeAreaInset(edge: .bottom, spacing: 0) { actions }
-        .sheet(isPresented: $session.isSearching) { CapturePlaceSearch(session: session) }
+        .sheet(isPresented: $session.isSearching) {
+            PlacePicker(title: "Where is this?", city: session.city, kind: session.kind, spot: session.spot) {
+                session.choose($0, isPlaced: true)
+            }
+        }
         .accessibilityAction(.escape) { session.retake() }
     }
 
@@ -126,13 +130,13 @@ struct LookStage: View {
             .padding(.bottom, Space.half)
             ForEach(session.choices) { place in
                 Button { session.choose(place) } label: {
-                    PlaceRow(symbol: place.category.symbol, name: place.name, detail: place.neighbourhood)
+                    PlaceLine(symbol: place.category.symbol, name: place.name, detail: place.neighbourhood, height: Row.target)
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityIdentifier("place-choice")
             }
             Button { session.isSearching = true } label: {
-                PlaceRow(symbol: "magnifyingglass", name: "Search", detail: nil)
+                PlaceLine(symbol: "magnifyingglass", name: "Search", height: Row.target)
             }
             .buttonStyle(PressableStyle())
             .accessibilityIdentifier("place-search")
@@ -228,152 +232,5 @@ struct LookStage: View {
         .buttonStyle(PressableStyle())
         .disabled(session.isKeeping)
         .accessibilityIdentifier("retake")
-    }
-}
-
-/// One line: what kind of place, its name, and where.
-struct PlaceRow: View {
-    var symbol: String
-    var name: String
-    var detail: String?
-    var isBusy = false
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        HStack(spacing: Space.medium) {
-            IconSlot(symbol)
-            let line = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.medium))
-            line {
-                Text(name).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.leading).layoutPriority(1)
-                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                if isBusy {
-                    ProgressView()
-                } else if let detail, !detail.isEmpty {
-                    Text(detail).type(.sub).lineLimit(1)
-                }
-            }
-        }
-        .padding(.vertical, typeSize.isAccessibilitySize ? Space.small : 0)
-        .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// Search for the place of a photo: the user's own places first, then starter
-/// places by name, then what Apple suggests among places to eat and drink.
-struct CapturePlaceSearch: View {
-    var session: CaptureSession
-    @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
-    @State private var isSearching = true
-    @State private var own: [Place] = []
-    @State private var apple = AppleSearch()
-    @State private var resolving: AppleSearch.Suggestion.ID?
-
-    var body: some View {
-        NavigationStack {
-            Page {
-                group("Your places", ownShown)
-                if !query.isEmpty {
-                    group("Places", starters)
-                    appleGroup
-                }
-            }
-            .overlay {
-                if isEmpty {
-                    Text(query.isEmpty ? "Type a name" : "No places found")
-                        .foregroundStyle(Color.secondaryInk)
-                        .accessibilityIdentifier("capture-search-empty")
-                }
-            }
-            .navigationTitle("Where is this?")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark") { dismiss() }
-                        .accessibilityIdentifier("capture-search-close")
-                }
-            }
-            .searchable(text: $text, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Cafés, restaurants, bars")
-            .autocorrectionDisabled()
-        }
-        .presentationDetents([.large])
-        .onChange(of: query) { apple.suggest(query, in: session.city) }
-        .task { own = (try? await app.openJournal().store(for: session.kind).places()) ?? [] }
-    }
-
-    private var query: String { text.trimmingCharacters(in: .whitespaces) }
-
-    private var ownShown: [Place] {
-        query.isEmpty ? own : own.filter { $0.name.localizedStandardContains(query) || ($0.neighbourhood ?? "").localizedStandardContains(query) }
-    }
-
-    /// Starter places by name, this city's first, without the user's own.
-    private var starters: [Place] {
-        guard query.count >= 2 else { return [] }
-        let known = Set(own.map(\.id)), city = session.city
-        return app.catalogue.places
-            .filter { !known.contains($0.placeID) && $0.name.localizedStandardContains(query) }
-            .sorted { ($0.city == city ? 0 : 1, $0.name) < ($1.city == city ? 0 : 1, $1.name) }
-            .prefix(30)
-            .map { $0.place(now: .now) }
-    }
-
-    private var suggestions: [AppleSearch.Suggestion] {
-        let listed = Set((ownShown + starters).map { $0.name.lowercased() })
-        return apple.suggestions.filter { !listed.contains($0.title.lowercased()) }
-    }
-
-    private var isEmpty: Bool {
-        query.isEmpty ? own.isEmpty : ownShown.isEmpty && starters.isEmpty && suggestions.isEmpty && !apple.isAsking
-    }
-
-    @ViewBuilder
-    private func group(_ title: String, _ places: [Place]) -> some View {
-        if !places.isEmpty {
-            heading(title)
-            ForEach(places) { place in
-                Button { session.choose(place) } label: {
-                    PlaceRow(symbol: place.category.symbol, name: place.name, detail: place.neighbourhood)
-                }
-                .buttonStyle(PressableStyle())
-                .accessibilityIdentifier("capture-search-result")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var appleGroup: some View {
-        if !suggestions.isEmpty {
-            heading("Apple Maps")
-            ForEach(suggestions) { suggestion in
-                Button { Task { await pick(suggestion) } } label: {
-                    PlaceRow(symbol: "mappin", name: suggestion.title, detail: suggestion.subtitle, isBusy: resolving == suggestion.id)
-                }
-                .buttonStyle(PressableStyle())
-                .disabled(resolving != nil)
-                .accessibilityIdentifier("capture-search-suggestion")
-            }
-        }
-    }
-
-    private func heading(_ title: String) -> some View {
-        Text(title)
-            .fontWeight(.semibold)
-            .padding(.bottom, Space.half)
-            .frame(minHeight: Row.height + Space.small, alignment: .bottomLeading)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    /// Asks Apple where the suggestion is. Only its identifier and the name as
-    /// shown here go on; keeping the visit puts the user's own spot with them.
-    private func pick(_ suggestion: AppleSearch.Suggestion) async {
-        resolving = suggestion.id
-        defer { resolving = nil }
-        guard let found = await apple.place(for: suggestion, in: session.city) else { return }
-        session.choose(found)
     }
 }

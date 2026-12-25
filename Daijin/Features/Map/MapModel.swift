@@ -17,7 +17,7 @@ final class MapModel {
     /// "This week · 5 places · ₹3,240". The count is the journal's, the money the ledger's.
     struct Week: Equatable {
         var places: Int
-        var spent: Money
+        var spent: SpendingTotal
     }
 
     private(set) var city = City.chennai {
@@ -37,7 +37,8 @@ final class MapModel {
 
     @ObservationIgnored let canvas: MapCanvas
     @ObservationIgnored private var pins: [Place.ID: Pin] = [:]
-    @ObservationIgnored private var hasOpened = false
+    /// The map stands on its first city.
+    @ObservationIgnored private(set) var hasOpened = false
     @ObservationIgnored private var landed = 0
     @ObservationIgnored private var hasLastVisit = false
     @ObservationIgnored private weak var app: AppModel?
@@ -85,7 +86,7 @@ final class MapModel {
                 open(on: last?.place)
             }
             canvas.sitCat(on: last?.place.id, at: last?.place.coordinate.location ?? city.heart)
-            week = summary.placeCount > 0 ? Week(places: summary.placeCount, spent: spent.confirmed) : nil
+            week = summary.placeCount > 0 ? Week(places: summary.placeCount, spent: spent) : nil
             if let place, let fresh = pins[place.id] { self.place = fresh.place }
         } catch is CancellationError {
             return
@@ -152,20 +153,23 @@ final class MapModel {
 
     /// Opens a place's sheet and flies to it: from search, or from another tab.
     func show(_ place: Place) {
-        let pin = pins[place.id] ?? Pin(place, kind: .found)
+        show(pins[place.id] ?? Pin(place, kind: .found))
+    }
+
+    private func show(_ pin: Pin) {
         self.place = pin.place
         placeIsVisited = pin.kind == .visited
         sheet = .place
         canvas.choose(pin, flying: true)
     }
 
-    /// The same for a place known only by its identifier. Nothing happens for
-    /// one the map doesn't have.
-    @discardableResult
-    func show(_ id: Place.ID) -> Bool {
-        guard let pin = pins[id] else { return false }
-        show(pin.place)
-        return true
+    /// The same for a place known only by its identifier. One the map has no
+    /// pin for yet, or none any more, is read from the journal.
+    func show(_ id: Place.ID) async {
+        if let pin = pins[id] { return show(pin) }
+        guard let journal = app?.journal else { return }
+        if let own = try? await journal.mapPins().first(where: { $0.id == id }) { return show(Pin(own)) }
+        if let place = try? await journal.place(id) { show(Pin(place, kind: .found)) }
     }
 
     /// For a debug launch: a place by its name.
@@ -182,18 +186,6 @@ final class MapModel {
         guard sheet != .place else { return }
         canvas.choose(nil)
         canvas.cover(0)
-    }
-
-    /// Every place the user visited or saved, newest first, for search.
-    var ownPins: [Pin] {
-        pins.values.filter { $0.kind == .visited || $0.kind == .saved }
-            .sorted { ($0.lastVisitAt ?? .distantPast, $1.place.name) > ($1.lastVisitAt ?? .distantPast, $0.place.name) }
-    }
-
-    func starters(matching text: String, limit: Int = 30) -> [Pin] {
-        pins.values.filter { $0.kind == .starter && $0.place.name.localizedStandardContains(text) }
-            .sorted { ($0.place.city == city ? 0 : 1, $0.place.name) < ($1.place.city == city ? 0 : 1, $1.place.name) }
-            .prefix(limit).map { $0 }
     }
 
     // MARK: - Where the user is

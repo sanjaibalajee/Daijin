@@ -14,20 +14,21 @@ Launch cities: Chennai and Bengaluru.
 
 | Topic | Decision |
 | --- | --- |
-| Tabs | `Map`, `Journal`, `Money`. `Friends` joins as the fourth when sign-in exists. Capture is a button and a timed strip, never a tab. |
+| Tabs | `Map`, `Journal`, `Money`. `Friends` is the fourth, in the sample and in a build that has a server; without one it isn't there. Capture is a button and a timed strip, never a tab. |
 | Money | Today's Home, unchanged in content. Review is its first row with the count, and the tab carries the badge. Activity opens from "Latest". |
 | Visit | One place, one time, at most one photo, one line of what you had. A visit can exist without a photo and without a payment. |
 | Two ways in | Pay then shoot (café): the payment opens a 30-minute window. Shoot then pay (restaurant): a photo taken first is joined by the payment that follows within 3 hours. |
 | Paid | A visit with a payment behind it shows a small check. Nothing is taken away from one without. |
 | Real photos | Camera only, one shot, with a look and a retake before it is kept. Never sent anywhere without that look. No import from the gallery in the first version. |
 | What counts | Payments in "Cafés & eating out" become visits by themselves when the place is known. Food delivery, payments to people and everything else never do. The user can add any place by taking a photo there. |
-| Place | Found from the location at the shutter (or at the tap when Shortcuts hands it over) plus the shop's name, scored. A clear winner is taken; otherwise the top three are offered once and the answer is remembered for that shop. |
+| Place | Found from the location at the shutter (or at the tap when Shortcuts hands it over) plus the shop's name, scored. A clear winner is taken; otherwise the top three are offered once and the answer is remembered for that shop. A place in no list is added by hand: its name, its kind, and its spot under a pin on a small map. |
+| What Apple is asked | Places to eat near the photo, at the shutter, which sends Apple that position; and suggestions for what the user types in search. Never a shop's name from a bank: that is only compared with names on the iPhone. |
 | Starter places | About 150 to 300 well-known cafés, restaurants, bakeries, dessert places, bars and breweries per city, built from Overture Maps and OpenStreetMap by `tools/places/`, then edited by hand. Never from Apple, Google, Zomato or Swiggy. |
 | Empty map | Day one shows the starter places as quiet dots and every past eating-out payment whose place is known. |
 | Amounts | Stay on this iPhone. What is sent to the server has no amount field at all, and a test proves it. Beside a photo an amount is small, gray, whole rupees and last. |
 | Totals | "Spent here" and every recap figure come from `SpendingLedger`, the same query as Money. |
-| Sharing | Past visits only, never live location. A visit reaches friends two hours after the server first had it and its photo, whatever time the phone gave. Only cafés, restaurants, bakeries and dessert places share by default; bars, breweries and any place of no known kind are "Only me" unless changed. Each visit has an "Only me" switch. |
-| Friends | Mutual, by handle or invite link. No contacts upload. Paw reaction only, no comments, no public feed. |
+| Sharing | Past visits only, never live location. A visit goes to the server soon after Keep, and the server holds it back from friends for two hours after it first had it and its photo, whatever time the phone gave. At an Apple place it carries where the photo was taken; the agreement at sign-in says so. Only cafés, restaurants, bakeries and dessert places share by default; bars, breweries and any place of no known kind are "Only me" unless changed. Each visit has an "Only me" switch. A deleted visit leaves friends once its Undo is gone. Taken back on one phone, it stays taken back on the others until the user shares it again. |
+| Friends | Mutual, by handle. An invite link needs the public page first (below). No contacts upload. Paw reaction only, no comments, no public feed. |
 | Sign-in | Sign in with Apple, asked for when the user opens Friends, never at first launch. The map, journal and money work signed out. 18+ and a plain list of what is uploaded. |
 | Backend | Supabase in Mumbai: Postgres with row rules, Auth, Storage, a few functions. No Realtime. The phone stays local-first. |
 | Rewards | A stamp for a first visit and one for the fifth. No streaks, no daily alarm, no "you missed it". |
@@ -86,9 +87,9 @@ while scrolling, tab changes, the map while a finger is on it, anything looping 
 - **Journal.** The month as a heading, visits as photos with their two lines, payments without a photo as plain rows.
   A switch between feed and a three-column grid. A photo opens full screen on black. The month's recap opens from the heading.
 - **Money.** Home as it is, with Review as a row and Activity behind "Latest".
-- **Profile.** From the map: name, city, counts, then Settings as it is, plus "Amounts: only you".
+- **Profile.** From the map: the name friends know (once signed in), city, counts, then Settings as it is, plus "Amounts: only you".
 - **Friends** (with sign-in). Friends' visits grouped by week, a photo with name above and no amount. "You've both been here"
-  on a place. Requests, handle search, invite link, block and report.
+  on a place. Requests, handle search, block and report.
 
 ## Data
 
@@ -101,9 +102,11 @@ Two stores, never one query across them.
   Photos are files in `Journal/Moments/`: `<id>.heic` at 2048 px and `<id>.thumb.heic` at 400 px. No amount is ever
   written to this store.
 - **Starter places** are read-only JSON in the app. A place enters the journal only when the user visits or saves it.
-- From Apple Maps only the place identifier is kept, with the user's own name for the place and the coordinate of
-  their photo. Apple's address, hours and category are fetched again when shown.
-- Demo visits and photos live only in the demo files. Clearing the demo never opens the personal ones.
+- From Apple Maps only the place identifier is kept for good. A place found near a photo gets the photo's own spot. One
+  picked in search is looked over first: the user agrees to its name, kind and spot on the page that adds a place, which
+  starts with Apple's. Apple's address, hours and category are fetched again when shown.
+- Demo visits live only in the demo files, and their photos are pictures the app ships. A photo taken in the sample is a
+  file beside the real ones, told apart by its row. Clearing the demo never opens the personal ones.
 
 Core types (in `DaijinCore/Journal/`, plain Swift, no MapKit, CoreLocation or UIKit): `Coordinate`, `City`, `Place`,
 `PlaceCategory`, `Visit`, `Moment`, `SeedCatalogue`, `PlaceMatcher`, `CaptureWindow`, `JournalStore`, `JournalVault`,
@@ -114,11 +117,15 @@ with fakes, as Gmail does.
 
 1. The Apple Pay automation runs `RecordWalletTapIntent` in the background. The tap is saved first, as today.
 2. If Shortcuts handed over a location, it is kept with the tap. Otherwise none; the shutter gives one later.
-3. The intent posts a time-sensitive notice that says only "Take your photo". Tapping it opens the camera.
+3. If the user turned the reminder on (Settings, off at first), the intent posts a time-sensitive notice that says only
+   "Take your photo". Tapping it opens the camera, over whatever was open. The strip on the map is there either way.
 4. At the shutter the app takes a location fix, saves the photo and thumbnail, then the visit.
 5. The place is scored from distance and name. Clear winner: taken. Otherwise three choices.
 6. The tap's entry, and the bank's email that merges into it later, are linked to the visit.
-7. A bank message that arrives with no tap opens the same window if it is under 30 minutes old.
+7. A bank message that arrives with no tap opens the same window if it is under 30 minutes old and the shop is one the
+   user has placed before. The first UPI payment at a new café therefore asks for nothing: a bank's message may be about
+   anything, and the camera is one tap away.
+8. A payment that arrives while the camera is open is answered by that photo.
 
 ## Order of work
 
@@ -137,24 +144,32 @@ Stop after each step with tests passing.
 
 ## To do
 
-- [ ] 1 Core journal
-- [ ] 2 Starter places for Chennai and Bengaluru
-- [ ] 3 Shell and tokens
-- [ ] 4 Map and place page
-- [ ] 5 Capture
-- [ ] 6 Journal, viewer, stamps, recap
-- [ ] 7 Friends with a pretend server
-- [ ] 8 Sign-in and the real server (authentication)
+- [x] 1 Core journal
+- [x] 2 Starter places for Chennai and Bengaluru
+- [x] 3 Shell and tokens
+- [x] 4 Map and place page
+- [x] 5 Capture
+- [x] 6 Journal, viewer, stamps, recap
+- [x] 7 Friends with a pretend server
+- [x] 8 Sign-in and the real server (authentication)
 - [ ] 9 Screenshots and reviews
 - [ ] Later: Home and Lock Screen widget, "a year ago today", neighbourhood scratch map, shared table, printed year book,
       front-and-back photo, Google sign-in, a Live Activity for the window
+
+For the owner to decide:
+
+- [ ] A place picked from Apple's search and put on "Want to go" from the map keeps Apple's name and spot with the
+      identifier. Apple's terms allow the identifier only. Either accept that, or have the map ask for a look too.
+- [ ] Whether a visit should wait on the iPhone for the two hours instead of on the server. On the server friends get it
+      even when the app is closed.
+- [ ] Whether Apple may be asked for places near a photo. Without it, only starter places and the user's own are found.
 
 Only the owner can do these:
 
 - [ ] Apple Developer Program membership, then Sign in with Apple, Push and Time Sensitive on the app ID
 - [ ] A Supabase project in Mumbai, with the Apple provider, PostGIS and the photo bucket
 - [ ] `Daijin/Config/Supabase.local.xcconfig` with the project host and publishable key
-- [ ] A public page with the privacy policy, terms and a support address
+- [ ] A public page with the privacy policy, terms and a support address, which an invite link can then open
 - [ ] On the iPhone: add the new Apple Pay shortcut again, and allow camera, notifications and location
 - [ ] Check on real taps: does Shortcuts hand over a location while locked, and does the notice arrive
 

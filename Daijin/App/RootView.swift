@@ -33,7 +33,11 @@ struct RootView: View {
         #endif
         .task { await model.open() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.refresh() } }
+            switch phase {
+            case .active: Task { await model.refresh() }
+            case .background: model.leave()
+            default: break
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             Task { await model.unlocked() }

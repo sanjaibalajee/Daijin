@@ -78,6 +78,7 @@ final class SocialModel {
     @ObservationIgnored private var noting: Task<Void, Never>?
     /// Which ledger is on screen, counted, so an answer for the last one is dropped.
     @ObservationIgnored private var turn = 0
+    @ObservationIgnored private let hasServer: Bool
     @ObservationIgnored private let journalDirectory: URL
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -90,6 +91,14 @@ final class SocialModel {
     init(configuration: LaunchConfiguration) {
         journalDirectory = configuration.journalDirectory
         defaults = configuration.defaults
+        #if DEBUG
+        let environment = ProcessInfo.processInfo.environment
+        hasServer = environment["DAIJIN_FAKE_FRIENDS"]?.isEmpty == false
+            // A test ledger never reaches a real server.
+            || environment["DAIJIN_TEST_LEDGER"] == nil && SupabaseSocial.isConfigured
+        #else
+        hasServer = SupabaseSocial.isConfigured
+        #endif
     }
 
     func attach(to app: AppModel) {
@@ -108,6 +117,9 @@ final class SocialModel {
     var isSample: Bool { line?.kind == .demo }
     /// Someone has an account here, whether or not the server can be reached.
     var isSignedIn: Bool { [.ready, .unfinished, .unreachable].contains(phase) }
+    /// Whether there is a Friends tab: always in the sample, and for the
+    /// user's own ledger only in a build that has a server.
+    var isOffered: Bool { app?.isDemo == true || hasServer }
 
     /// The sample lives in its own time.
     private var clock: Date { line?.kind == .demo ? app?.now ?? .now : .now }
@@ -118,18 +130,18 @@ final class SocialModel {
     func show(_ kind: LedgerKind) {
         close()
         phase = .opening
+        Task { await inTurn { await self.open(kind) } }
+    }
+
+    private func open(_ kind: LedgerKind) async {
         let turn = turn
-        Task {
-            await inTurn {
-                do {
-                    switch kind {
-                    case .demo: try await self.openSample(turn)
-                    case .personal: try await self.openPersonal(turn)
-                    }
-                } catch {
-                    if self.turn == turn { self.phase = .unreachable }
-                }
+        do {
+            switch kind {
+            case .demo: try await openSample(turn)
+            case .personal: try await openPersonal(turn)
             }
+        } catch {
+            if self.turn == turn { phase = .unreachable }
         }
     }
 
@@ -205,6 +217,11 @@ final class SocialModel {
         }
         guard self.turn == turn else { return }
         self.line = line
+        // What friends shared is on this iPhone, so it shows before the server answers.
+        if let known = try await line.store.session(), known.hasProfile, !stillAsksEarlier(line), self.turn == turn {
+            phase = .ready
+            await reload()
+        }
         await recognise()
         if phase == .ready { await round() }
     }
@@ -222,10 +239,9 @@ final class SocialModel {
     }
 
     private func personalBackend() async -> (any SocialBackend)? {
+        guard hasServer else { return nil }
         #if DEBUG
         if let pretend = await SocialRehearsal.backend(for: app) { return pretend }
-        // A test ledger never reaches a real server.
-        if ProcessInfo.processInfo.environment["DAIJIN_TEST_LEDGER"] != nil { return nil }
         #endif
         return SupabaseSocial()
     }
@@ -233,8 +249,11 @@ final class SocialModel {
     /// Finds out who is signed in and which screen that means.
     private func recognise() async {
         guard let line else { return }
+        let turn = turn
         do {
-            guard try await line.sync.restore(now: clock) != nil else { return signedOut() }
+            let live = try await line.sync.restore(now: clock)
+            guard self.turn == turn else { return }
+            guard live != nil else { return signedOut() }
             var session = try await line.store.session()
             if session?.hasProfile != true {
                 // Offline the session comes without a name. Only the server
@@ -242,17 +261,25 @@ final class SocialModel {
                 try await line.sync.pull(now: clock)
                 session = try await line.store.session()
             }
-            guard session?.hasProfile == true, !defaults.bool(forKey: Self.askEarlierKey) else {
+            guard self.turn == turn else { return }
+            guard session?.hasProfile == true, !stillAsksEarlier(line) else {
                 phase = .unfinished
                 return
             }
             phase = .ready
             await reload()
         } catch SocialError.signedOut {
-            signedOut()
+            if self.turn == turn { signedOut() }
         } catch {
-            phase = .unreachable
+            guard self.turn == turn else { return }
+            // With something to show from before, that stays.
+            if phase == .ready { isOffline = true } else { phase = .unreachable }
         }
+    }
+
+    /// Signed in, but the question about earlier visits has no answer yet. The sample never asks.
+    private func stillAsksEarlier(_ line: Line) -> Bool {
+        line.kind == .personal && defaults.bool(forKey: Self.askEarlierKey)
     }
 
     private func signedOut() {
@@ -266,7 +293,9 @@ final class SocialModel {
     private func inTurn(_ work: @escaping () async -> Void) async {
         let before = last
         let task = Task {
-            await before?.value
+            // Calling this one off calls off everything it waits for.
+            await withTaskCancellationHandler { await before?.value } onCancel: { before?.cancel() }
+            guard !Task.isCancelled else { return }
             await work()
         }
         last = task
@@ -283,7 +312,11 @@ final class SocialModel {
     /// then a failure from before isn't waited out.
     func refresh(force: Bool = true) async {
         await inTurn {
-            if self.phase == .unreachable { await self.recognise() }
+            if self.phase == .unreachable {
+                // Without a line the files couldn't even be opened, such as on a locked iPhone.
+                if self.line == nil, let kind = self.app?.ledger { return await self.open(kind) }
+                await self.recognise()
+            }
             if self.phase == .ready { await self.round(force: force) }
         }
     }
@@ -298,13 +331,12 @@ final class SocialModel {
                 try await line.sync.push(now: clock, force: force)
                 try await line.sync.pull(now: clock)
             case .personal:
-                let (pulled, pushed) = try await line.sync.refresh(journal: journal, now: clock, force: force)
+                let (pulled, pushed) = try await line.sync.refresh(journal: journal, holding: { await self.held }, now: clock, force: force)
                 if pushed.stoppedBy == .signedOut { throw SocialError.signedOut }
                 isStopped = pulled == nil || pushed.stoppedBy == .offline
                 // The answer to what was sent, with the time friends will see it.
                 if pushed.confirmed > 0, !isStopped { try await line.sync.pull(now: clock) }
-                // Taken back from another phone: the switch here says so too.
-                for id in pulled?.withdrawn ?? [] { _ = try? await journal.setAudience(.onlyMe, for: id) }
+                // Taken back from another phone: the switch here says so by now.
                 if pulled?.withdrawn.isEmpty == false, self.turn == turn { app?.journalChanged() }
             }
             guard self.turn == turn else { return }
@@ -331,17 +363,33 @@ final class SocialModel {
         }
     }
 
+    /// The app is leaving the screen. What the journal just said, such as
+    /// "Only me", still gets to the server first, if iOS allows the moment.
+    func finishBeforeLeaving() async {
+        await noting?.value
+    }
+
+    /// A visit deleted just now, while its Undo shows. Friends keep it until
+    /// the offer is gone: taking it back and sharing it again would cost its
+    /// paws and hide it for another two hours.
+    private var held: Set<Visit.ID> {
+        guard let app, app.ledger == line?.kind else { return [] }
+        return app.visitOffer.held
+    }
+
     private func takeInJournal() async {
         guard phase == .ready, let line, let journal = journal(for: line) else { return }
         do {
             switch line.kind {
             case .demo:
+                // The offer's end brings this round again.
+                guard held.isEmpty else { return }
                 guard let server = line.backend as? ScriptedSocial, let account = me else { return }
                 if await SampleFriends.follow(journal, on: server, as: account.session.userID, since: account.sharingSince) {
                     try await line.sync.pull(now: clock)
                 }
             case .personal:
-                if try await line.sync.noteAll(in: journal, now: clock) > 0 {
+                if try await line.sync.noteAll(in: journal, holding: { await self.held }, now: clock) > 0 {
                     // It shows as on its way before it is.
                     await reload()
                     if try await line.sync.push(now: clock).confirmed > 0 { try await line.sync.pull(now: clock) }
@@ -362,6 +410,10 @@ final class SocialModel {
     private func reload() async {
         guard let line, phase == .ready else { return }
         let turn = turn, calendar = app?.calendar ?? .autoupdatingCurrent
+        // Every read may bring word of a visit taken back on another phone.
+        if let journal = journal(for: line), let taken = try? await line.sync.takeWithdrawals(in: journal), !taken.isEmpty, self.turn == turn {
+            app?.journalChanged()
+        }
         do {
             let me = try await line.store.myProfile()
             let weeks = try await line.store.feed(calendar: calendar, limit: Self.feedLimit)
@@ -391,22 +443,37 @@ final class SocialModel {
         guard let line, !isSigningIn else { return }
         isSigningIn = true
         defer { isSigningIn = false }
+        let turn = turn
         do {
             let credential = if line.backend is ScriptedSocial { SampleFriends.credential } else { try await AppleSignIn.credential() }
-            // Earlier visits stay private until the question about them is answered.
-            let session = try await line.sync.signIn(with: credential, sharingEarlierVisits: line.kind == .demo, now: clock)
-            guard self.line?.kind == line.kind else { return }
+            // Another ledger is on screen by now, or everything was erased.
+            guard self.turn == turn else { return }
+            var result: Result<SocialSession, any Error>?
+            // In turn, so erasing or signing out never crosses it.
+            await inTurn {
+                do {
+                    // Earlier visits stay private until the question about them is answered.
+                    let session = try await line.sync.signIn(with: credential, sharingEarlierVisits: line.kind == .demo, now: self.clock)
+                    if line.kind == .personal {
+                        // Written down at once: whatever is on screen when this lands, the question is still to be asked.
+                        self.defaults.set(true, forKey: Self.askEarlierKey)
+                        self.defaults.set(Date.now, forKey: Self.joinedKey)
+                    }
+                    result = .success(session)
+                } catch {
+                    result = .failure(error)
+                }
+            }
+            guard self.turn == turn, let session = try result?.get() else { return }
             if line.kind == .demo, session.hasProfile {
                 phase = .ready
                 await refresh()
                 return
             }
-            defaults.set(true, forKey: Self.askEarlierKey)
-            defaults.set(clock, forKey: Self.joinedKey)
             phase = .unfinished
             await continueSetup()
         } catch {
-            tell(error, [.refused: "Daijin couldn’t sign you in. Try again."])
+            if self.turn == turn { tell(error, [.refused: "Daijin couldn’t sign you in. Try again."]) }
         }
     }
 
@@ -466,7 +533,7 @@ final class SocialModel {
         } catch {
             return tell(error)
         }
-        defaults.removeObject(forKey: Self.askEarlierKey)
+        if line.kind == .personal { defaults.removeObject(forKey: Self.askEarlierKey) }
         phase = .ready
         await reload()
         setup = nil
@@ -490,9 +557,16 @@ final class SocialModel {
 
     /// Ends the session and removes everything about friends from this iPhone.
     /// The journal and the ledger are other files and stay as they are.
+    ///
+    /// Work under way is called off, so a bad network doesn't keep the user
+    /// signed in. A visit deleted just now can't wait for its Undo any more.
     func signOut() async {
         guard let line else { return }
+        app?.endVisitOffer()
+        noting?.cancel()
+        last?.cancel()
         await inTurn {
+            await self.noteLast(on: line)
             try? await line.sync.signOut(now: self.clock)
             self.forgetAnswers(of: line)
             if self.line?.kind == line.kind { self.signedOut() }
@@ -520,10 +594,15 @@ final class SocialModel {
     /// For "erase everything": signs out, then leaves nothing about friends on
     /// this iPhone, the sample's included. The account itself stays on the
     /// server until it is deleted there.
+    ///
+    /// What is under way is called off first, and the server gets a few
+    /// seconds at most: erasing a phone must not wait for a bad network.
     func eraseEverything() async throws {
-        noting?.cancel()
+        close()
+        last?.cancel()
         await last?.value
         if let line = try await personalLine() {
+            await noteLast(on: line)
             try await line.sync.signOut(now: .now)
             try await line.sync.eraseEverything()
             forgetAnswers(of: line)
@@ -532,7 +611,13 @@ final class SocialModel {
         }
         photos(for: .personal).removeAll()
         try await clearSample()
-        close()
+    }
+
+    /// Writes down what the journal says before a session ends: what is to be
+    /// taken back is then sent, or kept until the same person signs in again.
+    private func noteLast(on line: Line) async {
+        guard line.kind == .personal, let journal = journal(for: line) else { return }
+        _ = try? await line.sync.noteAll(in: journal, now: .now)
     }
 
     /// The sample was cleared, and its pretend friends go with it.

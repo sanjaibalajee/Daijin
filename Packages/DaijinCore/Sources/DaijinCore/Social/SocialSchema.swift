@@ -115,7 +115,7 @@ enum SocialSchema {
                     touchedAt TEXT,
                     -- A tombstone of this phone's own may still come back in a read.
                     goneAt TEXT,
-                    -- Deleted from another phone. Not sent again until the user changes the visit.
+                    -- Taken back from another phone, until the journal has it as "Only me" too.
                     withdrawnAt TEXT,
                     attempts INTEGER NOT NULL,
                     nextAttemptAt TEXT

@@ -58,8 +58,8 @@ final class MapFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["capture"].isHittable)
 
         tap(app.buttons["map-search"])
-        XCTAssertTrue(app.staticTexts["search-empty"].waitForExistence(timeout: 90))
-        XCTAssertEqual(app.staticTexts["search-empty"].label, "No places yet")
+        XCTAssertTrue(app.staticTexts["picker-empty"].waitForExistence(timeout: 90))
+        XCTAssertEqual(app.staticTexts["picker-empty"].label, "No places yet")
         capture("search-empty")
     }
 
@@ -161,7 +161,7 @@ final class MapFlowTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: unsaved, object: app.buttons["place-save"])], timeout: 90), .completed)
         tap(app.buttons["place-close"])
         tap(app.buttons["map-search"])
-        XCTAssertTrue(app.staticTexts["search-empty"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["picker-empty"].waitForExistence(timeout: 90))
     }
 
     /// The sample opens where its last visit was. The menu carries the map to
@@ -254,7 +254,7 @@ final class MapFlowTests: XCTestCase {
     }
 
     private func result(_ name: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "identifier == 'search-result' AND label BEGINSWITH %@", name)).firstMatch
+        app.buttons.matching(NSPredicate(format: "identifier == 'picker-result' AND label BEGINSWITH %@", name)).firstMatch
     }
 
     private func opensSample(line: UInt = #line) {

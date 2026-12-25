@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The four places: the map, the journal, the money and friends. Capture is a
-/// button on the map, never a tab.
+/// The four places: the map, the journal, the money and, where there is a
+/// server, friends. Capture is a button on the map, never a tab.
 struct MainTabs: View {
     enum Destination: String, Hashable { case map, journal, money, friends }
 
@@ -14,9 +14,12 @@ struct MainTabs: View {
             Tab(value: Destination.money) { HomeView() } label: { label("Money", "indianrupeesign.circle") }
                 // What waits in Review. Zero hides the badge.
                 .badge(model.reviewItems.count)
-            Tab(value: Destination.friends) { FriendsView() } label: { label("Friends", "person.2") }
-                // Who asked to be a friend and waits for an answer.
-                .badge(model.social.badge)
+            // Without a server there is nobody to be friends with.
+            if model.social.isOffered {
+                Tab(value: Destination.friends) { FriendsView() } label: { label("Friends", "person.2") }
+                    // Who asked to be a friend and waits for an answer.
+                    .badge(model.social.badge)
+            }
         }
         // Signed out, Friends has nothing to scroll that would bring the bar back.
         .minimizesTabBar(model.tab != .friends || model.social.phase == .ready)
@@ -28,7 +31,7 @@ struct MainTabs: View {
 
     /// Tapping the tab in front again goes back to its first page.
     private var selection: Binding<Destination> {
-        Binding { model.tab } set: { tab in
+        Binding { model.tab == .friends && !model.social.isOffered ? .map : model.tab } set: { tab in
             if tab == model.tab, tab == .money { model.moneyPath = [] }
             model.tab = tab
         }

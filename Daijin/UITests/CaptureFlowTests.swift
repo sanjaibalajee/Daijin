@@ -138,7 +138,7 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["journal-empty"].waitForExistence(timeout: 90))
         app.mapTab.tap()
         tap(app.buttons["map-search"])
-        XCTAssertTrue(app.staticTexts["search-empty"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["picker-empty"].waitForExistence(timeout: 90))
     }
 
     /// Where the fix can't say which of three places it is, they are offered,
@@ -166,7 +166,7 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 90))
         if !app.keyboards.firstMatch.waitForExistence(timeout: 5) { field.tap() }
         field.typeText("ratna")
-        let found = app.buttons.matching(NSPredicate(format: "identifier == 'capture-search-result' AND label BEGINSWITH 'Ratna Cafe'")).firstMatch
+        let found = app.buttons.matching(NSPredicate(format: "identifier == 'picker-result' AND label BEGINSWITH 'Ratna Cafe'")).firstMatch
         XCTAssertTrue(found.waitForExistence(timeout: 90))
         capture("place-search")
         found.tap()
@@ -200,6 +200,56 @@ final class CaptureFlowTests: XCTestCase {
         openFromSearch("Jannal Kadai", under: "Visited")
         XCTAssertTrue(app.staticTexts["place-visits"].waitForExistence(timeout: 90))
         XCTAssertEqual(app.staticTexts["place-visits"].label, "1 visit")
+    }
+
+    /// A place in no list is added where the photo was taken, under the name
+    /// the user gives it and as the kind they say, and is on the map after.
+    func testAPlaceNobodyListsIsAdded() {
+        start(at: Self.betweenThree)
+        tap(app.buttons["capture"])
+        tap(app.buttons["shutter"])
+        tap(app.buttons["place-search"])
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 90))
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 5) { field.tap() }
+        field.typeText("Amma Kitchen")
+        let add = app.buttons["picker-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 90))
+        XCTAssertEqual(add.label, "Add “Amma Kitchen”")
+        add.tap()
+
+        let name = app.textFields["add-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 90))
+        XCTAssertEqual(name.value as? String, "Amma Kitchen")
+        // The spot is the photo's, and says which part of town that is.
+        XCTAssertEqual(app.staticTexts["add-area"].label, "Mylapore")
+        tap(app.buttons["add-kind"])
+        tap(app.buttons["Restaurant"])
+        XCTAssertTrue(app.buttons["add-kind"].waitForExistence(timeout: 90))
+        capture("add-place")
+        tap(app.buttons["add-place"])
+
+        let place = app.buttons["look-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 90))
+        XCTAssertEqual(place.label, "Amma Kitchen")
+        tap(app.buttons["keep"])
+        tap(app.buttons["stamp-done"])
+        XCTAssertTrue(app.buttons["map-search"].waitForExistence(timeout: 90))
+        openFromSearch("Amma Kitchen", under: "Visited")
+        XCTAssertTrue(app.staticTexts["place-where"].waitForExistence(timeout: 90))
+        XCTAssertEqual(app.staticTexts["place-where"].label, "Mylapore · Restaurant")
+    }
+
+    /// "Take your photo" opens the camera although a sheet was left open, and
+    /// the sheet can be opened again afterwards.
+    func testTheReminderOpensTheCameraOverASheet() {
+        app.launchArguments += ["-mapSheet", "profile", "-captureState", "notice"]
+        start(at: Self.atPumpkinTales)
+        XCTAssertTrue(app.descendants(matching: .any)["profile-header"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["shutter"].waitForExistence(timeout: 90))
+        tap(app.buttons["capture-close"])
+        tap(app.buttons["map-profile"])
+        XCTAssertTrue(app.descendants(matching: .any)["profile-header"].waitForExistence(timeout: 90))
     }
 
     /// Pay, then shoot. A rehearsed Apple Pay tap opens the strip with its half
@@ -440,7 +490,7 @@ final class CaptureFlowTests: XCTestCase {
     private func openFromSearch(_ name: String, under heading: String, line: UInt = #line) {
         tap(app.buttons["map-search"], line: line)
         XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 90), "Nothing under \(heading)", line: line)
-        let result = app.buttons.matching(NSPredicate(format: "identifier == 'search-result' AND label BEGINSWITH %@", name)).firstMatch
+        let result = app.buttons.matching(NSPredicate(format: "identifier == 'picker-result' AND label BEGINSWITH %@", name)).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 90), "\(name) isn't listed", line: line)
         result.tap()
         XCTAssertTrue(app.staticTexts["place-name"].waitForExistence(timeout: 90), "No sheet for \(name)", line: line)

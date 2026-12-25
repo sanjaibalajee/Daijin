@@ -6,7 +6,8 @@ import SwiftUI
 /// is, how often, and what was spent. Middle: photos, the last visits, "Want
 /// to go" and directions. Full: every visit.
 ///
-/// A place the user has never been to shows its name, save and directions only.
+/// A place the user has never been to shows its name, save and directions, and
+/// the friends who have been.
 struct PlaceSheet: View {
     var map: MapModel
 
@@ -37,6 +38,8 @@ private struct PlaceCard: View {
     /// The visit whose page is open over the sheet.
     @State private var opened: VisitRef?
     @State private var details: AppleDetails?
+    /// Friends have been where the user hasn't, which takes a line of its own.
+    @State private var friendsWent = false
     @Namespace private var photos
 
     private static let recent = 3
@@ -64,12 +67,12 @@ private struct PlaceCard: View {
 
     /// The lowest height: the header and nothing more. Its size follows from
     /// the text size alone, so the sheet opens at it and never has to adjust.
-    private var low: PresentationDetent { Self.low(isVisited: isVisited) }
+    private var low: PresentationDetent { Self.low(isVisited: isVisited, friendsWent: friendsWent) }
 
-    private static func low(isVisited: Bool) -> PresentationDetent {
-        isVisited ? .custom(VisitedHeader.self) : .custom(UnvisitedHeader.self)
+    private static func low(isVisited: Bool, friendsWent: Bool = false) -> PresentationDetent {
+        isVisited ? .custom(VisitedHeader.self) : friendsWent ? .custom(FriendsWentHeader.self) : .custom(UnvisitedHeader.self)
     }
-    private var lowHeight: CGFloat { PlaceHeader.height(isVisited: isVisited, typeSize) }
+    private var lowHeight: CGFloat { PlaceHeader.height(isVisited: isVisited, friendsWent: friendsWent, typeSize) }
 
     /// How much of what follows the header shows: none at the lowest height,
     /// all of it a little above.
@@ -86,14 +89,22 @@ private struct PlaceCard: View {
                 VStack(alignment: .leading, spacing: Space.medium) {
                     header
                     // Never been: saving it and getting there is all there is to do.
-                    if !isVisited { actions }
+                    if !isVisited {
+                        VStack(spacing: 0) {
+                            actions
+                            if friendsWent { BothBeenHere(place: place, isVisited: false) }
+                        }
+                    }
                 }
                 .padding(.top, PlaceHeader.top)
                 .padding(.bottom, PlaceHeader.bottom)
                 .frame(minHeight: lowHeight, alignment: .top)
                 if let loaded, isVisited {
                     VStack(alignment: .leading, spacing: Space.large) {
-                        actions
+                        VStack(spacing: 0) {
+                            actions
+                            BothBeenHere(place: place)
+                        }
                         grid(loaded)
                         visits(loaded)
                     }
@@ -121,11 +132,13 @@ private struct PlaceCard: View {
         .visitUndoBar()
         .task(id: LoadKey(journal: app.journalRevision, ledger: app.revision)) { await load() }
         .task { details = await AppleDetails.fetch(for: place) }
+        .task(id: app.social.revision) { await lookForFriends() }
         #if DEBUG
-        .task {
+        .task(id: loaded == nil) {
+            guard let loaded else { return }
             // A height asked for while the sheet is still coming up is ignored.
             try? await Task.sleep(for: .milliseconds(1500))
-            if let loaded, !Task.isCancelled { applyDebug(loaded) }
+            if !Task.isCancelled { applyDebug(loaded) }
         }
         #endif
         .presentsProblems()
@@ -309,6 +322,15 @@ private struct PlaceCard: View {
 
     // MARK: - Doing
 
+    /// Makes room for the friends' line where the sheet has only its lowest height.
+    private func lookForFriends() async {
+        let went = await !app.social.companions(at: place).isEmpty
+        guard !Task.isCancelled, went != friendsWent else { return }
+        let wasLow = detent == low
+        friendsWent = went
+        if wasLow { detent = low }
+    }
+
     private func load() async {
         guard let journal = app.journal, let ledger = app.store else { return }
         do {
@@ -378,7 +400,7 @@ enum PlaceHeader {
     /// Between the name and the line under it.
     static let lead: CGFloat = 2
 
-    static func height(isVisited: Bool, _ typeSize: DynamicTypeSize) -> CGFloat {
+    static func height(isVisited: Bool, friendsWent: Bool = false, _ typeSize: DynamicTypeSize) -> CGFloat {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
         func line(_ style: UIFont.TextStyle) -> CGFloat { ceil(UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).lineHeight) }
         let name = line(.largeTitle) + lead + line(.subheadline)
@@ -388,7 +410,9 @@ enum PlaceHeader {
             ? Space.small + line(.body) * (typeSize.isAccessibilitySize ? 2 : 1)
             : Space.medium + max(Row.target, line(.body) + 14) * (typeSize.isAccessibilitySize ? 2 : 1)
                 + (typeSize.isAccessibilitySize ? Space.small : 0)
-        return top + name + rest + bottom
+        // Large words wrap: "Asha and 2 friends have been here".
+        let friends = isVisited || !friendsWent ? 0 : Space.small + max(Row.target, line(.body) * (typeSize.isAccessibilitySize ? 3 : 1))
+        return top + name + rest + friends + bottom
     }
 }
 
@@ -398,6 +422,10 @@ private struct VisitedHeader: CustomPresentationDetent {
 
 private struct UnvisitedHeader: CustomPresentationDetent {
     static func height(in context: Context) -> CGFloat? { PlaceHeader.height(isVisited: false, context.dynamicTypeSize) }
+}
+
+private struct FriendsWentHeader: CustomPresentationDetent {
+    static func height(in context: Context) -> CGFloat? { PlaceHeader.height(isVisited: false, friendsWent: true, context.dynamicTypeSize) }
 }
 
 /// One visit: the day, what was had, and what it cost, with a check when a
@@ -442,8 +470,7 @@ private struct VisitLine: View {
 
     /// What VoiceOver says for the row, which is a button into the visit.
     var spoken: String {
-        let paid: String? = payment.map { $0.besideAPhoto.map { "paid \($0)" } ?? "paid" }
-        return [visit.startedAt.formatted(.dateTime.day().month(.wide).year()), visit.note, paid]
+        [visit.startedAt.formatted(.dateTime.day().month(.wide).year()), visit.note, payment?.spoken]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }

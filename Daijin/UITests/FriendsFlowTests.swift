@@ -86,7 +86,7 @@ final class FriendsFlowTests: XCTestCase {
         apple.tap()
 
         tap(app.buttons["adult-yes"])
-        for words in ["Your photo", "The place", "The time", "What you had", "What you paid", "Your cards", "Bank messages", "Where you are now"] {
+        for words in ["Your photo", "The place and where you took the photo", "The time", "What you had", "What you paid", "Your cards", "Bank messages", "Your live location"] {
             XCTAssertTrue(app.staticTexts[words].waitForExistence(timeout: 90), words)
         }
         tap(app.buttons["agree"])
@@ -270,28 +270,43 @@ final class FriendsFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["apple-sign-in"].waitForExistence(timeout: 90))
     }
 
-    /// A build without a server says so and offers nothing that can't work.
-    func testWithoutAServerFriendsSaysSo() {
+    /// A build without a server has no Friends tab, even when that was the one asked for.
+    func testWithoutAServerThereIsNoFriendsTab() {
         app.launchArguments += ["-startTab", "friends"]
         app.launch()
         tap(app.buttons["start-personal"])
-        XCTAssertTrue(app.staticTexts["Friends isn’t set up in this build of Daijin"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.mapTab.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.hasInFront("Map"))
+        XCTAssertFalse(app.tabBars.buttons["Friends"].exists)
         XCTAssertFalse(app.buttons["apple-sign-in"].exists)
     }
 
-    /// The two lines other screens will carry: who else has been to a place,
-    /// and who sees a visit.
-    func testTheLinesForOtherScreens() {
-        opensSample(screen: "lines")
-        let both = any("both-been-here")
-        XCTAssertTrue(both.firstMatch.waitForExistence(timeout: 90))
-        XCTAssertGreaterThan(both.matching(NSPredicate(format: "label CONTAINS 'You and Asha have both been here'")).count, 0)
-        capture("lines")
-        for _ in 0..<4 { app.swipeUp() }
-        let lines = any("sharing")
-        XCTAssertGreaterThan(lines.matching(NSPredicate(format: "label CONTAINS 'Friends see this from'")).count, 0)
-        XCTAssertGreaterThan(lines.matching(NSPredicate(format: "label CONTAINS 'left a paw'")).count, 0)
-        capture("lines-below")
+    /// A place's sheet says which friends have been there, also where the user
+    /// hasn't, and a visit's page who sees it.
+    func testAPlaceAndAVisitSayWhatFriendsHaveToDoWithThem() {
+        opensPlace("Kaapi Kadai")
+        let both = any("both-been-here").firstMatch
+        // Pulled up by hand: a height asked for at launch is ignored on a slow simulator.
+        XCTAssertTrue(app.staticTexts["place-visits"].waitForExistence(timeout: 90))
+        app.staticTexts["place-name"].press(forDuration: 0.1, thenDragTo: app.buttons["map-search"])
+        expect(both, "label CONTAINS 'You and Asha have both been here'")
+        XCTAssertTrue(both.isHittable)
+        capture("place-friends")
+        let visit = app.buttons.matching(identifier: "place-visit").firstMatch
+        reach(visit)
+        visit.tap()
+        XCTAssertTrue(app.buttons["visit-done"].waitForExistence(timeout: 90))
+        expect(any("sharing").firstMatch, "label CONTAINS 'Friends see this'")
+        capture("visit-friends")
+        app.terminate()
+
+        app.launchArguments = []
+        opensPlace("Koramangala Cake Studio")
+        expect(both, "label CONTAINS 'Meera has been here'")
+        // The sheet is at its lowest here and made room for the line.
+        XCTAssertTrue(both.isHittable)
+        XCTAssertLessThan(both.frame.maxY, app.windows.firstMatch.frame.maxY)
+        capture("place-friends-only")
     }
 
     // MARK: - Helpers
@@ -301,6 +316,13 @@ final class FriendsFlowTests: XCTestCase {
         app.launchArguments += ["-startTab", "friends"]
         if let screen { app.launchArguments += ["-friendsScreen", screen] }
         app.launch()
+    }
+
+    private func opensPlace(_ name: String) {
+        app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
+        app.launchArguments += ["-startTab", "map", "-mapPlace", name]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["place-name"].waitForExistence(timeout: 90))
     }
 
     private func any(_ identifier: String) -> XCUIElementQuery {

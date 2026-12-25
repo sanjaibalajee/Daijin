@@ -1,6 +1,7 @@
 import DaijinCore
 import Foundation
 import Observation
+import UIKit
 
 /// What the Journal, the visit page and the recap ask of the model. Each
 /// change is one call into the journal or `JournalKeeper`, after which every
@@ -9,9 +10,6 @@ import Observation
 /// The journal never learns an amount here: which payment stands behind a
 /// visit is the ledger's to keep, and always goes through `JournalKeeper`.
 extension AppModel {
-    /// "Visit deleted", and the way back.
-    var visitOffer: VisitOffer { .shared }
-
     // MARK: - A visit
 
     /// What you had.
@@ -91,11 +89,32 @@ extension AppModel {
     @discardableResult
     func removeVisit(_ id: Visit.ID) async -> Bool {
         var undo: JournalUndo?
+        // Before the journal says so, or friends could lose it in between.
+        visitOffer.deleting = id
+        defer { visitOffer.deleting = nil }
         let saved = await changeJournal { journal, _ in undo = try await journal.deleteVisit(id) }
         guard saved else { return false }
         visitOffer.saves += 1
-        visitOffer.toast = VisitOffer.Toast(message: "Visit deleted", undo: undo, ledger: ledger)
+        offer(VisitOffer.Toast(message: "Visit deleted", undo: undo, ledger: ledger))
         return true
+    }
+
+    /// Shows a message about a visit and sees to it that it goes again. The
+    /// time runs here and not in a screen: one that is left would never end it.
+    private func offer(_ toast: VisitOffer.Toast) {
+        visitOffer.toast = toast
+        visitOffer.ending?.cancel()
+        // With VoiceOver, Undo has to be reached first.
+        let time: Duration = toast.undo == nil ? .seconds(3) : UIAccessibility.isVoiceOverRunning ? .seconds(120) : .seconds(7)
+        visitOffer.ending = Task { [weak self] in
+            do { try await Task.sleep(for: time) } catch { return }
+            self?.dismissVisitToast(toast.id)
+        }
+    }
+
+    /// Ends the offer now, whatever time it had left.
+    func endVisitOffer() {
+        if let toast = visitOffer.toast { dismissVisitToast(toast.id) }
     }
 
     func undo(_ toast: VisitOffer.Toast) async {
@@ -108,15 +127,19 @@ extension AppModel {
             journalChanged()
         } catch JournalError.changedSinceUndo {
             // Its photo was swept meanwhile. Nothing is wrong, it is only too late.
-            visitOffer.toast = VisitOffer.Toast(message: "Too late to undo", undo: nil, ledger: ledger)
+            offer(VisitOffer.Toast(message: "Too late to undo", undo: nil, ledger: ledger))
         } catch {
-            visitOffer.toast = toast
+            offer(toast)
             report(error, Self.journalProblem)
         }
     }
 
     func dismissVisitToast(_ id: VisitOffer.Toast.ID) {
-        if visitOffer.toast?.id == id { visitOffer.toast = nil }
+        guard visitOffer.toast?.id == id else { return }
+        visitOffer.toast = nil
+        visitOffer.ending?.cancel()
+        // Friends kept the visit for as long as it could come back.
+        social.journalChanged()
     }
 
     // MARK: - Shared
@@ -141,8 +164,8 @@ extension AppModel {
     }
 }
 
-/// The message after a visit was deleted. One for the whole app, like the
-/// model it stands beside, so it shows wherever the user ends up.
+/// The message after a visit was deleted, and the way back. `AppModel` holds
+/// the only one, so it shows wherever the user ends up.
 @Observable
 final class VisitOffer {
     struct Toast: Identifiable {
@@ -152,10 +175,19 @@ final class VisitOffer {
         let ledger: LedgerKind
     }
 
-    static let shared = VisitOffer()
-
     fileprivate(set) var toast: Toast?
+    /// The visit being deleted right now.
+    @ObservationIgnored fileprivate var deleting: Visit.ID?
+    @ObservationIgnored fileprivate var ending: Task<Void, Never>?
+    /// Visits that may still come back. Friends keep these until the offer ends.
+    var held: Set<Visit.ID> { Set([deleting, toast?.undo?.visitID].compactMap(\.self)) }
     /// Count up for the hand to feel: a change saved, and one that wasn't.
     fileprivate(set) var saves = 0
     fileprivate(set) var failures = 0
+
+    /// Everything was erased, and there is nothing to bring back.
+    func withdraw() {
+        toast = nil
+        ending?.cancel()
+    }
 }

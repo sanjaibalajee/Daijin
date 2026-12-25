@@ -140,10 +140,10 @@ private struct Agreement: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.large) {
             group("Shared", [
-                ("camera", "Your photo"), ("mappin", "The place"), ("clock", "The time"), ("fork.knife", "What you had"),
+                ("camera", "Your photo"), ("mappin", "The place and where you took the photo"), ("clock", "The time"), ("fork.knife", "What you had"),
             ])
             group("Never shared", [
-                ("indianrupeesign", "What you paid"), ("creditcard", "Your cards"), ("message", "Bank messages"), ("location", "Where you are now"),
+                ("indianrupeesign", "What you paid"), ("creditcard", "Your cards"), ("message", "Bank messages"), ("location", "Your live location"),
             ])
             VStack(alignment: .leading, spacing: Space.small) {
                 Text("Friends see a visit two hours after it’s sent, never sooner.")

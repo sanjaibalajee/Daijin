@@ -2,6 +2,7 @@ import DaijinCore
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 
 /// Capture as the rest of the app sees it: the half hour after a payment (the
 /// strip and the optional reminder), and the camera screen while it is up.
@@ -30,6 +31,8 @@ final class CaptureModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let prompts: any CapturePrompts
     @ObservationIgnored private var expiry: Task<Void, Never>?
+    /// The photo notice was tapped while something half typed was open.
+    @ObservationIgnored private var waiting: Task<Void, Never>?
 
     private static let reminderKey = "captureReminder"
     private static let billLineKey = "captureBillLineShown"
@@ -189,9 +192,42 @@ final class CaptureModel {
 
     /// "Take your photo" was tapped. The camera is up before the first frame;
     /// its window is read as soon as the journal is.
+    ///
+    /// Whatever sheet was left open goes first: the camera can't come up over
+    /// one, and the half hour would run out behind it. One with something half
+    /// typed in it is not closed. The camera waits until the user is done there.
     func openFromNotice(_ windowID: String?) {
         guard session == nil, let app else { return }
-        open(CaptureSession(model: self, app: app, kind: .personal, window: window, awaiting: windowID), isAnimated: false)
+        waiting?.cancel()
+        let session = CaptureSession(model: self, app: app, kind: .personal, window: window, awaiting: windowID)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let root = scenes.lazy.compactMap({ $0.keyWindow?.rootViewController }).first(where: { $0.presentedViewController != nil }) else {
+            return open(session, isAnimated: false)
+        }
+        guard app.social.setup == nil, !Self.isHeld(root) else {
+            waiting = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                // Asked for more than half an hour ago, or answered otherwise: nobody expects it any more.
+                guard let self, self.window != nil else { return }
+                openFromNotice(windowID)
+            }
+            return
+        }
+        root.dismiss(animated: false) { [weak self] in
+            guard let self, self.session == nil else { return }
+            open(session, isAnimated: false)
+        }
+    }
+
+    /// Whether a sheet on screen refuses to be swiped away, as one with
+    /// something unsaved in it does.
+    private static func isHeld(_ root: UIViewController) -> Bool {
+        var front = root.presentedViewController
+        while let sheet = front {
+            if sheet.isModalInPresentation { return true }
+            front = sheet.presentedViewController
+        }
+        return false
     }
 
     func open(_ session: CaptureSession, isAnimated: Bool) {
@@ -254,6 +290,7 @@ final class CaptureModel {
     /// Erasing everything takes the reminder and what was asked with it.
     func forget() {
         expiry?.cancel()
+        waiting?.cancel()
         window = nil
         session = nil
         reminderIsOn = false

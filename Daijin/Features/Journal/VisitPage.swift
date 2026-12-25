@@ -60,6 +60,7 @@ struct VisitPage: View {
                 if let loaded {
                     if let moment = loaded.visit.moment { photo(moment, loaded) }
                     headline(loaded)
+                    SharingLine(visit: loaded.visit)
                     what(loaded)
                     payment(loaded)
                     settings(loaded)
@@ -95,7 +96,7 @@ struct VisitPage: View {
             switch sheet {
             case .payment: PaymentPicker(visitID: visitID, current: loaded?.payment?.entryID)
             case .place:
-                PlacePicker(title: "Place", city: loaded?.place?.city) { place in
+                PlacePicker(title: "Place", city: loaded?.place?.city, spot: loaded?.visit.moment?.coordinate, startsTyping: false) { place in
                     Task { await app.setPlace(place, for: visitID) }
                 }
             }

@@ -17,7 +17,12 @@ struct DataView: View {
             // The sample is cleared from Settings instead.
             if !model.isDemo {
                 Gap()
-                Button("Erase everything", role: .destructive) { isErasing = true }
+                Button(role: .destructive) { isErasing = true } label: {
+                    HStack(spacing: Space.medium) {
+                        Text("Erase everything")
+                        if model.isErasing { ProgressView() }
+                    }
+                }
                     .foregroundStyle(.red)
                     .accessibilityIdentifier("erase")
                     .confirmationDialog("Erase everything?", isPresented: $isErasing, titleVisibility: .visible) {
@@ -33,8 +38,10 @@ struct DataView: View {
                     }
             }
         }
+        .disabled(model.isErasing)
         .navigationTitle("Export and erase")
         .navigationBarTitleDisplayMode(.inline)
+        .interactiveDismissDisabled(model.isErasing)
         .fileExporter(
             isPresented: $isExporting,
             document: document,

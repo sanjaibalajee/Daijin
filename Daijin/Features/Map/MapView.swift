@@ -43,7 +43,8 @@ private struct MapScreen: View {
         .sheet(item: $map.sheet) { sheet in
             switch sheet {
             case .place: PlaceSheet(map: map)
-            case .search: PlaceSearchSheet(map: map)
+            case .search:
+                PlacePicker(title: "Search", purpose: .look, city: map.city) { map.show($0) }
             case .profile: ProfileView(city: map.city)
             }
         }
@@ -94,9 +95,10 @@ private struct MapScreen: View {
 
     /// Another tab asked for a place, or a debug launch did.
     private func showAsked() {
-        if let id = app.placeToShow {
+        // Before the map has opened, this comes round again.
+        if map.hasOpened, let id = app.placeToShow {
             app.placeToShow = nil
-            map.show(id)
+            Task { await map.show(id) }
         }
         #if DEBUG
         guard !MapDebug.isSpent else { return }

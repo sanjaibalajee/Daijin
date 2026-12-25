@@ -42,8 +42,7 @@ struct VisitCaption: View {
 
     /// The same for VoiceOver, where the check is a word and the amount still comes last.
     private var spoken: String {
-        let paid: String? = payment.map { $0.besideAPhoto.map { "paid \($0)" } ?? "paid" }
-        return [row.placeName, row.visit.startedAt.stamp, row.visit.note, row.place?.neighbourhood, paid]
+        [row.placeName, row.visit.startedAt.stamp, row.visit.note, row.place?.neighbourhood, payment?.spoken]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }

@@ -35,7 +35,7 @@ camera starts with. `-captureCamera refused` or `unavailable` shows the camera s
 camera, so it always gets the pretend one, as every test ledger does.
 
 Friends screens open with `-startTab friends` and `-friendsScreen people` (or `search` with `-friendsQuery text`, `person`,
-`stranger`, `account`, `edit`, `shares`, `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`, `lines`). The sample ledger is signed in to
+`stranger`, `account`, `edit`, `shares`, `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`). The sample ledger is signed in to
 a pretend server. `DAIJIN_FAKE_FRIENDS=1` gives a test ledger of the user's own one too, signed out, and
 `DAIJIN_FAKE_FRIENDS=visits` also puts four made-up visits in its journal. There `-friendsStep adult` (or `agreement`, `name`,
 `earlier`) signs in and stops at that step. No Apple sheet appears and nothing leaves the Mac.
@@ -76,7 +76,7 @@ Friends need a server, and it is the builder's own: a Supabase project set up fr
 - Sample ledger: `ScriptedSocial(now:catalogue:)`, which never touches a network, filled by `SampleFriends`.
 - The user's own ledger with a server: `SupabaseSocial()`, with `SharedPhotos(journalDirectory:)` handing over the pictures
   and `AppleSignIn.credential()` for the sign-in sheet.
-- The user's own ledger without one: no backend. Friends says it isn't set up.
+- The user's own ledger without one: no backend, and no Friends tab (`SocialModel.isOffered`).
 - A test ledger (`DAIJIN_TEST_LEDGER`) never reaches a real server, also in a build that has one.
 
 ## Connect a source through Shortcuts
@@ -138,21 +138,23 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   "Visit deleted" with its Undo
 - `Features/Map/` — The city, muted, with Apple's own places hidden. `MapCanvas` owns the `MKMapView`, `PinArt` draws every pin
   as a plain image, `MapModel` decides what is shown, `MapChrome` is the glass on top (city, search, profile, locate, capture,
-  the week or the capture strip). `PlaceSheet` is a place at three heights and `PlaceSearch` the search sheet
+  the week or the capture strip). `PlaceSheet` is a place at three heights
+- `Features/Places/` — `PlacePicker`, the one search for places: over the map, for a photo, for a visit and for a payment without
+  a place. `AddPlacePage` adds one that no list knows, and looks over one of Apple's before it is kept. `AppleSearch` asks Apple
 - `Features/Capture/` — The black camera screen (`CaptureView`: viewfinder, shutter with its ring, flip, flash, and the stamp
-  landing), the look before keeping (`LookView`: photo, place or choices, what you had, `Keep` and `Retake`, and the search
-  for a place) and `CaptureStrip`, which the map shows while a payment waits for its photo
+  landing), the look before keeping (`LookView`: photo, place or choices, what you had, `Keep` and `Retake`)
+  and `CaptureStrip`, which the map shows while a payment waits for its photo
 - `Features/Profile/` — The sheet behind the map's profile button: the city, places and visits, "Stamps" (every place with
   its marks), "Want to go" (the saved places), "Amounts: Only you", and Settings
 - `Features/Journal/` — A month of visits as a feed of photos or a grid of them (`JournalView`, `JournalMonth`, `VisitCaption`),
   with eating-out payments that have no place yet as quiet rows. A month without photos is always a feed. `VisitPage` is one
-  visit: what you had, the payment behind it, the place, "Only me" and delete. `PaymentPicker` and `PlacePicker` are its two
-  sheets
+  visit: what you had, the payment behind it, the place, "Only me" and delete, and `PaymentPicker`
+  the payments it may have been
 - `Features/Recap/` — A month looked back on, page by page (`RecapView`, `RecapMonth`), and the picture to share (`RecapPoster`)
 - `Features/Home/` — The `Money` tab. Review's row, then a week or month: total, budget, chart, categories, ways to pay, money in and out, habits, merchants, and the entries behind every figure
 - `Features/Cards/` — The user's cards with limit, bill and due date, a card's own page, and the sheets that save a bill or a limit
 - `Features/Friends/` — The `Friends` tab: friends' visits by week, people and requests, a person's page, the sign-in steps, the
-  account with "What friends see", reporting and blocking. `BothBeenHere` and `SharingLine` are for other screens
+  account with "What friends see", reporting and blocking. `BothBeenHere` stands on a place's sheet and `SharingLine` on a visit's page
 - `Features/Activity/` — Unified ledger list, search/filters, transaction evidence & split controls. Opens from "Latest" on Money
 - `Features/Review/` — Unknown merchants, possible duplicates, transfers/refunds, card bills and limits, and all payments to people at once. Opens from the first row of Money, and the Money tab carries its count
 - `Features/Settings/` — Accounts, sources, Gmail connection and preview, the sources that use Shortcuts, statements, remembered merchants, demo, export/erase
@@ -196,8 +198,9 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - The place of a photo comes from `PlaceFinder`: a fix from `Locator` taken while the camera is open (failing that, where
   Shortcuts said the tap was), the journal's places, the starter places nearby and Apple's places to eat and drink, scored by
   `PlaceMatcher`. A clear winner is taken. Otherwise up to three are offered with search, and the pick is remembered for the
-  payment's shop (`rememberShop`). From Apple only the identifier and the name are kept, with the user's own spot. A test
-  ledger never asks Apple. Without any place the visit is kept without one.
+  payment's shop (`rememberShop`). From Apple only the identifier and the name are kept, with the user's own spot; a place the
+  journal has already never moves. A test ledger never asks Apple. Location is looked for between opening and closing the
+  camera and at no other time. Without any place the visit is kept without one.
 - A payment opens a `CaptureWindow` in the user's own journal, keyed by the tap's or the message's own ID
   (`CaptureModel.paymentReported`): every Apple Pay tap unless the shop is known for something else, and a bank message only
   for a shop the user has placed before, paid at within the last half hour by the bank's clock. While it is open the map shows
@@ -214,8 +217,9 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   `AppModel` sweeps what the user's own journal discarded (`filesToSweep`, remove, `didSweep`), and any photo file over an hour
   old that no visit names, such as one written just before the app ended (`removeStrays`). Clearing the sample and erasing
   remove the files the journals name as they empty.
-- From Apple's search only a place's identifier, the name the user picked and the coordinate are kept. Its area and
-  category are asked for again each time the place is shown (`AppleDetails`).
+- Apple's search is asked for what the user types and nothing else. A payment's shop name is a `hint`: compared with names on
+  the iPhone, never typed for the user. A suggestion is kept only through `AddPlacePage`, with the name, kind and spot the user
+  agreed to. On the map it opens as it is, and its area and kind are asked for again each time (`AppleDetails`).
 - The Journal shows one month (`JournalMonth.load`): the journal's visits, the ledger's `visitPayments` for them, and the
   month's `unlinkedEatingOutPayments`. Picking a place for one of those makes a visit there, ties it with
   `JournalKeeper.link` and remembers the shop (`AppModel.place(_:at:)`).
@@ -274,7 +278,9 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   are different files, servers and picture folders. It is handed the journal and never the ledger.
 - When the journal changes, `SocialModel` queues what may be shared and sends it. It reads and sends again when the app comes
   forward and when the feed is pulled down. A visit goes up at once, and the server shows it to
-  friends two hours after the visit or after it arrived, whichever is later.
+  friends two hours after the visit or after it arrived, whichever is later. A deleted visit is taken back when its Undo is gone
+  or the app leaves the screen. One taken back on another phone becomes "Only me" here before anything else is sent
+  (`SocialSync.takeWithdrawals`).
 - Joining shares nothing from before. That is the last question of the sign-in, "No" unless changed, and until it is answered
   nothing is sent. Changing it later is in the Friends account.
 - Signing out or deleting the account empties the Friends file and its pictures, and touches neither journal nor ledger.

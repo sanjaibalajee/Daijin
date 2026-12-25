@@ -36,7 +36,7 @@ private struct VisitUndoBar: ViewModifier {
                 }
                 .motion(Motion.quick, value: toast?.id)
             }
-            .task(id: toast?.id) { await expire() }
+            .onChange(of: toast?.id) { announce() }
             .sensoryFeedback(Haptic.saved, trigger: model.visitOffer.saves) { _, _ in isInFront }
             .sensoryFeedback(Haptic.failed, trigger: model.visitOffer.failures) { _, _ in isInFront }
     }
@@ -71,12 +71,8 @@ private struct VisitUndoBar: ViewModifier {
         .accessibilityIdentifier("visit-toast")
     }
 
-    /// Said once, and gone after a while unless VoiceOver is waiting for an answer.
-    private func expire() async {
-        guard let toast else { return }
-        if isInFront { AccessibilityNotification.Announcement(toast.message).post() }
-        guard !voiceOverEnabled || toast.undo == nil else { return }
-        try? await Task.sleep(for: .seconds(toast.undo == nil ? 3 : 7))
-        if !Task.isCancelled { model.dismissVisitToast(toast.id) }
+    /// Said once. `AppModel` takes the message away again.
+    private func announce() {
+        if isInFront, let toast { AccessibilityNotification.Announcement(toast.message).post() }
     }
 }

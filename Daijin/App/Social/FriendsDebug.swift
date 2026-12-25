@@ -5,7 +5,7 @@ import Foundation
 /// Debug launch arguments for looking at a Friends screen without tapping there:
 /// `-startTab friends`, and `-friendsScreen` with `people`, `search`, `person`,
 /// `stranger`, `account`, `edit`, `shares`, `blocked`, `agreement`, `photo`,
-/// `visit`, `lines`, `spot` or `report`. `-friendsQuery text` types into the search.
+/// `visit`, `spot` or `report`. `-friendsQuery text` types into the search.
 /// `-friendsStep adult|agreement|name|earlier` signs in and opens that step.
 enum FriendsDebug {
     static var screen: String? { UserDefaults.standard.string(forKey: "friendsScreen") }
@@ -37,7 +37,6 @@ enum FriendsDebug {
         case "shares": [.account, .shares]
         case "blocked": await blocked(social)
         case "agreement": [.account, .agreement]
-        case "lines": [.lines]
         default: nil
         }
     }

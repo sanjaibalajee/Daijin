@@ -282,11 +282,9 @@ public final class SocialStore: Sendable {
                 return .queued
             }
 
-            if let withdrawnAt = row.withdrawnAt {
-                // Deleted from another phone. Only a change made since brings it back.
-                guard visit.updatedAt > withdrawnAt else { return .notShared }
-                row.withdrawnAt = nil
-            }
+            // Deleted from another phone, and the journal hasn't been told yet
+            // (`SocialSync.takeWithdrawals`). Nothing else brings it back.
+            guard row.withdrawnAt == nil else { return .notShared }
             // Another photo, or coming back after a tombstone: new files under new names.
             let needsNewFiles = row.removal || row.photoName != moment.fileName || row.thumbName != moment.thumbName
             if needsNewFiles {
@@ -312,6 +310,18 @@ public final class SocialStore: Sendable {
             try row.update(db)
             return .queued
         }
+    }
+
+    /// Visits that were taken back from another phone, until the journal says so too.
+    func withdrawnVisits() async throws -> [Visit.ID] {
+        try await writer.read { db in
+            try Visit.ID.fetchAll(db, sql: "SELECT visitID FROM outbox WHERE withdrawnAt IS NOT NULL ORDER BY visitID")
+        }
+    }
+
+    /// The journal has it as "Only me" now, so from here on it decides again.
+    func withdrawalTaken(_ visitID: Visit.ID) async throws {
+        try await writer.write { db in try db.execute(sql: "UPDATE outbox SET withdrawnAt = NULL WHERE visitID = ?", arguments: [visitID]) }
     }
 
     /// A visit the journal no longer has at all.

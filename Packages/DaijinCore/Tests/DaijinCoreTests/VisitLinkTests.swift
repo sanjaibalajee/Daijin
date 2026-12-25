@@ -118,6 +118,8 @@ struct VisitLinkTests {
         #expect(payments[visits[0]] == VisitPayment(entryID: paid, spent: SpendingTotal(confirmed: .inr(paise: 180_00), awaiting: .zero)))
         #expect(payments[twin] == payments[visits[0]])
         #expect(payments[visits[1]] == VisitPayment(entryID: waiting, spent: SpendingTotal(confirmed: .zero, awaiting: .inr(paise: 240_00))))
+        // Before a payment has a visit, the same figure by its entry.
+        for (visit, entry) in zip(visits, entries) { #expect(try await store.spending(on: entry) == payments[visit]?.spent) }
         for index in 2...4 {
             #expect(payments[visits[index]] == VisitPayment(entryID: entries[index], spent: .zero), "\(index)")
         }
@@ -154,6 +156,8 @@ struct VisitLinkTests {
         let payments = try await store.visitPayments(for: [Self.first, Self.second])
         #expect(payments[Self.first] == VisitPayment(entryID: dinner, spent: .zero))
         #expect(payments[Self.second] == VisitPayment(entryID: coffee, spent: SpendingTotal(confirmed: .inr(paise: 150_00), awaiting: .zero)))
+        #expect(try await store.spending(on: dinner) == .zero)
+        #expect(try await store.spending(on: coffee).confirmed == .inr(paise: 150_00))
         // Both visits together are Money's own figure, but for the refund no visit has.
         #expect(try await store.visitSpending(for: [Self.first, Self.second]).confirmed == .inr(paise: 150_00))
         #expect(try await store.spending().confirmed == .inr(paise: 100_00))

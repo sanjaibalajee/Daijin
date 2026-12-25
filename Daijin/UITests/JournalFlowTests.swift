@@ -291,10 +291,11 @@ final class JournalFlowTests: XCTestCase {
         for _ in 0..<12 where !(waiting.exists && waiting.isHittable) { app.swipeUp() }
         XCTAssertTrue(waiting.label.hasPrefix("Third Wave Coffee"), waiting.label)
         waiting.tap()
-        // The search starts with the shop's name.
+        // The shop's name finds its places on this iPhone and isn't typed for the user: Apple is asked what is typed.
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 90))
-        XCTAssertEqual(search.value as? String, "Third Wave Coffee")
+        XCTAssertNotEqual(search.value as? String, "Third Wave Coffee")
+        XCTAssertTrue(app.staticTexts["Suggestions"].waitForExistence(timeout: 90))
         let found = app.buttons.matching(identifier: "picker-result").firstMatch
         XCTAssertTrue(found.waitForExistence(timeout: 90))
         XCTAssertTrue(found.label.contains("Third Wave"), found.label)
@@ -419,6 +420,31 @@ final class JournalFlowTests: XCTestCase {
         bar.tap()
         XCTAssertTrue(name.waitForExistence(timeout: 90))
         XCTAssertEqual(name.label, "Velachery Taproom")
+    }
+
+    // MARK: - Export
+
+    /// Exporting everything hands the system one folder to save, and saving it works.
+    func testExportingEverythingSavesAFolder() {
+        app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
+        app.launchArguments += ["-startTab", "map", "-mapSheet", "profile"]
+        app.launch()
+        let page = app.buttons["Export and erase"]
+        XCTAssertTrue(page.waitForExistence(timeout: 90))
+        reach(page)
+        page.tap()
+        tap(app.buttons["Export everything"])
+        // The Files picker, which calls it Save or Move by the system's version.
+        let save = app.buttons.matching(NSPredicate(format: "label IN {'Save', 'Move', 'Export'}")).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 90))
+        capture("export")
+        save.tap()
+        // A copy from an earlier run is replaced.
+        let replace = app.buttons["Replace"].firstMatch
+        if replace.waitForExistence(timeout: 5) { replace.tap() }
+        XCTAssertTrue(save.waitForNonExistence(timeout: 60))
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Export spreadsheet"].exists)
     }
 
     // MARK: - Helpers

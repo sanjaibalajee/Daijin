@@ -12,16 +12,16 @@ final class ShellFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
     }
 
-    /// Map, Journal, Money, in that order, and the map in front.
-    func testTheAppOpensOnTheMapWithThreeTabs() {
+    /// Map, Journal, Money, Friends, in that order, and the map in front.
+    func testTheSampleOpensOnTheMapWithFourTabs() {
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
         app.launch()
         XCTAssertTrue(app.mapTab.waitForExistence(timeout: 90))
         XCTAssertTrue(app.hasInFront("Map"))
-        let tabs = [app.mapTab, app.journalTab, app.moneyTab]
+        let tabs = [app.mapTab, app.journalTab, app.moneyTab, app.tabBars.buttons["Friends"].firstMatch]
         XCTAssertTrue(tabs.allSatisfy(\.exists))
         XCTAssertEqual(tabs.map(\.frame.minX), tabs.map(\.frame.minX).sorted())
-        let others = NSPredicate(format: "NOT (label IN %@)", ["Map", "Journal", "Money"])
+        let others = NSPredicate(format: "NOT (label IN %@)", ["Map", "Journal", "Money", "Friends"])
         XCTAssertEqual(app.tabBars.buttons.matching(others).count, 0)
         XCTAssertTrue(app.descendants(matching: .any)["map"].waitForExistence(timeout: 90))
         // Nothing of Money shows until it is asked for.

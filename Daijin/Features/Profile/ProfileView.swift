@@ -71,16 +71,23 @@ struct ProfileView: View {
 
     private var header: some View {
         HStack(spacing: Space.medium) {
-            Image(systemName: "person")
-                .type(.title)
-                .fontWeight(.light)
-                .foregroundStyle(Color.secondaryInk)
-                .frame(width: 64, height: 64)
-                .background(Color.surfaceRaised, in: .circle)
-                .accessibilityHidden(true)
+            // The name friends know the user by. Without friends there is none, and the city stands for it.
+            let name = app.social.displayName
+            if name.isEmpty {
+                Image(systemName: "person")
+                    .type(.title)
+                    .fontWeight(.light)
+                    .foregroundStyle(Color.secondaryInk)
+                    .frame(width: 64, height: 64)
+                    .background(Color.surfaceRaised, in: .circle)
+                    .accessibilityHidden(true)
+            } else {
+                PersonMark(name, side: 64)
+            }
             VStack(alignment: .leading, spacing: 2) {
-                Text((counts?.city ?? city).name).type(.title)
-                Text(summary).type(.sub).monospacedDigit()
+                let home = (counts?.city ?? city).name
+                Text(name.isEmpty ? home : name).type(.title)
+                Text(name.isEmpty ? summary : "\(home) · \(summary)").type(.sub).monospacedDigit()
             }
         }
         .padding(.vertical, Space.medium)

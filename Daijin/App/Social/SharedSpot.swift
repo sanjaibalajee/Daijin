@@ -58,6 +58,8 @@ struct AppleAnswer: Equatable {
 /// What the screens print about a spot.
 struct SpotFacts: Equatable {
     var name: String
+    /// `false` while only the city is known, such as before Apple has answered.
+    var isNamed = true
     var area: String?
     var category: PlaceCategory
     var coordinate: Coordinate?
@@ -70,8 +72,9 @@ extension SocialModel {
         let own = own(spot)
         let city = spot.reference.city.flatMap(City.init(rawValue:))?.name
         let kind = own?.category ?? seed?.category ?? spot.reference.placeCategory
+        let name = apple?.name ?? spot.name ?? seed?.name ?? own?.name
         return SpotFacts(
-            name: apple?.name ?? spot.name ?? seed?.name ?? own?.name ?? city.map { "A place in \($0)" } ?? "A place",
+            name: name ?? city.map { "A place in \($0)" } ?? "A place", isNamed: name != nil,
             area: own?.neighbourhood ?? seed?.neighbourhood ?? apple?.details.area ?? city,
             category: kind == .other ? apple?.details.category ?? .other : kind,
             coordinate: apple?.coordinate ?? spot.coordinate ?? seed?.coordinate
@@ -99,10 +102,10 @@ extension SocialModel {
     }
 
     /// The spot as a place of the user's own, for when they want to keep it.
-    /// `nil` while nobody knows where it is.
+    /// `nil` while nobody knows what it's called or where it is.
     func place(for spot: SharedSpot) -> Place? {
         let facts = facts(spot)
-        guard let coordinate = facts.coordinate else { return nil }
+        guard facts.isNamed, let coordinate = facts.coordinate else { return nil }
         let isApple = spot.appleID != nil
         return Place(
             // The same place saved twice is one place.

@@ -44,6 +44,8 @@ final class AppModel {
     private(set) var successes = 0
     /// Counts changes that were not saved, for the other haptic.
     private(set) var failures = 0
+    /// Everything is being erased, which can take a few seconds.
+    private(set) var isErasing = false
     /// Changes whenever the journal might have. Map and Journal reload when it does.
     private(set) var journalRevision = 0 { didSet { social.journalChanged() } }
     /// The starter places, read once from the app. Empty until then.
@@ -93,6 +95,8 @@ final class AppModel {
     let locator: Locator
     /// The camera, the half hour after a payment, and the reminder for it.
     let capture: CaptureModel
+    /// "Visit deleted", and the way back.
+    let visitOffer = VisitOffer()
 
     @ObservationIgnored private var vault: LedgerVault?
     @ObservationIgnored private var journalVault: JournalVault?
@@ -267,6 +271,17 @@ final class AppModel {
     /// With a payment's window open, the photo answers it.
     func startCapture() {
         capture.begin()
+    }
+
+    /// The app leaves the screen, and with it goes the way back from deleting a
+    /// visit: what friends see must not wait for the next time it is opened.
+    func leave() {
+        endVisitOffer()
+        let moment = BorrowedMoment()
+        Task {
+            await social.finishBeforeLeaving()
+            moment.end()
+        }
     }
 
     /// A photo was kept as a visit. Its payment is tied to it where there is
@@ -647,6 +662,12 @@ final class AppModel {
         let interrupted = "Erasing didn’t finish, so some entries may still be here. Unlock your iPhone and erase again."
         await attemptAlone(ifInterrupted: interrupted) {
             guard let vault else { return }
+            isErasing = true
+            defer {
+                isErasing = false
+                // Cut short, Friends is still there and comes back.
+                if phase == .ready { social.show(ledger) }
+            }
             await gmail.load()
             // Before the journal is emptied, which would read as taking every visit back.
             try await social.eraseEverything()
@@ -669,10 +690,26 @@ final class AppModel {
             gmail.forget()
             statements.forget()
             capture.forget()
+            visitOffer.withdraw()
             await nudge.forget(calendar: calendar)
             await dueReminder.forget(calendar: calendar)
             try await vault.updateBackupPolicy()
             returnToStart()
         }
+    }
+}
+
+/// A little time from iOS after the app has left the screen, to finish one thing.
+private final class BorrowedMoment {
+    private var pass = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        pass = UIApplication.shared.beginBackgroundTask { [weak self] in self?.end() }
+    }
+
+    func end() {
+        guard pass != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(pass)
+        pass = .invalid
     }
 }
