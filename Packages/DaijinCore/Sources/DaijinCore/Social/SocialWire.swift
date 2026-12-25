@@ -143,9 +143,15 @@ public struct Friendship: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-/// How a place is told to the server: where it was found, its identifier
-/// there, and the journal's own name for it. For an Apple place that is the
-/// user's label and the coordinate of their photo, never Apple's own data.
+/// How a place is told to the server, and how the server tells it back.
+///
+/// - A starter place is its identifier in the catalogue and nothing else. The
+///   server already has the catalogue; a phone can't name or move one.
+/// - An Apple place is Apple's identifier and the city. Its name, coordinate
+///   and kind are Apple's and never leave the phone: a friend's phone looks
+///   the place up from the identifier. What is the user's own (where their
+///   photo was taken, a name they typed) travels with the visit.
+/// - A manual place is the user's own name and spot.
 public struct PlaceReference: Hashable, Codable, Sendable {
     public enum Provider: String, Codable, Sendable {
         case seed
@@ -159,44 +165,72 @@ public struct PlaceReference: Hashable, Codable, Sendable {
     public var provider: Provider
     /// The starter catalogue's identifier or Apple's. None for a manual place.
     public var providerPlaceID: String?
-    public var name: String
-    public var latitude: Double
-    public var longitude: Double
+    /// The catalogue's name, or the user's own for a manual place. Never
+    /// there for an Apple place.
+    public var name: String?
+    public var latitude: Double?
+    public var longitude: Double?
     /// Lowercase, such as "chennai".
     public var city: String?
     /// A `PlaceCategory` by its raw value.
     public var category: String?
 
-    public var coordinate: Coordinate { Coordinate(latitude: latitude, longitude: longitude) }
+    /// Where it is, when the server may say: a starter or a manual place.
+    public var coordinate: Coordinate? {
+        guard let latitude, let longitude else { return nil }
+        return Coordinate(latitude: latitude, longitude: longitude)
+    }
+
     /// A kind this version doesn't know is still a place.
     public var placeCategory: PlaceCategory { category.flatMap(PlaceCategory.init(rawValue:)) ?? .other }
 
-    public init(provider: Provider, providerPlaceID: String?, name: String, coordinate: Coordinate, city: String? = nil, category: String? = nil) {
+    public init(
+        provider: Provider, providerPlaceID: String?, name: String? = nil, coordinate: Coordinate? = nil, city: String? = nil,
+        category: String? = nil
+    ) {
         self.provider = provider
         self.providerPlaceID = provider == .manual ? nil : providerPlaceID
         self.name = name
-        latitude = coordinate.latitude
-        longitude = coordinate.longitude
+        latitude = coordinate?.latitude
+        longitude = coordinate?.longitude
         self.city = city
         self.category = category
     }
 
-    /// The reference for a place in the journal. The name is the catalogue's or
-    /// the user's own label; nothing here comes from the ledger.
+    /// What the phone tells the server about a place in the journal. For a
+    /// starter place that is its identifier, for an Apple place the identifier
+    /// and the city, and only for a place the user added themselves a name and
+    /// a spot. Nothing here comes from the ledger.
     public init(_ place: Place) {
-        let name = String(place.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.nameLimit))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let found: (Provider, String?) = if let seedID = place.origin.seedID, !seedID.isEmpty {
-            (.seed, seedID)
-        } else if let appleID = place.appleID, !appleID.isEmpty {
-            (.apple, appleID)
+        if let seedID = place.origin.seedID, !seedID.isEmpty {
+            self.init(provider: .seed, providerPlaceID: seedID)
+        } else if place.origin == .apple || place.appleID?.isEmpty == false {
+            // The journal's name and coordinate for this place may be Apple's.
+            self.init(provider: .apple, providerPlaceID: place.appleID, city: place.city?.rawValue)
         } else {
-            (.manual, nil)
+            let name = String(place.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.nameLimit))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            self.init(
+                provider: .manual, providerPlaceID: nil, name: name.isEmpty ? place.category.name : name, coordinate: place.coordinate,
+                city: place.city?.rawValue, category: place.category.rawValue
+            )
         }
-        self.init(
-            provider: found.0, providerPlaceID: found.1, name: name.isEmpty ? place.category.name : name, coordinate: place.coordinate,
-            city: place.city?.rawValue, category: place.category.rawValue
-        )
+    }
+
+    /// This reference cut down to what a phone may send for its provider,
+    /// whatever else it holds: the server's own description of a starter place
+    /// has a name, and the phone's has none.
+    public var asSent: PlaceReference {
+        switch provider {
+        case .seed: PlaceReference(provider: .seed, providerPlaceID: providerPlaceID)
+        case .apple: PlaceReference(provider: .apple, providerPlaceID: providerPlaceID, city: city)
+        case .manual: self
+        }
+    }
+
+    /// Whether both mean the same starter or Apple place.
+    public func isSameListing(as other: PlaceReference) -> Bool {
+        provider != .manual && provider == other.provider && providerPlaceID != nil && providerPlaceID == other.providerPlaceID
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -238,10 +272,14 @@ public struct SharedPlace: Identifiable, Hashable, Codable, Sendable {
 }
 
 /// A visit on its way up: a place, a time, one line and the two photo paths.
-/// There is no coordinate of the person and nothing about a payment.
+/// At an Apple place, where the server holds no name and no spot, it also
+/// carries where the user's photo was taken and the name they typed, if any.
+/// Nothing about a payment.
 public struct VisitUpload: Identifiable, Hashable, Codable, Sendable {
     /// The server takes notes up to this long.
     public static let noteLimit = 280
+    /// And the user's own name for an Apple place up to this long.
+    public static let labelLimit = 80
 
     /// Made on the phone from the journal's own identifier.
     public let id: SharedVisit.ID
@@ -250,12 +288,23 @@ public struct VisitUpload: Identifiable, Hashable, Codable, Sendable {
     public var note: String
     public var photoPath: String
     public var thumbPath: String
+    /// Where the user's own photo was taken. Only at an Apple place, and only
+    /// if the camera had a fix. Never Apple's coordinate for the place.
+    public var latitude: Double?
+    public var longitude: Double?
+    /// The name the user typed for an Apple place. Never Apple's name for it.
+    public var placeLabel: String?
     /// A tombstone: friends' phones drop the visit, and the files are removed.
     public var isDeleted: Bool
 
+    public var coordinate: Coordinate? {
+        guard let latitude, let longitude else { return nil }
+        return Coordinate(latitude: latitude, longitude: longitude)
+    }
+
     public init(
         id: SharedVisit.ID, place: PlaceReference, visitedAt: Date, note: String = "", photoPath: String, thumbPath: String,
-        isDeleted: Bool = false
+        coordinate: Coordinate? = nil, placeLabel: String? = nil, isDeleted: Bool = false
     ) {
         self.id = id
         self.place = place
@@ -263,13 +312,22 @@ public struct VisitUpload: Identifiable, Hashable, Codable, Sendable {
         self.note = note
         self.photoPath = photoPath
         self.thumbPath = thumbPath
+        // Anywhere but an Apple place the server has both already.
+        latitude = place.provider == .apple ? coordinate?.latitude : nil
+        longitude = place.provider == .apple ? coordinate?.longitude : nil
+        self.placeLabel = place.provider == .apple ? placeLabel : nil
         self.isDeleted = isDeleted
     }
 
     /// What is left of it once deleted: enough to find the row and its files.
+    /// No line, no spot, no label, and of the place only which listing it was.
     public var tombstone: VisitUpload {
         var copy = self
         copy.note = ""
+        copy.latitude = nil
+        copy.longitude = nil
+        copy.placeLabel = nil
+        copy.place = place.provider == .manual ? PlaceReference(provider: .manual, providerPlaceID: nil) : place.asSent
         copy.isDeleted = true
         return copy
     }
@@ -280,6 +338,9 @@ public struct VisitUpload: Identifiable, Hashable, Codable, Sendable {
         case note
         case photoPath = "photo_path"
         case thumbPath = "thumb_path"
+        case latitude = "lat"
+        case longitude = "lng"
+        case placeLabel = "place_label"
         case isDeleted = "deleted"
     }
 }
@@ -335,19 +396,32 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
     public var userID: SocialProfile.ID
     public var placeID: SharedPlace.ID
     public var visitedAt: Date
-    /// Two hours after it started, set by the server.
+    /// When friends may read it, set by the server: two hours after the latest
+    /// of when it happened, when the server first had it, and when its photo
+    /// last changed.
     public var visibleAt: Date
     public var note: String?
     public var photoPath: String?
     public var thumbPath: String?
+    /// At an Apple place: where the author's photo was taken.
+    public var latitude: Double?
+    public var longitude: Double?
+    /// At an Apple place: the author's own name for it, if they typed one.
+    public var placeLabel: String?
     public var updatedAt: Date
     /// Taken out of friends' sight after reports. Only its owner still gets it.
     public var isHidden: Bool
     public var reactions: [Reaction]
 
+    public var coordinate: Coordinate? {
+        guard let latitude, let longitude else { return nil }
+        return Coordinate(latitude: latitude, longitude: longitude)
+    }
+
     public init(
         id: ID, userID: SocialProfile.ID, placeID: SharedPlace.ID, visitedAt: Date, visibleAt: Date, note: String? = nil,
-        photoPath: String? = nil, thumbPath: String? = nil, updatedAt: Date, isHidden: Bool = false, reactions: [Reaction] = []
+        photoPath: String? = nil, thumbPath: String? = nil, coordinate: Coordinate? = nil, placeLabel: String? = nil, updatedAt: Date,
+        isHidden: Bool = false, reactions: [Reaction] = []
     ) {
         self.id = id
         self.userID = userID
@@ -357,6 +431,9 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
         self.note = note
         self.photoPath = photoPath
         self.thumbPath = thumbPath
+        latitude = coordinate?.latitude
+        longitude = coordinate?.longitude
+        self.placeLabel = placeLabel
         self.updatedAt = updatedAt
         self.isHidden = isHidden
         self.reactions = reactions
@@ -371,6 +448,9 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
         case note
         case photoPath = "photo_path"
         case thumbPath = "thumb_path"
+        case latitude = "lat"
+        case longitude = "lng"
+        case placeLabel = "place_label"
         case updatedAt = "updated_at"
         case isHidden = "hidden"
         case reactions

@@ -226,23 +226,36 @@ extension SupabaseRows {
 
     /// The arguments of `upsert_place`. All seven are always there, `null`
     /// included: the function has no default for the provider's identifier.
+    ///
+    /// A starter place goes as its identifier alone and an Apple place as its
+    /// identifier and city, whatever else the reference holds: the server
+    /// refuses a name, a coordinate or a kind with either, and Apple's must
+    /// not be sent at all. Only a place the user added has all of them.
     public struct PlaceArguments: Encodable, Hashable, Sendable {
         public var provider: String
         public var providerPlaceID: String?
-        public var name: String
-        public var latitude: Double
-        public var longitude: Double
+        public var name: String?
+        public var latitude: Double?
+        public var longitude: Double?
         public var city: String?
         public var category: String?
 
         public init(_ reference: PlaceReference) {
             provider = reference.provider.rawValue
-            providerPlaceID = reference.provider == .manual ? nil : reference.providerPlaceID
-            name = SupabaseRows.clamped(SupabaseRows.singleSpaced(reference.name), to: PlaceReference.nameLimit)
-            latitude = reference.latitude
-            longitude = reference.longitude
-            city = SupabaseRows.word(reference.city, separator: " ")
-            category = SupabaseRows.word(reference.category, separator: "_")
+            switch reference.provider {
+            case .seed:
+                providerPlaceID = reference.providerPlaceID
+            case .apple:
+                providerPlaceID = reference.providerPlaceID
+                city = SupabaseRows.word(reference.city, separator: " ")
+            case .manual:
+                let line = SupabaseRows.clamped(SupabaseRows.singleSpaced(reference.name ?? ""), to: PlaceReference.nameLimit)
+                name = line.isEmpty ? nil : line
+                latitude = reference.coordinate?.latitude
+                longitude = reference.coordinate?.longitude
+                city = SupabaseRows.word(reference.city, separator: " ")
+                category = SupabaseRows.word(reference.category, separator: "_")
+            }
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -269,8 +282,14 @@ extension SupabaseRows {
 
     /// A row of `visits`, upserted on `id`. `deleted_at` is always sent as
     /// `null`, so sharing a visit again after it was taken back brings the
-    /// same row to life. The server sets `visible_at`, `updated_at` and
-    /// `hidden_at`; the phone has no key for them.
+    /// same row to life. The server sets `visible_at`, `updated_at`,
+    /// `hidden_at` and its own record of when it first had the visit and its
+    /// photo; the phone has no key for them.
+    ///
+    /// `lat`, `lng` and `place_label` are always sent, as `null` when there is
+    /// nothing, so taking a label away takes it away on the server. They are
+    /// the user's own (where their photo was taken, a name they typed) and are
+    /// kept only at an Apple place.
     public struct VisitWrite: Encodable, Hashable, Sendable {
         public var id: String
         public var userID: String
@@ -280,6 +299,9 @@ extension SupabaseRows {
         public var note: String?
         public var photoPath: String
         public var thumbPath: String
+        public var latitude: Double?
+        public var longitude: Double?
+        public var placeLabel: String?
 
         public init(_ upload: VisitUpload, userID: SocialProfile.ID, placeID: SharedPlace.ID) {
             id = upload.id.rawValue.lowercased()
@@ -290,6 +312,14 @@ extension SupabaseRows {
             note = line.isEmpty ? nil : line
             photoPath = upload.photoPath
             thumbPath = upload.thumbPath
+            if upload.place.provider == .apple {
+                if let coordinate = upload.coordinate, (-90...90).contains(coordinate.latitude), (-180...180).contains(coordinate.longitude) {
+                    latitude = coordinate.latitude
+                    longitude = coordinate.longitude
+                }
+                let label = SupabaseRows.clamped(SupabaseRows.singleSpaced(upload.placeLabel ?? ""), to: VisitUpload.labelLimit)
+                placeLabel = label.isEmpty ? nil : label
+            }
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -300,6 +330,9 @@ extension SupabaseRows {
             case note
             case photoPath = "photo_path"
             case thumbPath = "thumb_path"
+            case latitude = "lat"
+            case longitude = "lng"
+            case placeLabel = "place_label"
             case deletedAt = "deleted_at"
         }
 
@@ -312,6 +345,9 @@ extension SupabaseRows {
             try container.encode(note, forKey: .note)
             try container.encode(photoPath, forKey: .photoPath)
             try container.encode(thumbPath, forKey: .thumbPath)
+            try container.encode(latitude, forKey: .latitude)
+            try container.encode(longitude, forKey: .longitude)
+            try container.encode(placeLabel, forKey: .placeLabel)
             try container.encodeNil(forKey: .deletedAt)
         }
     }
@@ -319,7 +355,7 @@ extension SupabaseRows {
     /// A tombstone: an update of the one row with this `id` and `user_id`,
     /// setting `deleted_at`. A visit the server never had matches no row, so
     /// nothing happens, and no place is made for it. The server puts its own
-    /// time in and drops the note.
+    /// time in and blanks the row: place, note, paths, spot and label.
     public struct VisitRemoval: Encodable, Hashable, Sendable {
         /// Which row. A filter, not part of what is sent.
         public var id: String
@@ -534,6 +570,9 @@ extension SupabaseRows {
         var note: String?
         var photoPath: String?
         var thumbPath: String?
+        var latitude: Double?
+        var longitude: Double?
+        var placeLabel: String?
         var updatedAt: Timestamp
         var hidden: Bool
         var reactions: [ReactionRow]
@@ -541,8 +580,9 @@ extension SupabaseRows {
         var visit: SharedVisit {
             SharedVisit(
                 id: .init(id), userID: .init(userID), placeID: .init(placeID), visitedAt: visitedAt.date, visibleAt: visibleAt.date,
-                note: note, photoPath: photoPath, thumbPath: thumbPath, updatedAt: updatedAt.date, isHidden: hidden,
-                reactions: reactions.compactMap(\.reaction)
+                note: note, photoPath: photoPath, thumbPath: thumbPath,
+                coordinate: latitude.flatMap { latitude in longitude.map { Coordinate(latitude: latitude, longitude: $0) } },
+                placeLabel: placeLabel, updatedAt: updatedAt.date, isHidden: hidden, reactions: reactions.compactMap(\.reaction)
             )
         }
 
@@ -555,6 +595,9 @@ extension SupabaseRows {
             case note
             case photoPath = "photo_path"
             case thumbPath = "thumb_path"
+            case latitude = "lat"
+            case longitude = "lng"
+            case placeLabel = "place_label"
             case updatedAt = "updated_at"
             case hidden, reactions
         }
@@ -564,9 +607,10 @@ extension SupabaseRows {
         var id: String
         var provider: String
         var providerPlaceID: String?
-        var name: String
-        var latitude: Double
-        var longitude: Double
+        /// Not there for an Apple place: the server holds its identifier only.
+        var name: String?
+        var latitude: Double?
+        var longitude: Double?
         var city: String?
         var category: String?
 
@@ -578,7 +622,8 @@ extension SupabaseRows {
                 id: .init(id),
                 reference: PlaceReference(
                     provider: known ?? .manual, providerPlaceID: known == nil ? nil : providerPlaceID, name: name,
-                    coordinate: Coordinate(latitude: latitude, longitude: longitude), city: city, category: category
+                    coordinate: latitude.flatMap { latitude in longitude.map { Coordinate(latitude: latitude, longitude: $0) } },
+                    city: city, category: category
                 )
             )
         }
@@ -724,7 +769,9 @@ public enum SupabaseFailure {
         }
         // The database or the gateway is away, busy or mid-restart.
         if ["08", "53", "57", "58", "XX"].contains(String(code.prefix(2))) || code.hasPrefix("PGRST0") { return .offline }
-        // A rule, a check or a word list said no (42501, 23514, 22023 and the rest).
+        // A rule, a check, a word list or a daily limit said no (42501, 23514,
+        // 22023, 54000 and the rest). A limit is not "try again in a moment":
+        // the outbox waits longer after each refusal.
         return .refused
     }
 

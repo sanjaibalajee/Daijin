@@ -234,6 +234,7 @@ struct SocialSyncTests {
         try await server.befriend(me, asha)
         let visit = try await me.visit()
         try await me.share()
+        await server.passTwoHours()
         try await asha.sync.pull(now: t)
         #expect(try await asha.feedNotes() == ["Filter coffee"])
         let row = try #require(try await me.store.outboxRow(visit.id))
@@ -263,12 +264,15 @@ struct SocialSyncTests {
         #expect(try await me.share() == SocialSync.PushOutcome())
         #expect(await server.calls.isEmpty)
 
-        // Back to friends: the same visit, its photo under new names.
+        // Back to friends: the same visit, its photo under new names, and the server's two hours over again.
         try await me.journal.setAudience(.friends, for: visit.id, now: t)
         #expect(try await me.share().confirmed == 1)
         let again = try #require(try await me.store.outboxRow(visit.id))
         #expect(again.remoteID == row.remoteID && again.wanted.photoPath != row.wanted.photoPath)
         try await expectSharedOnce(visit, by: me)
+        try await asha.sync.pull(now: t)
+        #expect(try await asha.feedNotes().isEmpty)
+        await server.passTwoHours()
         try await asha.sync.pull(now: t)
         #expect(try await asha.feedNotes() == ["Filter coffee, vada"])
 
@@ -286,6 +290,7 @@ struct SocialSyncTests {
         #expect(try await me.store.shareStatus(of: visit.id) == .waiting)
         #expect(try await me.sync.push(now: t).confirmed == 1)
         try await expectSharedOnce(visit, by: me)
+        await server.passTwoHours()
         try await asha.sync.pull(now: t)
         #expect(try await asha.feedNotes() == ["Filter coffee, vada"])
 
@@ -301,37 +306,55 @@ struct SocialSyncTests {
 
     // MARK: - Down
 
-    @Test("A friend's visit appears two hours after it started, and so does its photo")
+    @Test("A friend's visit appears two hours after the server first had it and its photo, whatever time the phone gave")
     func twoHourDelay() async throws {
         let server = server()
         let me = try await Handset.joined("me", on: server), asha = try await Handset.joined("asha", on: server)
         try await server.befriend(me, asha)
-        let visit = try await asha.visit(on: t - 600, note: "Just now")
+        // Three hours ago, her phone says. The server has only the phone's word for that.
+        let visit = try await asha.visit(on: t - 10_800, note: "Long ago, I say")
         // Sent at once: the wait is the server's, not the outbox's.
         #expect(try await asha.share().confirmed == 1)
         let thumb = try #require(try await asha.store.outboxRow(visit.id)).wanted.thumbPath
-        let cache = me.shelf.directory.appending(path: "friends")
 
         #expect(try await me.sync.pull(now: t).visitCount == 0)
-        await #expect(throws: SocialError.notFound) { try await me.sync.photo(at: thumb, in: cache) }
-        await server.advance(by: 6_000)
-        #expect(try await me.sync.pull(now: t + 6_000).visitCount == 0)
+        await #expect(throws: SocialError.notFound) { try await me.sync.photo(at: thumb) }
+        await server.advance(by: 7_199)
+        #expect(try await me.sync.pull(now: t + 7_199).visitCount == 0)
         #expect(try await me.feedNotes().isEmpty)
         #expect(try await me.store.badge().newVisitCount == 0)
+        await #expect(throws: SocialError.notFound) { try await me.sync.photo(at: thumb) }
 
-        await server.advance(by: 601)
-        #expect(try await me.sync.pull(now: t + 6_601).visitCount == 1)
-        #expect(try await me.feedNotes() == ["Just now"])
-        let item = try #require(try await me.store.feed(calendar: calendar).first?.items.first)
-        #expect(item.author.handle == "asha_test" && item.place.reference.name == "Kaapi Kiosk" && item.visit.visibleAt == visit.startedAt + 7_200)
-        let file = try await me.sync.photo(at: thumb, in: cache)
+        await server.advance(by: 2)
+        #expect(try await me.sync.pull(now: t + 7_201).visitCount == 1)
+        #expect(try await me.feedNotes() == ["Long ago, I say"])
+        var item = try #require(try await me.store.feed(calendar: calendar).first?.items.first)
+        #expect(item.author.handle == "asha_test" && item.placeName == "Kaapi Kiosk" && item.visit.visitedAt == visit.startedAt)
+        #expect(item.visit.visibleAt >= t + 7_200 && item.visit.visibleAt < t + 7_201)
+        let file = try await me.sync.photo(at: thumb)
         #expect(try Data(contentsOf: file) == Data("thumb of p1.thumb.heic".utf8))
         // Fetched once.
         await server.forgetCalls()
-        #expect(try await me.sync.photo(at: thumb, in: cache) == file)
+        #expect(try await me.sync.photo(at: thumb) == file)
         #expect(await server.calls.isEmpty)
+
+        // Another picture on the same visit waits its own two hours, row and file both.
+        try await asha.journal.setMoment(Spots.photo("p9", at: t - 10_800), for: visit.id, now: t)
+        #expect(try await asha.share().confirmed == 1)
+        let swapped = try #require(try await asha.store.outboxRow(visit.id)).wanted.thumbPath
+        #expect(swapped != thumb)
+        #expect(try await me.sync.pull(now: t + 7_201).visitCount == 0)
+        await #expect(throws: SocialError.notFound) { try await me.sync.photo(at: swapped) }
+        await server.passTwoHours()
+        #expect(try await me.sync.pull(now: t + 14_402).visitCount == 1)
+        item = try #require(try await me.store.feed(calendar: calendar).first?.items.first)
+        #expect(item.visit.thumbPath == swapped && item.visit.visibleAt > t + 14_400)
+        #expect(try Data(contentsOf: try await me.sync.photo(at: swapped)) == Data("thumb of p9.thumb.heic".utf8))
+        // The picture it replaced is no longer on this phone.
+        #expect(!me.hasCached(thumb) && me.hasCached(swapped))
+
         // Her own phone never puts her own visit in her feed.
-        try await asha.sync.pull(now: t + 6_601)
+        try await asha.sync.pull(now: t + 14_402)
         #expect(try await asha.feedNotes().isEmpty)
     }
 
@@ -345,6 +368,7 @@ struct SocialSyncTests {
             visits.append(try await asha.visit(on: Fixture.date(16 - day, 13), note: "Day \(day)", photo: "p\(day)"))
         }
         try await asha.share()
+        await server.passTwoHours()
 
         await server.forgetCalls()
         let outcome = try await me.sync.pull(now: t)
@@ -358,6 +382,7 @@ struct SocialSyncTests {
             try await asha.visit(on: Fixture.date(16 - day, 13), note: "Day \(day)", photo: "p\(day)")
         }
         try await asha.share()
+        await server.passTwoHours()
         try await asha.journal.setNote("Day 1, again", for: visits[0].id, now: t)
         _ = try await asha.journal.deleteVisit(visits[1].id, now: t)
         try await asha.share()
@@ -380,6 +405,8 @@ struct SocialSyncTests {
         let me = try await Handset.joined("me", on: server), asha = try await Handset.joined("asha", on: server)
         try await asha.visit(on: Fixture.date(10, 13), note: "Thali", photo: "p1")
         try await asha.visit(at: Spots.tiffin, on: Fixture.date(15, 13), note: "Mini meals", photo: "p2")
+        try await asha.share()
+        await server.passTwoHours()
         try await asha.visit(on: t - 600, note: "Just now", photo: "p3")
         try await asha.share()
         try await me.sync.pull(now: t)
@@ -430,6 +457,7 @@ struct SocialSyncTests {
         try await asha.visit(note: "Hers")
         try await me.share()
         try await asha.share()
+        await server.passTwoHours()
         try await me.sync.pull(now: t)
         try await asha.sync.pull(now: t)
         let hers = try #require(try await me.store.feed(calendar: calendar).first?.items.first)
@@ -470,6 +498,7 @@ struct SocialSyncTests {
         try await server.befriend(me, asha)
         let visit = try await me.visit()
         try await me.share()
+        await server.passTwoHours()
         try await me.sync.pull(now: t)
         let mine = SocialPaths.remoteID(for: visit.id)
         #expect(try await cached(mine, on: me)?.note == "Filter coffee")
@@ -497,6 +526,7 @@ struct SocialSyncTests {
         // A paw shows at once, twice is once, and a read from before it was sent doesn't take it away.
         let hers = try await asha.visit(note: "Thali", photo: "a1")
         try await asha.share()
+        await server.passTwoHours()
         let theirs = SocialPaths.remoteID(for: hers.id)
         try await me.sync.pull(now: t)
         try await me.sync.setPaw(true, on: theirs, now: t)
@@ -550,6 +580,7 @@ struct SocialSyncTests {
         let hers = try await asha.visit(note: "Thali", photo: "a1")
         try await asha.share()
         try await phone.share()
+        await server.passTwoHours()
         let mine = SocialPaths.remoteID(for: id), theirs = SocialPaths.remoteID(for: hers.id)
 
         // The tablet finds its visit already there and sends nothing.
@@ -663,6 +694,7 @@ struct SocialSyncTests {
         try await asha.visit(note: "Thali")
         try await asha.share()
         try await me.share()
+        await server.passTwoHours()
         try await me.sync.pull(now: t)
         let hers = try #require(try await me.store.feed(calendar: calendar).first?.items.first)
         try await me.sync.setPaw(true, on: hers.id, now: t)
@@ -673,7 +705,7 @@ struct SocialSyncTests {
 
         // Signing out works without the server, and deletes nothing there.
         await server.setOffline(true)
-        try await me.sync.signOut()
+        try await me.sync.signOut(now: t)
         await server.setOffline(false)
         #expect(try await me.store.contents().isEmpty)
         #expect(try await me.store.session() == nil)
@@ -815,7 +847,9 @@ struct SocialSyncTests {
 
     @Test("The feed by week, who else has been to a place, requests, a friend's page, my profile and the badge")
     func queries() async throws {
-        let server = server()
+        // A phone can point at a starter place only if the server was loaded with it.
+        let seed = SeedPlace(id: "che_0042", name: "Made-up Meals", category: .restaurant, coordinate: Spots.mylapore.moved(north: 900), city: .chennai)
+        let server = ScriptedSocial(now: Fixture.now, catalogue: SeedCatalogue(places: [seed]), cast: .none)
         let me = try await Handset.joined("me", on: server), asha = try await Handset.joined("asha", on: server)
         let kabir = try await Handset.joined("kabir", on: server), chitra = try await Handset.joined("chitra", on: server)
         try await server.befriend(me, asha)
@@ -824,7 +858,6 @@ struct SocialSyncTests {
 
         // Her visits: the kiosk twice this week, a starter place and a brewery last week, and
         // another "Kaapi Kiosk" in another city before that.
-        let seed = SeedPlace(id: "che_0042", name: "Made-up Meals", category: .restaurant, coordinate: Spots.mylapore.moved(north: 900), city: .chennai)
         let namesake = Place(id: .init("namesake"), name: "Kaapi Kiosk", coordinate: City.bengaluru.centre, category: .cafe, origin: .manual, createdAt: t)
         try await asha.journal.upsertPlace(seed.place(now: t))
         try await asha.journal.upsertPlace(namesake)
@@ -834,6 +867,7 @@ struct SocialSyncTests {
         try await asha.visit(at: Spots.brewery, on: Fixture.date(12, 20), note: "Stout", photo: "p5", audience: .friends)
         try await asha.visit(at: namesake, on: Fixture.date(3, 13), note: "Dosa", photo: "p4")
         try await asha.share()
+        await server.passTwoHours()
         try await me.sync.pull(now: t)
 
         let feed = try await me.store.feed(calendar: calendar)
@@ -862,7 +896,8 @@ struct SocialSyncTests {
         #expect(pending.friendship?.status == .pending && pending.places.isEmpty && pending.visits.isEmpty)
         let page = try #require(try await me.store.friendPage(asha.me))
         #expect(page.profile.displayName == "Asha" && page.friendship?.status == .accepted && page.visits.count == 5)
-        #expect(page.places.map(\.place.reference.name) == ["Kaapi Kiosk", "Hop Yard Brewing", "Made-up Meals", "Kaapi Kiosk"])
+        #expect(page.places.map(\.name) == ["Kaapi Kiosk", "Hop Yard Brewing", "Made-up Meals", "Kaapi Kiosk"])
+        #expect(page.places.allSatisfy { $0.coordinate != nil && $0.applePlaceID == nil })
         #expect(page.places.map(\.visitCount) == [2, 1, 1, 1] && page.places[2].place.reference.providerPlaceID == "che_0042")
         #expect(try await me.store.friendPage(.init("nobody")) == nil)
 
@@ -880,15 +915,17 @@ struct SocialSyncTests {
         #expect(try await me.store.feed(calendar: calendar).flatMap(\.items).count == 5)
 
         // The badge: requests waiting for me, and visits that became visible since I last looked.
+        #expect(try await me.store.badge() == SocialBadge(requestCount: 1, newVisitCount: 5))
+        try await me.store.markFeedSeen(now: t + 7_300)
         #expect(try await me.store.badge() == SocialBadge(requestCount: 1, newVisitCount: 0))
         try await asha.visit(on: t - 1_800, note: "Just now", photo: "p6")
         try await asha.share()
-        await server.advance(by: 7_200)
-        try await me.sync.pull(now: t + 7_200)
+        await server.passTwoHours()
+        try await me.sync.pull(now: t + 14_402)
         #expect(try await me.store.badge() == SocialBadge(requestCount: 1, newVisitCount: 1))
         #expect(try await me.store.badge().total == 2)
-        try await me.store.markFeedSeen(now: t + 7_300)
-        try await me.sync.acceptFriend(kabir.me, now: t + 7_300)
+        try await me.store.markFeedSeen(now: t + 14_500)
+        try await me.sync.acceptFriend(kabir.me, now: t + 14_500)
         #expect(try await me.store.badge().total == 0)
         #expect(try await me.store.friends().map(\.handle) == ["asha_test", "kabir_test"])
     }

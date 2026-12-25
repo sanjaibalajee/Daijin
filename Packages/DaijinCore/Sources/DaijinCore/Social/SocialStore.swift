@@ -31,11 +31,17 @@ public enum SharePolicy {
     ///   - sharingSince: When the user signed in having said that earlier
     ///     visits stay private. Those are shared only once the user picks
     ///     "Friends" on one and has touched it since. `nil` shares them all.
-    public static func shares(_ visit: Visit, at place: Place?, sharingSince: Date?, now: Date) -> Bool {
+    ///   - isKeptFromBefore: The session came back without the user being
+    ///     asked about earlier visits, and the server already has this one as
+    ///     theirs. It stays shared: nobody said otherwise.
+    public static func shares(_ visit: Visit, at place: Place?, sharingSince: Date?, now: Date, isKeptFromBefore: Bool = false) -> Bool {
         guard !visit.isDeleted, let place, visit.placeID == place.id, let moment = visit.moment, !moment.isSample else { return false }
+        // An Apple place is told by its identifier. One without it has only
+        // Apple's own name and spot to go by, and those stay on the phone.
+        guard place.origin != .apple || place.appleID?.isEmpty == false else { return false }
         guard audience(of: visit, at: place) == .friends, visit.startedAt <= now + clockSlack else { return false }
         guard let sharingSince, visit.startedAt < sharingSince else { return true }
-        return visit.isAudienceChosen && visit.updatedAt >= sharingSince
+        return isKeptFromBefore || (visit.isAudienceChosen && visit.updatedAt >= sharingSince)
     }
 }
 
@@ -99,8 +105,12 @@ public final class SocialStore: Sendable {
     }
 
     /// Starts keeping things for `session`. Anything kept for someone else is
-    /// erased first; the same person signing in again keeps what is here.
-    func begin(_ session: SocialSession, sharingSince: Date?, now: Date) async throws {
+    /// erased first, but for what that person still owed the server; the same
+    /// person signing in again keeps what is here.
+    ///
+    /// - Parameter keepsEarlierShares: Nobody was asked about earlier visits.
+    ///   What the server already has of them stays shared.
+    func begin(_ session: SocialSession, sharingSince: Date?, keepsEarlierShares: Bool = false, now: Date) async throws {
         try await writer.write { db in
             if var known = try SignedIn.fetchOne(db), known.userID == session.userID {
                 known.handle = session.handle ?? known.handle
@@ -108,16 +118,19 @@ public final class SocialStore: Sendable {
                 try known.update(db)
                 return
             }
-            try SocialSchema.deleteAllRecords(db)
+            try Self.keepOwed(now: now, db)
+            try SocialSchema.deleteSessionRecords(db)
             try SignedIn(
-                userID: session.userID, handle: session.handle, displayName: session.displayName, signedInAt: now, sharingSince: sharingSince
+                userID: session.userID, handle: session.handle, displayName: session.displayName, signedInAt: now, sharingSince: sharingSince,
+                keepsEarlierShares: keepsEarlierShares
             ).insert(db)
         }
     }
 
+    /// The user's own answer about earlier visits, which replaces any guess.
     func setSharingSince(_ date: Date?) async throws {
         try await writer.write { db in
-            try db.execute(sql: "UPDATE signedIn SET sharingSince = ?", arguments: [date])
+            try db.execute(sql: "UPDATE signedIn SET sharingSince = ?, keepsEarlierShares = 0", arguments: [date])
         }
     }
 
@@ -133,12 +146,75 @@ public final class SocialStore: Sendable {
     }
 
     /// Removes everything kept here: the session, friends, their visits, the
-    /// cursor and the outbox. Only this file; the journal and the ledger are
-    /// other files this class has no way to open.
+    /// cursor, the outbox and what was still owed to the server. Only this
+    /// file; the journal and the ledger are other files this class has no way
+    /// to open.
+    ///
+    /// Friends' pictures are files the app keeps; `SocialSync.eraseEverything`
+    /// removes those as well and is what the app should call.
     public func eraseAllRecords() async throws {
         try await writer.write { db in try SocialSchema.deleteAllRecords(db) }
         // As for the ledger: shrinking the file is housekeeping.
         try? await writer.vacuum()
+    }
+
+    /// The session is over on this phone: signed out, or no longer taken by
+    /// the server. Everything about friends goes. What the server still has
+    /// to be told stays, as identifiers and paths, for when the same person
+    /// is signed in again: a visit to take back, files to remove.
+    func endSession(now: Date) async throws {
+        try await writer.write { db in
+            try Self.keepOwed(now: now, db)
+            try SocialSchema.deleteSessionRecords(db)
+        }
+        try? await writer.vacuum()
+    }
+
+    /// Writes down what the outbox still owes the server and can't send now.
+    private static func keepOwed(now: Date, _ db: Database) throws {
+        guard let account = try SignedIn.fetchOne(db) else { return }
+        let folder = account.userID.rawValue + "/"
+        for row in try OutboxRow.fetchAll(db) where row.touchedAt != nil {
+            var tombstone = false
+            var paths = row.stalePaths
+            if row.removal {
+                tombstone = row.isPending
+                if row.isPending { paths += [row.wanted.photoPath, row.wanted.thumbPath, row.sent?.photoPath ?? "", row.sent?.thumbPath ?? ""] }
+            } else if row.isPending, let sent = row.sent {
+                // The server has an older version than the journal, and this
+                // phone can no longer put that right. It is taken back, and
+                // sent again whole if it is still shared at the next sign-in.
+                tombstone = true
+                paths += [row.wanted.photoPath, row.wanted.thumbPath, sent.photoPath, sent.thumbPath]
+            }
+            paths = Array(Set(paths.filter { $0.hasPrefix(folder) })).sorted()
+            guard tombstone || !paths.isEmpty else { continue }
+            if var known = try OwedRemoval.fetchOne(db, key: ["userID": account.userID.rawValue, "remoteID": row.remoteID.rawValue]) {
+                known.tombstone = known.tombstone || tombstone
+                known.paths = Array(Set(known.paths).union(paths)).sorted()
+                try known.update(db)
+            } else {
+                try OwedRemoval(userID: account.userID, remoteID: row.remoteID, tombstone: tombstone, paths: paths, queuedAt: now).insert(db)
+            }
+        }
+    }
+
+    /// What is owed to the server from this person's earlier sessions, oldest first.
+    func owedRemovals(for userID: SocialProfile.ID) async throws -> [OwedRemoval] {
+        try await writer.read { db in
+            try OwedRemoval.filter(Column("userID") == userID).order(Column("queuedAt"), Column("remoteID")).fetchAll(db)
+        }
+    }
+
+    /// The server did it, or has nothing of it. The copy of the visit the
+    /// last read brought is no longer what the server has.
+    func settle(_ owed: OwedRemoval) async throws {
+        try await writer.write { db in
+            try OwedRemoval.deleteOne(db, key: ["userID": owed.userID.rawValue, "remoteID": owed.remoteID.rawValue])
+            if owed.tombstone {
+                try SharedVisit.filter(Column("id") == owed.remoteID && Column("userID") == owed.userID).deleteAll(db)
+            }
+        }
     }
 
     // MARK: - Reaching the server
@@ -169,15 +245,22 @@ public final class SocialStore: Sendable {
             // Signed out, or no profile yet: nothing is queued and nothing forgotten.
             guard let account = try SignedIn.fetchOne(db), account.handle != nil else { return .notShared }
             let existing = try OutboxRow.fetchOne(db, key: visit.id)
-            guard SharePolicy.shares(visit, at: place, sharingSince: account.sharingSince, now: now), let place, let moment = visit.moment else {
-                return try Self.queueRemoval(existing, now: now, db)
-            }
             let remoteID = existing?.remoteID ?? SocialPaths.remoteID(for: visit.id)
+            // The server's own copy, as the last read brought it.
+            let known = try Self.ownCopy(remoteID, of: account.userID, db)
+            let isKeptFromBefore = account.keepsEarlierShares && (known != nil || existing.map { !$0.removal && $0.sent != nil } == true)
+            guard SharePolicy.shares(visit, at: place, sharingSince: account.sharingSince, now: now, isKeptFromBefore: isKeptFromBefore),
+                  let place, let moment = visit.moment else {
+                return try Self.queueRemoval(existing, of: visit.id, remoteID: remoteID, known: known, account: account, now: now, db)
+            }
             func upload(_ photoPath: String, _ thumbPath: String) -> VisitUpload {
+                // At an Apple place the spot is where this user's own photo
+                // was taken. The journal can't yet tell a name the user typed
+                // from Apple's, so no label goes: Apple's name must not.
                 VisitUpload(
                     id: remoteID, place: PlaceReference(place), visitedAt: visit.startedAt,
                     note: String(visit.note.prefix(VisitUpload.noteLimit)).trimmingCharacters(in: .whitespacesAndNewlines),
-                    photoPath: photoPath, thumbPath: thumbPath
+                    photoPath: photoPath, thumbPath: thumbPath, coordinate: moment.coordinate, placeLabel: nil
                 )
             }
             func freshPaths() -> (String, String) {
@@ -188,7 +271,9 @@ public final class SocialStore: Sendable {
                 )
             }
 
-            guard var row = try existing ?? Self.adopt(visit, moment: moment, remoteID: remoteID, account: account, now: now, db) else {
+            guard var row = try existing ?? Self.adopt(
+                visit, moment: moment, place: PlaceReference(place), known: known, account: account, now: now, db
+            ) else {
                 let (photoPath, thumbPath) = freshPaths()
                 try OutboxRow(
                     visitID: visit.id, remoteID: remoteID, wanted: upload(photoPath, thumbPath), sent: nil, removal: false,
@@ -231,39 +316,81 @@ public final class SocialStore: Sendable {
 
     /// A visit the journal no longer has at all.
     func queueRemoval(of visitID: Visit.ID, now: Date) async throws -> ShareDecision {
-        try await writer.write { db in try Self.queueRemoval(try OutboxRow.fetchOne(db, key: visitID), now: now, db) }
+        try await writer.write { db in
+            guard let account = try SignedIn.fetchOne(db), account.handle != nil else { return .notShared }
+            let existing = try OutboxRow.fetchOne(db, key: visitID)
+            let remoteID = existing?.remoteID ?? SocialPaths.remoteID(for: visitID)
+            return try Self.queueRemoval(
+                existing, of: visitID, remoteID: remoteID, known: try Self.ownCopy(remoteID, of: account.userID, db), account: account, now: now, db
+            )
+        }
     }
 
-    private static func queueRemoval(_ row: OutboxRow?, now: Date, _ db: Database) throws -> ShareDecision {
-        guard var row else { return .notShared }
-        if row.removal { return row.isPending ? .unchanged : .notShared }
-        // The server never heard of it, so there is nothing to take back.
-        guard row.touchedAt != nil else {
+    /// The server's copy of one of this user's visits, if the last read had it.
+    private static func ownCopy(_ remoteID: SharedVisit.ID, of me: SocialProfile.ID, _ db: Database) throws -> SharedVisit? {
+        guard let known = try SharedVisit.fetchOne(db, key: remoteID), known.userID == me else { return nil }
+        return known
+    }
+
+    /// The visit must not be with friends. If the server has it, or may have
+    /// it, a tombstone is queued, whether or not this phone remembers sending
+    /// it: the outbox is erased at sign-out, and the visit stays on the server.
+    private static func queueRemoval(
+        _ row: OutboxRow?, of visitID: Visit.ID, remoteID: SharedVisit.ID, known: SharedVisit?, account: SignedIn, now: Date, _ db: Database
+    ) throws -> ShareDecision {
+        if var row {
+            if row.removal { return row.isPending ? .unchanged : .notShared }
+            if row.touchedAt != nil {
+                row.wanted = row.wanted.tombstone
+                row.removal = true
+                row.revision += 1
+                row.pendingSince = now
+                row.attempts = 0
+                row.nextAttemptAt = nil
+                try row.update(db)
+                return .removalQueued
+            }
+            // Nothing was sent from this row. What the server may have from
+            // before it is looked at next.
             try row.delete(db)
-            return .notShared
         }
-        row.wanted = row.wanted.tombstone
-        row.removal = true
-        row.revision += 1
-        row.pendingSince = now
-        row.attempts = 0
-        row.nextAttemptAt = nil
-        try row.update(db)
+        guard let known else { return .notShared }
+        // Already owed from an earlier session: that tombstone goes before
+        // anything else, and a second one would say nothing new.
+        guard try OwedRemoval.filter(Column("userID") == account.userID && Column("remoteID") == remoteID && Column("tombstone") == true)
+            .isEmpty(db) else { return .unchanged }
+        let folder = account.userID.rawValue + "/"
+        try OutboxRow(
+            visitID: visitID, remoteID: remoteID,
+            wanted: VisitUpload(
+                id: remoteID, place: PlaceReference(provider: .manual, providerPlaceID: nil), visitedAt: known.visitedAt,
+                photoPath: known.photoPath ?? "", thumbPath: known.thumbPath ?? "", isDeleted: true
+            ),
+            sent: nil, removal: true, photoName: "", thumbName: "",
+            // The server's files, wherever this phone thinks its own went.
+            stalePaths: [known.photoPath, known.thumbPath].compactMap(\.self).filter { $0.hasPrefix(folder) }.sorted(),
+            revision: 1, pendingSince: now, touchedAt: now, attempts: 0
+        ).insert(db)
         return .removalQueued
     }
 
     /// After signing in again, a visit the server already has is taken up
     /// where it was, so its photo isn't sent a second time under a new name.
+    /// Not while a tombstone for it is still owed from an earlier session:
+    /// that goes first, and the visit is then sent anew.
     private static func adopt(
-        _ visit: Visit, moment: Moment, remoteID: SharedVisit.ID, account: SignedIn, now: Date, _ db: Database
+        _ visit: Visit, moment: Moment, place wanted: PlaceReference, known: SharedVisit?, account: SignedIn, now: Date, _ db: Database
     ) throws -> OutboxRow? {
-        guard let known = try SharedVisit.fetchOne(db, key: remoteID), known.userID == account.userID,
-              let photoPath = known.photoPath, let thumbPath = known.thumbPath,
-              SocialPaths.isPhotoPath(photoPath, user: account.userID, visit: remoteID, thumb: false),
-              SocialPaths.isPhotoPath(thumbPath, user: account.userID, visit: remoteID, thumb: true),
-              let place = try SharedPlace.fetchOne(db, key: known.placeID) else { return nil }
+        guard let known, let photoPath = known.photoPath, let thumbPath = known.thumbPath,
+              SocialPaths.isPhotoPath(photoPath, user: account.userID, visit: known.id, thumb: false),
+              SocialPaths.isPhotoPath(thumbPath, user: account.userID, visit: known.id, thumb: true),
+              let place = try SharedPlace.fetchOne(db, key: known.placeID),
+              try OwedRemoval.filter(Column("userID") == account.userID && Column("remoteID") == known.id && Column("tombstone") == true)
+                  .isEmpty(db) else { return nil }
+        let remoteID = known.id
         let sent = VisitUpload(
-            id: remoteID, place: place.reference, visitedAt: known.visitedAt, note: known.note ?? "", photoPath: photoPath, thumbPath: thumbPath
+            id: remoteID, place: wanted.isSameListing(as: place.reference) ? wanted : place.reference.asSent, visitedAt: known.visitedAt,
+            note: known.note ?? "", photoPath: photoPath, thumbPath: thumbPath, coordinate: known.coordinate, placeLabel: known.placeLabel
         )
         let row = OutboxRow(
             visitID: visit.id, remoteID: remoteID, wanted: sent, sent: sent, removal: false, photoName: moment.fileName,
@@ -318,8 +445,9 @@ public final class SocialStore: Sendable {
             row.sent = upload
             if upload.isDeleted {
                 // The files go next, and this phone's own tombstone will come back in a read.
-                row.stalePaths = Array(Set(row.stalePaths).union([upload.photoPath, upload.thumbPath])).sorted()
+                row.stalePaths = Array(Set(row.stalePaths).union([upload.photoPath, upload.thumbPath].filter { !$0.isEmpty })).sorted()
                 row.goneAt = now
+                try SharedVisit.deleteOne(db, key: upload.id)
             } else {
                 row.goneAt = nil
             }
@@ -418,6 +546,18 @@ public final class SocialStore: Sendable {
         var tombstoneCount = 0
         /// This phone's visits that were deleted from another phone.
         var withdrawn: [Visit.ID] = []
+        /// Server paths of pictures nothing here shows any more: a visit that
+        /// was deleted or hidden, a friend who is gone, a photo that changed.
+        var unreferenced: [String] = []
+    }
+
+    /// Every picture path a friend's visit or a profile here points at.
+    private static func referencedPaths(_ db: Database) throws -> Set<String> {
+        Set(try String.fetchAll(db, sql: """
+            SELECT photoPath FROM sharedVisit WHERE photoPath IS NOT NULL
+            UNION SELECT thumbPath FROM sharedVisit WHERE thumbPath IS NOT NULL
+            UNION SELECT avatarPath FROM profile WHERE avatarPath IS NOT NULL
+            """))
     }
 
     /// Takes in one page and moves the cursor, in one step. Pages must come
@@ -432,6 +572,7 @@ public final class SocialStore: Sendable {
             var applied = Applied()
             guard var account = try SignedIn.fetchOne(db), account.userID == userID else { return applied }
             let me = account.userID
+            let shownBefore = try Self.referencedPaths(db)
 
             for profile in page.profiles {
                 try profile.save(db)
@@ -447,7 +588,14 @@ public final class SocialStore: Sendable {
                 applied.visitCount += 1
                 if visit.userID == me, let row = try OutboxRow.filter(Column("remoteID") == visit.id).fetchOne(db), row.isPending {
                     if row.removal {
-                        // Deleted here and not yet sent: the server's copy doesn't come back.
+                        // Deleted here and not yet sent: the server's copy doesn't come back,
+                        // and whatever files it points at go with the tombstone.
+                        var row = row
+                        let theirs = [visit.photoPath, visit.thumbPath].compactMap(\.self).filter { $0.hasPrefix(me.rawValue + "/") }
+                        if !Set(theirs).isSubset(of: row.stalePaths) {
+                            row.stalePaths = Array(Set(row.stalePaths).union(theirs)).sorted()
+                            try row.update(db)
+                        }
                         try SharedVisit.deleteOne(db, key: visit.id)
                         continue
                     }
@@ -496,23 +644,53 @@ public final class SocialStore: Sendable {
                 account.cursorID = next.id
             }
             try account.update(db)
+            applied.unreferenced = shownBefore.subtracting(try Self.referencedPaths(db)).sorted()
             return applied
+        }
+    }
+
+    /// A read ran to its end.
+    ///
+    /// - Parameter seen: After a read from the very start, every visit it
+    ///   brought. Whatever else is kept is something the server no longer has
+    ///   (it forgets a deleted visit after thirty days) and is dropped.
+    /// - Returns: Server paths of pictures nothing here shows any more.
+    func finishPull(for userID: SocialProfile.ID, keepingOnly seen: Set<SharedVisit.ID>?, now: Date) async throws -> [String] {
+        try await writer.write { db in
+            guard var account = try SignedIn.fetchOne(db), account.userID == userID else { return [] }
+            let shownBefore = try Self.referencedPaths(db)
+            if let seen {
+                for id in try SharedVisit.ID.fetchAll(db, sql: "SELECT id FROM sharedVisit") where !seen.contains(id) {
+                    try SharedVisit.deleteOne(db, key: id)
+                }
+                try Self.dropStrangers(me: userID, db)
+            }
+            account.pulledAt = now
+            try account.update(db)
+            return shownBefore.subtracting(try Self.referencedPaths(db)).sorted()
         }
     }
 
     /// Forgets one person at once, as after removing or blocking them. The
     /// next read confirms it.
-    func forget(_ id: SocialProfile.ID) async throws {
+    ///
+    /// - Returns: Server paths of their pictures, which nothing here shows now.
+    @discardableResult
+    func forget(_ id: SocialProfile.ID) async throws -> [String] {
         try await writer.write { db in
-            guard let account = try SignedIn.fetchOne(db), id != account.userID else { return }
+            guard let account = try SignedIn.fetchOne(db), id != account.userID else { return [] }
+            let shownBefore = try Self.referencedPaths(db)
             try Friendship.deleteOne(db, key: id)
             try StoredReaction.filter(Column("userID") == id).deleteAll(db)
             try Self.dropStrangers(me: account.userID, db)
+            return shownBefore.subtracting(try Self.referencedPaths(db)).sorted()
         }
     }
 
     /// When a friendship ends, that person's visits go, then the places and
-    /// people nothing here shows any more.
+    /// people nothing here shows any more. Someone who only gave a paw to a
+    /// friend's visit is an identifier, as the server sends them: no profile
+    /// of theirs is kept.
     private static func dropStrangers(me: SocialProfile.ID, _ db: Database) throws {
         try db.execute(sql: """
             DELETE FROM sharedVisit
@@ -525,7 +703,6 @@ public final class SocialStore: Sendable {
             WHERE id <> ?
               AND id NOT IN (SELECT userID FROM friendship)
               AND id NOT IN (SELECT userID FROM sharedVisit)
-              AND id NOT IN (SELECT userID FROM reaction)
             """, arguments: [me])
     }
 

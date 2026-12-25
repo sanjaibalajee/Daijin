@@ -26,7 +26,7 @@ Launch cities: Chennai and Bengaluru.
 | Empty map | Day one shows the starter places as quiet dots and every past eating-out payment whose place is known. |
 | Amounts | Stay on this iPhone. What is sent to the server has no amount field at all, and a test proves it. Beside a photo an amount is small, gray, whole rupees and last. |
 | Totals | "Spent here" and every recap figure come from `SpendingLedger`, the same query as Money. |
-| Sharing | Past visits only, never live location. A visit reaches friends two hours after it started. Bars and breweries are "Only me" unless changed. Each visit has an "Only me" switch. |
+| Sharing | Past visits only, never live location. A visit reaches friends two hours after the server first had it and its photo, whatever time the phone gave. Only cafés, restaurants, bakeries and dessert places share by default; bars, breweries and any place of no known kind are "Only me" unless changed. Each visit has an "Only me" switch. |
 | Friends | Mutual, by handle or invite link. No contacts upload. Paw reaction only, no comments, no public feed. |
 | Sign-in | Sign in with Apple, asked for when the user opens Friends, never at first launch. The map, journal and money work signed out. 18+ and a plain list of what is uploaded. |
 | Backend | Supabase in Mumbai: Postgres with row rules, Auth, Storage, a few functions. No Realtime. The phone stays local-first. |

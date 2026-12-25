@@ -115,8 +115,9 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
         self.updatedAt = createdAt
     }
 
-    /// Friends for a place that shares by default. A bar, a brewery, or a visit
-    /// whose place isn't known yet stays with the user.
+    /// Friends for a place that shares by default: a café, a restaurant, a
+    /// bakery or a dessert place. Any other kind, and a visit whose place isn't
+    /// known yet, stays with the user.
     public static func defaultAudience(at category: PlaceCategory?) -> Audience {
         category?.sharesByDefault == true ? .friends : .onlyMe
     }

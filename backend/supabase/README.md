@@ -12,7 +12,8 @@ Nothing here has run against a real Supabase project yet. What was proven locall
 
 | Path | What |
 | --- | --- |
-| `migrations/` | Six SQL files, applied in order by `supabase db push` |
+| `migrations/` | Seven SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it |
+| `load_seed_places.sh` | Loads the starter places the app ships (`Daijin/Resources/Places/places-*.json`) as the owner |
 | `functions/` | `delete-account`, `apple-token`, `report-notify`; `.env.example` lists the secret names |
 | `config.toml` | CLI settings: no Realtime, Apple provider, the bucket, which functions check a user's JWT |
 | `seed.sql` | Four made-up people for local trials |
@@ -45,19 +46,35 @@ Nothing here has run against a real Supabase project yet. What was proven locall
    supabase db push
    ```
    Then check Storage shows a **private** bucket `moments`, 1 MB, `image/jpeg`.
-7. **Secrets.** Copy `functions/.env.example` to `functions/.env` (git-ignored), fill it in, then:
+7. **Starter places.** A phone can point at a starter place by its id and can never make or rename one, so the
+   catalogue has to be on the server before the first visit is shared. With the project's direct connection string
+   (Dashboard > Connect; it signs in as the database owner, so keep it out of the repository and out of any log):
+   ```sh
+   SUPABASE_DB_URL='postgresql://postgres:...' bash backend/supabase/load_seed_places.sh
+   ```
+   It prints how many rows each file added. Run it again whenever a `places-*.json` file changes; a second run
+   changes nothing. Until it has run, every visit at a starter place is refused with `place_not_found`.
+8. **Daily housekeeping.** Database > Extensions > enable `pg_cron`, then once in the SQL editor:
+   ```sql
+   select cron.schedule('daijin-purge', '15 21 * * *', $$select public.purge_expired()$$);
+   ```
+   (02:45 in India.) It removes for good the visits deleted more than 30 days ago with the reports about them,
+   yesterday's counters, and places nothing points at. Without it deleted visits stay as blank rows and the counters
+   table grows; nothing else breaks. `select * from cron.job_run_details order by start_time desc limit 5;` shows
+   whether it ran.
+9. **Secrets.** Copy `functions/.env.example` to `functions/.env` (git-ignored), fill it in, then:
    ```sh
    supabase secrets set --env-file supabase/functions/.env
    ```
    The mail goes through [Resend](https://resend.com): an API key, and a sender on a domain verified there.
-8. **Functions.**
+10. **Functions.**
    ```sh
    supabase functions deploy
    ```
-9. **Report mail.** Database > Webhooks > create: table `reports`, event *Insert*, type *Supabase Edge Functions*,
+11. **Report mail.** Database > Webhooks > create: table `reports`, event *Insert*, type *Supabase Edge Functions*,
    function `report-notify`, method POST, and under HTTP headers *Add secret key*.
-10. **Data API.** Settings > Data API > exposed schemas: `public` only. Never add `private`.
-11. **The app.** Copy `Daijin/Config/Supabase.local.example.xcconfig` to `Supabase.local.xcconfig` beside it
+12. **Data API.** Settings > Data API > exposed schemas: `public` only. Never add `private`.
+13. **The app.** Copy `Daijin/Config/Supabase.local.example.xcconfig` to `Supabase.local.xcconfig` beside it
     (git-ignored by `*.local.xcconfig`) and fill it in:
     ```
     SUPABASE_HOST = <ref>.supabase.co
@@ -69,9 +86,34 @@ Nothing here has run against a real Supabase project yet. What was proven locall
     Apple entitlement. It needs a paid Apple Developer Program team and step 2; leave it out on a free team, where
     the app still installs and everything but signing in works.
 
-Moderating: a report arrives by mail. Three different people hide a visit by themselves. To put it back, in the SQL
-editor set `visits.hidden_at` to null and the reports' `status` to `dismissed`. The word list is
-`private.banned_words`; it is short on purpose and yours to extend.
+Moderating: a report arrives by mail, at most one mail per reporter per day; later ones from the same person that day
+are counted in the next mail about them and are all in the `reports` table. Three different people hide a visit by
+themselves. To put it back, in the SQL editor set `visits.hidden_at` to null and the reports' `status` to `dismissed`.
+
+The word list is `private.banned_words`; it is short on purpose and yours to extend. Text is compared after capitals
+are lowered, digits and signs that stand in for letters are put back (0 o, 1 i or l, 3 e, 4 a, 5 s, 7 t, 8 b, @ a,
+$ s, ! i) and everything that is not a to z is dropped, so words in the list are letters only. Four kinds:
+
+| Kind | Refused where |
+| --- | --- |
+| `reserved` | Anywhere in a handle or a display name (`daijin`, `admin`, `support`, `staff`, `official` ...) |
+| `exact` | A handle that is exactly this. For short words that sit inside ordinary names (`help`, `mod`, `team`) |
+| `blocked` | Anywhere in a handle, a display name, a note, or a name someone typed for a place |
+| `allowed` | Nowhere: an ordinary word that holds a reserved one (`padmini` holds `admin`), set aside first. Add one when someone is wrongly refused |
+
+The limits are rows of `private.limits`, changed with an `update` and in force at once:
+
+| Name | Value | What |
+| --- | --- | --- |
+| `reports_per_day` | 20 | Calls of `report()` per person per UTC day |
+| `friend_requests_per_day` | 30 | New requests per person per day |
+| `friend_request_wait_days` | 7 | Before the same person can be asked again after a request was declined or taken back |
+| `place_upserts_per_day` | 500 | Calls of `upsert_place()` for an Apple or manual place; every visit sent makes one |
+| `profile_searches_per_day` | 300 | Calls of `find_profiles()` |
+| `stored_objects` | 4000 | Files one person may hold in the bucket |
+| `tombstone_days` | 30 | How long a deleted visit stays as a blank row |
+
+Past a daily limit the answer is `too_many_today` (`54000`), which the phone treats as a refusal and tries again later.
 
 ## The rules
 
@@ -79,18 +121,35 @@ editor set `visits.hidden_at` to null and the reports' `status` to `dismissed`. 
 
 | Table | Read | Write |
 | --- | --- | --- |
-| `profiles` | Any signed-in user, unless one blocked the other | The owner |
-| `friendships` | The two people | Requester inserts pending; only the other accepts; either deletes |
-| `places` | Seed and Apple rows: everyone signed in. Manual: the maker, and whoever can read a visit there | Only `upsert_place()` |
-| `visits` | The owner always. Others when `can_see`, not hidden, not deleted, and `visible_at` has passed | The owner. Deleting sets `deleted_at` |
+| `profiles` | The owner, the whole row. Nobody else reads the table: `changes_since` hands out the id, handle, display name and avatar path of people you are connected to (a friend, or a request either way), and `find_profiles` the same four for a handle prefix | The owner |
+| `friendships` | The two people | Only `request_friend()` makes one; only the other accepts; either deletes |
+| `places` | Eight columns, never `created_by` or `created_at`. Seed rows: everyone signed in. Apple rows: only with a visit there you may read. Manual: the maker, and whoever can read a visit there | Only `upsert_place()`, and for seed rows only `load_seed_places()` as the owner |
+| `visits` | The owner always. Others when `can_see`, not hidden, not deleted, and `visible_at` has passed | The owner, and only while their profile exists. Deleting sets `deleted_at`, and the server blanks the row |
 | `reactions` | Whoever can read the visit | Your own paw, on a visit you can read |
 | `saved_places`, `push_tokens` | The owner | The owner |
 | `blocks` | The blocker | The blocker. A trigger ends the friendship |
 | `reports` | Nobody from the app | Only `report()` |
 | `apple_tokens` | Service role | Service role |
-| `moments` bucket | Your folder; a file a readable visit or profile points at | Upload and remove in your own folder; never replace |
+| `moments` bucket | Your folder; a profile picture, unless one of you blocked the other; a visit's file once a readable visit points at it and the file itself is two hours old | Upload in your own folder while your profile exists and you hold fewer than `stored_objects` files; remove in your own folder; never replace |
 
 Someone who is not signed in can read nothing and call nothing.
+
+What the privacy review changed, and why each rule is there:
+
+- **A shared place says nothing about who has been there.** A seed row comes from the owner's load and has no maker.
+  An Apple row is a provider id and, if it is a city the catalogue has, a city: no name, no coordinate, no maker, and
+  not readable until a friend's visit there is. `upsert_place` counts every Apple call, found or made, so the limit
+  cannot be used to ask whether somebody has been somewhere. A name, a coordinate or a kind sent with a seed or Apple
+  id is refused (`provider_place_takes_only_its_id`), so nobody renames or moves a place for everyone else.
+- **Two hours, by the server's clock.** `visible_at = greatest(visited_at, when the row was first inserted, when its
+  photo paths last changed) + 2 hours`, set in a trigger. A phone that says the visit was yesterday still waits two
+  hours, and so does a new picture on an old visit and a file put back under an old name.
+- **A deleted visit is blanked at once**: place, note, both paths, coordinate, label and its paws go, and `visited_at`
+  becomes the time of deletion. What is left is whose it was and that it is gone, until `purge_expired()` removes it.
+- **A deleted account leaves nothing.** `delete-account` removes the profile first (so no upload can follow), then the
+  files, then the user. Rows go by cascade, reports about the person and their visits are deleted, reports they made
+  stay as a count with no reporter and no reason, and a manual place of theirs stays only while someone else's visit
+  is at it, owned by no one.
 
 ## For the app
 
@@ -99,8 +158,9 @@ Someone who is not signed in can read nothing and call nothing.
   where random is 6 to 32 letters and digits. JPEG, at most 1 MB each.
 - **A profile comes first.** Insert `profiles` (handle, display name, `adult_confirmed_at`, `consent_at`) before
   anything else; visits, friends and places need it.
-- **Visit columns the phone sends:** `id, user_id, place_id, visited_at, note, photo_path, thumb_path, deleted_at`.
-  Upserts work. There is no row delete: set `deleted_at`, then remove the two files. The server sets `visible_at` (two hours after `visited_at`), `updated_at` and `hidden_at`.
+- **Visit columns the phone sends:** `id, user_id, place_id, visited_at, note, photo_path, thumb_path, lat, lng,
+  place_label, deleted_at`. Upserts work. There is no row delete: set `deleted_at`, then remove the two files. The
+  server sets `visible_at`, `updated_at`, `hidden_at` and its own `created_at` and `photo_changed_at`.
 - **Functions** (POST `/rest/v1/rpc/<name>`): `upsert_place(p_provider, p_provider_place_id, p_name, p_lat, p_lng,
   p_city, p_category)` returns the place id; `find_profiles(handle_prefix)`; `request_friend(target)` returns
   `pending` or `accepted`; `accept_friend(other)`; `remove_friend(other)`; `block_user(target)`;
@@ -112,9 +172,19 @@ Someone who is not signed in can read nothing and call nothing.
   Changes from the last two seconds arrive on the next call.
 - **Errors** carry a fixed word as the message: `not_signed_in`, `profile_required`, `profile_not_found`,
   `request_not_found`, `target_not_found`, `handle_not_allowed`, `display_name_not_allowed`, `note_not_allowed`,
-  `name_not_allowed`, `visited_at_in_future`, `reason_required`, `cannot_report_self`, `cannot_friend_self`.
-- **For Apple places** send the place identifier, the user's own name for the place and the photo's coordinate. Never
-  Apple's name, address or category.
+  `name_not_allowed`, `visited_at_in_future`, `reason_required`, `cannot_report_self`, `cannot_friend_self`,
+  `place_not_found`, `provider_place_takes_only_its_id`, `too_many_today`, `asked_recently`.
+- **Places.** For a starter place call `upsert_place` with the provider `seed` and its id, everything else null. For
+  an Apple place send the provider `apple`, Apple's place identifier and the city, everything else null: Apple's
+  name, address, coordinate and category are never uploaded. With the *visit* send what is the user's own: `lat` and
+  `lng` of where their photo was taken, and `place_label` if they typed a name. The server keeps those three only on
+  a visit at an Apple place. A friend's phone looks the name up from the identifier. Only a place the user added
+  goes with a name, a coordinate, a city and a kind.
+- **Nobody's profile is read from the table.** Friends and requests come with `changes_since`; anyone else is found
+  with `find_profiles`. Someone who gave a paw to a friend's visit and is not connected to you is an id in that
+  visit's `reactions` and nothing more.
+- **The server forgets a deleted visit after 30 days.** A phone that has not read to the end for longer than that
+  must call `changes_since` from null and drop whatever the answer does not hold (`SocialSync` does after 25 days).
 - **Edge Functions:** `apple-token` with `{"authorization_code": "..."}` once after sign-in; `delete-account` with
   `{"confirm": "delete"}`. Both need the user's session.
 - **How the phone does it** (`Daijin/App/Social/SupabaseSocial.swift`; every key it sends and reads is in
@@ -128,9 +198,12 @@ Someone who is not signed in can read nothing and call nothing.
   `image/jpeg`, and come down through a signed link that lasts a minute. Nothing is retried by the client library
   and it never refreshes on a timer; the app's outbox decides when to try again.
 
-Known limits: a visit whose time is moved to less than two hours ago stops being readable by friends until the two
-hours pass again, and their phones keep the old copy until then. Deleted visits stay as tombstones; nothing purges
-them yet. Account deletion removes rows at once, so friends learn of it from the friend list, not from tombstones.
+Known limits: a visit given another picture, or brought back after a delete, stops being readable by friends until
+two hours have passed again, and their phones keep the old copy until then. Account deletion removes rows at once,
+so friends learn of it from the friend list, not from tombstones. The word list folds ASCII only: a look-alike letter
+from another alphabet is not caught. An Apple row's city is kept only if the starter catalogue has that city. Two
+report webhooks arriving in the same instant can each send a mail; the limit is one a day otherwise. The daily
+limits count by UTC day.
 
 ## Tests
 
@@ -144,9 +217,15 @@ The first needs only a local Postgres 15 or newer (no Docker, no Supabase). It s
 `tests/rules_test.sql` and removes the server. `tests/rules_test.sql` prints TAP by itself and rolls back, so it is
 also meant to run under `supabase test db`; that has not been tried.
 
-**Proven locally** (Postgres 17, 260 checks): every migration applies to an empty database; the seed applies; every
-rule in the table above, in both directions for blocks; a pending request gives nothing; only the person asked can
-accept; the two-hour wait, for rows, places and files; three distinct reporters hide a visit; `changes_since` never
+**Proven locally** (Postgres 17, 364 checks): every migration applies to an empty database; the seed applies and the
+loader puts in all 478 starter places, and none the second time; every rule in the table above, in both directions for
+blocks; a pending request gives nothing; only the person asked can accept; the two-hour wait by the server's clock,
+for rows, places and files, including a visit claimed to be hours old, another picture and a file put back under the
+same name; `created_by` and `created_at` of a place cannot be selected and an Apple row cannot be read without a
+visit there; a seed or Apple place cannot be made, renamed or moved by a user; `profiles` cannot be listed; nothing
+can be uploaded or written without a profile, and nothing is left of a deleted one; a deleted visit is blank and is
+gone after 31 days; each daily limit, the wait before asking again and the cap on files; the word list through
+digits, signs, separators and capitals; three distinct reporters hide a visit; `changes_since` never
 returns another person's hidden, deleted or not-yet-visible visit, and does not miss a visit that turns visible, or a
 friendship accepted, after the cursor; no column or function argument is named after an amount, paise, rupees, a card
 or an account. Each of fifteen deliberately broken rules made the suite fail. The phone's own statements are in

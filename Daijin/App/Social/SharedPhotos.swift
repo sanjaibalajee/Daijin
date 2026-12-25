@@ -7,12 +7,22 @@ import Foundation
 ///
 /// The journal's own files are only read. What is made here sits in the
 /// caches folder, where iOS may clear it; it is made again when asked for.
-nonisolated struct SharedPhotos: SocialPhotoProviding {
+///
+/// It is also where friends' pictures are kept once fetched, in a folder of
+/// their own inside the same one. Hand it to `SocialSync` as both `photos`
+/// and `cache`: the sync then removes a friend's picture when the visit, the
+/// friend or the session goes, and everything here at sign-out and erase.
+nonisolated struct SharedPhotos: SocialPhotoProviding, SocialPhotoCaching {
     /// `Journal/Moments/`, where the camera writes.
     let moments: URL
     /// Where the app's own sample pictures are.
     let samples: URL?
     let cache: URL
+
+    /// Friends' pictures, each under a name made from its server path.
+    var friends: SocialPhotoFolder {
+        SocialPhotoFolder(directory: cache.appending(path: "Friends", directoryHint: .isDirectory))
+    }
 
     init(
         journalDirectory: URL, bundle: Bundle = .main,
@@ -41,9 +51,25 @@ nonisolated struct SharedPhotos: SocialPhotoProviding {
         return files
     }
 
-    /// Removes everything made here, as when the user signs out.
+    /// Removes everything made or fetched here, as when the user signs out.
     func removeAll() {
         try? FileManager.default.removeItem(at: cache)
+    }
+
+    // MARK: - Friends' pictures
+
+    func file(for path: String) -> URL {
+        friends.file(for: path)
+    }
+
+    func removeCached(paths: [String]) async {
+        await friends.removeCached(paths: paths)
+    }
+
+    /// The pictures made ready for upload go too: they are this user's own,
+    /// and nothing here should outlive the session.
+    func removeAllCached() async {
+        removeAll()
     }
 
     /// The journal's file with this name: one of the app's samples when it
