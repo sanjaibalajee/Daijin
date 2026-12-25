@@ -49,11 +49,16 @@ export default {
         const { error } = await admin.storage.from(BUCKET).remove(paths)
         if (error) throw new Error('file_remove_failed')
       },
+      async deleteProfile(id) {
+        const { error } = await admin.from('profiles').delete().eq('id', id)
+        if (error) throw new Error('profile_delete_failed')
+      },
       async deleteUser(id) {
         const { error } = await admin.auth.admin.deleteUser(id)
         if (error) throw new Error('user_delete_failed')
       },
       async purgeOrphanPlaces() {
+        // Places only. The daily purge_expired() does the rest (README.md).
         const { error } = await admin.rpc('purge_orphan_places')
         if (error) throw new Error('purge_failed')
       },

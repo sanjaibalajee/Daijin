@@ -171,7 +171,7 @@ test('apple-token refuses a missing, empty or oversized code before calling Appl
 
 // --- delete-account ----------------------------------------------------------
 
-function fakeAccount({ token = 'made-up-refresh', fileCount = 0, failOn = null } = {}) {
+function fakeAccount({ token = 'made-up-refresh', fileCount = 0, lateFiles = 0, failOn = null } = {}) {
   const steps = []
   let remaining = Array.from({ length: fileCount }, (_, i) => `file-${i}.jpg`)
   const backend = {
@@ -189,9 +189,15 @@ function fakeAccount({ token = 'made-up-refresh', fileCount = 0, failOn = null }
       assert.ok(paths.every((path) => path.startsWith('user-1/')))
       remaining = remaining.slice(paths.length)
     },
+    async deleteProfile(userId) {
+      if (failOn === 'profile') throw new Error('profile_delete_failed')
+      steps.push(`profile ${userId}`)
+    },
     async deleteUser(userId) {
       if (failOn === 'user') throw new Error('user_delete_failed')
       steps.push(`delete ${userId}`)
+      // A sign-in that was still valid slipped a file in before this step.
+      remaining = remaining.concat(Array.from({ length: lateFiles }, (_, i) => `late-${i}.jpg`))
     },
     async purgeOrphanPlaces() {
       if (failOn === 'purge') throw new Error('purge_failed')
@@ -201,14 +207,30 @@ function fakeAccount({ token = 'made-up-refresh', fileCount = 0, failOn = null }
   return { backend, steps }
 }
 
-test('delete-account revokes at Apple, then removes files, then the user', async () => {
+test('delete-account revokes at Apple, then removes the profile, the files and the user', async () => {
   const { backend, steps } = fakeAccount({ fileCount: 3 })
   const result = await deleteAccount('user-1', backend, async (token) => {
     assert.equal(token, 'made-up-refresh')
     steps.push('revoke')
   })
   assert.deepEqual(result, { deleted: true, apple: 'revoked', files: 3 })
-  assert.deepEqual(steps, ['token', 'revoke', 'list', 'remove 3', 'list', 'delete user-1', 'purge'])
+  assert.deepEqual(steps, [
+    'token', 'revoke', 'profile user-1', 'list', 'remove 3', 'list', 'delete user-1', 'list', 'purge',
+  ])
+})
+
+test('delete-account closes uploads before it empties the folder, and looks again at the end', async () => {
+  const { backend, steps } = fakeAccount({ fileCount: 1, lateFiles: 2 })
+  const result = await deleteAccount('user-1', backend, async () => {})
+  assert.equal(result.files, 3)
+  assert.ok(steps.indexOf('profile user-1') < steps.indexOf('list'))
+  assert.deepEqual(steps.slice(steps.indexOf('delete user-1')), ['delete user-1', 'list', 'remove 2', 'list', 'purge'])
+})
+
+test('delete-account stops if the profile cannot be removed', async () => {
+  const { backend, steps } = fakeAccount({ fileCount: 2, failOn: 'profile' })
+  await assert.rejects(deleteAccount('user-1', backend, async () => {}), /profile_delete_failed/)
+  assert.ok(!steps.some((step) => step.startsWith('remove') || step.startsWith('delete')))
 })
 
 test('delete-account empties a folder larger than one page', async () => {
@@ -267,13 +289,23 @@ test('delete-account succeeds even if the place clean-up fails', async () => {
 const reportId = '0f0f0f0f-0000-4000-8000-00000000000a'
 const visitId = '0f0f0f0f-0000-4000-8000-00000000000b'
 
-function fakeReports(overrides = {}) {
+function fakeReports(overrides = {}, { mailedToday = 0, waiting = 0 } = {}) {
   const marked = []
+  const asked = []
   const backend = {
+    async mailedSince(reporter, since) {
+      asked.push({ reporter, since })
+      return mailedToday
+    },
+    async waitingFrom(reporter, exceptId) {
+      assert.equal(exceptId, reportId)
+      return waiting
+    },
     async report(id) {
       return id === reportId
         ? {
           id: reportId,
+          reporter: 'reporter-1',
           target_type: 'visit',
           target_id: visitId,
           reason: 'Not a real place',
@@ -293,7 +325,7 @@ function fakeReports(overrides = {}) {
       marked.push(id)
     },
   }
-  return { backend, marked }
+  return { backend, marked, asked }
 }
 
 const insertEvent = { type: 'INSERT', schema: 'public', table: 'reports', record: { id: reportId, reason: 'FORGED TEXT' } }
@@ -311,6 +343,27 @@ test('report-notify mails the report as the database has it, then marks it', asy
   assert.match(mails[0].text, /Reporters: 3/)
   assert.ok(mails[0].text.includes(visitId))
   assert.ok(!mails[0].text.includes('FORGED TEXT'))
+})
+
+test('report-notify mails once a day for each reporter and holds the rest', async () => {
+  const noon = () => new Date('2026-12-25T12:00:00Z')
+  const never = async () => assert.fail('must not mail')
+
+  const second = fakeReports({}, { mailedToday: 1 })
+  assert.equal(await notifyReport(insertEvent, second.backend, never, noon), 'held')
+  assert.deepEqual(second.marked, [])
+  assert.deepEqual(second.asked, [{ reporter: 'reporter-1', since: '2026-12-24T12:00:00.000Z' }])
+
+  const first = fakeReports({}, { waiting: 4 })
+  const mails = []
+  assert.equal(await notifyReport(insertEvent, first.backend, async (subject, text) => void mails.push(text), noon), 'sent')
+  assert.match(mails[0], /Waiting:   4 more from the same person/)
+  assert.ok(!mails[0].includes('reporter-1'))
+
+  // A report whose reporter is gone has nobody to count against.
+  const orphan = fakeReports({ reporter: null }, { mailedToday: 9 })
+  assert.equal(await notifyReport(insertEvent, orphan.backend, async () => {}, noon), 'sent')
+  assert.deepEqual(orphan.asked, [])
 })
 
 test('report-notify does not mail twice', async () => {

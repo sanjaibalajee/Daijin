@@ -41,6 +41,10 @@ struct SocialWireTests {
             ("seed reference", PlaceReference(SeedPlace(id: "che_0007", name: "Kaapi Kiosk", category: .cafe, coordinate: Spots.mylapore, city: .chennai).place(now: Fixture.now))),
             ("place", place),
             ("upload", upload),
+            ("upload at an Apple place", VisitUpload(
+                id: visitID, place: PlaceReference(provider: .apple, providerPlaceID: "I1A2B3C", city: "chennai"), visitedAt: Fixture.date(15, 13),
+                photoPath: upload.photoPath, thumbPath: upload.thumbPath, coordinate: Spots.mylapore, placeLabel: "My corner"
+            )),
             ("tombstone", upload.tombstone),
             ("reaction", Reaction(userID: asha.id, createdAt: Fixture.now)),
             ("reaction change", ReactionChange(visitID: visitID, isRemoved: true)),
@@ -68,7 +72,7 @@ struct SocialWireTests {
         #expect(seen.isSuperset(of: [
             "id", "handle", "display_name", "avatar_path", "adult_confirmed_at", "consent_at", "user_id", "id_token", "nonce",
             "authorization_code", "status", "requested_by_me", "created_at", "accepted_at", "provider", "provider_place_id", "name", "lat",
-            "lng", "city", "category", "place", "visited_at", "note", "photo_path", "thumb_path", "deleted", "kind", "visit_id", "removed",
+            "lng", "city", "category", "place", "visited_at", "note", "photo_path", "thumb_path", "place_label", "deleted", "kind", "visit_id", "removed",
             "place_id", "visible_at", "updated_at", "hidden", "reactions", "target_type", "target_id", "reason", "blocked_at", "device_id",
             "apns_token", "environment", "at", "visits", "tombstones", "places", "profiles", "friendships", "next_cursor", "has_more",
             "server_time",
@@ -178,12 +182,82 @@ struct SocialWireTests {
         #expect(!SocialPaths.isPhotoPath(thumb, user: asha.id, visit: remote, thumb: false) && !SocialPaths.isPhotoPath(photo, user: asha.id, visit: odd, thumb: false))
         #expect(SocialPaths.isSample("sample-chai.jpg") && !SocialPaths.isSample(photo))
 
-        // An Apple place sends its identifier and the user's own name; a long name is cut to what the server takes.
-        let apple = Place(name: String(repeating: "Long ", count: 30), coordinate: Spots.mylapore, category: .bakery, origin: .apple, appleID: "I1A2B3C", createdAt: Fixture.now)
-        let reference = PlaceReference(apple)
-        #expect(reference.provider == .apple && reference.providerPlaceID == "I1A2B3C" && reference.name.count <= 80 && reference.category == "bakery")
+        // Only a place the user added goes with a name, cut to what the server takes.
+        let stall = Place(name: String(repeating: "Long ", count: 30), coordinate: Spots.mylapore, category: .bakery, origin: .manual, createdAt: Fixture.now)
+        let reference = PlaceReference(stall)
+        #expect(reference.provider == .manual && reference.providerPlaceID == nil && (reference.name?.count ?? 99) <= 80)
+        #expect(reference.category == "bakery" && reference.coordinate == Spots.mylapore && reference.city == "chennai")
         #expect(PushRegistration(deviceID: "device-0001", token: Data([0x0A, 0xFF]), environment: .production).token == "0aff")
         #expect("\(AppleCredential.scripted("asha"))" == "AppleCredential(private)")
+    }
+
+    @Test("A starter place goes up as its identifier and an Apple place as identifier and city: Apple's name and spot never leave the phone")
+    func placesGoUpBare() throws {
+        let seed = SeedPlace(id: "che_0007", name: "Kaapi Kiosk", category: .cafe, coordinate: Spots.mylapore, city: .chennai).place(now: Fixture.now)
+        #expect(PlaceReference(seed) == PlaceReference(provider: .seed, providerPlaceID: "che_0007"))
+        // What the journal holds of an Apple place may be Apple's own name and Apple's own coordinate.
+        let found = Place(
+            name: "Apple's Name For It", coordinate: Spots.mylapore.moved(north: 2_000), category: .cafe, origin: .apple, appleID: "I1A2B3C",
+            createdAt: Fixture.now
+        )
+        #expect(PlaceReference(found) == PlaceReference(provider: .apple, providerPlaceID: "I1A2B3C", city: "chennai"))
+        // The server's own description of either, cut back to what a phone may say.
+        let served = PlaceReference(provider: .seed, providerPlaceID: "che_0007", name: "Kaapi Kiosk", coordinate: Spots.mylapore, city: "chennai", category: "cafe")
+        #expect(served.asSent == PlaceReference(seed) && served.isSameListing(as: PlaceReference(seed)) && !served.isSameListing(as: PlaceReference(found)))
+        #expect(!PlaceReference(Spots.kiosk).isSameListing(as: PlaceReference(Spots.kiosk)))
+
+        // With a visit there goes what is the user's own: where their photo was taken, and a name if they typed one.
+        let spot = Spots.mylapore.moved(north: 40)
+        let there = VisitUpload(
+            id: visitID, place: PlaceReference(found), visitedAt: Fixture.date(15, 13), note: "Cortado", photoPath: upload.photoPath,
+            thumbPath: upload.thumbPath, coordinate: spot, placeLabel: "My corner"
+        )
+        let sent = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(there)) as? [String: Any])
+        let place = try #require(sent["place"] as? [String: Any])
+        #expect(Set(place.keys) == ["provider", "provider_place_id", "city"])
+        #expect(sent["lat"] as? Double == spot.latitude && sent["lng"] as? Double == spot.longitude && sent["place_label"] as? String == "My corner")
+        #expect(!String(decoding: try JSONEncoder().encode(there), as: UTF8.self).contains("Apple"))
+        // Anywhere else the server has the spot already, and the photo's stays on the phone.
+        let here = VisitUpload(
+            id: visitID, place: PlaceReference(Spots.kiosk), visitedAt: Fixture.date(15, 13), photoPath: upload.photoPath, thumbPath: upload.thumbPath,
+            coordinate: spot, placeLabel: "My corner"
+        )
+        #expect(here.coordinate == nil && here.latitude == nil && here.longitude == nil && here.placeLabel == nil)
+        // A tombstone carries none of it.
+        let gone = there.tombstone
+        #expect(gone.isDeleted && gone.note.isEmpty && gone.coordinate == nil && gone.placeLabel == nil && gone.place == PlaceReference(found))
+        #expect(upload.tombstone.place == PlaceReference(provider: .manual, providerPlaceID: nil))
+    }
+
+    @Test("What the outbox queues for an Apple place is the identifier and the photo's own spot; one without an identifier stays home")
+    func applePlaceInTheOutbox() async throws {
+        let journal = try await JournalStore.fixture()
+        let spot = Spots.mylapore.moved(north: 40)
+        let found = Place(
+            id: .init("found"), name: "Apple's Name For It", coordinate: Spots.mylapore.moved(north: 2_000), category: .cafe, origin: .apple,
+            appleID: "I1A2B3C", createdAt: Fixture.now
+        )
+        let lost = Place(id: .init("lost"), name: "Apple's Other Name", coordinate: Spots.mylapore.moved(east: 900), category: .cafe, origin: .apple, createdAt: Fixture.now)
+        try await journal.upsertPlace(found)
+        try await journal.upsertPlace(lost)
+        let visit = try await journal.addVisit(
+            at: found.id, startedAt: Fixture.date(15, 13), note: "Cortado", origin: .photo, moment: Spots.photo(where: spot), now: Fixture.now
+        )
+        let other = try await journal.addVisit(at: lost.id, startedAt: Fixture.date(15, 14), origin: .photo, moment: Spots.photo("p2"), now: Fixture.now)
+        #expect(visit.audience == .friends && other.audience == .friends)
+
+        let store = try SocialStore.inMemory(now: Fixture.now)
+        try await store.begin(SocialSession(userID: asha.id, handle: "asha_t", displayName: "Asha"), sharingSince: nil, now: Fixture.now)
+        #expect(try await store.queue(visit, at: found, now: Fixture.now) == .queued)
+        let wanted = try #require(try await store.outboxRow(visit.id)).wanted
+        #expect(wanted.place == PlaceReference(provider: .apple, providerPlaceID: "I1A2B3C", city: "chennai"))
+        // The journal can't yet tell a name the user typed from Apple's, so none is sent.
+        #expect(wanted.coordinate == spot && wanted.placeLabel == nil)
+        let text = String(decoding: try JSONEncoder().encode(wanted), as: UTF8.self)
+        #expect(!text.contains("Apple") && !text.contains("name"))
+        // Without the identifier there is only Apple's name and spot to tell the place by. Those stay.
+        #expect(try await store.queue(other, at: lost, now: Fixture.now) == .notShared)
+        #expect(try await store.outbox().count == 1)
     }
 
     // MARK: - Who sees a visit
@@ -200,9 +274,16 @@ struct SocialWireTests {
             SharePolicy.shares(visit, at: place, sharingSince: since, now: Fixture.now)
         }
         #expect(shares(visit()))
-        // Until the user chooses, a bar or a brewery is "Only me" and a café is friends.
+        // Until the user chooses, only a café, a restaurant, a bakery or a dessert place is friends.
         #expect(!shares(visit(at: Spots.brewery), at: Spots.brewery))
         #expect(shares(visit(at: Spots.brewery, audience: .friends), at: Spots.brewery))
+        var clinic = Spots.kiosk
+        clinic.category = .other
+        #expect(!shares(visit(at: clinic), at: clinic) && shares(visit(at: clinic, audience: .friends), at: clinic))
+        // A visit kept from when "other" places were shared without asking is no longer shared.
+        var old = visit(at: clinic)
+        old.audience = .friends
+        #expect(!old.isAudienceChosen && !shares(old, at: clinic))
         #expect(!shares(visit(audience: .onlyMe)))
         #expect(!shares(visit(photo: nil)))
         #expect(!shares(visit(at: nil), at: nil))

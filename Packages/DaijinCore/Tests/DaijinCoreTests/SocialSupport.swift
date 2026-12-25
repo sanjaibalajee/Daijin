@@ -44,6 +44,8 @@ struct Handset: Sendable {
     let store: SocialStore
     let sync: SocialSync
     let shelf: PhotoShelf
+    /// Where this phone keeps friends' pictures once fetched.
+    let cache: SocialPhotoFolder
     let me: SocialProfile.ID
 
     /// A phone that is switched on and nothing more.
@@ -52,9 +54,10 @@ struct Handset: Sendable {
         let journal = try await JournalStore.fixture()
         let store = try SocialStore.inMemory(now: Fixture.now)
         let shelf = PhotoShelf()
+        let cache = SocialPhotoFolder(directory: shelf.directory.appending(path: "friends"))
         return Handset(
             server: server, backend: backend, journal: journal, store: store,
-            sync: SocialSync(store: store, backend: backend, photos: shelf, pageSize: pageSize), shelf: shelf,
+            sync: SocialSync(store: store, backend: backend, photos: shelf, cache: cache, pageSize: pageSize), shelf: shelf, cache: cache,
             me: ScriptedSocial.userID(for: AppleCredential.scripted(person ?? name).identityToken)
         )
     }
@@ -97,9 +100,26 @@ struct Handset: Sendable {
     func feedNotes() async throws -> [String] {
         try await store.feed(calendar: Fixture.calendar).flatMap(\.items).map { $0.visit.note ?? "" }
     }
+
+    /// Whether a friend's picture is on this phone.
+    func hasCached(_ path: String) -> Bool {
+        FileManager.default.fileExists(atPath: cache.file(for: path).path(percentEncoded: false))
+    }
+
+    /// The server's two paths of one of this phone's shared visits.
+    func paths(of visit: Visit.ID) async throws -> [String] {
+        guard let row = try await store.outboxRow(visit) else { return [] }
+        return [row.wanted.photoPath, row.wanted.thumbPath]
+    }
 }
 
 extension ScriptedSocial {
+    /// Long enough for everything already on the server to reach friends: the
+    /// server's two hours, counted from when it got each visit and photo.
+    func passTwoHours() {
+        advance(by: Self.visibilityDelay + 1)
+    }
+
     /// Two people who asked and accepted.
     func befriend(_ one: Handset, _ other: Handset, now: Date = Fixture.now) async throws {
         try await one.sync.requestFriend(other.me, now: now)

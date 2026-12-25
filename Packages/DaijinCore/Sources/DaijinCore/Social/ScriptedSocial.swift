@@ -3,10 +3,14 @@ import Foundation
 /// A pretend server that lives in memory and never opens a connection. Tests
 /// use it, and so does the sample ledger, which is why release builds have it.
 ///
-/// It keeps the server's rules, so a screen that works against it works
-/// against the real one: a visit reaches friends two hours after it started,
-/// a pending request gives nothing, friendships are mutual, a block hides both
-/// people from each other, and nothing is read without a session.
+/// It keeps the server's rules, the ones in `backend/supabase/migrations`, and
+/// is meant to be exactly as strict: a visit reaches friends two hours after
+/// the server first had it and its photo, a starter place has to be in the
+/// catalogue, an Apple place is an identifier and nothing else, a deleted
+/// visit is blanked, only connected people's profiles are sent, each person
+/// has daily limits, a pending request gives nothing, friendships are mutual,
+/// a block hides both people from each other, and nothing is read without a
+/// session. A test holds its numbers and word lists against the SQL.
 ///
 /// One instance is one server. `phone(_:)` gives each pretend device its own
 /// session; the actor itself answers as the phone named `thisPhone`.
@@ -33,8 +37,37 @@ public actor ScriptedSocial: SocialBackend {
         case sample
     }
 
+    /// The server's limits, by the names and numbers of `private.limits`.
+    public struct Limits: Hashable, Sendable {
+        public var reportsPerDay = 20
+        public var friendRequestsPerDay = 30
+        public var placeUpsertsPerDay = 500
+        public var profileSearchesPerDay = 300
+        /// The same person can be asked again only after this many days.
+        public var friendRequestWaitDays = 7
+        /// Files one person may hold.
+        public var storedObjects = 4000
+        /// A deleted visit is removed for good after this many days.
+        public var tombstoneDays = 30
+
+        public init() {}
+
+        public static let standard = Limits()
+
+        /// As the SQL names them.
+        public var byName: [String: Int] {
+            [
+                "reports_per_day": reportsPerDay, "friend_requests_per_day": friendRequestsPerDay,
+                "place_upserts_per_day": placeUpsertsPerDay, "profile_searches_per_day": profileSearchesPerDay,
+                "friend_request_wait_days": friendRequestWaitDays, "stored_objects": storedObjects, "tombstone_days": tombstoneDays,
+            ]
+        }
+    }
+
     public static let thisPhone = "this-phone"
-    /// As on the server: friends see a visit this long after it started.
+    /// As on the server: friends see a visit this long after the latest of
+    /// when it happened, when the server first had it, and when its photo
+    /// last changed.
     public static let visibilityDelay: TimeInterval = 2 * 3600
 
     // MARK: - State
@@ -72,29 +105,64 @@ public actor ScriptedSocial: SocialBackend {
 
     private struct PlaceRow {
         var id: SharedPlace.ID
+        /// A starter place as the catalogue has it; an Apple place as its
+        /// identifier and a city; a manual place as its maker named it.
         var reference: PlaceReference
+        /// Only a manual place has a maker. Nobody is "first" at a shared one.
         var createdBy: SocialProfile.ID?
+        var createdAt: Date
     }
 
     private struct VisitRow {
         var id: SharedVisit.ID
         var userID: SocialProfile.ID
-        var placeID: SharedPlace.ID
+        /// None once deleted.
+        var placeID: SharedPlace.ID?
         var visitedAt: Date
         var note: String?
         var photoPath: String?
         var thumbPath: String?
+        /// The author's own, kept only at an Apple place.
+        var latitude: Double?
+        var longitude: Double?
+        var placeLabel: String?
+        /// When the server first had the row, and when its photo last changed.
+        var createdAt: Date
+        var photoChangedAt: Date
+        var visibleAt: Date
         var updatedAt: Date
         var deletedAt: Date?
         var hiddenAt: Date?
-
-        var visibleAt: Date { visitedAt + ScriptedSocial.visibilityDelay }
     }
 
-    private struct ReportKey: Hashable {
-        var reporter: SocialProfile.ID
+    private struct ReportRow {
+        /// None once the reporter's account is gone; the report then only counts.
+        var reporter: SocialProfile.ID?
         var type: SocialReport.TargetType
         var target: String
+        /// Whose visit or profile it is.
+        var owner: SocialProfile.ID
+    }
+
+    private struct StoredFile {
+        var data: Data
+        var storedAt: Date
+    }
+
+    private enum Limited: String {
+        case reports, friendRequests, placeUpserts, profileSearches
+    }
+
+    private struct Spend: Hashable {
+        var user: SocialProfile.ID
+        var what: Limited
+        /// Days since 1970, UTC.
+        var day: Int
+    }
+
+    private struct Ask: Hashable {
+        var requester: SocialProfile.ID
+        var asked: SocialProfile.ID
     }
 
     /// Everyone who ever signed in, with a profile or not yet.
@@ -102,10 +170,16 @@ public actor ScriptedSocial: SocialBackend {
     private var bonds: [Pair: Bond] = [:]
     private var blocks: [Block: Date] = [:]
     private var places: [PlaceRow] = []
+    private var placeCount = 0
+    /// The cities the starter catalogue has. An Apple place keeps no other.
+    private var seedCities: Set<String> = []
     private var visits: [SharedVisit.ID: VisitRow] = [:]
     private var reactions: [SharedVisit.ID: [SocialProfile.ID: Date]] = [:]
-    private var reports: Set<ReportKey> = []
-    private var files: [String: Data] = [:]
+    private var reports: [ReportRow] = []
+    private var files: [String: StoredFile] = [:]
+    private var spent: [Spend: Int] = [:]
+    private var asks: [Ask: Date] = [:]
+    public private(set) var limits: Limits
     private var pushTokens: [String: PushRegistration] = [:]
     /// Which person each pretend device is signed in as.
     private var sessions: [String: SocialProfile.ID] = [:]
@@ -132,31 +206,52 @@ public actor ScriptedSocial: SocialBackend {
     /// - Parameters:
     ///   - now: The server's clock. It moves only when told to, so the same
     ///     date always gives the same pretend friends and visits.
-    ///   - catalogue: Where most of the pretend friends' visits are. Without
-    ///     one they are all at invented places.
+    ///   - catalogue: The starter places the server was loaded with, as the
+    ///     owner loads the real one. A phone can point at one of these and at
+    ///     no other starter place. Most of the pretend friends' visits are at
+    ///     them; without a catalogue they are all at invented places.
     public init(
-        now: Date, catalogue: SeedCatalogue = .empty, cast: Cast = .sample, settle: TimeInterval = 0, delay: Duration = .zero
+        now: Date, catalogue: SeedCatalogue = .empty, cast: Cast = .sample, limits: Limits = .standard, settle: TimeInterval = 0,
+        delay: Duration = .zero
     ) {
         self.now = now
         self.settle = settle
         self.delay = delay
+        self.limits = limits
         lastStamp = now
+        // Loaded long before anyone signed in.
+        places = catalogue.places.enumerated().map { index, seed in
+            PlaceRow(id: .init(SocialPaths.uuid(named: "place.\(index)")), reference: Self.reference(seed), createdBy: nil, createdAt: now - 365 * 86_400)
+        }
+        seedCities = Set(catalogue.places.map(\.city.rawValue))
         switch cast {
         case .none:
             self.cast = []
         case .sample:
             self.cast = Self.samplePeople
-            let world = Self.sampleWorld(now: now, catalogue: catalogue)
+            let world = Self.sampleWorld(now: now, catalogue: catalogue, places: places)
             people = world.people
             castIDs = Set(world.people.keys)
             places = world.places
             visits = world.visits
             reactions = world.reactions
         }
+        placeCount = places.count
+    }
+
+    /// A starter place as the server holds it once the catalogue is loaded.
+    private static func reference(_ seed: SeedPlace) -> PlaceReference {
+        PlaceReference(
+            provider: .seed, providerPlaceID: seed.id, name: seed.name.split(whereSeparator: \.isWhitespace).joined(separator: " "),
+            coordinate: seed.coordinate, city: seed.city.rawValue, category: seed.category.rawValue
+        )
     }
 
     public func setNow(_ date: Date) { now = date }
     public func advance(by interval: TimeInterval) { now += interval }
+
+    /// The owner changed a limit.
+    public func setLimits(_ limits: Limits) { self.limits = limits }
 
     /// No call gets through until this is turned off again.
     public func setOffline(_ offline: Bool) { isOffline = offline }
@@ -195,7 +290,56 @@ public actor ScriptedSocial: SocialBackend {
         visits.values.filter { $0.deletedAt != nil }.map(\.id).sorted { $0.rawValue < $1.rawValue }
     }
 
+    /// What the server still holds of a deleted visit. Its place identifier
+    /// is empty when the row has none.
+    public func deletedRow(_ id: SharedVisit.ID) -> SharedVisit? {
+        guard let row = visits[id], row.deletedAt != nil else { return nil }
+        return shared(row, for: row.userID)
+    }
+
     public func storedPaths() -> [String] { files.keys.sorted() }
+
+    /// Every place row, as the server holds it.
+    public func storedPlaces() -> [SharedPlace] {
+        places.sorted { $0.id.rawValue < $1.id.rawValue }.map { SharedPlace(id: $0.id, reference: $0.reference) }
+    }
+
+    /// Reports about a person or their visits: how many, and how many still
+    /// say who made them.
+    public func reportCounts(about owner: SocialProfile.ID? = nil) -> (all: Int, named: Int) {
+        let rows = reports.filter { owner == nil || $0.owner == owner }
+        return (rows.count, rows.filter { $0.reporter != nil }.count)
+    }
+
+    /// The owner's daily housekeeping, as `purge_expired()`: visits deleted
+    /// longer ago than the limit go for good, with the reports about them,
+    /// and so do places nothing points at and yesterday's counters. Returns
+    /// how many visits went.
+    @discardableResult
+    public func purgeExpired() -> Int {
+        let line = clock - Double(limits.tombstoneDays) * 86_400
+        let expired = visits.values.filter { ($0.deletedAt ?? .distantFuture) < line }.map(\.id)
+        for id in expired {
+            visits[id] = nil
+            reactions[id] = nil
+            reports.removeAll { $0.type == .visit && $0.target == id.rawValue }
+        }
+        let today = Self.day(clock)
+        spent = spent.filter { $0.key.day >= today }
+        asks = asks.filter { $0.value >= clock - 90 * 86_400 }
+        purgeOrphanPlaces()
+        return expired.count
+    }
+
+    /// A manual place whose maker is gone goes at once, any other manual or
+    /// Apple place after a day, when no visit is at it.
+    private func purgeOrphanPlaces() {
+        let used = Set(visits.values.compactMap(\.placeID))
+        places.removeAll { place in
+            guard !used.contains(place.id), place.reference.provider != .seed else { return false }
+            return (place.reference.provider == .manual && place.createdBy == nil) || place.createdAt < clock - 86_400
+        }
+    }
 
     // MARK: - Session
 
@@ -261,11 +405,11 @@ public actor ScriptedSocial: SocialBackend {
         try await begin(.saveProfile)
         let id = try user(on: device)
         let handle = draft.handle.lowercased()
-        guard handle.wholeMatch(of: /[a-z0-9_]{3,20}/) != nil, !Self.hasBannedWord(handle, inHandle: true) else { throw SocialError.refused }
+        guard handle.wholeMatch(of: /[a-z0-9_]{3,20}/) != nil, !Self.hasBannedWord(handle, .handle) else { throw SocialError.refused }
         let name = draft.displayName
         guard (1...40).contains(name.count), name == name.trimmingCharacters(in: .whitespacesAndNewlines),
               !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
-              !Self.hasBannedWord(name, inHandle: false) else { throw SocialError.refused }
+              !Self.hasBannedWord(name, .name) else { throw SocialError.refused }
         guard !people.contains(where: { $0.key != id && $0.value?.handle == handle }) else { throw SocialError.conflict }
         let isNew = profile(of: id) == nil
         people[id] = Profile(handle: handle, displayName: name, avatarPath: profile(of: id)?.avatarPath)
@@ -289,10 +433,18 @@ public actor ScriptedSocial: SocialBackend {
         }
         files = files.filter { !$0.key.hasPrefix(id.rawValue + "/") }
         pushTokens = pushTokens.filter { !$0.key.hasPrefix(id.rawValue + "/") }
-        // A manual place stays for whoever else visited it, owned by no one.
+        // Reports about them and their visits have nothing left to point at.
+        // Reports they made stay as a count, without their name.
+        reports.removeAll { $0.owner == id }
+        for index in reports.indices where reports[index].reporter == id { reports[index].reporter = nil }
+        spent = spent.filter { $0.key.user != id }
+        asks = asks.filter { $0.key.requester != id && $0.key.asked != id }
+        // A manual place stays only while someone else's visit is at it,
+        // owned by no one.
         for index in places.indices where places[index].createdBy == id { places[index].createdBy = nil }
         people[id] = nil
         sessions = sessions.filter { $0.value != id }
+        purgeOrphanPlaces()
         try finish()
     }
 
@@ -309,55 +461,158 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     private func write(_ upload: VisitUpload, by me: SocialProfile.ID) throws {
-        guard SocialPaths.isLowercaseUUID(upload.id.rawValue) else { throw SocialError.refused }
         let existing = visits[upload.id]
-        if let existing, existing.userID != me { throw SocialError.refused }
         if upload.isDeleted {
-            // A tombstone for a visit that never arrived has nothing to do.
-            guard var row = existing else { return }
+            // An update of the row with this id and this owner. No such row,
+            // and nothing happens: a tombstone never makes one.
+            guard var row = existing, row.userID == me else { return }
             let moment = stamp()
-            row.deletedAt = row.deletedAt ?? moment
+            if row.deletedAt == nil {
+                // All that is kept of when: whether friends could ever have
+                // read it, so that they hear it is gone, or never hear of it.
+                row.visibleAt = row.visibleAt <= moment ? moment : .distantFuture
+                row.deletedAt = moment
+                row.visitedAt = moment
+            }
+            row.placeID = nil
             row.note = nil
+            row.photoPath = nil
+            row.thumbPath = nil
+            row.latitude = nil
+            row.longitude = nil
+            row.placeLabel = nil
             row.updatedAt = moment
             visits[row.id] = row
+            reactions[row.id] = nil
             return
         }
+        guard SocialPaths.isLowercaseUUID(upload.id.rawValue) else { throw SocialError.refused }
+        // As the phone does it: the place first, in a call of its own. It
+        // stays, and counts against the day, even if the visit is refused.
+        let place = try place(for: upload.place, by: me)
+        if let existing, existing.userID != me { throw SocialError.refused }
         // Past visits only, with five minutes for a phone whose clock runs fast.
         guard upload.visitedAt <= clock + 300 else { throw SocialError.refused }
         let note = upload.note.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard note.count <= VisitUpload.noteLimit, !Self.hasBannedWord(note, inHandle: false) else { throw SocialError.refused }
+        guard note.unicodeScalars.count <= VisitUpload.noteLimit, !Self.hasBannedWord(note, .text) else { throw SocialError.refused }
         guard SocialPaths.isPhotoPath(upload.photoPath, user: me, visit: upload.id, thumb: false),
               SocialPaths.isPhotoPath(upload.thumbPath, user: me, visit: upload.id, thumb: true) else { throw SocialError.refused }
-        let placeID = try place(for: upload.place, by: me)
+
+        // A spot and a label belong to a visit at an Apple place, where the
+        // shared row has neither. Anywhere else they are dropped unread.
+        var spot: Coordinate?
+        var label: String?
+        if place.reference.provider == .apple {
+            guard (upload.latitude == nil) == (upload.longitude == nil) else { throw SocialError.refused }
+            spot = upload.coordinate
+            if let spot, !(-90...90).contains(spot.latitude) || !(-180...180).contains(spot.longitude) { throw SocialError.refused }
+            let line = (upload.placeLabel ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard line.unicodeScalars.count <= VisitUpload.labelLimit, !Self.hasBannedWord(line, .text) else { throw SocialError.refused }
+            label = line.isEmpty ? nil : line
+        }
+
+        let moment = stamp()
+        let createdAt = existing?.createdAt ?? moment
+        // A new row, one brought back after a delete, or another photo: the
+        // two hours start again, whatever time the phone gave.
+        let isSamePhoto = existing.map { $0.deletedAt == nil && $0.photoPath == upload.photoPath && $0.thumbPath == upload.thumbPath } ?? false
+        let photoChangedAt = isSamePhoto ? existing?.photoChangedAt ?? moment : moment
         visits[upload.id] = VisitRow(
-            id: upload.id, userID: me, placeID: placeID, visitedAt: upload.visitedAt, note: note.isEmpty ? nil : note,
-            photoPath: upload.photoPath, thumbPath: upload.thumbPath, updatedAt: stamp(), deletedAt: nil, hiddenAt: existing?.hiddenAt
+            id: upload.id, userID: me, placeID: place.id, visitedAt: upload.visitedAt, note: note.isEmpty ? nil : note,
+            photoPath: upload.photoPath, thumbPath: upload.thumbPath, latitude: spot?.latitude, longitude: spot?.longitude, placeLabel: label,
+            createdAt: createdAt, photoChangedAt: photoChangedAt,
+            visibleAt: max(upload.visitedAt, createdAt, photoChangedAt) + Self.visibilityDelay, updatedAt: moment, deletedAt: nil,
+            hiddenAt: existing?.hiddenAt
         )
     }
 
-    /// The place a reference means: one row per starter or Apple place, first
-    /// writer wins; a manual place is the same one only for the same person,
-    /// name and spot.
-    private func place(for reference: PlaceReference, by me: SocialProfile.ID) throws -> SharedPlace.ID {
-        var reference = reference
-        reference.name = reference.name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard (1...PlaceReference.nameLimit).contains(reference.name.count), !Self.hasBannedWord(reference.name, inHandle: false),
-              (-90...90).contains(reference.latitude), (-180...180).contains(reference.longitude) else { throw SocialError.refused }
-        if reference.provider == .manual {
-            guard reference.providerPlaceID == nil else { throw SocialError.refused }
-            if let known = places.first(where: {
-                $0.reference.provider == .manual && $0.createdBy == me && $0.reference.name.lowercased() == reference.name.lowercased()
-                    && $0.reference.coordinate.distance(to: reference.coordinate) <= 75
-            }) { return known.id }
-        } else {
-            guard let providerID = reference.providerPlaceID, !providerID.trimmingCharacters(in: .whitespaces).isEmpty else { throw SocialError.refused }
-            if let known = places.first(where: { $0.reference.provider == reference.provider && $0.reference.providerPlaceID == providerID }) {
-                return known.id
-            }
+    /// The place a reference means, as `upsert_place` decides it.
+    ///
+    /// - A starter place is its identifier alone and must have been loaded:
+    ///   a phone can point at one, never make or rename one.
+    /// - An Apple place is its identifier and, if the catalogue has that
+    ///   city, the city. One row per identifier, with nothing else on it.
+    /// - A manual place is the same one only for the same person, name and spot.
+    ///
+    /// A name, coordinate or kind sent with a starter or Apple identifier is
+    /// refused outright.
+    private func place(for sent: PlaceReference, by me: SocialProfile.ID) throws -> PlaceRow {
+        func tidy(_ text: String?) -> String? {
+            let line = (text ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return line.isEmpty ? nil : line
         }
-        let id = SharedPlace.ID(SocialPaths.uuid(named: "place.\(places.count)"))
-        places.append(PlaceRow(id: id, reference: reference, createdBy: me))
-        return id
+        func word(_ text: String?) -> String? {
+            let word = (text ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+            return word.isEmpty ? nil : word
+        }
+        let name = tidy(sent.name)
+        let city = word(sent.city)
+        let category = word(sent.category)
+
+        if sent.provider == .manual {
+            guard sent.providerPlaceID == nil, let name, let spot = sent.coordinate else { throw SocialError.refused }
+            // What the table itself insists on.
+            guard name.unicodeScalars.count <= PlaceReference.nameLimit, (-90...90).contains(spot.latitude), (-180...180).contains(spot.longitude),
+                  city.map({ $0.wholeMatch(of: /[a-z][a-z ]{1,39}/) != nil }) ?? true,
+                  category.map({ $0.wholeMatch(of: /[a-z][a-z_]{1,39}/) != nil }) ?? true else { throw SocialError.refused }
+            let known = places.first {
+                $0.reference.provider == .manual && $0.createdBy == me && $0.reference.name?.lowercased() == name.lowercased()
+                    && ($0.reference.coordinate?.distance(to: spot) ?? .infinity) <= 75
+            }
+            guard known != nil || !Self.hasBannedWord(name, .text) else { throw SocialError.refused }
+            try spend(.placeUpserts, by: me)
+            if let known { return known }
+            let row = PlaceRow(
+                id: nextPlaceID(), reference: PlaceReference(provider: .manual, providerPlaceID: nil, name: name, coordinate: spot, city: city, category: category),
+                createdBy: me, createdAt: stamp()
+            )
+            places.append(row)
+            return row
+        }
+
+        guard let providerID = sent.providerPlaceID, !providerID.trimmingCharacters(in: .whitespaces).isEmpty else { throw SocialError.refused }
+        guard name == nil, sent.latitude == nil, sent.longitude == nil, category == nil else { throw SocialError.refused }
+        if sent.provider == .seed {
+            guard city == nil else { throw SocialError.refused }
+            guard let known = places.first(where: { $0.reference.provider == .seed && $0.reference.providerPlaceID == providerID }) else {
+                throw SocialError.notFound
+            }
+            return known
+        }
+        // Every call counts, found or made, so the limit says nothing about
+        // whether somebody has been there before.
+        try spend(.placeUpserts, by: me)
+        if let known = places.first(where: { $0.reference.provider == .apple && $0.reference.providerPlaceID == providerID }) { return known }
+        let row = PlaceRow(
+            id: nextPlaceID(),
+            reference: PlaceReference(provider: .apple, providerPlaceID: providerID, city: city.flatMap { seedCities.contains($0) ? $0 : nil }),
+            createdBy: nil, createdAt: stamp()
+        )
+        places.append(row)
+        return row
+    }
+
+    private func nextPlaceID() -> SharedPlace.ID {
+        defer { placeCount += 1 }
+        return .init(SocialPaths.uuid(named: "place.\(placeCount)"))
+    }
+
+    /// Counts one more of `what` for this person today, and refuses the one
+    /// past the limit.
+    private func spend(_ what: Limited, by me: SocialProfile.ID) throws {
+        let cap = switch what {
+        case .reports: limits.reportsPerDay
+        case .friendRequests: limits.friendRequestsPerDay
+        case .placeUpserts: limits.placeUpsertsPerDay
+        case .profileSearches: limits.profileSearchesPerDay
+        }
+        let key = Spend(user: me, what: what, day: Self.day(clock))
+        guard spent[key, default: 0] < cap else { throw SocialError.refused }
+        spent[key, default: 0] += 1
+    }
+
+    private static func day(_ date: Date) -> Int {
+        Int((date.timeIntervalSince1970 / 86_400).rounded(.down))
     }
 
     private func react(_ change: ReactionChange, by me: SocialProfile.ID) throws {
@@ -377,12 +632,14 @@ public actor ScriptedSocial: SocialBackend {
 
     func uploadPhoto(from file: URL, to path: String, on device: String) async throws {
         try await begin(.upload(path))
-        let me = try user(on: device)
+        // Only while the profile exists: a session can outlive its account.
+        let me = try member(on: device)
         guard Self.isOwnPath(path, of: me) else { throw SocialError.refused }
         guard let data = try? Data(contentsOf: file) else { throw SocialError.notFound }
         guard !data.isEmpty, data.count <= SocialPaths.photoByteLimit else { throw SocialError.refused }
         guard files[path] == nil else { throw SocialError.conflict }
-        files[path] = data
+        guard files.keys.count(where: { $0.hasPrefix(me.rawValue + "/") }) < limits.storedObjects else { throw SocialError.refused }
+        files[path] = StoredFile(data: data, storedAt: stamp())
         try finish()
     }
 
@@ -434,11 +691,12 @@ public actor ScriptedSocial: SocialBackend {
             .prefix(size)
         let live = page.filter { !$0.gone }.compactMap { visits[$0.id] }
 
+        // My own card and those of people I am connected to: a friend, or a
+        // request either way. Someone else who gave a paw to a friend's visit
+        // is an identifier in that visit's reactions and nothing more.
         var seen: Set<SocialProfile.ID> = [me]
         seen.formUnion(bonds.keys.filter { $0.has(me) }.map { $0.other(than: me) })
-        seen.formUnion(live.map(\.userID))
         let rows = live.map { shared($0, for: me) }
-        seen.formUnion(rows.flatMap { $0.reactions.map(\.userID) })
 
         return SocialChanges(
             visits: rows,
@@ -464,15 +722,18 @@ public actor ScriptedSocial: SocialBackend {
     func fetchPhoto(at path: String, to file: URL, on device: String) async throws {
         try await begin(.fetch(path))
         let me = try user(on: device)
-        guard let data = files[path] else { throw SocialError.notFound }
+        guard let stored = files[path] else { throw SocialError.notFound }
         let folder = String(path.prefix { $0 != "/" })
-        let isShown = visits.values.contains {
+        // Someone else's picture: a readable visit must point at it, and the
+        // file itself must be two hours old, so a file swapped under the same
+        // name is not in front of friends at once.
+        let isShown = stored.storedAt <= clock - Self.visibilityDelay && visits.values.contains {
             ($0.photoPath == path || $0.thumbPath == path) && $0.userID.rawValue == folder && readable($0, by: me)
         }
         guard folder == me.rawValue || isShown else { throw SocialError.notFound }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: file, options: .atomic)
+            try stored.data.write(to: file, options: .atomic)
         } catch {
             throw SocialError.refused
         }
@@ -485,6 +746,7 @@ public actor ScriptedSocial: SocialBackend {
         let me = try user(on: device)
         let wanted = handlePrefix.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
         guard wanted.count >= 2 else { return [] }
+        try spend(.profileSearches, by: me)
         return people.keys
             .filter { $0 != me && !isBlocked(me, $0) }
             .compactMap(card)
@@ -506,7 +768,14 @@ public actor ScriptedSocial: SocialBackend {
             if bond.status == .pending, bond.requestedBy != me { bonds[pair] = accepted(bond) }
             status = bonds[pair]?.status ?? .pending
         } else {
-            bonds[pair] = Bond(requestedBy: me, status: .pending, createdAt: stamp(), acceptedAt: nil)
+            // A request that was declined can't simply be sent again, and a
+            // new request counts against the day.
+            let ask = Ask(requester: me, asked: id)
+            if let last = asks[ask], last > clock - Double(limits.friendRequestWaitDays) * 86_400 { throw SocialError.refused }
+            try spend(.friendRequests, by: me)
+            let moment = stamp()
+            bonds[pair] = Bond(requestedBy: me, status: .pending, createdAt: moment, acceptedAt: nil)
+            asks[ask] = moment
             status = .pending
         }
         try finish()
@@ -577,9 +846,14 @@ public actor ScriptedSocial: SocialBackend {
             owner = id
         }
         guard owner != me else { throw SocialError.refused }
-        reports.insert(ReportKey(reporter: me, type: report.targetType, target: report.targetID))
+        // Every call counts, the same report again too.
+        try spend(.reports, by: me)
+        if !reports.contains(where: { $0.reporter == me && $0.type == report.targetType && $0.target == report.targetID }) {
+            reports.append(ReportRow(reporter: me, type: report.targetType, target: report.targetID, owner: owner))
+        }
         // Three different people hide a visit until the moderator looks.
-        if report.targetType == .visit, reports.filter({ $0.type == .visit && $0.target == report.targetID }).count >= 3 {
+        let reporters = Set(reports.filter { $0.type == .visit && $0.target == report.targetID }.compactMap(\.reporter))
+        if report.targetType == .visit, reporters.count >= 3 {
             let id = SharedVisit.ID(report.targetID)
             if visits[id]?.hiddenAt == nil {
                 let moment = stamp()
@@ -659,8 +933,10 @@ public actor ScriptedSocial: SocialBackend {
 
     private func shared(_ visit: VisitRow, for viewer: SocialProfile.ID) -> SharedVisit {
         SharedVisit(
-            id: visit.id, userID: visit.userID, placeID: visit.placeID, visitedAt: visit.visitedAt, visibleAt: visit.visibleAt, note: visit.note,
-            photoPath: visit.photoPath, thumbPath: visit.thumbPath, updatedAt: visit.updatedAt, isHidden: visit.hiddenAt != nil,
+            id: visit.id, userID: visit.userID, placeID: visit.placeID ?? .init(""), visitedAt: visit.visitedAt, visibleAt: visit.visibleAt,
+            note: visit.note, photoPath: visit.photoPath, thumbPath: visit.thumbPath,
+            coordinate: visit.latitude.flatMap { latitude in visit.longitude.map { Coordinate(latitude: latitude, longitude: $0) } },
+            placeLabel: visit.placeLabel, updatedAt: visit.updatedAt, isHidden: visit.hiddenAt != nil,
             reactions: (reactions[visit.id] ?? [:])
                 .filter { $0.key == viewer || !isBlocked(viewer, $0.key) }
                 .sorted { ($0.value, $0.key.rawValue) < ($1.value, $1.key.rawValue) }
@@ -676,20 +952,54 @@ public actor ScriptedSocial: SocialBackend {
         ) != nil
     }
 
-    private static let reservedHandles: Set<String> = [
-        "admin", "administrator", "daijin", "help", "moderator", "official", "security", "staff", "support", "system",
-    ]
-    private static let blockedWords = ["idiot", "moron"]
+    // The word list of `private.banned_words`, by kind.
 
-    /// The server's short word list: a handle may not be a reserved word nor
-    /// contain a blocked one; other text may not have a blocked word in it.
-    private static func hasBannedWord(_ text: String, inHandle: Bool) -> Bool {
-        if inHandle {
-            let plain = text.lowercased().replacing("_", with: "")
-            return reservedHandles.contains(plain) || blockedWords.contains { plain.contains($0) }
+    /// May not appear anywhere in a handle or a display name.
+    static let reservedWords: Set<String> = [
+        "admin", "administrator", "customercare", "daijin", "helpdesk", "helpline", "moderator", "official", "security", "staff",
+        "support", "system", "verified",
+    ]
+    /// A handle may not be exactly this. Short words that sit inside ordinary names.
+    static let exactWords: Set<String> = ["help", "mod", "mods", "owner", "root", "team"]
+    /// May not appear anywhere in a handle, a display name, a note or a name
+    /// the user typed for a place.
+    static let blockedWords: Set<String> = ["idiot", "moron"]
+    /// Ordinary words that happen to hold a reserved one, set aside before
+    /// reserved words are looked for.
+    static let allowedWords: Set<String> = ["badminton", "padmini"]
+
+    enum Usage {
+        case handle
+        /// A display name.
+        case name
+        /// A note, or a name typed for a place.
+        case text
+    }
+
+    /// `text` as the word list reads it: capitals lowered, the digits and
+    /// signs that stand in for letters put back (0 o, 3 e, 4 a, 5 s, 7 t, 8 b,
+    /// @ a, $ s, ! i, and 1 as `one`), and everything that is not a to z dropped.
+    static func fold(_ text: String, one: Character) -> String {
+        let swaps: [Character: Character] = ["0": "o", "1": one, "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "!": "i"]
+        return String(text.unicodeScalars.compactMap { scalar -> Character? in
+            let character = Character(scalar)
+            if ("a"..."z").contains(character) { return character }
+            if ("A"..."Z").contains(character) { return Character(character.lowercased()) }
+            return swaps[character]
+        })
+    }
+
+    /// Whether the server's word list refuses `text`: a reserved or blocked
+    /// word anywhere in it, through digits, separators and capitals.
+    static func hasBannedWord(_ text: String, _ usage: Usage) -> Bool {
+        [Character("i"), Character("l")].contains { one in
+            let folded = fold(text, one: one)
+            if blockedWords.contains(where: { folded.contains($0) }) { return true }
+            if usage == .handle, exactWords.contains(folded) { return true }
+            guard usage != .text else { return false }
+            let spare = allowedWords.sorted { ($1.count, $0) < ($0.count, $1) }.reduce(folded) { $0.replacing($1, with: " ") }
+            return reservedWords.contains { spare.contains($0) }
         }
-        let words = Set(text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
-        return blockedWords.contains { words.contains($0) }
     }
 
     // MARK: - The pretend people
@@ -774,8 +1084,9 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     /// The same people, places and visits for the same date and catalogue.
-    private static func sampleWorld(now: Date, catalogue: SeedCatalogue) -> World {
+    private static func sampleWorld(now: Date, catalogue: SeedCatalogue, places: [PlaceRow]) -> World {
         var world = World()
+        world.places = places
         for person in samplePeople {
             world.people[userID(for: person.token)] = Profile(handle: person.handle, displayName: person.name)
         }
@@ -793,7 +1104,7 @@ public actor ScriptedSocial: SocialBackend {
             if sample.fromCatalogue, let choices = starters[spot.category] ?? starters[.restaurant], !choices.isEmpty {
                 let seed = choices[taken[spot.category, default: 0] % choices.count]
                 taken[spot.category, default: 0] += 1
-                reference = PlaceReference(seed.place(now: now))
+                reference = Self.reference(seed)
             }
             let placeID: SharedPlace.ID
             if let known = world.places.first(where: {
@@ -803,13 +1114,15 @@ public actor ScriptedSocial: SocialBackend {
                 placeID = known.id
             } else {
                 placeID = .init(SocialPaths.uuid(named: "place.\(world.places.count)"))
-                world.places.append(PlaceRow(id: placeID, reference: reference, createdBy: author))
+                world.places.append(PlaceRow(id: placeID, reference: reference, createdBy: author, createdAt: now - sample.hoursAgo * 3600))
             }
             let visitedAt = now - sample.hoursAgo * 3600
             let id = SharedVisit.ID(SocialPaths.uuid(named: "scripted.visit.\(index)"))
             let picture = "\(Moment.samplePrefix)\(sample.photo).jpg"
             world.visits[id] = VisitRow(
                 id: id, userID: author, placeID: placeID, visitedAt: visitedAt, note: sample.note, photoPath: picture, thumbPath: picture,
+                // It reached the server as it happened, so its two hours count from then.
+                createdAt: visitedAt, photoChangedAt: visitedAt, visibleAt: visitedAt + visibilityDelay,
                 // Sent a minute after the photo was kept.
                 updatedAt: visitedAt + 60, deletedAt: nil, hiddenAt: nil
             )

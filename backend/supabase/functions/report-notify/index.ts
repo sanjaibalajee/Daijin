@@ -1,7 +1,8 @@
 // POST /functions/v1/report-notify
 // Called by a Database Webhook on insert into public.reports, never by the
 // app. The webhook sends the project's secret key in the `apikey` header;
-// `auth: 'secret'` checks it. Emails the owner at REPORT_EMAIL_TO.
+// `auth: 'secret'` checks it. Emails the owner at REPORT_EMAIL_TO, at most once
+// a day for each person who reports.
 //
 // Not runnable without a Supabase project and the mail secrets; the steps are
 // tested in tests/functions/handlers.test.mjs.
@@ -30,7 +31,7 @@ export default {
       async report(id) {
         const { data, error } = await admin
           .from('reports')
-          .select('id, target_type, target_id, reason, created_at, notified_at')
+          .select('id, reporter, target_type, target_id, reason, created_at, notified_at')
           .eq('id', id)
           .maybeSingle()
         if (error) throw new Error('report_read_failed')
@@ -58,6 +59,25 @@ export default {
           .maybeSingle()
         if (error) throw new Error('visit_read_failed')
         return data?.hidden_at != null
+      },
+      async mailedSince(reporter, since) {
+        const { count, error } = await admin
+          .from('reports')
+          .select('id', { count: 'exact', head: true })
+          .eq('reporter', reporter)
+          .gte('notified_at', since)
+        if (error) throw new Error('report_count_failed')
+        return count ?? 0
+      },
+      async waitingFrom(reporter, exceptId) {
+        const { count, error } = await admin
+          .from('reports')
+          .select('id', { count: 'exact', head: true })
+          .eq('reporter', reporter)
+          .is('notified_at', null)
+          .neq('id', exceptId)
+        if (error) throw new Error('report_count_failed')
+        return count ?? 0
       },
       async markNotified(id) {
         const { error } = await admin

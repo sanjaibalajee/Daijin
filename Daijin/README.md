@@ -40,6 +40,26 @@ the first reminder after 8 seconds. A test ledger named `X` keeps its journal an
    this sends them to Apple. They hold the names of Daijin's actions and nothing about you. Git ignores the result.
 3. Run the `Daijin` scheme on the iPhone.
 
+## Friends and the places server
+
+Friends need a server, and it is the builder's own: a Supabase project set up from
+[`backend/supabase/README.md`](../backend/supabase/README.md). Without one the app builds and runs as before.
+
+1. Copy `Config/Supabase.local.example.xcconfig` to `Config/Supabase.local.xcconfig`, which git ignores. Set `SUPABASE_HOST`
+   (the host only, no `https://`) and `SUPABASE_PUBLISHABLE_KEY`. Never the secret key.
+2. For Sign in with Apple, uncomment `DAIJIN_ENTITLEMENTS = Config/Daijin.entitlements` in that file. This needs a paid Apple
+   Developer Program team with Sign in with Apple switched on for the App ID. A free team can't sign an app that asks for it,
+   so the line is off by default and the app still installs.
+3. In the Supabase dashboard, under the Apple provider, turn on "Allow users without an email". Daijin asks Apple for neither
+   name nor email.
+
+`SupabaseSocial.isConfigured` says whether the build has a server. The app makes its backend like this:
+
+- Sample ledger, UI tests and previews: `ScriptedSocial(now:catalogue:)`, which never touches a network.
+- The user's own ledger with a server: `SupabaseSocial()`, with `SharedPhotos(journalDirectory:)` handing over the pictures
+  and `AppleSignIn.credential()` for the sign-in sheet.
+- The user's own ledger without one: no backend. Friends says it isn't set up.
+
 ## Connect a source through Shortcuts
 
 Apple Pay taps, Wallet notifications, bank app notifications, bank SMS and Mail each come in through an automation. All are
@@ -86,6 +106,8 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 
 - `App/` — App entry point, the three tabs (`Map`, `Journal`, `Money`), dependency wiring, `MomentFiles`, which finds a visit's
   photo, and `Locator`, which asks where the iPhone is, and only once the locate button is tapped
+- `App/Social/` — The places server's side of the app: `SupabaseSocial` (the server over HTTPS), `AppleSignIn`, and
+  `SharedPhotos` with `PhotoShrinker`, which make the two JPEGs that go up. No screens
 - `DesignSystem/` — Tokens (`Type.swift`: six kinds of text; `Motion.swift`: four curves and the haptics; `Theme.swift`: space,
   corners, row sizes), the card-free `Page`, the cat, Liquid Glass controls, reusable rows, and what every tab shows a visit
   with: `MomentPhoto`, the black `PhotoViewer` with its zoom transition, and the stamps (`StampMark`)
@@ -102,7 +124,8 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - `Features/GetStarted/`, `Features/Editor/` — First launch; add and edit sheet
 - `Intents/` — “Record Wallet tap”, “Add Wallet notification”, “Add bank app notification”, “Add bank SMS” and “Add bank email”, which the user's Shortcuts automations run, and sample actions that add nothing
 - `Shortcuts/` — Makes the ready shortcuts. Not shipped in the app
-- `Config/` — `Info.plist`, the Google client ID and your developer team
+- `Config/` — `Info.plist`, the Google client ID and your developer team, the places server's host and key, and the
+  entitlements file that is only used when the private settings ask for it. `App.xcconfig` pulls them together
 - `Resources/` — Asset catalog, privacy manifest, licence text, the starter places (`Places/`) and the sample journal's
   pictures (`SamplePhotos/`). Everything in here lands in one folder in the app, so every file name says what it belongs to
 - `Artwork/` — Full-size cat originals behind `Assets.xcassets/Cat`. Not shipped in the app
@@ -171,9 +194,17 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   that is still a question in Review counts once.
 - `CashFlow` counts money in, and spending as `SpendingLedger` does. Refunds, own transfers and card repayments are not money in.
 - `DueReminderModel` hands iOS two notices for each card's newest bill while it is unpaid: some days ahead, and on the day. They never say how much or which card.
+- Friends talk to `SocialBackend` in `DaijinCore` and never to a network library. `SupabaseSocial` is the real one: it
+  sends what `SupabaseRows` spells out (a place, a time, one line, two photo paths, a handle and a name) and reduces every
+  failure to a `SocialError`. Nothing the server said is shown or logged, and nothing from the ledger is ever sent.
+- A photo leaves the phone only as `PhotoShrinker` writes it: redrawn at 1600 pixels (400 for the thumbnail) and saved as a
+  JPEG with every part that isn't the picture cut out, so no location, camera or date goes with it.
+- Sign in with Apple asks for no name and no email. The session is kept in the Keychain by supabase-swift; deleting the
+  app and installing it again starts signed out.
 - Later adapters implement the protocols in `DaijinCore/Sources/ObservationSource.swift`.
 
 Phases 1 to 6 of [`BUILD_PLAN.md`](../BUILD_PLAN.md) are implemented. Gmail sign-in and forwarded Axis alerts work on an
 iPhone, and the email reader was checked against a year of real Axis and HSBC mail. Not tested yet: Apple Pay with a real tap,
 notifications, SMS and Mail automations with real messages on an iPhone (also while locked), statements with a real file, the weekly
-and the bill reminder on an iPhone, and whether forwarding from iCloud keeps the bank's signature.
+and the bill reminder on an iPhone, and whether forwarding from iCloud keeps the bank's signature. `App/Social/` compiles and
+its requests were read against the SQL, but nothing in it has run against a real Supabase project or a real Apple sign-in.

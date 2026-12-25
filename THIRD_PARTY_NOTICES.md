@@ -11,6 +11,14 @@
 | GoogleUtilities | 8.1.6 | https://github.com/google/GoogleUtilities | Apache-2.0 and MIT (c) 2017 Landon J. Fuller | No | GoogleSignIn |
 | interop-ios-for-google-sdks | 101.0.0 | https://github.com/google/interop-ios-for-google-sdks | Apache-2.0 | No | app-check |
 | promises | 2.4.1 | https://github.com/google/promises | Apache-2.0 | No | GoogleSignIn |
+| supabase-swift | 2.56.0 | https://github.com/supabase/supabase-swift | MIT (c) 2021 Supabase | No | Daijin app (the places server: `Auth`, `PostgREST`, `Storage`, `Functions` only; not `Realtime`) |
+| swift-concurrency-extras | 1.4.3 | https://github.com/pointfreeco/swift-concurrency-extras | MIT (c) 2023 Point-Free | No | supabase-swift |
+| swift-clocks | 1.1.2 | https://github.com/pointfreeco/swift-clocks | MIT (c) 2022 Point-Free | No | supabase-swift |
+| xctest-dynamic-overlay | 1.13.1 | https://github.com/pointfreeco/xctest-dynamic-overlay | MIT (c) 2021 Point-Free, Inc. | No | supabase-swift (through swift-clocks) |
+| swift-issue-reporting | 2.1.2 | https://github.com/pointfreeco/swift-issue-reporting | MIT (c) 2021 Point-Free, Inc. | No | supabase-swift (through swift-clocks) |
+| swift-http-types | 1.9.0 | https://github.com/apple/swift-http-types | Apache-2.0, with NOTICE | No | supabase-swift |
+| swift-crypto | 5.4.0 | https://github.com/apple/swift-crypto | Apache-2.0, with NOTICE | No | supabase-swift |
+| swift-asn1 | 1.8.1 | https://github.com/apple/swift-asn1 | Apache-2.0, with NOTICE | No | swift-crypto (resolved, but not built into the app: on Apple platforms `Crypto` is CryptoKit) |
 
 The app's versions are pinned in
 [`Package.resolved`](Daijin/Daijin.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved).
@@ -19,6 +27,16 @@ The full notices ship in the app at Settings → Acknowledgements:
 [`APACHE-2.0-LICENSE.txt`](Daijin/Resources/APACHE-2.0-LICENSE.txt) and
 [`LOGGER-LICENSE.txt`](Daijin/Resources/LOGGER-LICENSE.txt). None of the Google
 packages has a separate NOTICE file.
+
+For the places server the app also ships
+[`SUPABASE-LICENSE.txt`](Daijin/Resources/SUPABASE-LICENSE.txt),
+[`POINTFREE-LICENSE.txt`](Daijin/Resources/POINTFREE-LICENSE.txt) (one MIT text
+for the four Point-Free packages, each with its own copyright line) and
+[`SWIFT-PACKAGES-NOTICE.txt`](Daijin/Resources/SWIFT-PACKAGES-NOTICE.txt), the
+NOTICE files of swift-http-types, swift-crypto and swift-asn1 word for word.
+Their licence is the Apache-2.0 text already shipped. Each licence was read in
+the checkout the build resolves, at the versions above. The three files are in
+the app bundle; the Acknowledgements screen does not list them yet.
 
 ## Starter places data
 

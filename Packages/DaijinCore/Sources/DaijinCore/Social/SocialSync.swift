@@ -39,9 +39,15 @@ public actor SocialSync {
         min(30 * pow(2, Double(max(count, 1) - 1)), 3600)
     }
 
+    /// The server forgets a deleted visit after thirty days. A phone that last
+    /// read to the end longer ago than this reads everything again, and drops
+    /// what the server no longer has.
+    public static let fullReadAfter: TimeInterval = 25 * 86_400
+
     private let store: SocialStore
     private let backend: any SocialBackend
     private let photos: any SocialPhotoProviding
+    private let cache: (any SocialPhotoCaching)?
     private let pageSize: Int
     /// Changes whenever someone signs in or out, so a run that was waiting on
     /// the network meanwhile writes nothing for the wrong person.
@@ -49,11 +55,19 @@ public actor SocialSync {
     private var isPushing = false
     private var isPulling = false
 
-    /// - Parameter pageSize: Visits and tombstones per read, 1 to 500.
-    public init(store: SocialStore, backend: any SocialBackend, photos: any SocialPhotoProviding, pageSize: Int = 200) {
+    /// - Parameters:
+    ///   - cache: Where the app keeps friends' pictures it has fetched. It is
+    ///     told what to remove whenever a visit, a friend or the session goes.
+    ///     Without one nothing is fetched through `photo(at:)`.
+    ///   - pageSize: Visits and tombstones per read, 1 to 500.
+    public init(
+        store: SocialStore, backend: any SocialBackend, photos: any SocialPhotoProviding, cache: (any SocialPhotoCaching)? = nil,
+        pageSize: Int = 200
+    ) {
         self.store = store
         self.backend = backend
         self.photos = photos
+        self.cache = cache
         self.pageSize = pageSize
     }
 
@@ -61,19 +75,22 @@ public actor SocialSync {
 
     /// At launch: brings what this phone remembers in line with the session
     /// that is really there. A session that ended, or someone else's, leaves
-    /// nothing of the old one behind.
+    /// nothing of the old one behind but what the server still has to be
+    /// told: a visit to take back is not forgotten because a session lapsed.
     @discardableResult
     public func restore(now: Date = .now) async throws -> SocialSession? {
         let live = try await backend.session()
         let known = try await store.session()
         guard let live else {
-            if known != nil { try await erase() }
+            if known != nil { try await endSession(now: now) }
             return nil
         }
         if known?.userID != live.userID {
             epoch += 1
-            // Nothing says what the user chose, so earlier visits stay private.
-            try await store.begin(live, sharingSince: now, now: now)
+            // Nothing says what the user chose. Earlier visits stay private,
+            // except those the server already has: nobody took them back.
+            try await store.begin(live, sharingSince: now, keepsEarlierShares: true, now: now)
+            await cache?.removeAllCached()
         }
         return try await store.session()
     }
@@ -87,6 +104,7 @@ public actor SocialSync {
     public func signIn(with credential: AppleCredential, sharingEarlierVisits: Bool, now: Date = .now) async throws -> SocialSession {
         let session = try await backend.signIn(with: credential)
         epoch += 1
+        if try await store.session()?.userID != session.userID { await cache?.removeAllCached() }
         try await store.begin(session, sharingSince: sharingEarlierVisits ? nil : now, now: now)
         try await store.setSharingSince(sharingEarlierVisits ? nil : now)
         return session
@@ -105,24 +123,41 @@ public actor SocialSync {
         return profile
     }
 
-    /// Signs out and erases everything about friends from this phone, whether
-    /// or not the server could be told. The journal and the ledger are other
-    /// files and are not touched.
-    public func signOut() async throws {
+    /// Signs out and erases everything about friends from this phone, the
+    /// pictures included, whether or not the server could be told. The journal
+    /// and the ledger are other files and are not touched.
+    ///
+    /// Visits that were waiting to be taken back are sent first, once. What
+    /// doesn't get through is kept, as identifiers only, and sent when the
+    /// same person signs in on this phone again.
+    public func signOut(now: Date = .now) async throws {
+        _ = try? await run(now: now, force: true, onlyRemovals: true)
         try? await backend.signOut()
-        try await erase()
+        try await endSession(now: now)
     }
 
     /// Deletes the account on the server, then erases everything about friends
     /// from this phone. If the server can't be reached nothing is erased.
     public func deleteAccount() async throws {
         try await backend.deleteAccount()
-        try await erase()
+        try await eraseEverything()
     }
 
-    private func erase() async throws {
+    /// Erases everything about friends from this phone and tells no one: the
+    /// session's rows, what was still owed to the server, and every picture of
+    /// a friend's. For "erase everything on this phone". It does not sign out
+    /// on the server and takes nothing back there; `signOut` and
+    /// `deleteAccount` do.
+    public func eraseEverything() async throws {
         epoch += 1
         try await store.eraseAllRecords()
+        await cache?.removeAllCached()
+    }
+
+    private func endSession(now: Date) async throws {
+        epoch += 1
+        try await store.endSession(now: now)
+        await cache?.removeAllCached()
     }
 
     public func registerPushToken(_ registration: PushRegistration) async throws {
@@ -165,6 +200,22 @@ public actor SocialSync {
         return queued
     }
 
+    /// The user's own visits that the server has and `journal` doesn't: shared
+    /// from another phone, or from a journal since erased. `noteAll` leaves
+    /// them alone; a screen can list them and let the user take one back.
+    public func sharedElsewhere(than journal: JournalStore) async throws -> [SharedVisit] {
+        guard journal.kind == .personal, store.kind == .personal else { return [] }
+        let ids = try await journal.writer.read { db in try Visit.ID.fetchAll(db, sql: "SELECT id FROM visit") }
+        return try await store.sharedElsewhere(than: ids)
+    }
+
+    /// Takes back one of the user's own visits by the server's identifier,
+    /// whether or not this phone's journal has it.
+    @discardableResult
+    public func withdraw(_ id: SharedVisit.ID, now: Date = .now) async throws -> ShareDecision {
+        try await store.queueRemoval(of: Visit.ID(id.rawValue.uppercased()), now: now)
+    }
+
     private func place(of visit: Visit, in journal: JournalStore) async throws -> Place? {
         guard let placeID = visit.placeID else { return nil }
         return try await journal.place(placeID)
@@ -179,6 +230,11 @@ public actor SocialSync {
     /// - Parameter force: The user asked, so don't wait out a failure.
     @discardableResult
     public func push(now: Date = .now, force: Bool = false) async throws -> PushOutcome {
+        try await run(now: now, force: force, onlyRemovals: false)
+    }
+
+    /// - Parameter onlyRemovals: Send tombstones and remove files, nothing else.
+    private func run(now: Date, force: Bool, onlyRemovals: Bool) async throws -> PushOutcome {
         var outcome = PushOutcome()
         guard !isPushing else { return outcome }
         isPushing = true
@@ -196,7 +252,29 @@ public actor SocialSync {
         }
         let started = epoch
         do {
-            for row in try await store.dueOutbox(now: now, force: force) {
+            // What earlier sessions still owed goes first, so a visit shared
+            // again since is sent after its old tombstone, not before.
+            for owed in try await store.owedRemovals(for: account.userID) {
+                do {
+                    if owed.tombstone {
+                        try await backend.push(.visit(VisitUpload(
+                            id: owed.remoteID, place: PlaceReference(provider: .manual, providerPlaceID: nil), visitedAt: owed.queuedAt,
+                            photoPath: "", thumbPath: "", isDeleted: true
+                        )))
+                    }
+                    if !owed.paths.isEmpty { try await backend.removePhotos(at: owed.paths) }
+                    guard epoch == started else { throw SocialError.signedOut }
+                    try await store.settle(owed)
+                    outcome.confirmed += 1
+                } catch SocialError.notFound {
+                    // Nothing of it is there.
+                    try await store.settle(owed)
+                } catch let error as SocialError where error == .refused || error == .conflict {
+                    // Kept, and tried again with the next run.
+                    outcome.refused += 1
+                }
+            }
+            for row in try await store.dueOutbox(now: now, force: force) where !onlyRemovals || row.removal || !row.isPending {
                 do {
                     try await send(row, now: now, epoch: started)
                     outcome.confirmed += 1
@@ -205,7 +283,7 @@ public actor SocialSync {
                     outcome.refused += 1
                 }
             }
-            for paw in try await store.duePaws(now: now, force: force) {
+            for paw in try await store.duePaws(now: now, force: force) where !onlyRemovals {
                 do {
                     try await backend.push(.reaction(ReactionChange(visitID: paw.visitID, isRemoved: !paw.isOn)))
                     guard epoch == started else { throw SocialError.signedOut }
@@ -293,11 +371,17 @@ public actor SocialSync {
 
         guard let account = try await store.signedIn() else { throw SocialError.signedOut }
         let started = epoch
-        var cursor = account.cursor
+        // Away for longer than the server remembers a deleted visit: the
+        // tombstones in between are gone, so everything is read again.
+        let isFullRead = account.pulledAt.map { now.timeIntervalSince($0) > Self.fullReadAfter } ?? false
+        var seen: Set<SharedVisit.ID> = []
+        var cursor = isFullRead ? nil : account.cursor
         while true {
             let page = try await backend.changes(after: cursor, limit: pageSize)
-            guard epoch == started else { break }
+            guard epoch == started else { return outcome }
             let applied = try await store.apply(page, for: account.userID, now: now)
+            await cache?.removeCached(paths: applied.unreferenced)
+            if isFullRead { seen.formUnion(page.visits.map(\.id)) }
             outcome.pageCount += 1
             outcome.visitCount += applied.visitCount
             outcome.tombstoneCount += applied.tombstoneCount
@@ -306,6 +390,8 @@ public actor SocialSync {
             guard page.hasMore, let next = page.nextCursor, next != cursor else { break }
             cursor = next
         }
+        guard epoch == started else { return outcome }
+        await cache?.removeCached(paths: try await store.finishPull(for: account.userID, keepingOnly: isFullRead ? seen : nil, now: now))
         return outcome
     }
 
@@ -326,11 +412,32 @@ public actor SocialSync {
     /// The local file for a friend's photo, fetched the first time it is
     /// asked for. A picture that ships with the app (`SocialPaths.isSample`)
     /// is not here: the app has it.
+    ///
+    /// Prefer `photo(at:)`: a picture fetched into a folder the sync doesn't
+    /// know stays there when the visit, the friend or the session goes.
     public func photo(at path: String, in directory: URL) async throws -> URL {
-        let file = directory.appending(path: path.replacing("/", with: "_"))
+        try await fetch(path, to: SocialPhotoFolder(directory: directory).file(for: path))
+    }
+
+    /// The local file for a friend's photo, kept in the cache this sync was
+    /// given, which is emptied of it when the visit is deleted or hidden, the
+    /// friend is removed or blocked, and at sign-out, account deletion and
+    /// erase. `.notFound` without a cache.
+    public func photo(at path: String) async throws -> URL {
+        guard let cache else { throw SocialError.notFound }
+        return try await fetch(path, to: cache.file(for: path))
+    }
+
+    private func fetch(_ path: String, to file: URL) async throws -> URL {
         if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { return file }
         guard !SocialPaths.isSample(path) else { throw SocialError.notFound }
+        let started = epoch
         try await backend.fetchPhoto(at: path, to: file)
+        // Signed out while it was on its way: it isn't kept.
+        guard epoch == started else {
+            try? FileManager.default.removeItem(at: file)
+            throw SocialError.signedOut
+        }
         return file
     }
 
@@ -358,14 +465,14 @@ public actor SocialSync {
     /// them is dropped at once.
     public func removeFriend(_ id: SocialProfile.ID, now: Date = .now) async throws {
         try await backend.removeFriend(id)
-        try await store.forget(id)
+        await cache?.removeCached(paths: try await store.forget(id))
         await readAfterChange(now: now)
     }
 
     /// Blocks someone: the friendship ends and neither sees the other again.
     public func block(_ id: SocialProfile.ID, now: Date = .now) async throws {
         try await backend.block(id)
-        try await store.forget(id)
+        await cache?.removeCached(paths: try await store.forget(id))
         if let blocked = try? await backend.blockedProfiles() { try await store.replaceBlocked(blocked) }
         await readAfterChange(now: now)
     }

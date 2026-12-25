@@ -14,6 +14,20 @@ public struct FeedItem: Identifiable, Hashable, Sendable {
 
     public var id: SharedVisit.ID { visit.id }
     public var pawCount: Int { visit.reactions.count }
+
+    /// Apple's identifier when this is an Apple place. The server holds
+    /// nothing else of such a place: the screen looks its name and spot up
+    /// from this, and until that answers shows `placeName` and `coordinate`.
+    public var applePlaceID: String? {
+        place.reference.provider == .apple ? place.reference.providerPlaceID : nil
+    }
+
+    /// The catalogue's name, the author's own for a place they added, or for
+    /// an Apple place the name they typed, if they typed one.
+    public var placeName: String? { place.reference.name ?? visit.placeLabel }
+
+    /// Where the place is; for an Apple place, where the author's photo was taken.
+    public var coordinate: Coordinate? { place.reference.coordinate ?? visit.coordinate }
 }
 
 /// One week of the feed.
@@ -56,8 +70,18 @@ public struct FriendPlace: Identifiable, Hashable, Sendable {
     public var visitCount: Int
     public var lastVisitAt: Date
     public var thumbPath: String?
+    /// For an Apple place, from the friend's newest visit there that has one:
+    /// their own name for it and where their photo was taken.
+    public var label: String?
+    public var photoCoordinate: Coordinate?
 
     public var id: SharedPlace.ID { place.id }
+    /// See `FeedItem.applePlaceID`.
+    public var applePlaceID: String? {
+        place.reference.provider == .apple ? place.reference.providerPlaceID : nil
+    }
+    public var name: String? { place.reference.name ?? label }
+    public var coordinate: Coordinate? { place.reference.coordinate ?? photoCoordinate }
 }
 
 /// Everything a friend's profile shows.
@@ -154,13 +178,13 @@ extension SocialStore {
         let reference = PlaceReference(place)
         return try await writer.read { db in
             guard let me = try SignedIn.fetchOne(db)?.userID else { return [] }
-            let nameKey = SocialPaths.nameKey(reference.name)
+            // The journal's own name and spot are compared here, on the phone.
+            let nameKey = SocialPaths.nameKey(place.name)
             let placeIDs = try SharedPlace.fetchAll(db)
                 .filter { known in
-                    let isSameListing = reference.provider != .manual && known.reference.provider == reference.provider
-                        && known.reference.providerPlaceID == reference.providerPlaceID
-                    return isSameListing || (SocialPaths.nameKey(known.reference.name) == nameKey
-                        && known.reference.coordinate.distance(to: reference.coordinate) <= Self.samePlaceDistance)
+                    if reference.isSameListing(as: known.reference) { return true }
+                    guard let name = known.reference.name, let spot = known.reference.coordinate else { return false }
+                    return SocialPaths.nameKey(name) == nameKey && spot.distance(to: place.coordinate) <= Self.samePlaceDistance
                 }
                 .map(\.id)
             let visits = try SharedVisit
@@ -224,7 +248,8 @@ extension SocialStore {
                     guard let newest = here.first else { return nil }
                     return FriendPlace(
                         place: newest.place, visitCount: here.count, lastVisitAt: newest.visit.visitedAt,
-                        thumbPath: here.lazy.compactMap(\.visit.thumbPath).first
+                        thumbPath: here.lazy.compactMap(\.visit.thumbPath).first, label: here.lazy.compactMap(\.visit.placeLabel).first,
+                        photoCoordinate: here.lazy.compactMap(\.visit.coordinate).first
                     )
                 }
                 .sorted { ($1.lastVisitAt, $0.place.id.rawValue) < ($0.lastVisitAt, $1.place.id.rawValue) }
@@ -253,7 +278,8 @@ extension SocialStore {
                         SELECT remoteID FROM outbox WHERE removal = 0
                     )
                     """, arguments: [account.userID]) ?? 0,
-                waitingCount: try OutboxRow.filter(Column("pendingSince") != nil).fetchCount(db) + PawRow.fetchCount(db),
+                waitingCount: try OutboxRow.filter(Column("pendingSince") != nil).fetchCount(db) + PawRow.fetchCount(db)
+                    + OwedRemoval.filter(Column("userID") == account.userID).fetchCount(db),
                 sharingSince: account.sharingSince
             )
         }
@@ -284,6 +310,20 @@ extension SocialStore {
         }
     }
 
+    /// The user's own visits that the server has and that are no visit of
+    /// `journalVisits`: shared from another phone, or from a journal that was
+    /// since erased. Sync leaves them alone, because one phone can't tell that
+    /// another phone's visits are unwanted; `SocialSync.withdraw` takes one back.
+    public func sharedElsewhere(than journalVisits: [Visit.ID]) async throws -> [SharedVisit] {
+        let here = Set(journalVisits.map { SocialPaths.remoteID(for: $0) })
+        return try await writer.read { db in
+            guard let me = try SignedIn.fetchOne(db)?.userID else { return [] }
+            let queued = Set(try OutboxRow.fetchAll(db).map(\.remoteID))
+            return try SharedVisit.filter(Column("userID") == me).order(Column("visitedAt").desc, Column("id")).fetchAll(db)
+                .filter { !here.contains($0.id) && !queued.contains($0.id) }
+        }
+    }
+
     /// Who gave a paw to one of the user's own visits, first paw first.
     public func paws(on visitID: Visit.ID) async throws -> [SocialProfile] {
         try await writer.read { db in
@@ -307,6 +347,7 @@ extension SocialStore {
                 reactions: try StoredReaction.order(Column("visitID"), Column("userID")).fetchAll(db),
                 outbox: try OutboxRow.order(Column("visitID")).fetchAll(db),
                 paws: try PawRow.order(Column("visitID")).fetchAll(db),
+                owed: try OwedRemoval.order(Column("userID"), Column("remoteID")).fetchAll(db),
                 isSignedIn: try SignedIn.fetchCount(db) > 0
             )
         }
@@ -321,9 +362,15 @@ struct SocialContents: Equatable, Sendable {
     var reactions: [StoredReaction]
     var outbox: [OutboxRow]
     var paws: [PawRow]
+    /// What the server is still owed from sessions that ended.
+    var owed: [OwedRemoval]
     var isSignedIn: Bool
 
-    var isEmpty: Bool {
+    /// Nothing at all, owed removals included.
+    var isEmpty: Bool { hasNoSession && owed.isEmpty }
+
+    /// Nothing of a session: no person, friend, visit or queue.
+    var hasNoSession: Bool {
         profiles.isEmpty && friendships.isEmpty && places.isEmpty && visits.isEmpty && reactions.isEmpty && outbox.isEmpty && paws.isEmpty
             && !isSignedIn
     }

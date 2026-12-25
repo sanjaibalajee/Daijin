@@ -27,30 +27,43 @@ insert into public.friendships (user_a, user_b, requested_by, status) values
    'a0000000-0000-4000-8000-000000000003', 'pending')
 on conflict (user_a, user_b) do nothing;
 
+-- The two starter places, the way the real catalogue is loaded (see
+-- load_seed_places.sh), and one place of Meenal's own.
+select public.load_seed_places('{"city":"chennai","places":[
+  {"id":"demo-chennai-001","name":"Filter Kaapi Corner","category":"cafe","lat":13.0500,"lon":80.2500}]}'::jsonb);
+select public.load_seed_places('{"city":"bengaluru","places":[
+  {"id":"demo-bengaluru-001","name":"Dosa Junction","category":"restaurant","lat":12.9700,"lon":77.6000}]}'::jsonb);
+
 insert into public.places (id, provider, provider_place_id, name, lat, lng, city, category, created_by) values
-  ('b0000000-0000-4000-8000-000000000001', 'seed', 'demo-chennai-001',
-   'Filter Kaapi Corner', 13.0500, 80.2500, 'chennai', 'cafe', null),
-  ('b0000000-0000-4000-8000-000000000002', 'seed', 'demo-bengaluru-001',
-   'Dosa Junction', 12.9700, 77.6000, 'bengaluru', 'restaurant', null),
   ('b0000000-0000-4000-8000-000000000003', 'manual', null,
    'Terrace Table', 13.0600, 80.2400, 'chennai', null, 'a0000000-0000-4000-8000-000000000001')
 on conflict (id) do nothing;
 
 -- One visit friends can already see, one still inside its two hours, one at a
--- manual place.
-insert into public.visits (id, user_id, place_id, visited_at, note) values
-  ('c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001',
-   'b0000000-0000-4000-8000-000000000001', now() - interval '1 day', 'Filter coffee and a bun'),
+-- manual place. The two hours count from when the server first had a visit, so
+-- the old ones are written as if they had arrived when they happened.
+insert into public.visits (id, user_id, place_id, visited_at, note, created_at, photo_changed_at)
+select v.id, v.user_id, p.id, now() - v.ago, v.note, now() - v.ago, now() - v.ago
+from (values
+  ('c0000000-0000-4000-8000-000000000001'::uuid, 'a0000000-0000-4000-8000-000000000001'::uuid,
+   'seed', 'demo-chennai-001', interval '1 day', 'Filter coffee and a bun'),
   ('c0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000001',
-   'b0000000-0000-4000-8000-000000000003', now() - interval '20 minutes', 'Lemon tea'),
+   'manual', null, interval '20 minutes', 'Lemon tea'),
   ('c0000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000002',
-   'b0000000-0000-4000-8000-000000000002', now() - interval '3 days', 'Ghee roast')
+   'seed', 'demo-bengaluru-001', interval '3 days', 'Ghee roast')
+) v (id, user_id, provider, provider_place_id, ago, note)
+join public.places p
+  on p.provider = v.provider
+ and p.provider_place_id is not distinct from v.provider_place_id
+ and (v.provider <> 'manual' or p.id = 'b0000000-0000-4000-8000-000000000003')
 on conflict (id) do nothing;
 
 insert into public.reactions (visit_id, user_id) values
   ('c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000002')
 on conflict (visit_id, user_id) do nothing;
 
-insert into public.saved_places (user_id, place_id, note) values
-  ('a0000000-0000-4000-8000-000000000004', 'b0000000-0000-4000-8000-000000000002', 'Try the podi dosa')
+insert into public.saved_places (user_id, place_id, note)
+select 'a0000000-0000-4000-8000-000000000004', p.id, 'Try the podi dosa'
+from public.places p
+where p.provider = 'seed' and p.provider_place_id = 'demo-bengaluru-001'
 on conflict (user_id, place_id) do nothing;

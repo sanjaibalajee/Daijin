@@ -2,8 +2,9 @@
 # TEST ONLY. Proves the row rules without Supabase or Docker.
 #
 # Starts a throwaway Postgres in a scratch folder, applies shim.sql, every
-# migration in order, then runs ../*.sql, and applies seed.sql to a second
-# database. The cluster is stopped and removed at the end.
+# migration in order, then runs ../*.sql, and applies seed.sql and the starter
+# places (load_seed_places.sh) to a second database. The cluster is stopped and
+# removed at the end.
 #
 #   bash backend/supabase/tests/local/run.sh
 #
@@ -73,6 +74,11 @@ echo "== seed.sql on a second database"
 build daijin_seed >/dev/null
 run -d daijin_seed -f "$root/seed.sql" >/dev/null
 echo "seed.sql applied"
+
+echo "== load_seed_places.sh, twice"
+bash "$root/load_seed_places.sh" --print | run -d daijin_seed -A -t
+bash "$root/load_seed_places.sh" --print | run -d daijin_seed -A -t
+echo "starter places: $(run -d daijin_seed -A -t -c "select count(*) || ' in ' || count(distinct city) || ' cities' from public.places where provider = 'seed' and provider_place_id !~ '^demo-'")"
 
 failed=0
 for test in "$root"/tests/*.sql; do

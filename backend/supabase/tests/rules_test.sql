@@ -157,18 +157,46 @@ create function t.names(answer jsonb, part text) returns text language sql stabl
 $$;
 
 -- "Two hours later": the moment a visit turns visible, without waiting. The
--- visit is moved back so that its two hours end right now; updated_at stays as
--- it was, as it would have. Only the table's owner can do this, never the app.
+-- visit, the moment the server first had it and its files are moved back so
+-- that its two hours end right now; updated_at stays as it was, as it would
+-- have. Only the table's owner can do this, never the app.
 create function t.turn_visible(visit text) returns text language plpgsql as $$
 declare
   at_once timestamptz := clock_timestamp();
 begin
   alter table public.visits disable trigger visits_before_write;
   update public.visits
-  set visited_at = at_once - interval '2 hours', visible_at = at_once
+  set visited_at = at_once - interval '2 hours',
+      created_at = least(created_at, at_once - interval '2 hours'),
+      photo_changed_at = least(photo_changed_at, at_once - interval '2 hours'),
+      visible_at = at_once
   where id = t.id(visit);
   alter table public.visits enable trigger visits_before_write;
+  update storage.objects
+  set created_at = at_once - interval '2 hours'
+  where name like '%/' || t.id(visit)::text || '-%';
   return '# two hours pass for ' || visit;
+end
+$$;
+
+-- As if the visit and its files had gone up that long ago. A visit written
+-- now is otherwise two hours from being anyone else's to read, whatever time
+-- it says it happened at.
+create function t.age(visit text, how_long interval) returns text language plpgsql as $$
+declare
+  back_then timestamptz := clock_timestamp() - how_long;
+begin
+  alter table public.visits disable trigger visits_before_write;
+  update public.visits
+  set created_at = back_then,
+      photo_changed_at = back_then,
+      visible_at = greatest(visited_at, back_then) + interval '2 hours'
+  where id = t.id(visit);
+  alter table public.visits enable trigger visits_before_write;
+  update storage.objects
+  set created_at = back_then
+  where name like '%/' || t.id(visit)::text || '-%';
+  return '# ' || visit || ' went up ' || how_long || ' ago';
 end
 $$;
 
@@ -193,6 +221,7 @@ insert into t.ids (name, id) values
   ('esha',   '55555555-5555-4555-8555-555555555555'),  -- stranger
   ('farid',  '66666666-6666-4666-8666-666666666666'),  -- friend, later blocked
   ('gita',   '77777777-7777-4777-8777-777777777777'),  -- asks, waits
+  ('hari',   '88888888-8888-4888-8888-888888888888'),  -- signed in, never made a profile
   ('v_old',  'aaaaaaaa-0000-4000-8000-000000000001'),  -- ana, three days ago
   ('v_new',  'aaaaaaaa-0000-4000-8000-000000000002'),  -- ana, ten minutes ago
   ('v_wait', 'aaaaaaaa-0000-4000-8000-000000000003'),  -- ana, half an hour ago
@@ -200,7 +229,9 @@ insert into t.ids (name, id) values
   ('v_esha', 'aaaaaaaa-0000-4000-8000-000000000005'),
   ('v_farid','aaaaaaaa-0000-4000-8000-000000000006'),
   ('v_gita', 'aaaaaaaa-0000-4000-8000-000000000007'),
-  ('v_none', 'aaaaaaaa-0000-4000-8000-000000000008');  -- never saved
+  ('v_none', 'aaaaaaaa-0000-4000-8000-000000000008'),  -- never saved
+  ('v_apple','aaaaaaaa-0000-4000-8000-000000000009'),  -- esha, at an Apple place
+  ('v_late', 'aaaaaaaa-0000-4000-8000-00000000000a');  -- esha, "three hours ago", sent now
 
 insert into auth.users (id, email)
 select i.id, i.name || '@example.test'
@@ -286,6 +317,24 @@ select t.is(
 
 select t.is(t.rows('ana', 'select 1 from private.banned_words'), -1::bigint,
   'the word list cannot be read from the app');
+select t.is(
+  t.rows('ana', 'select 1 from private.limits') + t.rows('ana', 'select 1 from private.daily_counts')
+    + t.rows('ana', 'select 1 from private.friend_asks'),
+  -3::bigint, 'nor the limits, the counters or who asked whom');
+
+-- A. Nothing about a place says who made it or when.
+select t.is(
+  (select string_agg(a.attname, ', ' order by a.attname)
+   from pg_attribute a
+   where a.attrelid = 'public.places'::regclass and a.attnum > 0 and not a.attisdropped
+     and has_column_privilege('authenticated', a.attrelid, a.attnum, 'select')),
+  'category, city, id, lat, lng, name, provider, provider_place_id',
+  'a signed-in user reads these columns of a place, and not who made it or when');
+select t.is(has_table_privilege('authenticated', 'public.places', 'select'), false,
+  'so "select *" on places is refused');
+-- H. A request is made through request_friend() or not at all.
+select t.is(has_any_column_privilege('authenticated', 'public.friendships', 'insert'), false,
+  'a signed-in user cannot insert a friendship row');
 
 -- ---------------------------------------------------------------------------
 -- Profiles
@@ -351,8 +400,17 @@ $$;
 
 select t.is((select count(*) from public.profiles), 7::bigint, 'the other six make their profiles');
 
-select t.is(t.rows('esha', $$select 1 from public.profiles where id = t.id('ana')$$), 1::bigint,
-  'any signed-in user reads a profile');
+-- E. The row is its owner's. Others get a card through sync or search.
+select t.is(t.rows('esha', $$select 1 from public.profiles where id = t.id('ana')$$), 0::bigint,
+  'a stranger cannot read a profile row');
+select t.is(t.rows('esha', $$select 1 from public.profiles$$), 1::bigint,
+  'the table cannot be dumped: a user sees one row, their own');
+select t.is(t.rows('ana', $$select adult_confirmed_at, consent_at, created_at from public.profiles where id = t.id('ana')$$),
+  1::bigint, 'the owner reads their own full row');
+select t.is(t.rows('esha', $$select 1 from private.cards_for(array[t.id('ana'), t.id('bala')])$$), 0::bigint,
+  'and nobody''s card is handed to a stranger by id');
+select t.is(t.rows('esha', $$select 1 from public.profiles where consent_at is not null$$), 1::bigint,
+  'nor can the confirmation times of others be probed');
 select t.is(t.rows('anon', $$select 1 from public.profiles$$), -1::bigint,
   'someone not signed in reads no profile');
 select t.is(t.changed('bala', $$update public.profiles set display_name = 'Mine now' where id = t.id('ana')$$),
@@ -375,6 +433,44 @@ select t.is(t.changed('ana', $$update public.profiles set display_name = 'Ana K'
 select t.is(t.err('ana', $$update public.profiles set display_name = 'such a moron' where id = t.id('ana')$$),
   '23514', 'a display name with a listed word is refused');
 
+-- I. Reserved and blocked words, anywhere, through digits and separators.
+select t.is(
+  t.err('hari', $$insert into public.profiles (id, handle, display_name, adult_confirmed_at, consent_at)
+                  values (t.id('hari'), 'the_0ff1c1al_hari', 'Hari', now(), now())$$),
+  '23514', 'a reserved word inside a handle is refused, digits for letters or not');
+select t.is(
+  t.err('hari', $$insert into public.profiles (id, handle, display_name, adult_confirmed_at, consent_at)
+                  values (t.id('hari'), 'hari_h', 'Daijin Support', now(), now())$$),
+  '23514', 'a reserved word in a display name is refused');
+select t.is(
+  t.err('hari', $$insert into public.profiles (id, handle, display_name, adult_confirmed_at, consent_at)
+                  values (t.id('hari'), 'hari_h', 'D 4 1 J 1 N · team', now(), now())$$),
+  '23514', 'spaced out and in digits as well');
+select t.is(t.err('ana', $$update public.profiles set display_name = 'Adm!n Ana' where id = t.id('ana')$$),
+  '23514', 'or with a sign for a letter');
+select t.is(t.err('ana', $$update public.profiles set display_name = 'm.0.r.0.n' where id = t.id('ana')$$),
+  '23514', 'a listed word in a display name is found the same way');
+select t.is(
+  (select string_agg(v.text || ':' || v.usage, ', ')
+   from (values
+     ('m0der4t0r_x', 'handle'), ('staff', 'handle'), ('x_5t4ff_x', 'handle'), ('he1p', 'handle'), ('h_e_l_p', 'handle'),
+     ('root', 'handle'), ('Verified Vani', 'name'), ('Help Desk', 'name'), ('0wner of an 1d10t', 'text'), ('mo-ron', 'text'),
+     ('padmini_admin', 'handle'), ('Padmini from Support', 'name'), ('SYSTEM', 'handle'), ('padmin', 'handle')
+   ) v (text, usage)
+   where not private.has_banned_word(v.text, v.usage)),
+  null, 'each of these is caught');
+select t.is(
+  (select string_agg(v.text || ':' || v.usage, ', ')
+   from (values
+     ('phelps_fan', 'handle'), ('roots_n_shoots', 'handle'), ('Helpful Hema', 'name'), ('Owner of a cafe', 'name'),
+     ('the staff were kind', 'text'), ('official opening, with the team', 'text'), ('Masala dosa', 'text'),
+     ('padmini_22', 'handle'), ('Padmini R', 'name'), ('Badminton Bala', 'name')
+   ) v (text, usage)
+   where private.has_banned_word(v.text, v.usage)),
+  null, 'and none of these is: a short word inside a name, a reserved word in a note, a name that only holds one');
+select t.is((select count(*) from public.profiles where id = t.id('hari')), 0::bigint,
+  'the one who was refused still has no profile');
+
 -- ---------------------------------------------------------------------------
 -- Places
 -- ---------------------------------------------------------------------------
@@ -383,14 +479,43 @@ select t.is(
                  values ('seed', 'demo-x', 'Sneaky', 13.0, 80.2)$$),
   '42501', 'a place cannot be written straight into the table');
 
+-- B. The starter catalogue is the service role's to load, from the files the
+-- app ships. A phone points at a starter place by its id and that is all.
+select t.is(t.err('ana', $$select public.upsert_place('seed', 'demo-chennai-001', null, null, null)$$),
+  'P0002', 'a starter place that was never loaded cannot be made by a phone');
+select t.is(t.err('ana', $$select public.load_seed_places('{"city":"chennai","places":[]}'::jsonb)$$),
+  '42501', 'nor can a phone load the catalogue');
+select t.is(
+  t.value('service', $$select public.load_seed_places('{"schema":1,"city":"chennai","places":[
+    {"id":"demo-chennai-001","name":"Kaapi Corner","category":"cafe","lat":13.05,"lon":80.25,"area":"Mylapore"},
+    {"id":"demo-chennai-002","name":"Idli House","category":"restaurant","lat":13.04,"lon":80.26}]}'::jsonb)$$),
+  '2', 'the service role loads a places file as the app ships it');
+
 insert into t.ids select 'p_seed', t.value('ana',
-  $$select public.upsert_place('seed', 'demo-chennai-001', 'Kaapi Corner', 13.0500, 80.2500, 'Chennai', 'cafe')$$)::uuid;
+  $$select public.upsert_place('seed', 'demo-chennai-001', null, null, null)$$)::uuid;
 
 select t.is(
-  t.value('bala', $$select public.upsert_place('seed', 'demo-chennai-001', 'Another Name', 13.0501, 80.2501)$$)::uuid,
+  t.value('bala', $$select public.upsert_place('seed', 'demo-chennai-001', null, null, null)$$)::uuid,
   t.id('p_seed'), 'upsert_place gives the same row for the same provider id');
-select t.is((select name from public.places where id = t.id('p_seed')), 'Kaapi Corner',
-  'the first name for a provider place stays');
+select t.is(
+  t.err('bala', $$select public.upsert_place('seed', 'demo-chennai-001', 'Another Name', null, null)$$)
+    || '/' || t.err('bala', $$select public.upsert_place('seed', 'demo-chennai-001', null, 13.0501, 80.2501)$$)
+    || '/' || t.err('bala', $$select public.upsert_place('seed', 'demo-chennai-001', null, null, null, 'bengaluru')$$)
+    || '/' || t.err('bala', $$select public.upsert_place('seed', 'demo-chennai-001', null, null, null, null, 'bar')$$),
+  '22023/22023/22023/22023', 'a phone cannot rename, move or re-file a starter place');
+select t.is(
+  (select name || '|' || lat || '|' || lng || '|' || city || '|' || category || '|' || coalesce(created_by::text, 'nobody')
+   from public.places where id = t.id('p_seed')),
+  'Kaapi Corner|13.05|80.25|chennai|cafe|nobody', 'the row is as the catalogue has it, with no maker');
+select t.is(
+  t.value('service', $$select public.load_seed_places('{"city":"chennai","places":[
+    {"id":"demo-chennai-001","name":"Kaapi Corner","category":"cafe","lat":13.05,"lon":80.25},
+    {"id":"demo-chennai-002","name":"Idli House Annexe","category":"restaurant","lat":13.04,"lon":80.26}]}'::jsonb)$$),
+  '1', 'loading a file again changes only the place that changed');
+select t.is(
+  t.err('service', $$insert into public.places (provider, provider_place_id, name, lat, lng, created_by)
+                     values ('seed', 'demo-chennai-003', 'Has A Maker', 13.0, 80.2, t.id('ana'))$$),
+  '23514', 'a starter place never has a maker, whoever writes it');
 
 insert into t.ids select 'p_manual', t.value('ana',
   $$select public.upsert_place('manual', null, 'Terrace Table', 13.0600, 80.2400, 'chennai')$$)::uuid;
@@ -405,12 +530,32 @@ select t.ok(
   t.value('bala', $$select public.upsert_place('manual', null, 'Terrace Table', 13.0600, 80.2400)$$)::uuid
     <> t.id('p_manual'), 'someone else''s manual place is never merged into mine');
 
+-- B. An Apple place is its identifier and a city. Apple's name, coordinate and
+-- kind are never stored, and nobody can give the shared row a name.
 insert into t.ids select 'p_apple', t.value('bala',
-  $$select public.upsert_place('apple', 'I7C250D2CDCB364A', 'The dosa place', 12.9716, 77.5946, 'bengaluru')$$)::uuid;
+  $$select public.upsert_place('apple', 'I7C250D2CDCB364A', null, null, null, 'Chennai')$$)::uuid;
 select t.is(
-  t.value('ana', $$select public.upsert_place('apple', 'I7C250D2CDCB364A', 'Dosa near work', 12.9717, 77.5947)$$)::uuid,
+  t.value('ana', $$select public.upsert_place('apple', 'I7C250D2CDCB364A', null, null, null, 'bengaluru')$$)::uuid,
   t.id('p_apple'), 'an Apple place is one row per place identifier');
-select t.is(t.err('ana', $$select public.upsert_place('apple', null, 'No identifier', 12.97, 77.59)$$),
+select t.is(
+  t.err('ana', $$select public.upsert_place('apple', 'I7C250D2CDCB364A', 'Dosa near work', null, null)$$)
+    || '/' || t.err('ana', $$select public.upsert_place('apple', 'I7C250D2CDCB364A', null, 12.9717, 77.5947)$$)
+    || '/' || t.err('ana', $$select public.upsert_place('apple', 'I7C250D2CDCB364B', 'First to name it', 12.9717, 77.5947)$$)
+    || '/' || t.err('ana', $$select public.upsert_place('apple', 'I7C250D2CDCB364A', null, null, null, null, 'cafe')$$),
+  '22023/22023/22023/22023', 'a name, a coordinate or a kind sent with an Apple identifier is refused');
+select t.is(
+  (select concat_ws('|', provider_place_id, name, lat::text, lng::text, city, category, created_by::text)
+   from public.places where id = t.id('p_apple')),
+  'I7C250D2CDCB364A|chennai', 'the shared row holds the identifier and the city, and nothing else');
+insert into t.ids select 'p_apple_far', t.value('esha',
+  $$select public.upsert_place('apple', 'I0000000000000FA', null, null, null, 'atlantis')$$)::uuid;
+select t.is((select city from public.places where id = t.id('p_apple_far')), null,
+  'a city the catalogue does not have is not kept');
+select t.is(
+  t.err('service', $$insert into public.places (provider, provider_place_id, name, lat, lng)
+                     values ('apple', 'I0000000000000FB', 'Apple''s own name', 12.97, 77.59)$$),
+  '23514', 'the table itself refuses an Apple row with a name or a coordinate');
+select t.is(t.err('ana', $$select public.upsert_place('apple', null, null, null, null)$$),
   '22023', 'a provider place needs its identifier');
 select t.is(t.err('ana', $$select public.upsert_place('manual', 'x-1', 'Has identifier', 12.97, 77.59)$$),
   '22023', 'a manual place has none');
@@ -421,8 +566,25 @@ select t.is(t.err('ana', $$select public.upsert_place('google', 'x', 'Somewhere'
 select t.is(t.err('anon', $$select public.upsert_place('manual', null, 'Somewhere', 13.1, 80.1)$$),
   '42501', 'someone not signed in cannot add a place');
 
+select t.is(t.err('ana', $$select public.upsert_place('manual', null, '   ', 13.1, 80.1)$$)
+    || '/' || t.err('ana', $$select public.upsert_place('manual', null, 'No spot', null, null)$$),
+  '22023/22023', 'a manual place needs its name and its spot');
+
 select t.is(t.rows('esha', $$select 1 from public.places where id = t.id('p_seed')$$), 1::bigint,
-  'a provider place is read by everyone signed in');
+  'a starter place is read by everyone signed in');
+-- A. Who was where first, and when.
+select t.is(
+  t.rows('esha', $$select created_by from public.places$$) + t.rows('esha', $$select created_at from public.places$$)
+    + t.rows('esha', $$select updated_at from public.places$$) + t.rows('esha', $$select * from public.places$$),
+  -4::bigint, 'who made a place, and when, cannot be selected at all');
+select t.is(
+  t.rows('esha', $$select 1 from public.places where provider = 'apple'$$)
+    + t.rows('ana', $$select 1 from public.places where id = t.id('p_apple')$$)
+    + t.rows('bala', $$select 1 from public.places where provider_place_id = 'I7C250D2CDCB364A'$$),
+  0::bigint, 'an Apple row, which appears when somebody first goes there, is read by nobody without a visit there');
+select t.is(
+  (select count(*) from public.places where provider in ('seed', 'apple') and created_by is not null),
+  0::bigint, 'and no shared row records who was first');
 select t.is(t.rows('ana', $$select 1 from public.places where id = t.id('p_manual')$$), 1::bigint,
   'a manual place is read by the person who made it');
 select t.is(t.rows('esha', $$select 1 from public.places where id = t.id('p_manual')$$), 0::bigint,
@@ -438,10 +600,21 @@ select t.is(
                          t.path('ana', 'v_old', 'k3Jx9QpL.jpg'), t.path('ana', 'v_old', 'k3Jx9QpL-t.jpg'))$$),
   null, 'a user uploads their own visit');
 
+-- D. The phone says "three days ago". The server has had the row for a moment.
 select t.ok(
-  (select visible_at = visited_at + interval '2 hours' and note = 'Filter coffee and a bun'
+  (select visible_at = created_at + interval '2 hours' and visible_at > now() + interval '119 minutes'
+     and note = 'Filter coffee and a bun'
    from public.visits where id = t.id('v_old')),
-  'the server sets visible_at to two hours after the visit, and trims the note');
+  'the server counts the two hours from when it first had the visit, not from the time the phone gave, and trims the note');
+select t.is(
+  (select concat_ws('|', lat::text, lng::text, place_label) from public.visits where id = t.id('v_old')), '',
+  'a visit at a starter place carries no coordinate and no label');
+-- From here on, as if it had gone up three days ago.
+select t.age('v_old', interval '3 days');
+select t.ok(
+  (select visible_at = created_at + interval '2 hours' and visible_at < now() - interval '2 days'
+   from public.visits where id = t.id('v_old')),
+  'so by now its two hours are long over');
 
 select t.is(
   t.err('ana', $$insert into public.visits (id, user_id, place_id, visited_at, photo_path)
@@ -489,6 +662,20 @@ select t.is(
   t.err('esha', $$insert into public.visits (id, user_id, place_id, visited_at, note)
                   values (t.id('v_esha'), t.id('esha'), t.id('p_seed'), now() - interval '2 days', 'Masala chai')$$),
   null, 'the stranger has a visit of her own');
+select t.is(
+  t.err('esha', $$insert into public.visits (id, user_id, place_id, visited_at, created_at)
+                  values (gen_random_uuid(), t.id('esha'), t.id('p_seed'), now() - interval '2 days', now() - interval '2 days')$$)
+    || '/' || t.err('esha', $$update public.visits set created_at = now() - interval '2 days' where id = t.id('v_esha')$$)
+    || '/' || t.err('esha', $$update public.visits set photo_changed_at = now() - interval '2 days' where id = t.id('v_esha')$$),
+  '42501/42501/42501', 'the phone cannot say when the server first had a visit or its photo');
+select t.is(
+  t.err('hari', $$insert into public.visits (id, user_id, place_id, visited_at)
+                  values (gen_random_uuid(), t.id('hari'), t.id('p_seed'), now() - interval '1 day')$$),
+  '23503', 'someone without a profile cannot write a visit');
+select t.is(
+  t.err('ana', $$insert into public.visits (id, user_id, place_id, visited_at, note)
+                 values (gen_random_uuid(), t.id('ana'), t.id('p_seed'), now() - interval '1 day', 'what an 1.d.1.0.t')$$),
+  '23514', 'a listed word in a note is found through digits and dots');
 select t.is(
   t.err('bala', $$insert into public.visits (id, user_id, place_id, visited_at, note)
                   values (t.id('v_bala'), t.id('bala'), t.id('p_seed'), now() - interval '5 minutes', 'Bun butter jam')$$),
@@ -630,6 +817,21 @@ select t.is(t.changed('chitra', $$delete from public.reactions where visit_id = 
   'a reaction can be taken back only by whoever left it');
 select t.is(t.err('farid', $$insert into public.reactions (visit_id, user_id) values (t.id('v_old'), t.id('farid'))$$),
   null, 'farid leaves a paw too');
+-- The phone's own statements: an insert that ignores a paw already there, and a
+-- delete by both ids.
+select t.is(
+  t.err('bala', $$insert into public.reactions (visit_id, user_id, kind) values (t.id('v_old'), t.id('bala'), 'paw')
+                  on conflict (visit_id, user_id) do nothing$$),
+  null, 'the phone gives the same paw again without an error');
+select t.is(t.rows('bala', $$select 1 from public.reactions where visit_id = t.id('v_old') and user_id = t.id('bala')$$), 1::bigint,
+  'and it is still one paw');
+select t.is(
+  t.err('esha', $$insert into public.reactions (visit_id, user_id, kind) values (t.id('v_old'), t.id('esha'), 'paw')
+                  on conflict (visit_id, user_id) do nothing$$),
+  '42501', 'the same statement from a stranger is refused, which the phone reads as a visit that is not there');
+select t.is(
+  t.changed('chitra', $$delete from public.reactions where visit_id = t.id('v_old') and user_id = t.id('chitra')$$),
+  0::bigint, 'taking back a paw that was never given changes nothing');
 
 -- ---------------------------------------------------------------------------
 -- Saved places and device tokens: the owner only
@@ -677,6 +879,14 @@ select t.is(t.err('ana', $$insert into storage.objects (bucket_id, name) values
     ('moments', t.path('ana', 'v_none', 'Unsaved01.jpg')),
     ('moments', t.id('ana')::text || '/avatar-Face0001.jpg')$$),
   null, 'a user uploads into their own folder');
+-- v_old's files, too, as if they had gone up with it.
+select t.age('v_old', interval '3 days');
+-- F. A sign-in that has no profile, or outlived it, stores nothing.
+select t.is(t.err('hari', $$insert into storage.objects (bucket_id, name)
+                            values ('moments', t.id('hari')::text || '/avatar-Face0002.jpg')$$),
+  '42501', 'someone without a profile cannot upload a file');
+select t.is(t.err('hari', $$select public.upsert_place('apple', 'I0000000000000FC', null, null, null)$$),
+  '42501', 'or add a place');
 select t.is(t.err('bala', $$insert into storage.objects (bucket_id, name)
                             values ('moments', t.path('ana', 'v_old', 'Intruder1.jpg'))$$),
   '42501', 'a user cannot upload into someone else''s folder');
@@ -738,7 +948,7 @@ select t.is(
 select t.is(
   (select string_agg(i.name, ',' order by i.name)
    from jsonb_array_elements(t.kept('bala_1') -> 'profiles') e join t.ids i on i.id = (e ->> 'id')::uuid),
-  'ana,bala,farid', 'so do my profile, my friend''s and that of whoever reacted');
+  'ana,bala', 'so do my profile and my friend''s; someone else who reacted is an id and nothing more');
 select t.is(
   (select jsonb_array_length(e -> 'reactions')
    from jsonb_array_elements(t.kept('bala_1') -> 'visits') e where (e ->> 'id')::uuid = t.id('v_old')),
@@ -749,10 +959,24 @@ select t.is(
   'ana:accepted', 'and the whole friend list is there');
 select t.ok(t.kept('bala_1')::text !~* '(amount|paise|rupee|card|account)',
   'nothing in the answer is named after an amount, a card or an account');
+select t.ok(t.kept('bala_1')::text !~* '(created_by|consent|adult|photo_changed)',
+  'nor says who made a place, when a row was made, or when anybody confirmed anything');
+select t.is(
+  (select string_agg(distinct k, ',' order by k)
+   from jsonb_array_elements(t.kept('bala_1') -> 'profiles') e, jsonb_object_keys(e) k),
+  'avatar_path,display_name,handle,id', 'a synced profile is the four card fields');
+select t.is(
+  (select string_agg(distinct k, ',' order by k)
+   from jsonb_array_elements(t.kept('bala_1') -> 'places') e, jsonb_object_keys(e) k),
+  'category,city,id,lat,lng,name,provider,provider_place_id', 'and a synced place has no maker and no time');
+select t.is(t.rows('bala', $$select 1 from private.cards_for(array[t.id('ana'), t.id('farid'), t.id('esha'), t.id('gita')])$$),
+  1::bigint, 'by id, a card is given for a friend and for nobody else');
+select t.is(t.rows('ana', $$select 1 from private.cards_for(array[t.id('gita')])$$), 1::bigint,
+  'and for someone whose request is waiting');
 select t.is(
   (select string_agg(distinct k, ',' order by k)
    from jsonb_array_elements(t.kept('bala_1') -> 'visits') e, jsonb_object_keys(e) k),
-  'hidden,id,note,photo_path,place_id,reactions,thumb_path,updated_at,user_id,visible_at,visited_at',
+  'hidden,id,lat,lng,note,photo_path,place_id,place_label,reactions,thumb_path,updated_at,user_id,visible_at,visited_at',
   'a synced visit has exactly these fields');
 
 select t.keep('bala_2', t.value('bala',
@@ -777,6 +1001,7 @@ select t.is(
   t.err('gita', $$insert into public.visits (id, user_id, place_id, visited_at)
                   values (t.id('v_gita'), t.id('gita'), t.id('p_seed'), now() - interval '4 hours')$$),
   null, 'gita has a visit');
+select t.age('v_gita', interval '4 hours');
 select t.settle();
 select t.keep('gita_1', t.value('gita', $$select public.changes_since()$$));
 select t.is(t.names(t.kept('gita_1'), 'visits'), 'v_gita', 'while her request is pending she syncs only her own');
@@ -870,8 +1095,30 @@ select t.is(t.rows('service', $$select 1 from public.reports where target_type =
 -- A deleted visit.
 select t.is(t.changed('ana', $$update public.visits set deleted_at = now() where id = t.id('v_wait')$$), 1::bigint,
   'the owner marks a visit deleted');
-select t.is((select note from public.visits where id = t.id('v_wait')), null,
-  'which drops its note on the server');
+-- G. What a deleted visit keeps: its id, its owner and the time of the delete.
+select t.is(
+  (select concat_ws('|', place_id::text, note, photo_path, thumb_path, lat::text, lng::text, place_label)
+   from public.visits where id = t.id('v_wait')),
+  '', 'which blanks its place, note, photo paths, coordinate and label on the server at once');
+select t.ok(
+  (select visited_at = deleted_at and visible_at = deleted_at and deleted_at > now() - interval '1 minute'
+   from public.visits where id = t.id('v_wait')),
+  'and leaves no time but that of the delete');
+select t.is((select count(*) from public.reactions where visit_id = t.id('v_wait')), 0::bigint,
+  'and takes its paws with it');
+select t.is(t.rows('bala', $$select 1 from public.places where id = t.id('p_manual')$$), 0::bigint,
+  'so the manual place it was at is nobody else''s to read any more');
+-- The phone's tombstone is an update by id and owner, so it never makes a row.
+select t.is(
+  t.changed('ana', $$update public.visits set deleted_at = now()
+                     where id = '00000000-0000-4000-8000-00000000dead' and user_id = t.id('ana')$$),
+  0::bigint, 'a tombstone for a visit the server never had changes nothing');
+select t.is(
+  t.changed('bala', $$update public.visits set deleted_at = now() where id = t.id('v_old') and user_id = t.id('bala')$$),
+  0::bigint, 'nor does one for somebody else''s visit');
+select t.is(
+  t.changed('ana', $$update public.visits set deleted_at = now() where id = t.id('v_wait') and user_id = t.id('ana')$$),
+  1::bigint, 'the same tombstone sent again is taken');
 select t.is(t.rows('bala', $$select 1 from public.visits where id = t.id('v_wait')$$), 0::bigint,
   'a friend cannot read a deleted visit');
 select t.is(t.rows('ana', $$select 1 from public.visits where id = t.id('v_wait')$$), 1::bigint,
@@ -943,6 +1190,7 @@ select t.is(
 select t.is(t.err('farid', $$insert into storage.objects (bucket_id, name)
                              values ('moments', t.path('farid', 'v_farid', 'Fr1dPhoto.jpg'))$$),
   null, 'with a photo');
+select t.age('v_farid', interval '1 day');
 select t.is(
   t.rows('farid', $$select 1 from public.visits where id = t.id('v_new')$$)
   + t.rows('ana', $$select 1 from public.visits where id = t.id('v_farid')$$)
@@ -965,9 +1213,13 @@ select t.is(
    where r.user_id = t.id('farid') and v.user_id = t.id('ana')),
   0::bigint, 'and the blocked person''s reactions on the blocker''s visits');
 
-select t.is(t.rows('farid', $$select 1 from public.profiles where id = t.id('ana')$$), 0::bigint,
+select t.is(
+  t.rows('farid', $$select 1 from public.profiles where id = t.id('ana')$$)
+    + t.rows('farid', $$select 1 from private.cards_for(array[t.id('ana')])$$), 0::bigint,
   'the blocked person cannot read the blocker''s profile');
-select t.is(t.rows('ana', $$select 1 from public.profiles where id = t.id('farid')$$), 0::bigint,
+select t.is(
+  t.rows('ana', $$select 1 from public.profiles where id = t.id('farid')$$)
+    + t.rows('ana', $$select 1 from private.cards_for(array[t.id('farid')])$$), 0::bigint,
   'nor the blocker the blocked person''s');
 select t.is(t.rows('farid', $$select 1 from public.visits where user_id = t.id('ana')$$), 0::bigint,
   'the blocked person cannot read the blocker''s visits');
@@ -1030,9 +1282,10 @@ select t.is(
 
 select t.is(t.err('ana', $$select public.unblock_user(t.id('farid'))$$), null, 'ana lifts the block');
 select t.is(
-  t.rows('farid', $$select 1 from public.profiles where id = t.id('ana')$$)
+  t.rows('farid', $$select 1 from public.find_profiles('ana_k')$$)
+  || '/' || t.rows('farid', $$select 1 from private.cards_for(array[t.id('ana')])$$)
   || '/' || t.rows('farid', $$select 1 from public.visits where user_id = t.id('ana')$$),
-  '1/0', 'the profile is readable again, the visits are not: they are no longer friends');
+  '1/0/0', 'she can be found again; her card and visits are not his: they are no longer friends');
 
 -- ---------------------------------------------------------------------------
 -- Finding people
@@ -1052,6 +1305,233 @@ select t.is(t.err('anon', $$select 1 from public.find_profiles('ana')$$), '42501
   'someone not signed in cannot search');
 
 -- ---------------------------------------------------------------------------
+-- B. At an Apple place, what is the user's own travels with the visit
+-- ---------------------------------------------------------------------------
+-- Hari makes a profile at last and becomes Esha's friend.
+select t.is(
+  t.err('hari', $$insert into public.profiles (id, handle, display_name, adult_confirmed_at, consent_at)
+                  values (t.id('hari'), 'hari_test', 'Hari', now(), now())$$),
+  null, 'hari makes a profile');
+select t.is(t.value('hari', $$select public.request_friend(t.id('esha'))$$), 'pending', 'hari asks esha');
+select t.is(t.err('esha', $$select public.accept_friend(t.id('hari'))$$), null, 'esha accepts');
+
+select t.is(
+  t.err('esha', $$insert into public.visits (id, user_id, place_id, visited_at, note, lat, lng, place_label)
+                  values (t.id('v_apple'), t.id('esha'), t.id('p_apple'), now() - interval '5 hours',
+                          'Ghee podi dosa', 12.97161, 77.59462, '  The  dosa place ')$$),
+  null, 'a visit at an Apple place is stored with where the photo was taken and the user''s own label');
+select t.is(
+  (select lat || '|' || lng || '|' || place_label from public.visits where id = t.id('v_apple')),
+  '12.97161|77.59462|The dosa place', 'both are kept, the label tidied');
+select t.is(t.err('esha', $$update public.visits set place_label = 'Idiot corner' where id = t.id('v_apple')$$),
+  '23514', 'a label with a listed word is refused');
+select t.is(
+  t.err('esha', $$update public.visits set lng = null where id = t.id('v_apple')$$)
+    || '/' || t.err('esha', $$update public.visits set place_label = repeat('x', 81) where id = t.id('v_apple')$$)
+    || '/' || t.err('esha', $$update public.visits set lat = 91 where id = t.id('v_apple')$$),
+  '23514/23514/23514', 'so are half a coordinate, a label longer than 80 and a latitude off the map');
+select t.is(
+  t.err('esha', $$update public.visits set lat = 13.05, lng = 80.25, place_label = 'My name for it'
+                  where id = t.id('v_esha')$$),
+  null, 'the same fields sent for a visit at a starter place are taken');
+select t.is(
+  (select concat_ws('|', lat::text, lng::text, place_label) from public.visits where id = t.id('v_esha')), '',
+  'and dropped: the catalogue already says where and what that place is');
+
+select t.is(t.rows('esha', $$select 1 from public.places where id = t.id('p_apple')$$), 1::bigint,
+  'whoever has a visit at an Apple place reads its row');
+select t.is(
+  t.rows('hari', $$select 1 from public.places where id = t.id('p_apple')$$)
+    + t.rows('hari', $$select 1 from public.visits where id = t.id('v_apple')$$),
+  0::bigint, 'her friend reads neither the row nor the visit while the two hours run');
+select t.age('v_apple', interval '5 hours');
+select t.is(
+  t.rows('hari', $$select 1 from public.visits
+                   where id = t.id('v_apple') and lat = 12.97161 and place_label = 'The dosa place'$$)
+    || '/' || t.rows('hari', $$select 1 from public.places
+                               where id = t.id('p_apple') and name is null and lat is null and lng is null
+                                 and provider_place_id = 'I7C250D2CDCB364A'$$),
+  '1/1', 'then he reads the visit with its spot and label, and a bare row to look the place up by');
+select t.is(t.rows('ana', $$select 1 from public.places where id = t.id('p_apple')$$), 0::bigint,
+  'and still nobody else does');
+select t.is(t.err('hari', $$insert into public.saved_places (user_id, place_id) values (t.id('hari'), t.id('p_manual'))$$),
+  '42501', 'a manual place that is not his to read cannot be saved by guessing its id');
+
+select t.settle();
+select t.keep('hari_1', t.value('hari', $$select public.changes_since()$$));
+select t.is(
+  (select concat_ws('|', e ->> 'lat', e ->> 'lng', e ->> 'place_label')
+   from jsonb_array_elements(t.kept('hari_1') -> 'visits') e where (e ->> 'id')::uuid = t.id('v_apple')),
+  '12.97161|77.59462|The dosa place', 'sync carries the visit''s own spot and label');
+select t.is(
+  (select concat_ws('|', e ->> 'provider', e ->> 'provider_place_id', e ->> 'name', e ->> 'lat', e ->> 'lng', e ->> 'city')
+   from jsonb_array_elements(t.kept('hari_1') -> 'places') e where (e ->> 'id')::uuid = t.id('p_apple')),
+  'apple|I7C250D2CDCB364A|chennai', 'and the Apple place as an identifier and a city');
+
+-- ---------------------------------------------------------------------------
+-- D. The two hours are the server's
+-- ---------------------------------------------------------------------------
+select t.is(
+  t.err('esha', $$insert into public.visits (id, user_id, place_id, visited_at, note, photo_path)
+                  values (t.id('v_late'), t.id('esha'), t.id('p_seed'), now() - interval '3 hours', 'Rose milk',
+                          t.path('esha', 'v_late', 'LatePhoto1.jpg'))$$),
+  null, 'esha sends a visit that says it happened three hours ago');
+select t.is(t.rows('hari', $$select 1 from public.visits where id = t.id('v_late')$$), 0::bigint,
+  'her friend cannot read it: the server has had it for a moment, whatever time it carries');
+select t.is(t.err('hari', $$insert into public.reactions (visit_id, user_id) values (t.id('v_late'), t.id('hari'))$$),
+  '42501', 'or react to it');
+select t.is(t.err('esha', $$insert into storage.objects (bucket_id, name)
+                            values ('moments', t.path('esha', 'v_late', 'LatePhoto1.jpg'))$$),
+  null, 'its photo goes up');
+
+select t.age('v_late', interval '3 hours');
+select t.is(
+  t.rows('hari', $$select 1 from public.visits where id = t.id('v_late')$$)
+    + t.rows('hari', $$select 1 from storage.objects where name = t.path('esha', 'v_late', 'LatePhoto1.jpg')$$),
+  2::bigint, 'once the server has had both for two hours, he reads the visit and its photo');
+select t.is(t.changed('esha', $$update public.visits set note = 'Rose milk, extra cold' where id = t.id('v_late')$$)
+    + t.rows('hari', $$select 1 from public.visits where id = t.id('v_late')$$),
+  2::bigint, 'editing the note does not start the wait again');
+
+select t.is(
+  t.changed('esha', $$update public.visits set photo_path = t.path('esha', 'v_late', 'Swapped002.jpg')
+                      where id = t.id('v_late')$$),
+  1::bigint, 'esha points the visit at another photo');
+select t.is(
+  t.rows('hari', $$select 1 from public.visits where id = t.id('v_late')$$)
+    + t.rows('hari', $$select 1 from storage.objects where name like '%' || t.id('v_late')::text || '%'$$),
+  0::bigint, 'which starts the two hours again, for the visit and for every file of it');
+select t.is(t.err('esha', $$insert into storage.objects (bucket_id, name)
+                            values ('moments', t.path('esha', 'v_late', 'Swapped002.jpg'))$$),
+  null, 'the new photo goes up');
+select t.age('v_late', interval '3 hours');
+select t.is(
+  t.rows('hari', $$select 1 from public.visits where id = t.id('v_late')$$)
+    + t.rows('hari', $$select 1 from storage.objects where name = t.path('esha', 'v_late', 'Swapped002.jpg')$$),
+  2::bigint, 'two hours on, he reads both again');
+select t.is(
+  t.changed('esha', $$delete from storage.objects where name = t.path('esha', 'v_late', 'Swapped002.jpg')$$)
+    || '/' || coalesce(t.err('esha', $$insert into storage.objects (bucket_id, name)
+                                       values ('moments', t.path('esha', 'v_late', 'Swapped002.jpg'))$$), 'stored'),
+  '1/stored', 'esha removes the file and uploads another under the same name');
+select t.is(
+  t.rows('hari', $$select 1 from storage.objects where name = t.path('esha', 'v_late', 'Swapped002.jpg')$$)
+    || '/' || t.rows('esha', $$select 1 from storage.objects where name = t.path('esha', 'v_late', 'Swapped002.jpg')$$),
+  '0/1', 'the new picture is hers alone for two hours: the path did not change, the file did');
+
+-- ---------------------------------------------------------------------------
+-- G. A deleted visit is blanked at once and removed after thirty days
+-- ---------------------------------------------------------------------------
+select t.age('v_late', interval '3 hours');
+select t.is(t.err('hari', $$insert into public.reactions (visit_id, user_id) values (t.id('v_late'), t.id('hari'))$$),
+  null, 'hari leaves a paw on the visit');
+select t.is(
+  t.changed('esha', $$update public.visits set deleted_at = now() where id = t.id('v_late') and user_id = t.id('esha')$$),
+  1::bigint, 'esha deletes it');
+select t.is(
+  (select concat_ws('|', place_id::text, note, photo_path, thumb_path, lat::text, lng::text, place_label)
+   from public.visits where id = t.id('v_late')),
+  '', 'the row keeps no place, note, path, coordinate or label');
+select t.ok(
+  (select visited_at = deleted_at and visible_at = deleted_at and deleted_at > now() - interval '1 minute'
+   from public.visits where id = t.id('v_late')),
+  'and no time but that of the delete');
+select t.is((select count(*) from public.reactions where visit_id = t.id('v_late')), 0::bigint, 'nor its paws');
+select t.is(
+  t.changed('esha', $$update public.visits set note = 'Still here', place_id = t.id('p_seed'),
+                        photo_path = t.path('esha', 'v_late', 'Swapped002.jpg')
+                      where id = t.id('v_late')$$)
+    || '/' || (select concat_ws('|', place_id::text, note, photo_path) from public.visits where id = t.id('v_late')),
+  '1/', 'while it is deleted nothing can be written back onto it');
+select t.is(t.rows('hari', $$select 1 from storage.objects where name like '%' || t.id('v_late')::text || '%'$$), 0::bigint,
+  'and its files are no longer anybody else''s to download');
+
+select t.is(t.err('esha', $$select public.purge_expired()$$), '42501',
+  'housekeeping is not for the app');
+select t.is(t.value('service', $$select public.purge_expired() ->> 'visits'$$), '0',
+  'housekeeping leaves a visit deleted today');
+alter table public.visits disable trigger visits_before_write;
+update public.visits set deleted_at = now() - interval '31 days' where id = t.id('v_late');
+alter table public.visits enable trigger visits_before_write;
+select t.is(t.value('service', $$select public.purge_expired() ->> 'visits'$$), '1',
+  'and removes for good the one deleted more than thirty days ago');
+select t.is(
+  (select string_agg(i.name, ',' order by i.name)
+   from public.visits v join t.ids i on i.id = v.id where v.deleted_at is not null),
+  'v_wait', 'so the only tombstone left is the one from today');
+
+-- ---------------------------------------------------------------------------
+-- H. Limits per person and day
+-- ---------------------------------------------------------------------------
+-- Each limit is lowered to one more than Esha has used, tried, and put back.
+update private.limits set value = 1 + coalesce(
+  (select max(c.n) from private.daily_counts c where c.user_id = t.id('esha') and c.what = 'profile_searches'), 0)
+where name = 'profile_searches_per_day';
+select t.is(
+  coalesce(t.err('esha', $$select count(*) from public.find_profiles('an')$$), 'found')
+    || '/' || t.err('esha', $$select count(*) from public.find_profiles('ba')$$)
+    || '/' || coalesce(t.err('bala', $$select count(*) from public.find_profiles('an')$$), 'found'),
+  'found/54000/found', 'the search after the day''s last one is refused, for that person only');
+update private.limits set value = 300 where name = 'profile_searches_per_day';
+
+update private.limits set value = 1 + coalesce(
+  (select max(c.n) from private.daily_counts c where c.user_id = t.id('esha') and c.what = 'reports'), 0)
+where name = 'reports_per_day';
+select t.is(
+  coalesce(t.err('esha', $$select public.report('profile', t.id('bala'), 'One more')$$), 'taken')
+    || '/' || t.err('esha', $$select public.report('profile', t.id('chitra'), 'And another')$$),
+  'taken/54000', 'so is the report after the day''s last one');
+select t.is(
+  (select count(*) from public.reports where reporter = t.id('esha') and target_id = t.id('chitra')), 0::bigint,
+  'and nothing of it is kept');
+update private.limits set value = 20 where name = 'reports_per_day';
+
+update private.limits set value = 1 + coalesce(
+  (select max(c.n) from private.daily_counts c where c.user_id = t.id('esha') and c.what = 'place_upserts'), 0)
+where name = 'place_upserts_per_day';
+select t.is(
+  coalesce(t.err('esha', $$select public.upsert_place('apple', 'I0000000000000FD', null, null, null)$$), 'made')
+    || '/' || t.err('esha', $$select public.upsert_place('apple', 'I7C250D2CDCB364A', null, null, null)$$)
+    || '/' || t.err('esha', $$select public.upsert_place('manual', null, 'One too many', 13.2, 80.2)$$)
+    || '/' || coalesce(t.err('esha', $$select public.upsert_place('seed', 'demo-chennai-001', null, null, null)$$), 'found'),
+  'made/54000/54000/found',
+  'so is the place after the day''s last one, new or not; pointing at a starter place is not counted');
+update private.limits set value = 500 where name = 'place_upserts_per_day';
+
+update private.limits set value = 1 where name = 'friend_requests_per_day';
+select t.is(
+  t.value('esha', $$select public.request_friend(t.id('bala'))$$)
+    || '/' || t.err('esha', $$select public.request_friend(t.id('chitra'))$$),
+  'pending/54000', 'and the friend request after the day''s last one');
+update private.limits set value = 30 where name = 'friend_requests_per_day';
+select t.is(
+  t.err('esha', $$insert into public.friendships (user_a, user_b, requested_by)
+                  values (least(t.id('esha'), t.id('chitra')), greatest(t.id('esha'), t.id('chitra')), t.id('esha'))$$),
+  '42501', 'a request cannot be written straight into the table to get round the limit, however well formed');
+
+-- Declined, and asked again.
+select t.is(t.value('bala', $$select public.remove_friend(t.id('esha'))$$)::boolean, true, 'bala declines esha''s request');
+select t.is(t.err('esha', $$select public.request_friend(t.id('bala'))$$), '54000',
+  'esha cannot simply ask him again');
+update private.friend_asks set asked_at = now() - interval '8 days'
+where requester = t.id('esha') and asked = t.id('bala');
+select t.is(t.value('esha', $$select public.request_friend(t.id('bala'))$$), 'pending',
+  'after a week she may ask once more');
+
+-- Stored files.
+update private.limits set value = (select count(*) from storage.objects o where o.name like t.id('ana')::text || '/%')
+where name = 'stored_objects';
+select t.is(t.err('ana', $$insert into storage.objects (bucket_id, name)
+                           values ('moments', t.id('ana')::text || '/avatar-Face0003.jpg')$$),
+  '42501', 'a user who holds as many files as allowed cannot upload another');
+select t.is(
+  t.changed('ana', $$delete from storage.objects where name = t.path('ana', 'v_none', 'Unsaved01.jpg')$$)
+    || '/' || coalesce(t.err('ana', $$insert into storage.objects (bucket_id, name)
+                                      values ('moments', t.id('ana')::text || '/avatar-Face0003.jpg')$$), 'stored'),
+  '1/stored', 'until one is removed');
+update private.limits set value = 4000 where name = 'stored_objects';
+
+-- ---------------------------------------------------------------------------
 -- Removing a friend, deleting an account
 -- ---------------------------------------------------------------------------
 select t.is(t.value('chitra', $$select public.remove_friend(t.id('ana'))$$)::boolean, true, 'either side can remove a friendship');
@@ -1068,9 +1548,32 @@ select t.is(t.err('dev', $$insert into public.push_tokens (user_id, device_id, a
 select t.is(t.err('dev', $$select public.purge_orphan_places()$$), '42501',
   'the clean-up function is not for the app');
 
--- What auth.admin.deleteUser does to the database: the auth row goes.
+-- F. Reports about Gita and her visit, and one she made.
+select t.is(
+  coalesce(t.err('ana', $$select public.report('visit', t.id('v_gita'), 'Made up')$$), 'taken')
+    || '/' || coalesce(t.err('ana', $$select public.report('profile', t.id('gita'), 'Made up too')$$), 'taken')
+    || '/' || coalesce(t.err('gita', $$select public.report('profile', t.id('bala'), 'Her words')$$), 'taken'),
+  'taken/taken/taken', 'gita is reported twice, and reports someone herself');
+
+-- What delete-account does first: the profile goes, and every row with it.
+-- The sign-in itself can live for another hour.
+select t.is(t.err('service', $$delete from public.profiles where id = t.id('dev')$$), null,
+  'the service role deletes the profile');
+select t.is(
+  t.err('dev', $$insert into storage.objects (bucket_id, name) values ('moments', t.id('dev')::text || '/avatar-Face0009.jpg')$$)
+    || '/' || t.err('dev', $$select public.upsert_place('manual', null, 'After the end', 12.9, 77.6)$$)
+    || '/' || t.err('dev', $$select public.request_friend(t.id('ana'))$$)
+    || '/' || t.err('dev', $$insert into public.visits (id, user_id, place_id, visited_at)
+                             values (gen_random_uuid(), t.id('dev'), t.id('p_seed'), now() - interval '1 day')$$),
+  '42501/42501/42501/23503', 'from then on that sign-in uploads nothing, adds no place, asks nobody and writes no visit');
+-- Then what auth.admin.deleteUser does to the database: the auth row goes.
 delete from auth.users where id = t.id('dev');
--- And one with a visit, a reaction and a friendship.
+select t.is(
+  t.err('dev', $$insert into public.profiles (id, handle, display_name, adult_confirmed_at, consent_at)
+                 values (t.id('dev'), 'dev_again', 'Dev', now(), now())$$)
+    || '/' || t.err('dev', $$insert into storage.objects (bucket_id, name) values ('moments', t.id('dev')::text || '/avatar-Face0009.jpg')$$),
+  '23503/42501', 'and once the account is gone the sign-in cannot make a profile again to get round that');
+-- And one deleted in a single step, with a visit, a reaction and a friendship.
 delete from auth.users where id = t.id('gita');
 
 select t.is(
@@ -1079,8 +1582,20 @@ select t.is(
   + (select count(*) from public.reactions where user_id = t.id('gita'))
   + (select count(*) from public.friendships where t.id('gita') in (user_a, user_b)),
   0::bigint, 'deleting an account takes its visits, reactions and friendships with it');
+select t.is(
+  (select count(*) from public.reports
+   where target_user = t.id('gita') or target_id in (t.id('gita'), t.id('v_gita')) or reporter = t.id('gita')),
+  0::bigint, 'the reports about that person and their visit, which named both');
+select t.is(
+  (select count(*) || '/' || count(reporter) || '/' || string_agg(reason, ',')
+   from public.reports where target_id = t.id('bala') and reason not in ('One more')),
+  '1/0/[removed with the reporter''s account]', 'and from a report they made, their id and their words');
+select t.is(
+  (select count(*) from private.daily_counts where user_id in (t.id('gita'), t.id('dev')))
+  + (select count(*) from private.friend_asks where t.id('gita') in (requester, asked) or t.id('dev') in (requester, asked)),
+  0::bigint, 'no counter and no record of whom they asked is left');
 select t.is((select count(*) from public.places where id = t.id('p_seed')), 1::bigint,
-  'and leaves the shared place they visited');
+  'the shared place they visited stays');
 
 select t.is(
   (select count(*) from public.profiles where id = t.id('dev'))
@@ -1090,14 +1605,22 @@ select t.is(
   + (select count(*) from public.visits where user_id = t.id('dev')),
   0::bigint, 'deleting the auth user removes the profile, friendships, tokens and visits');
 select t.is(
-  (select count(*) || '/' || count(reporter) from public.reports where target_id = t.id('v_old')),
-  '3/2', 'their report stays for the moderator, without their id');
+  (select count(*) || '/' || count(reporter) || '/' || count(*) filter (where reason like '[removed%')
+   from public.reports where target_id = t.id('v_old')),
+  '3/2/1', 'their report stays for the moderator as a count, without their id or their words');
 select t.ok((select hidden_at is not null from public.visits where id = t.id('v_old')),
   'and the visit stays hidden');
 select t.is(t.value('service', $$select public.purge_orphan_places()$$), '1',
   'the service role clears the manual place nobody owns or uses any more');
 select t.is((select count(*) from public.places where id in (t.id('p_dev'), t.id('p_manual'), t.id('p_seed'))), 2::bigint,
   'and only that one');
+
+-- An Apple row is nobody's. One that nothing points at goes after a day.
+update public.places set created_at = now() - interval '2 days' where provider = 'apple';
+select t.is(t.value('service', $$select public.purge_expired() ->> 'places'$$), '2',
+  'housekeeping removes the Apple rows no visit or saved place points at');
+select t.is((select string_agg(provider_place_id, ',') from public.places where provider = 'apple'), 'I7C250D2CDCB364A',
+  'and keeps the one somebody has a visit at');
 
 select t.finish();
 rollback;

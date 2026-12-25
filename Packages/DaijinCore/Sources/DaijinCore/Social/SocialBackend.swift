@@ -112,6 +112,43 @@ public struct SocialPhotoFiles: Hashable, Sendable {
     }
 }
 
+/// Where the app keeps friends' pictures once fetched. The core never looks
+/// inside; it says what must go, so a picture doesn't outlive the reason this
+/// phone was allowed to have it.
+public protocol SocialPhotoCaching: Sendable {
+    /// The local file for the picture at this server path, there or not.
+    func file(for path: String) -> URL
+    /// Removes the local copies of these server paths. One that was never
+    /// fetched is not an error.
+    func removeCached(paths: [String]) async
+    /// Removes every picture kept for friends, and anything made ready for
+    /// upload: the session is over, or everything is being erased.
+    func removeAllCached() async
+}
+
+/// One folder of fetched pictures, each under a name made from its server path.
+public struct SocialPhotoFolder: SocialPhotoCaching, Hashable {
+    public let directory: URL
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    public func file(for path: String) -> URL {
+        directory.appending(path: path.replacing("/", with: "_"), directoryHint: .notDirectory)
+    }
+
+    public func removeCached(paths: [String]) async {
+        for path in paths where !path.isEmpty && !SocialPaths.isSample(path) {
+            try? FileManager.default.removeItem(at: file(for: path))
+        }
+    }
+
+    public func removeAllCached() async {
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
 /// Identifiers and file paths in the shape the server insists on: lowercase
 /// UUIDs, `{user}/{visit}-{random}.jpg` and the same with `-t` for the thumbnail.
 public enum SocialPaths {

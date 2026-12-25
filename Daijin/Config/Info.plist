@@ -6,6 +6,10 @@
 	<string>Shows where you are on your map and finds the place you’re at when you take a photo. Daijin never shares where you are right now.</string>
 	<key>GIDClientID</key>
 	<string>$(GOOGLE_CLIENT_ID)</string>
+	<key>DaijinSupabaseHost</key>
+	<string>$(SUPABASE_HOST)</string>
+	<key>DaijinSupabaseKey</key>
+	<string>$(SUPABASE_PUBLISHABLE_KEY)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

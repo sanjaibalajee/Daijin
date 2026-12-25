@@ -131,14 +131,74 @@ enum SocialSchema {
                 ) STRICT;
                 """)
         }
+        migrator.registerMigration("v2.social") { db in
+            try db.execute(sql: """
+                -- What the server sent under its first rules is read again from
+                -- the start: an Apple place had a name somebody else chose.
+                DELETE FROM reaction;
+                DELETE FROM sharedVisit;
+                DROP TABLE sharedPlace;
+                UPDATE signedIn SET cursorAt = NULL, cursorID = NULL;
+
+                -- An Apple place is its identifier and a city, nothing more.
+                CREATE TABLE sharedPlace (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    provider TEXT NOT NULL CHECK (provider IN ('seed', 'apple', 'manual')),
+                    providerPlaceID TEXT,
+                    name TEXT,
+                    latitude REAL,
+                    longitude REAL,
+                    city TEXT,
+                    category TEXT
+                ) STRICT;
+                CREATE INDEX sharedPlace_provider ON sharedPlace(provider, providerPlaceID);
+
+                -- At an Apple place: where the author's photo was taken, and their own name for it.
+                ALTER TABLE sharedVisit ADD COLUMN latitude REAL;
+                ALTER TABLE sharedVisit ADD COLUMN longitude REAL;
+                ALTER TABLE sharedVisit ADD COLUMN placeLabel TEXT;
+
+                -- When a read last ran to its end. The server forgets a deleted
+                -- visit after thirty days, so a phone away longer reads it all again.
+                ALTER TABLE signedIn ADD COLUMN pulledAt TEXT;
+                -- Nobody was asked about earlier visits (the session was simply
+                -- still there): what the server already has stays shared.
+                ALTER TABLE signedIn ADD COLUMN keepsEarlierShares INTEGER NOT NULL DEFAULT 0;
+
+                -- What this phone still owes the server after a session ended:
+                -- a visit to take back, files to remove. Identifiers and paths
+                -- only. It outlives signing out and is sent when the same
+                -- person is signed in again.
+                CREATE TABLE owedRemoval (
+                    userID TEXT NOT NULL,
+                    remoteID TEXT NOT NULL,
+                    tombstone INTEGER NOT NULL,
+                    paths TEXT NOT NULL,
+                    queuedAt TEXT NOT NULL,
+                    PRIMARY KEY (userID, remoteID)
+                ) STRICT;
+                """)
+        }
         return migrator
+    }
+
+    /// The tables a session fills. Not the row that says which file this is,
+    /// and not what is still owed to the server.
+    private static let sessionTables = [
+        "pawOutbox", "outbox", "reaction", "sharedVisit", "sharedPlace", "blockedProfile", "friendship", "profile", "signedIn",
+    ]
+
+    /// Ends a session on this phone. What it owed the server stays.
+    static func deleteSessionRecords(_ db: Database) throws {
+        for table in sessionTables {
+            try db.execute(sql: "DELETE FROM \(table)")
+        }
     }
 
     /// Everything but the row that says which file this is.
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["pawOutbox", "outbox", "reaction", "sharedVisit", "sharedPlace", "blockedProfile", "friendship", "profile", "signedIn"] {
-            try db.execute(sql: "DELETE FROM \(table)")
-        }
+        try deleteSessionRecords(db)
+        try db.execute(sql: "DELETE FROM owedRemoval")
     }
 }
 
@@ -167,6 +227,8 @@ struct SignedIn: Codable, FetchableRecord, PersistableRecord {
     var feedSeenAt: Date?
     var failures = 0
     var retryAt: Date?
+    var pulledAt: Date?
+    var keepsEarlierShares = false
 
     var session: SocialSession { SocialSession(userID: userID, handle: handle, displayName: displayName) }
     var cursor: SocialCursor? {
@@ -197,6 +259,19 @@ struct OutboxRow: Codable, Hashable, FetchableRecord, PersistableRecord {
     var nextAttemptAt: Date?
 
     var isPending: Bool { pendingSince != nil }
+}
+
+/// Something the server still has to be told after the session that knew it
+/// ended: take a visit back, remove files. Nothing but identifiers and paths.
+struct OwedRemoval: Codable, Hashable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "owedRemoval"
+
+    var userID: SocialProfile.ID
+    var remoteID: SharedVisit.ID
+    /// Whether the visit itself is to be taken back, or only files removed.
+    var tombstone: Bool
+    var paths: [String]
+    var queuedAt: Date
 }
 
 struct PawRow: Codable, Hashable, FetchableRecord, PersistableRecord {
@@ -278,10 +353,14 @@ extension SharedPlace: FetchableRecord, PersistableRecord {
             id: row["id"],
             reference: PlaceReference(
                 provider: PlaceReference.Provider(rawValue: row["provider"]) ?? .manual, providerPlaceID: row["providerPlaceID"],
-                name: row["name"], coordinate: Coordinate(latitude: row["latitude"], longitude: row["longitude"]), city: row["city"],
-                category: row["category"]
+                name: row["name"], coordinate: Self.coordinate(row), city: row["city"], category: row["category"]
             )
         )
+    }
+
+    fileprivate static func coordinate(_ row: Row) -> Coordinate? {
+        guard let latitude: Double = row["latitude"], let longitude: Double = row["longitude"] else { return nil }
+        return Coordinate(latitude: latitude, longitude: longitude)
     }
 
     public func encode(to container: inout PersistenceContainer) throws {
@@ -304,7 +383,8 @@ extension SharedVisit: FetchableRecord, PersistableRecord {
     public init(row: Row) throws {
         self.init(
             id: row["id"], userID: row["userID"], placeID: row["placeID"], visitedAt: row["visitedAt"], visibleAt: row["visibleAt"],
-            note: row["note"], photoPath: row["photoPath"], thumbPath: row["thumbPath"], updatedAt: row["updatedAt"], isHidden: row["hidden"]
+            note: row["note"], photoPath: row["photoPath"], thumbPath: row["thumbPath"], coordinate: SharedPlace.coordinate(row),
+            placeLabel: row["placeLabel"], updatedAt: row["updatedAt"], isHidden: row["hidden"]
         )
     }
 
@@ -317,6 +397,9 @@ extension SharedVisit: FetchableRecord, PersistableRecord {
         container["note"] = note
         container["photoPath"] = photoPath
         container["thumbPath"] = thumbPath
+        container["latitude"] = latitude
+        container["longitude"] = longitude
+        container["placeLabel"] = placeLabel
         container["updatedAt"] = updatedAt
         container["hidden"] = isHidden
     }

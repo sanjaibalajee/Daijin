@@ -38,8 +38,16 @@ public enum PlaceCategory: String, Codable, Sendable, CaseIterable {
         }
     }
 
-    /// A visit to a bar or a brewery is "Only me" until the user changes it.
-    public var sharesByDefault: Bool { self != .bar && self != .brewery }
+    /// Only a visit to a café, a restaurant, a bakery or a dessert place goes
+    /// to friends without being asked. A bar, a brewery, and any place whose
+    /// kind isn't known (a clinic and a friend's home are both "other") is
+    /// "Only me" until the user changes it.
+    public var sharesByDefault: Bool {
+        switch self {
+        case .cafe, .restaurant, .bakery, .dessert: true
+        case .bar, .brewery, .other: false
+        }
+    }
 }
 
 /// Somewhere the user has been or wants to go. A starter place becomes one only

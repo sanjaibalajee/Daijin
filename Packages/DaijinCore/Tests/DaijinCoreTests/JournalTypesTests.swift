@@ -28,13 +28,16 @@ struct JournalTypesTests {
         #expect(Spots.kiosk.city == .chennai && Spots.garage.city == .bengaluru)
     }
 
-    @Test("Bars and breweries stay with the user unless they say otherwise")
+    @Test("Only a café, a restaurant, a bakery or a dessert place goes to friends unless the user says otherwise")
     func categories() {
-        #expect(PlaceCategory.allCases.filter { !$0.sharesByDefault } == [.bar, .brewery])
+        #expect(PlaceCategory.allCases.filter(\.sharesByDefault) == [.cafe, .restaurant, .bakery, .dessert])
+        #expect(PlaceCategory.allCases.filter { !$0.sharesByDefault } == [.bar, .brewery, .other])
         #expect(PlaceCategory.allCases.allSatisfy { !$0.symbol.isEmpty && !$0.symbol.hasSuffix(".fill") && !$0.name.isEmpty })
         #expect(Set(PlaceCategory.allCases.map(\.symbol)).count == PlaceCategory.allCases.count)
         #expect(Visit.defaultAudience(at: .cafe) == .friends)
         #expect(Visit.defaultAudience(at: .brewery) == .onlyMe)
+        // A clinic and a friend's home are both "other".
+        #expect(Visit.defaultAudience(at: .other) == .onlyMe)
         #expect(Visit.defaultAudience(at: nil) == .onlyMe)
     }
 

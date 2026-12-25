@@ -1,0 +1,722 @@
+import Foundation
+import Testing
+@testable import DaijinCore
+
+@Suite("What goes to and comes from the places server (made-up people and places only)")
+struct SupabaseRowsTests {
+    private let asha = SocialProfile.ID("11111111-1111-4111-8111-111111111111")
+    private let bala = SocialProfile.ID("22222222-2222-4222-8222-222222222222")
+    private let visitID = SharedVisit.ID("aaaaaaaa-0000-4000-8000-000000000001")
+    private let placeID = SharedPlace.ID("bbbbbbbb-0000-4000-8000-000000000001")
+
+    private var upload: VisitUpload {
+        VisitUpload(
+            id: visitID, place: PlaceReference(Spots.kiosk), visitedAt: Fixture.date(15, 13), note: "  Filter coffee  ",
+            photoPath: SocialPaths.photo(user: asha, visit: visitID, token: "k3Jx9QpL"),
+            thumbPath: SocialPaths.thumb(user: asha, visit: visitID, token: "k3Jx9QpL")
+        )
+    }
+
+    private func object(_ value: some Encodable) throws -> NSDictionary {
+        try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? NSDictionary)
+    }
+
+    /// Whether `value` encodes to exactly this JSON object.
+    private func sends(_ value: some Encodable, _ expected: [String: Any]) throws -> Bool {
+        try object(value).isEqual(to: expected)
+    }
+
+    private func isClose(_ date: Date, to other: Date) -> Bool {
+        abs(date.timeIntervalSince(other)) < 0.000_01
+    }
+
+    // MARK: - Reading
+
+    /// One answer of `changes_since`, written by hand from the SQL that builds it.
+    private static let page = """
+        {
+          "visits": [
+            {
+              "id": "aaaaaaaa-0000-4000-8000-000000000001",
+              "user_id": "11111111-1111-4111-8111-111111111111",
+              "place_id": "bbbbbbbb-0000-4000-8000-000000000001",
+              "visited_at": "2026-12-15T07:30:00+00:00",
+              "visible_at": "2026-12-15T09:30:00+00:00",
+              "note": "Filter coffee",
+              "photo_path": "11111111-1111-4111-8111-111111111111/aaaaaaaa-0000-4000-8000-000000000001-k3Jx9QpL.jpg",
+              "thumb_path": "11111111-1111-4111-8111-111111111111/aaaaaaaa-0000-4000-8000-000000000001-k3Jx9QpL-t.jpg",
+              "lat": null,
+              "lng": null,
+              "place_label": null,
+              "updated_at": "2026-12-15T07:31:02.123456+00:00",
+              "hidden": false,
+              "reactions": [
+                {"user_id": "22222222-2222-4222-8222-222222222222", "kind": "paw", "created_at": "2026-12-15T10:00:00.5+00:00"},
+                {"user_id": "33333333-3333-4333-8333-333333333333", "kind": "confetti", "created_at": "2026-12-15T10:00:01+00:00"}
+              ]
+            },
+            {
+              "id": "aaaaaaaa-0000-4000-8000-000000000002",
+              "user_id": "22222222-2222-4222-8222-222222222222",
+              "place_id": "bbbbbbbb-0000-4000-8000-000000000002",
+              "visited_at": "2026-12-14T13:00:00+00:00",
+              "visible_at": "2026-12-14T15:00:00+00:00",
+              "note": null,
+              "photo_path": null,
+              "thumb_path": null,
+              "lat": null,
+              "lng": null,
+              "place_label": null,
+              "updated_at": "2026-12-15T07:31:02.123457+00:00",
+              "hidden": true,
+              "reactions": []
+            },
+            {
+              "id": "aaaaaaaa-0000-4000-8000-000000000004",
+              "user_id": "22222222-2222-4222-8222-222222222222",
+              "place_id": "bbbbbbbb-0000-4000-8000-000000000003",
+              "visited_at": "2026-12-13T13:00:00+00:00",
+              "visible_at": "2026-12-13T15:00:00.5+00:00",
+              "note": "Cortado",
+              "photo_path": "22222222-2222-4222-8222-222222222222/aaaaaaaa-0000-4000-8000-000000000004-Zx81QpLm.jpg",
+              "thumb_path": "22222222-2222-4222-8222-222222222222/aaaaaaaa-0000-4000-8000-000000000004-Zx81QpLm-t.jpg",
+              "lat": 13.0341,
+              "lng": 80.2679,
+              "place_label": "My corner",
+              "updated_at": "2026-12-15T07:31:02.123457+00:00",
+              "hidden": false,
+              "reactions": []
+            }
+          ],
+          "tombstones": [{"id": "aaaaaaaa-0000-4000-8000-000000000003"}],
+          "places": [
+            {
+              "id": "bbbbbbbb-0000-4000-8000-000000000001", "provider": "seed", "provider_place_id": "che_0007", "name": "Kaapi Kiosk",
+              "lat": 13.0339, "lng": 80.2676, "city": "chennai", "category": "cafe"
+            },
+            {
+              "id": "bbbbbbbb-0000-4000-8000-000000000002", "provider": "manual", "provider_place_id": null, "name": "Corner Stall",
+              "lat": 12.9719, "lng": 77.6412, "city": null, "category": null
+            },
+            {
+              "id": "bbbbbbbb-0000-4000-8000-000000000003", "provider": "apple", "provider_place_id": "I63802885C8189B2B", "name": null,
+              "lat": null, "lng": null, "city": "chennai", "category": null
+            }
+          ],
+          "profiles": [
+            {"id": "11111111-1111-4111-8111-111111111111", "handle": "asha_t", "display_name": "Asha", "avatar_path": null},
+            {
+              "id": "22222222-2222-4222-8222-222222222222", "handle": "bala_t", "display_name": "Bala",
+              "avatar_path": "22222222-2222-4222-8222-222222222222/avatar-Face0001.jpg"
+            }
+          ],
+          "friendships": [
+            {
+              "user_id": "22222222-2222-4222-8222-222222222222", "status": "accepted", "requested_by_me": true,
+              "created_at": "2026-12-01T05:00:00.000001+00:00", "accepted_at": "2026-12-02T05:00:00+00:00"
+            },
+            {
+              "user_id": "33333333-3333-4333-8333-333333333333", "status": "pending", "requested_by_me": false,
+              "created_at": "2026-12-03T05:00:00+00:00", "accepted_at": null
+            }
+          ],
+          "next_cursor": {"at": "2026-12-15T07:31:02.123457+00:00", "id": "aaaaaaaa-0000-4000-8000-000000000003"},
+          "has_more": true,
+          "server_time": "2026-12-16T12:30:00.654321+00:00"
+        }
+        """
+
+    @Test("A page of changes is read as the server wrote it: visits, paws, tombstones, places, people and friends")
+    func changesPage() throws {
+        let changes = try SupabaseRows.changes(from: Data(Self.page.utf8))
+
+        #expect(changes.visits.map(\.id.rawValue) == [
+            "aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002", "aaaaaaaa-0000-4000-8000-000000000004",
+        ])
+        let mine = try #require(changes.visits.first)
+        #expect(mine.userID == asha && mine.placeID == placeID && mine.note == "Filter coffee" && !mine.isHidden)
+        #expect(mine.visitedAt == Fixture.date(15, 13) && mine.visibleAt == Fixture.date(15, 15))
+        #expect(isClose(mine.updatedAt, to: Fixture.date(15, 13, 1).addingTimeInterval(2.123456)))
+        #expect(mine.photoPath == upload.photoPath && mine.thumbPath == upload.thumbPath)
+        // A kind of reaction this version doesn't know is left out, not a reason to fail the page.
+        #expect(mine.reactions.map(\.userID) == [bala] && mine.reactions.first?.kind == .paw)
+        #expect(isClose(try #require(mine.reactions.first).createdAt, to: Fixture.date(15, 15, 30).addingTimeInterval(0.5)))
+
+        let hidden = changes.visits[1]
+        #expect(hidden.isHidden && hidden.note == nil && hidden.photoPath == nil && hidden.thumbPath == nil && hidden.reactions.isEmpty)
+        #expect(mine.coordinate == nil && mine.placeLabel == nil && hidden.coordinate == nil)
+
+        // At an Apple place the row has no name and no spot. The visit carries its author's own.
+        let corner = changes.visits[2]
+        #expect(corner.coordinate == Coordinate(latitude: 13.0341, longitude: 80.2679) && corner.placeLabel == "My corner")
+        #expect(changes.places[2].id == corner.placeID)
+        #expect(changes.places[2].reference == PlaceReference(provider: .apple, providerPlaceID: "I63802885C8189B2B", city: "chennai"))
+
+        // A tombstone is an id and nothing else.
+        #expect(changes.tombstones == [.init(id: .init("aaaaaaaa-0000-4000-8000-000000000003"))])
+
+        #expect(changes.places.map(\.reference.provider) == [.seed, .manual, .apple])
+        #expect(changes.places[0].id == placeID && changes.places[0].reference.providerPlaceID == "che_0007")
+        #expect(changes.places[0].reference.name == "Kaapi Kiosk" && changes.places[0].reference.placeCategory == .cafe)
+        #expect(changes.places[0].reference.coordinate == Spots.mylapore && changes.places[0].reference.city == "chennai")
+        #expect(changes.places[1].reference.providerPlaceID == nil && changes.places[1].reference.city == nil)
+
+        #expect(changes.profiles.map(\.handle) == ["asha_t", "bala_t"] && changes.profiles[0].avatarPath == nil)
+        #expect(changes.profiles[1].avatarPath == "\(bala.rawValue)/avatar-Face0001.jpg" && changes.profiles[1].displayName == "Bala")
+
+        #expect(changes.friendships.map(\.status) == [.accepted, .pending])
+        #expect(changes.friendships[0].userID == bala && changes.friendships[0].isRequestedByMe && changes.friendships[0].acceptedAt != nil)
+        #expect(!changes.friendships[1].isRequestedByMe && changes.friendships[1].acceptedAt == nil)
+
+        #expect(changes.hasMore)
+        #expect(isClose(changes.serverTime, to: Fixture.date(16, 18).addingTimeInterval(0.654321)))
+    }
+
+    @Test("The cursor goes back to the server as the text it came as, microseconds and all")
+    func cursorKeepsItsMicroseconds() throws {
+        let changes = try SupabaseRows.changes(from: Data(Self.page.utf8))
+        let cursor = try #require(changes.nextCursor)
+        #expect(cursor == SocialCursor(at: "2026-12-15T07:31:02.123457+00:00", id: "aaaaaaaa-0000-4000-8000-000000000003"))
+
+        let next = try object(SupabaseRows.ChangesArguments(after: cursor, limit: 200))
+        #expect(next.isEqual(to: ["p_cursor": ["at": "2026-12-15T07:31:02.123457+00:00", "id": "aaaaaaaa-0000-4000-8000-000000000003"], "p_limit": 200]))
+        // A first read has no cursor at all, and the server's limits are kept.
+        #expect(try sends(SupabaseRows.ChangesArguments(after: nil, limit: 0), ["p_limit": 1]))
+        #expect(try sends(SupabaseRows.ChangesArguments(after: nil, limit: 9_000), ["p_limit": 500]))
+    }
+
+    @Test("An empty page, and one whose cursor is still null, are read")
+    func emptyPage() throws {
+        let json = """
+            {"visits": [], "tombstones": [], "places": [], "profiles": [], "friendships": [], "next_cursor": null,
+             "has_more": false, "server_time": "2026-12-16T12:30:00+00:00"}
+            """
+        let changes = try SupabaseRows.changes(from: Data(json.utf8))
+        #expect(changes.visits.isEmpty && changes.nextCursor == nil && !changes.hasMore && changes.serverTime == Fixture.date(16, 18))
+    }
+
+    @Test("A place or a friendship of a kind this version doesn't know doesn't stop the page")
+    func unknownKinds() throws {
+        let json = """
+            {"visits": [], "tombstones": [],
+             "places": [{"id": "bbbbbbbb-0000-4000-8000-000000000009", "provider": "osm", "provider_place_id": "n42", "name": "Tea Point",
+                         "lat": 13.0, "lng": 80.2, "city": "chennai", "category": "tea_room"}],
+             "profiles": [],
+             "friendships": [{"user_id": "22222222-2222-4222-8222-222222222222", "status": "muted", "requested_by_me": true,
+                              "created_at": "2026-12-01T05:00:00+00:00", "accepted_at": null}],
+             "next_cursor": null, "has_more": false, "server_time": "2026-12-16T12:30:00Z"}
+            """
+        let changes = try SupabaseRows.changes(from: Data(json.utf8))
+        let place = try #require(changes.places.first).reference
+        #expect(place.provider == .manual && place.providerPlaceID == nil && place.name == "Tea Point" && place.placeCategory == .other)
+        #expect(changes.friendships.isEmpty)
+    }
+
+    @Test("Rows of profiles, of find_profiles and of blocked_profiles are read")
+    func people() throws {
+        let found = """
+            [{"id": "22222222-2222-4222-8222-222222222222", "handle": "bala_t", "display_name": "Bala", "avatar_path": null},
+             {"id": "33333333-3333-4333-8333-333333333333", "handle": "bala_two", "display_name": "Bala K",
+              "avatar_path": "33333333-3333-4333-8333-333333333333/avatar-Face0002.jpg"}]
+            """
+        let profiles = try SupabaseRows.profiles(from: Data(found.utf8))
+        #expect(profiles == [
+            SocialProfile(id: bala, handle: "bala_t", displayName: "Bala"),
+            SocialProfile(
+                id: .init("33333333-3333-4333-8333-333333333333"), handle: "bala_two", displayName: "Bala K",
+                avatarPath: "33333333-3333-4333-8333-333333333333/avatar-Face0002.jpg"
+            ),
+        ])
+        // Someone signed in who hasn't made a profile yet: no row.
+        #expect(try SupabaseRows.profiles(from: Data("[]".utf8)).isEmpty)
+
+        let blocked = """
+            [{"id": "22222222-2222-4222-8222-222222222222", "handle": "bala_t", "display_name": "Bala",
+              "blocked_at": "2026-12-16T12:30:00.25+00:00"}]
+            """
+        let list = try SupabaseRows.blocked(from: Data(blocked.utf8))
+        #expect(list.map(\.id) == [bala] && list.first?.handle == "bala_t" && list.first?.displayName == "Bala")
+        #expect(isClose(try #require(list.first).blockedAt, to: Fixture.date(16, 18).addingTimeInterval(0.25)))
+    }
+
+    @Test("The one-word answers are read: a place's id, pending or accepted, and whether a friend was removed")
+    func scalars() throws {
+        #expect(try SupabaseRows.placeID(from: Data("\"bbbbbbbb-0000-4000-8000-000000000001\"".utf8)) == placeID)
+        #expect(try SupabaseRows.placeID(from: Data("\"BBBBBBBB-0000-4000-8000-000000000001\"".utf8)) == placeID)
+        #expect(throws: (any Error).self) { try SupabaseRows.placeID(from: Data("null".utf8)) }
+        #expect(throws: (any Error).self) { try SupabaseRows.placeID(from: Data("\"somewhere\"".utf8)) }
+        #expect(try SupabaseRows.friendStatus(from: Data("\"pending\"".utf8)) == .pending)
+        #expect(try SupabaseRows.friendStatus(from: Data("\"accepted\"".utf8)) == .accepted)
+        #expect(try SupabaseRows.removed(from: Data("true".utf8)))
+        #expect(try !SupabaseRows.removed(from: Data("false".utf8)))
+    }
+
+    @Test("Something that isn't the answer is an error, never a half-read page")
+    func malformed() {
+        #expect(throws: (any Error).self) { try SupabaseRows.changes(from: Data("{\"visits\": []}".utf8)) }
+        #expect(throws: (any Error).self) { try SupabaseRows.changes(from: Data("<html>".utf8)) }
+        let badTime = Self.page.replacing("2026-12-16T12:30:00.654321+00:00", with: "yesterday")
+        #expect(throws: (any Error).self) { try SupabaseRows.changes(from: Data(badTime.utf8)) }
+        #expect(throws: (any Error).self) { try SupabaseRows.profiles(from: Data("{}".utf8)) }
+    }
+
+    // MARK: - Times
+
+    @Test("Postgres times are read with any number of digits, either separator and any offset", arguments: [
+        ("2026-12-15T07:30:00+00:00", 0.0),
+        ("2026-12-15T07:30:00Z", 0.0),
+        ("2026-12-15 07:30:00+00", 0.0),
+        ("2026-12-15T13:00:00+05:30", 0.0),
+        ("2026-12-15T13:00:00+0530", 0.0),
+        ("2026-12-15T02:30:00-05:00", 0.0),
+        ("2026-12-15T07:30:00.1+00:00", 0.1),
+        ("2026-12-15T07:30:00.123456+00:00", 0.123456),
+        ("2026-12-15T07:30:00.123456789Z", 0.123456789),
+        ("2026-12-15T07:30:59.999999+00:00", 59.999999),
+    ])
+    func times(text: String, seconds: Double) throws {
+        let date = try #require(SupabaseRows.date(text))
+        #expect(isClose(date, to: Fixture.date(15, 13).addingTimeInterval(seconds)))
+    }
+
+    @Test("What isn't a time is not read as one", arguments: [
+        "", "yesterday", "2026-12-15", "2026-12-15T07:30:00", "2026-13-15T07:30:00Z", "2026-12-15T25:30:00Z", "2026-12-15T07:30:00.Z",
+        "2026-12-15T07:30:00+00:00 and more", "infinity", "2026-12-15T07:30:00.1234567890Z",
+    ])
+    func notTimes(text: String) {
+        #expect(SupabaseRows.date(text) == nil)
+    }
+
+    @Test("The phone writes times in UTC with milliseconds, and reads its own writing")
+    func writtenTimes() throws {
+        #expect(SupabaseRows.text(Fixture.date(15, 13)) == "2026-12-15T07:30:00.000Z")
+        let odd = Fixture.date(15, 13).addingTimeInterval(1.25)
+        #expect(SupabaseRows.text(odd) == "2026-12-15T07:30:01.250Z")
+        #expect(SupabaseRows.date(SupabaseRows.text(odd)) == odd)
+        // Leap days and the far ends of the calendar land on the right day.
+        #expect(SupabaseRows.date("2028-02-29T00:00:00Z") == Date(timeIntervalSince1970: 1_835_395_200))
+        #expect(SupabaseRows.date("1970-01-01T00:00:00Z") == Date(timeIntervalSince1970: 0))
+        #expect(SupabaseRows.date("1969-12-31T23:59:59Z") == Date(timeIntervalSince1970: -1))
+    }
+
+    // MARK: - Writing
+
+    @Test("A profile goes up with the two confirmations and no picture")
+    func profileWrite() throws {
+        let draft = ProfileDraft(handle: " Asha_T ", displayName: " Asha ", adultConfirmedAt: Fixture.date(15, 13), consentAt: Fixture.date(15, 13, 1))
+        #expect(try sends(SupabaseRows.ProfileWrite(draft, userID: .init(asha.rawValue.uppercased())), [
+            "id": asha.rawValue, "handle": "asha_t", "display_name": "Asha", "adult_confirmed_at": "2026-12-15T07:30:00.000Z",
+            "consent_at": "2026-12-15T07:31:00.000Z",
+        ]))
+    }
+
+    @Test("A place is told with all seven arguments, null where it has none")
+    func placeArguments() throws {
+        let nowhere = PlaceReference(provider: .manual, providerPlaceID: nil, name: "Kaapi Kiosk", coordinate: Spots.mylapore, category: "cafe")
+        #expect(try sends(SupabaseRows.PlaceArguments(nowhere), [
+            "p_provider": "manual", "p_provider_place_id": NSNull(), "p_name": "Kaapi Kiosk", "p_lat": 13.0339, "p_lng": 80.2676,
+            "p_city": NSNull(), "p_category": "cafe",
+        ]))
+        // The journal works a place's city out from where it is.
+        #expect(SupabaseRows.PlaceArguments(PlaceReference(Spots.kiosk)).city == "chennai")
+        // A starter place is its identifier and six nulls: the server has the rest, and takes it from no phone.
+        let seed = SeedPlace(id: "che_0007", name: "Kaapi  Kiosk\n", category: .cafe, coordinate: Spots.mylapore, city: .chennai).place(now: Fixture.now)
+        let bare: [String: Any] = [
+            "p_provider": "seed", "p_provider_place_id": "che_0007", "p_name": NSNull(), "p_lat": NSNull(), "p_lng": NSNull(), "p_city": NSNull(),
+            "p_category": NSNull(),
+        ]
+        #expect(try sends(SupabaseRows.PlaceArguments(PlaceReference(seed)), bare))
+        let served = PlaceReference(provider: .seed, providerPlaceID: "che_0007", name: "Kaapi Kiosk", coordinate: Spots.mylapore, city: "chennai", category: "cafe")
+        #expect(try sends(SupabaseRows.PlaceArguments(served), bare))
+        // An Apple place is its identifier and city, even from a reference that holds more: Apple's name and spot are never sent.
+        let apple = PlaceReference(provider: .apple, providerPlaceID: "I63802885C8189B2B", name: "Apple's Name", coordinate: Spots.mylapore, city: "Chennai ", category: "Cafe")
+        #expect(try sends(SupabaseRows.PlaceArguments(apple), [
+            "p_provider": "apple", "p_provider_place_id": "I63802885C8189B2B", "p_name": NSNull(), "p_lat": NSNull(), "p_lng": NSNull(),
+            "p_city": "chennai", "p_category": NSNull(),
+        ]))
+        let found = Place(name: "Apple's Name", coordinate: Spots.mylapore, category: .cafe, origin: .apple, appleID: "I63802885C8189B2B", createdAt: Fixture.now)
+        #expect(SupabaseRows.PlaceArguments(PlaceReference(found)) == SupabaseRows.PlaceArguments(apple))
+        // A city or a kind the column would refuse is left out; the place still goes up.
+        let odd = PlaceReference(provider: .manual, providerPlaceID: "x", name: "Stall", coordinate: Spots.mylapore, city: "Chennai-600004", category: "café")
+        #expect(SupabaseRows.PlaceArguments(odd).city == nil && SupabaseRows.PlaceArguments(odd).category == nil)
+        #expect(SupabaseRows.PlaceArguments(odd).providerPlaceID == nil)
+    }
+
+    @Test("A visit goes up with exactly the eleven columns the phone may write, deleted_at null, and a spot and label only at an Apple place")
+    func visitWrite() throws {
+        #expect(try sends(SupabaseRows.VisitWrite(upload, userID: asha, placeID: placeID), [
+            "id": visitID.rawValue, "user_id": asha.rawValue, "place_id": placeID.rawValue, "visited_at": "2026-12-15T07:30:00.000Z",
+            "note": "Filter coffee", "photo_path": "\(asha.rawValue)/\(visitID.rawValue)-k3Jx9QpL.jpg",
+            "thumb_path": "\(asha.rawValue)/\(visitID.rawValue)-k3Jx9QpL-t.jpg", "lat": NSNull(), "lng": NSNull(), "place_label": NSNull(),
+            "deleted_at": NSNull(),
+        ]))
+        // Where the user's own photo was taken, and the name they typed.
+        let spot = Spots.mylapore.moved(north: 40)
+        let corner = VisitUpload(
+            id: visitID, place: PlaceReference(provider: .apple, providerPlaceID: "I63802885C8189B2B", city: "chennai"), visitedAt: upload.visitedAt,
+            photoPath: upload.photoPath, thumbPath: upload.thumbPath, coordinate: spot, placeLabel: "  My   corner "
+        )
+        let sent = try object(SupabaseRows.VisitWrite(corner, userID: asha, placeID: placeID))
+        #expect(sent["lat"] as? Double == spot.latitude && sent["lng"] as? Double == spot.longitude && sent["place_label"] as? String == "My corner")
+        // Put on a visit anywhere else by hand, they are still not sent.
+        var forged = upload
+        (forged.latitude, forged.longitude, forged.placeLabel) = (13, 80, "Renamed")
+        let kept = try object(SupabaseRows.VisitWrite(forged, userID: asha, placeID: placeID))
+        #expect(kept["lat"] is NSNull && kept["lng"] is NSNull && kept["place_label"] is NSNull)
+        var quiet = upload
+        quiet.note = " \n "
+        #expect(try object(SupabaseRows.VisitWrite(quiet, userID: asha, placeID: placeID))["note"] is NSNull)
+        // An identifier in capitals is sent in lowercase: the photo paths are checked against it.
+        let loud = VisitUpload(id: .init(visitID.rawValue.uppercased()), place: upload.place, visitedAt: upload.visitedAt, photoPath: upload.photoPath, thumbPath: upload.thumbPath)
+        #expect(SupabaseRows.VisitWrite(loud, userID: .init(asha.rawValue.uppercased()), placeID: placeID).id == visitID.rawValue)
+        #expect(SupabaseRows.VisitWrite(loud, userID: .init(asha.rawValue.uppercased()), placeID: placeID).userID == asha.rawValue)
+    }
+
+    @Test("A tombstone sets deleted_at and nothing else, on the row with this id and user")
+    func visitRemoval() throws {
+        let removal = SupabaseRows.VisitRemoval(upload.tombstone, userID: asha, at: Fixture.date(16, 18))
+        #expect(try sends(removal, ["deleted_at": "2026-12-16T12:30:00.000Z"]))
+        #expect(removal.id == visitID.rawValue && removal.userID == asha.rawValue)
+    }
+
+    @Test("Notes, names and reasons are cut to what the server counts, which is code points")
+    func limits() throws {
+        let flags = String(repeating: "🇮🇳", count: 200)
+        var long = upload
+        long.note = flags
+        let note = try #require(SupabaseRows.VisitWrite(long, userID: asha, placeID: placeID).note)
+        #expect(note.unicodeScalars.count == 280 && note.count == 140 && note.last == "🇮🇳")
+        long.note = String(repeating: "a", count: 279) + "  b and more"
+        #expect(SupabaseRows.VisitWrite(long, userID: asha, placeID: placeID).note == String(repeating: "a", count: 279))
+
+        let name = String(repeating: "Kaapi ", count: 30)
+        let place = try #require(SupabaseRows.PlaceArguments(PlaceReference(provider: .manual, providerPlaceID: nil, name: name, coordinate: Spots.mylapore)).name)
+        #expect(place.unicodeScalars.count <= PlaceReference.nameLimit && place.hasPrefix("Kaapi Kaapi") && !place.hasSuffix(" "))
+        var labelled = VisitUpload(
+            id: visitID, place: PlaceReference(provider: .apple, providerPlaceID: "I63802885C8189B2B"), visitedAt: upload.visitedAt,
+            photoPath: upload.photoPath, thumbPath: upload.thumbPath
+        )
+        labelled.placeLabel = name
+        let label = try #require(SupabaseRows.VisitWrite(labelled, userID: asha, placeID: placeID).placeLabel)
+        #expect(label.unicodeScalars.count <= VisitUpload.labelLimit && label.hasPrefix("Kaapi Kaapi") && !label.hasSuffix(" "))
+
+        let reason = SupabaseRows.ReportArguments(.visit(visitID, reason: " " + String(repeating: "é", count: 600)))
+        #expect(reason.reason.unicodeScalars.count == SocialReport.reasonLimit)
+    }
+
+    @Test("Paws, device tokens and the arguments of every function have the server's names")
+    func smallWrites() throws {
+        #expect(try sends(SupabaseRows.ReactionWrite(ReactionChange(visitID: visitID), userID: bala), [
+            "visit_id": visitID.rawValue, "user_id": bala.rawValue, "kind": "paw",
+        ]))
+        let registration = PushRegistration(deviceID: "device-0001", token: Data(repeating: 0xAB, count: 32), environment: .sandbox)
+        #expect(try sends(SupabaseRows.PushTokenWrite(registration, userID: asha), [
+            "user_id": asha.rawValue, "device_id": "device-0001", "apns_token": String(repeating: "ab", count: 32), "environment": "sandbox",
+        ]))
+        #expect(try sends(SupabaseRows.HandlePrefix("@Ba"), ["handle_prefix": "@Ba"]))
+        #expect(try sends(SupabaseRows.Target(bala), ["target": bala.rawValue]))
+        #expect(try sends(SupabaseRows.Other(.init(bala.rawValue.uppercased())), ["other": bala.rawValue]))
+        #expect(try sends(SupabaseRows.ReportArguments(.visit(visitID, reason: " Not a place ")), [
+            "target_type": "visit", "target_id": visitID.rawValue, "reason": "Not a place",
+        ]))
+        #expect(try sends(SupabaseRows.ReportArguments(.profile(bala, reason: "Pretending")), [
+            "target_type": "profile", "target_id": bala.rawValue, "reason": "Pretending",
+        ]))
+        #expect(try sends(SupabaseRows.AppleTokenBody(authorizationCode: "made-up-code"), ["authorization_code": "made-up-code"]))
+        #expect(try sends(SupabaseRows.DeleteAccountBody(), ["confirm": "delete"]))
+    }
+
+    // MARK: - No money, no bank, no ledger
+
+    private var everythingSent: [(String, any Encodable)] {
+        [
+            ("profile", SupabaseRows.ProfileWrite(ProfileDraft(handle: "asha_t", displayName: "Asha", adultConfirmedAt: Fixture.now, consentAt: Fixture.now), userID: asha)),
+            ("place", SupabaseRows.PlaceArguments(PlaceReference(Spots.kiosk))),
+            ("visit", SupabaseRows.VisitWrite(upload, userID: asha, placeID: placeID)),
+            ("tombstone", SupabaseRows.VisitRemoval(upload.tombstone, userID: asha, at: Fixture.now)),
+            ("paw", SupabaseRows.ReactionWrite(ReactionChange(visitID: visitID), userID: asha)),
+            ("device", SupabaseRows.PushTokenWrite(PushRegistration(deviceID: "device-0001", token: Data(repeating: 1, count: 32), environment: .production), userID: asha)),
+            ("search", SupabaseRows.HandlePrefix("ba")),
+            ("target", SupabaseRows.Target(bala)),
+            ("other", SupabaseRows.Other(bala)),
+            ("report", SupabaseRows.ReportArguments(.visit(visitID, reason: "Not a place"))),
+            ("first read", SupabaseRows.ChangesArguments(after: nil, limit: 200)),
+            ("next read", SupabaseRows.ChangesArguments(after: SocialCursor(at: "2026-12-15T07:31:02.123457+00:00", id: visitID.rawValue), limit: 200)),
+            ("apple code", SupabaseRows.AppleTokenBody(authorizationCode: "made-up-code")),
+            ("delete", SupabaseRows.DeleteAccountBody()),
+        ]
+    }
+
+    @Test("Nothing sent to the server has a key for an amount, an account, a card, a shop's bank name, an email or a ledger entry")
+    func noMoneyKeys() throws {
+        var seen: Set<String> = []
+        for (name, value) in everythingSent {
+            let keys = try AmountWords.keys(of: value)
+            #expect(!keys.isEmpty, "\(name) encodes to nothing")
+            #expect(WireWords.found(in: keys).isEmpty, "\(name) has a key it must not have")
+            seen.formUnion(keys)
+        }
+        #expect(seen == [
+            "id", "handle", "display_name", "adult_confirmed_at", "consent_at", "p_provider", "p_provider_place_id", "p_name", "p_lat",
+            "p_lng", "p_city", "p_category", "user_id", "place_id", "visited_at", "note", "photo_path", "thumb_path", "lat", "lng", "place_label",
+            "deleted_at",
+            "visit_id", "kind", "device_id", "apns_token", "environment", "handle_prefix", "target", "other", "target_type", "target_id",
+            "reason", "p_cursor", "p_limit", "at", "authorization_code", "confirm",
+        ])
+        // Table, function and bucket names are checked the same way.
+        let names = SupabaseRows.Table.allCases.map(\.rawValue) + SupabaseRows.Function.allCases.map(\.rawValue)
+            + [SupabaseRows.bucket, SupabaseRows.profileColumns]
+        #expect(WireWords.found(in: names).isEmpty)
+        // The one "account" is the user's own on Daijin, in the name of the function that deletes it.
+        #expect(SupabaseRows.EdgeFunction.allCases.map(\.rawValue) == ["apple-token", "delete-account"])
+        // And nothing the phone reads back is named after one either.
+        let read = try JSONSerialization.jsonObject(with: Data(Self.page.utf8))
+        #expect(WireWords.found(in: Self.keys(in: read)).isEmpty)
+    }
+
+    private static func keys(in object: Any) -> Set<String> {
+        if let dictionary = object as? [String: Any] {
+            return dictionary.reduce(into: Set(dictionary.keys)) { $0.formUnion(keys(in: $1.value)) }
+        }
+        return (object as? [Any])?.reduce(into: Set<String>()) { $0.formUnion(keys(in: $1)) } ?? []
+    }
+
+    // MARK: - Held against the SQL
+
+    private static let backend = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appending(path: "backend/supabase")
+
+    /// Every migration, in order, as one text.
+    private static func sql() throws -> String {
+        let folder = backend.appending(path: "migrations")
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "sql" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
+    }
+
+    /// The argument names of the newest definition of a public function.
+    private static func arguments(of function: String, in sql: String) throws -> [String] {
+        let pattern = try Regex("create (?:or replace )?function public\\.\(function)\\(([^)]*)\\)").dotMatchesNewlines()
+        let list = try #require(sql.matches(of: pattern).last?.output[1].substring)
+        return list.split(separator: ",").compactMap { $0.split(whereSeparator: \.isWhitespace).first.map(String.init) }
+    }
+
+    /// The names in `returns table (...)` of a public function.
+    private static func resultColumns(of function: String, in sql: String) throws -> Set<String> {
+        let pattern = try Regex("function public\\.\(function)\\([^)]*\\)\\s*returns table \\(([^)]*)\\)").dotMatchesNewlines()
+        let list = try #require(sql.matches(of: pattern).last?.output[1].substring)
+        return Set(list.split(separator: ",").compactMap { $0.split(whereSeparator: \.isWhitespace).first.map(String.init) })
+    }
+
+    /// The columns a signed-in user may insert or update in a table.
+    private static func granted(_ action: String, on table: String, in sql: String) throws -> Set<String> {
+        let pattern = try Regex("grant \(action) \\(([^)]*)\\)\\s+on public\\.\(table) to authenticated").dotMatchesNewlines()
+        // The newest grant is the one in force: a later migration takes the earlier one back and states it again.
+        let list = try #require(sql.matches(of: pattern).last?.output[1].substring)
+        return Set(list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+    }
+
+    @Test("The pretend server's limits, word lists and waits are the ones in the migrations")
+    func scriptedServerMatchesTheSQL() throws {
+        // Comments set aside: one of them shows how to add a word.
+        let sql = try Self.sql().split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.drop(while: \.isWhitespace).hasPrefix("--") }.joined(separator: "\n")
+
+        let rows = try #require(sql.components(separatedBy: "insert into private.limits (name, value) values").last?.components(separatedBy: ";").first)
+        var limits: [String: Int] = [:]
+        for match in rows.matches(of: /\('([a-z_]+)',\s*(\d+)\)/) { limits[String(match.1)] = Int(match.2) }
+        #expect(limits == ScriptedSocial.Limits.standard.byName && limits.count == 7)
+
+        // Every word of every insert, the first kind given winning as `on conflict do nothing` has it, then the one change of kind.
+        var kinds: [String: String] = [:]
+        for part in sql.components(separatedBy: "insert into private.banned_words (word, kind) values").dropFirst() {
+            for match in (part.components(separatedBy: ";").first ?? "").matches(of: /\('([a-z0-9]+)',\s*'([a-z]+)'\)/) {
+                kinds[String(match.1)] = kinds[String(match.1)] ?? String(match.2)
+            }
+        }
+        for match in sql.matches(of: /update private\.banned_words set kind = '([a-z]+)' where word = '([a-z0-9]+)'/) {
+            kinds[String(match.2)] = String(match.1)
+        }
+        func words(_ kind: String) -> Set<String> { Set(kinds.filter { $0.value == kind }.keys) }
+        #expect(words("reserved") == ScriptedSocial.reservedWords)
+        #expect(words("exact") == ScriptedSocial.exactWords)
+        #expect(words("blocked") == ScriptedSocial.blockedWords)
+        #expect(words("allowed") == ScriptedSocial.allowedWords)
+        #expect(Set(kinds.values) == ["reserved", "exact", "blocked", "allowed"])
+
+        // Text is folded the same way before it is looked at.
+        #expect(sql.contains("'ABCDEFGHIJKLMNOPQRSTUVWXYZ0134578@$!'") && sql.contains("'abcdefghijklmnopqrstuvwxyz' || 'o' || one || 'eastbasi'"))
+        #expect(sql.contains("'[^a-z]', '', 'g'"))
+        #expect(ScriptedSocial.fold("D4!J1N_0ff1c!al 578 ÀB", one: "i") == "daijinofficialstbb")
+        #expect(ScriptedSocial.fold("he1p", one: "l") == "help")
+
+        // The waits and distances.
+        #expect(ScriptedSocial.visibilityDelay == 7_200)
+        #expect(sql.contains("new.visible_at := greatest(new.visited_at, new.created_at, new.photo_changed_at) + interval '2 hours'"))
+        #expect(sql.contains("statement_timestamp() - interval '2 hours'"))
+        #expect(sql.contains("check (char_length(place_label) between 1 and \(VisitUpload.labelLimit))"))
+        #expect(SocialSync.fullReadAfter < Double(ScriptedSocial.Limits.standard.tombstoneDays) * 86_400)
+    }
+
+    @Test("Every function the phone calls exists in the migrations with exactly the argument names the phone sends")
+    func argumentsMatchTheSQL() throws {
+        let sql = try Self.sql()
+        let sent: [(SupabaseRows.Function, any Encodable)] = [
+            (.upsertPlace, SupabaseRows.PlaceArguments(PlaceReference(Spots.kiosk))),
+            (.findProfiles, SupabaseRows.HandlePrefix("ba")),
+            (.requestFriend, SupabaseRows.Target(bala)),
+            (.blockUser, SupabaseRows.Target(bala)),
+            (.unblockUser, SupabaseRows.Target(bala)),
+            (.acceptFriend, SupabaseRows.Other(bala)),
+            (.removeFriend, SupabaseRows.Other(bala)),
+            (.report, SupabaseRows.ReportArguments(.visit(visitID, reason: "Not a place"))),
+            (.changesSince, SupabaseRows.ChangesArguments(after: SocialCursor(at: "1", id: "2"), limit: 200)),
+        ]
+        for (function, value) in sent {
+            let keys = Set(try #require(try object(value).allKeys as? [String]))
+            #expect(keys == Set(try Self.arguments(of: function.rawValue, in: sql)), "\(function.rawValue)")
+        }
+        #expect(try Self.arguments(of: SupabaseRows.Function.blockedProfiles.rawValue, in: sql).isEmpty)
+        #expect(Set(sent.map(\.0)).union([.blockedProfiles]) == Set(SupabaseRows.Function.allCases))
+        // And a signed-in user is allowed to call each of them.
+        let grants = try #require(sql.components(separatedBy: "grant execute on function").dropFirst().first { $0.contains("to authenticated, service_role") })
+        for function in SupabaseRows.Function.allCases {
+            #expect(grants.contains("public.\(function.rawValue)("), "\(function.rawValue)")
+        }
+    }
+
+    @Test("Every column the phone writes is one the migrations let a signed-in user write")
+    func columnsMatchTheSQL() throws {
+        let sql = try Self.sql()
+        func keys(_ value: some Encodable) throws -> Set<String> { Set(try #require(try object(value).allKeys as? [String])) }
+
+        let draft = ProfileDraft(handle: "asha_t", displayName: "Asha", adultConfirmedAt: Fixture.now, consentAt: Fixture.now)
+        let profile = try keys(SupabaseRows.ProfileWrite(draft, userID: asha))
+        #expect(profile.isSubset(of: try Self.granted("insert", on: "profiles", in: sql)))
+        #expect(profile.isSubset(of: try Self.granted("update", on: "profiles", in: sql)))
+        #expect(profile.union(["avatar_path"]) == (try Self.granted("insert", on: "profiles", in: sql)))
+
+        let visit = try keys(SupabaseRows.VisitWrite(upload, userID: asha, placeID: placeID))
+        #expect(visit == (try Self.granted("insert", on: "visits", in: sql)))
+        #expect(visit == (try Self.granted("update", on: "visits", in: sql)))
+        #expect(try keys(SupabaseRows.VisitRemoval(upload, userID: asha, at: Fixture.now)).isSubset(of: try Self.granted("update", on: "visits", in: sql)))
+
+        #expect(try keys(SupabaseRows.ReactionWrite(ReactionChange(visitID: visitID), userID: asha)) == (try Self.granted("insert", on: "reactions", in: sql)))
+        let registration = PushRegistration(deviceID: "device-0001", token: Data(repeating: 1, count: 32), environment: .sandbox)
+        let token = try keys(SupabaseRows.PushTokenWrite(registration, userID: asha))
+        #expect(token == (try Self.granted("insert", on: "push_tokens", in: sql)))
+        #expect(token == (try Self.granted("update", on: "push_tokens", in: sql)))
+
+        // What an upsert is matched on is the table's own key.
+        #expect(sql.contains("id uuid primary key references auth.users (id)") && sql.contains("id uuid primary key,"))
+        #expect(sql.contains("primary key (visit_id, user_id)") && sql.contains("primary key (user_id, device_id)"))
+        #expect(SupabaseRows.Table.reactions.conflictColumns == "visit_id,user_id" && SupabaseRows.Table.pushTokens.conflictColumns == "user_id,device_id")
+        for table in SupabaseRows.Table.allCases {
+            #expect(sql.contains("create table public.\(table.rawValue) ("), "\(table.rawValue)")
+        }
+    }
+
+    @Test("Every key the phone reads is one the migrations write, and the bucket is the one they make")
+    func answersMatchTheSQL() throws {
+        let sql = try Self.sql()
+        let sync = try #require(sql.components(separatedBy: "function public.changes_since(").last)
+        let page = try #require(try JSONSerialization.jsonObject(with: Data(Self.page.utf8)) as? [String: Any])
+        for key in Self.keys(in: page) {
+            #expect(sync.contains("'\(key)'"), "changes_since never writes \(key)")
+        }
+        #expect(try Self.resultColumns(of: "find_profiles", in: sql) == Set(SupabaseRows.profileColumns.split(separator: ",").map(String.init)))
+        #expect(try Self.resultColumns(of: "blocked_profiles", in: sql) == ["id", "handle", "display_name", "blocked_at"])
+        #expect(sql.contains("values ('\(SupabaseRows.bucket)', '\(SupabaseRows.bucket)', false, \(SocialPaths.photoByteLimit), array['\(SupabaseRows.photoContentType)'])"))
+        // The server's limits are the ones the phone cuts to.
+        #expect(sql.contains("check (char_length(note) <= \(VisitUpload.noteLimit))"))
+        #expect(sql.contains("char_length(name) between 1 and \(PlaceReference.nameLimit)"))
+        #expect(sql.contains("char_length(reason) between 1 and \(SocialReport.reasonLimit)"))
+
+        // The two functions outside the database take the bodies the phone sends.
+        let functions = Self.backend.appending(path: "functions")
+        let appleToken = try String(contentsOf: functions.appending(path: "\(SupabaseRows.EdgeFunction.appleToken.rawValue)/handler.ts"), encoding: .utf8)
+        #expect(appleToken.contains("authorization_code?: unknown"))
+        let deleteAccount = try String(contentsOf: functions.appending(path: "\(SupabaseRows.EdgeFunction.deleteAccount.rawValue)/index.ts"), encoding: .utf8)
+        #expect(deleteAccount.contains("?.confirm !== 'delete'"))
+    }
+
+    // MARK: - Sign in with Apple
+
+    private func token(claims: String) -> String {
+        func part(_ text: String) -> String {
+            Data(text.utf8).base64EncodedString().replacing("+", with: "-").replacing("/", with: "_").replacing("=", with: "")
+        }
+        return "\(part("{\"alg\":\"RS256\",\"kid\":\"made-up\"}")).\(part(claims)).made-up-signature"
+    }
+
+    @Test("An identity token that carries an email address is noticed, so it is never passed on")
+    func emailInTheToken() {
+        let plain = "{\"iss\":\"https://appleid.apple.com\",\"aud\":\"com.example.app\",\"sub\":\"000123.made-up\",\"nonce\":\"abc\"}"
+        #expect(!AppleCredential(identityToken: token(claims: plain), nonce: "n").identityTokenCarriesEmail)
+        let withEmail = "{\"iss\":\"https://appleid.apple.com\",\"sub\":\"000123.made-up\",\"email\":\"someone@privaterelay.example\",\"email_verified\":true}"
+        #expect(AppleCredential(identityToken: token(claims: withEmail), nonce: "n").identityTokenCarriesEmail)
+        // Odd lengths of the middle part, which need padding put back, are read too.
+        for filler in ["", "a", "ab", "abc"] {
+            let padded = "{\"sub\":\"\(filler)\",\"email\":\"x@example.test\"}"
+            #expect(AppleCredential(identityToken: token(claims: padded), nonce: "n").identityTokenCarriesEmail)
+        }
+        #expect(!AppleCredential(identityToken: token(claims: "{\"sub\":\"1\",\"email\":\"\"}"), nonce: "n").identityTokenCarriesEmail)
+        #expect(!AppleCredential(identityToken: "not a token", nonce: "n").identityTokenCarriesEmail)
+        #expect(!AppleCredential(identityToken: "", nonce: "n").identityTokenCarriesEmail)
+    }
+
+    // MARK: - What went wrong
+
+    @Test("The server's codes become the five things the app can act on", arguments: [
+        ("28000", SocialError.signedOut),  // not_signed_in
+        ("PGRST301", .signedOut),  // the session's token is no longer taken
+        ("42501", .refused),  // profile_required, or a row rule
+        ("23514", .refused),  // handle_not_allowed, note_not_allowed, visited_at_in_future, a shape check
+        ("22023", .refused),  // cannot_friend_self, reason_required, unknown_provider, a name sent with a starter or Apple place
+        ("54000", .refused),  // too_many_today, asked_recently
+        ("23503", .refused),
+        ("PGRST202", .refused),  // no such function: the migrations aren't applied
+        ("P0002", .notFound),  // profile_not_found, request_not_found, target_not_found
+        ("PGRST116", .notFound),
+        ("23505", .conflict),  // a handle someone has
+        ("57014", .offline),  // the statement took too long
+        ("53300", .offline),
+        ("08006", .offline),
+        ("40001", .offline),
+        ("PGRST002", .offline),
+        ("", .offline),
+    ])
+    func databaseCodes(code: String, expected: SocialError) {
+        #expect(SupabaseFailure.database(code: code) == expected)
+    }
+
+    @Test("A paw on a visit that is gone, hidden or no longer this user's to see is not found; other statuses and words map plainly")
+    func otherFailures() {
+        #expect(SupabaseFailure.database(code: nil) == .offline)
+        #expect(SupabaseFailure.paw(code: "42501") == .notFound)
+        #expect(SupabaseFailure.paw(code: "23503") == .refused && SupabaseFailure.paw(code: "28000") == .signedOut)
+
+        #expect(SupabaseFailure.status(401) == .signedOut && SupabaseFailure.status(403) == .refused && SupabaseFailure.status(404) == .notFound)
+        #expect(SupabaseFailure.status(409) == .conflict && SupabaseFailure.status(413) == .refused && SupabaseFailure.status(429) == .offline)
+        #expect(SupabaseFailure.status(500) == .offline && SupabaseFailure.status(503) == .offline && SupabaseFailure.status(302) == .offline)
+
+        // Storage: a file already there, one that isn't, one too large, one outside the user's folder.
+        #expect(SupabaseFailure.storage(status: "409", word: "Duplicate") == .conflict)
+        #expect(SupabaseFailure.storage(status: "400", word: "Duplicate") == .conflict)
+        #expect(SupabaseFailure.storage(status: "404", word: "not_found") == .notFound)
+        #expect(SupabaseFailure.storage(status: "413", word: "Payload too large") == .refused)
+        #expect(SupabaseFailure.storage(status: "403", word: "Unauthorized") == .refused)
+        #expect(SupabaseFailure.storage(status: nil, word: nil) == .offline && SupabaseFailure.storage(status: "500", word: "Internal") == .offline)
+
+        // Auth: a token Apple or the server won't take is a refusal while signing in, the end of the session afterwards.
+        #expect(SupabaseFailure.auth(code: "bad_jwt", status: 400, signingIn: true) == .refused)
+        #expect(SupabaseFailure.auth(code: "provider_email_needs_verification", status: 422, signingIn: true) == .refused)
+        #expect(SupabaseFailure.auth(code: "unexpected_failure", status: 502, signingIn: true) == .offline)
+        #expect(SupabaseFailure.auth(code: "over_request_rate_limit", status: 429, signingIn: true) == .offline)
+        #expect(SupabaseFailure.auth(code: "refresh_token_not_found", status: 400, signingIn: false) == .signedOut)
+        #expect(SupabaseFailure.auth(code: "session_not_found", status: 403, signingIn: false) == .signedOut)
+        #expect(SupabaseFailure.auth(code: "user_banned", status: 403, signingIn: false) == .signedOut)
+        #expect(SupabaseFailure.auth(code: nil, status: 500, signingIn: false) == .offline)
+        #expect(SupabaseFailure.auth(code: "validation_failed", status: 422, signingIn: false) == .refused)
+    }
+}
