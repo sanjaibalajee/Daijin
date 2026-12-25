@@ -28,8 +28,8 @@ public struct LedgerFilter: Hashable, Sendable {
     /// Categories counted by the weekly flexible limit. Uncategorized purchases
     /// count, payments that may be transfers do not.
     public var flexibleOnly: Bool
-    /// Only the entries that paid for these visits. An entry behind two of them
-    /// is still one entry.
+    /// Only the entries that paid for these visits, and the refunds tied to
+    /// those entries. An entry behind two of them is still one entry.
     public var visitIDs: Set<Visit.ID>?
 
     public init(
@@ -107,7 +107,16 @@ public struct LedgerFilter: Hashable, Sendable {
         }
         if let visitIDs {
             let ids = visitIDs.sorted { $0.rawValue < $1.rawValue }
-            conditions.append(ids.isEmpty ? "0" : "e.id IN (SELECT entryID FROM visitLink WHERE visitID IN \(ids))")
+            // A refund is an entry of its own, tied to the purchase it gives back.
+            // Left out, a dinner refunded in full would still count on its place.
+            conditions.append(ids.isEmpty ? "0" : """
+                e.id IN (SELECT entryID FROM visitLink WHERE visitID IN \(ids))
+                OR e.id IN (
+                    SELECT r.fromEntryID FROM entryLink r
+                    WHERE r.kind = 'refundOf' AND r.state = 'accepted'
+                        AND r.toEntryID IN (SELECT entryID FROM visitLink WHERE visitID IN \(ids))
+                )
+                """)
         }
         return conditions.map { "(\($0))" as SQL }.joined(separator: " AND ")
     }

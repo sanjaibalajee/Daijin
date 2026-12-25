@@ -107,6 +107,27 @@ enum JournalSchema {
                 ) STRICT;
                 """)
         }
+        migrator.registerMigration("v2.pairing") { db in
+            try db.execute(sql: """
+                -- How a visit came by its payment, where that is not plain evidence:
+                -- 'keeper' for a tie the keeper worked out and checks on every run,
+                -- 'settled' when it is no longer the keeper's to decide.
+                ALTER TABLE visit ADD COLUMN pairing TEXT CHECK (pairing IN ('keeper', 'settled'));
+                -- A sweep passed this deleted visit: its delete can't be undone.
+                ALTER TABLE visit ADD COLUMN sweptAt TEXT;
+
+                -- A shop may be several places: one answer per branch.
+                CREATE TABLE shopBranch (
+                    merchantKey TEXT NOT NULL CHECK (merchantKey <> ''),
+                    placeID TEXT NOT NULL REFERENCES place(id) ON DELETE CASCADE,
+                    answeredAt TEXT NOT NULL,
+                    PRIMARY KEY (merchantKey, placeID)
+                ) STRICT;
+                INSERT INTO shopBranch SELECT merchantKey, placeID, answeredAt FROM shopPlace;
+                DROP TABLE shopPlace;
+                ALTER TABLE shopBranch RENAME TO shopPlace;
+                """)
+        }
         return migrator
     }
 

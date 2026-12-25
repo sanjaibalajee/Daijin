@@ -51,7 +51,10 @@ public final class JournalVault: Sendable {
     }
 
     /// Clears the demo. Real places and visits are out of reach by construction.
-    public func clearDemo() async throws {
+    /// Returns the files of photos taken while looking around the demo, for the
+    /// caller to remove now that no row names them. Sample pictures are not among them.
+    @discardableResult
+    public func clearDemo() async throws -> [String] {
         try await demo.eraseAllRecords()
     }
 

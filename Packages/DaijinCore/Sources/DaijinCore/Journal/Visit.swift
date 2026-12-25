@@ -73,6 +73,17 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
         case onlyMe
     }
 
+    /// How the visit came by its payment, where that is not plain evidence
+    /// such as the tap it was photographed after.
+    public enum Pairing: String, Codable, Sendable {
+        /// `JournalKeeper` tied it by the shop or by the clock. Checked again on
+        /// every run and taken back when it no longer holds.
+        case keeper
+        /// No longer the keeper's to decide: the user said which payment it
+        /// was, or that there is none.
+        case settled
+    }
+
     public let id: ID
     /// `nil` until the place is known.
     public var placeID: Place.ID?
@@ -84,6 +95,8 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
     /// The user set `audience`. Otherwise it follows the kind of place.
     public var isAudienceChosen: Bool
     public var moment: Moment?
+    /// `nil` while the payment behind it is evidence's or the keeper's to find.
+    public internal(set) var pairing: Pairing?
     public var createdAt: Date
     public var updatedAt: Date
     /// Deleted visits stay as a row, so their files can be swept and the delete
@@ -91,6 +104,28 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
     public var deletedAt: Date?
 
     public var isDeleted: Bool { deletedAt != nil }
+
+    /// The identifier of the visit `JournalKeeper` makes from a payment alone.
+    static func adopted(from entryID: LedgerEntry.ID) -> ID { ID(adoptedPrefix + entryID.rawValue) }
+    private static let adoptedPrefix = "pay."
+
+    /// Made by `JournalKeeper` from a payment alone, not by the user.
+    var isAdopted: Bool { origin == .payment && id.rawValue.hasPrefix(Self.adoptedPrefix) }
+
+    /// The entry an adopted visit was named after.
+    var adoptedEntryID: LedgerEntry.ID? {
+        isAdopted ? LedgerEntry.ID(String(id.rawValue.dropFirst(Self.adoptedPrefix.count))) : nil
+    }
+
+    /// A row that stands for a payment and nothing else: no photo of its own.
+    var isBare: Bool { origin == .payment && moment == nil }
+
+    /// Nothing on it is the user's: no photo, no note, no choice of who sees it
+    /// or of its payment, and no change since it was made. Only such a visit is
+    /// the keeper's to take away again.
+    var isUntouched: Bool {
+        moment == nil && note.isEmpty && !isAudienceChosen && pairing == nil && updatedAt == createdAt
+    }
 
     public init(
         id: ID = .make(),
@@ -133,6 +168,7 @@ extension Visit: FetchableRecord, PersistableRecord {
         origin = Origin(rawValue: row["origin"]) ?? .photo
         audience = Audience(rawValue: row["audience"]) ?? .onlyMe
         isAudienceChosen = row["audienceChosen"]
+        pairing = (row["pairing"] as String?).flatMap(Pairing.init(rawValue:))
         createdAt = row["createdAt"]
         updatedAt = row["updatedAt"]
         deletedAt = row["deletedAt"]
@@ -163,6 +199,7 @@ extension Visit: FetchableRecord, PersistableRecord {
         container["origin"] = origin.rawValue
         container["audience"] = audience.rawValue
         container["audienceChosen"] = isAudienceChosen
+        container["pairing"] = pairing?.rawValue
         container["fileName"] = moment?.fileName
         container["thumbName"] = moment?.thumbName
         container["pixelWidth"] = moment?.pixelWidth

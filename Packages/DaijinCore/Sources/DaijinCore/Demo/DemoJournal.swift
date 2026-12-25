@@ -14,8 +14,8 @@ enum DemoJournal {
         let weekStart = calendar.dateInterval(of: .weekOfYear, for: reference)?.start ?? reference
         let timed = stays.map { (stay: $0, startedAt: startedAt($0, weekStart: weekStart, calendar: calendar)) }
 
-        let isNew = try await journal.writer.write { db in
-            guard try Place.fetchCount(db) == 0 else { return false }
+        try await journal.writer.write { db in
+            guard try Place.fetchCount(db) == 0 else { return }
             for spot in spots {
                 let place = Place(
                     id: placeID(spot.key), name: spot.name, coordinate: Coordinate(latitude: spot.latitude, longitude: spot.longitude),
@@ -43,14 +43,13 @@ enum DemoJournal {
                     createdAt: startedAt
                 ).insert(db)
             }
-            return true
         }
 
-        // Tied when the journal is first filled, and again if that was cut short
-        // or the demo ledger was cleared by itself.
-        let isTied = try await !ledger.visitLinks().isEmpty
-        guard isNew || !isTied else { return }
-        for stay in stays {
+        // Each visit that lacks its payment is tied, one by one: when the journal
+        // is first filled, when that was cut short after any of them, and when
+        // the demo ledger was cleared and loaded by itself.
+        let tied = Set(try await ledger.visitLinks().map(\.visitID))
+        for stay in stays where !tied.contains(visitID(stay.id)) {
             guard let payment = stay.payment else { continue }
             do {
                 try await ledger.linkVisit(visitID(stay.id), to: .init("demo.\(payment)"), now: reference)

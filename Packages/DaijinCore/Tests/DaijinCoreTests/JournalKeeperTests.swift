@@ -108,7 +108,7 @@ struct JournalKeeperTests {
             try await journal.openWindow(CaptureWindow(sourceItemID: "t1", openedAt: paidAt))
             let shot = try await photo(journal, paidAt + 120, at: Spots.kiosk.id, window: "t1")
             // Another payment half an hour later, which the clock alone would pair.
-            let other = try await paid(ledger, "m1", at: paidAt + 1_800)
+            let other = try await paid(ledger, "m1", "HILL VIEW RESTAURANT", at: paidAt + 1_800)
             #expect(try await JournalKeeper.run(journal: journal, ledger: ledger, now: paidAt + 3_600).isEmpty)
 
             if arrives {
@@ -270,7 +270,7 @@ struct JournalKeeperTests {
         // Stopped after the journal's half: the next run finishes it and adds nothing.
         let again = try await typed(ledger, "Kaapi Kiosk", at: Fixture.date(15, 9))
         try await journal.addVisit(id: bare(again), at: Spots.kiosk.id, startedAt: Fixture.date(15, 9), origin: .payment, now: Fixture.now)
-        #expect(try await JournalKeeper.adoptPayments(journal: journal, ledger: ledger, catalogue: catalogue, now: Fixture.now) == [bare(again)])
+        #expect(try await JournalKeeper.adoptPayments(journal: journal, ledger: ledger, catalogue: catalogue, now: Fixture.now).adopted == [bare(again)])
         #expect(try await live(journal) == [bare(again), bare(starter)])
         #expect(try await links(ledger)[bare(again)] == again)
     }
@@ -300,7 +300,7 @@ struct JournalKeeperTests {
 
     // MARK: - Undo
 
-    @Test("Deleting a payment leaves its visit unpaid, and undoing the delete pays for it again")
+    @Test("Deleting a payment leaves its photo unpaid and takes away the row that only stood for it, and undo brings both back")
     func undoOfADelete() async throws {
         let journal = try await JournalStore.fixture(), ledger = try await WalletLedgerTests.store()
         let paidAt = Fixture.date(15, 13)
@@ -315,13 +315,14 @@ struct JournalKeeperTests {
 
         let first = try await ledger.delete(tapped), second = try await ledger.delete(lunch)
         #expect(try await ledger.visitLinks().isEmpty)
-        #expect(try await JournalKeeper.run(journal: journal, ledger: ledger, now: paidAt + 900).isEmpty)
-        #expect(try await live(journal) == [shot, bare(lunch)])
+        #expect(try await JournalKeeper.run(journal: journal, ledger: ledger, now: paidAt + 900) == Changes(removed: [bare(lunch)]))
+        #expect(try await live(journal) == [shot])
         #expect(try await ledger.visitPayments(for: [shot, bare(lunch)]).isEmpty)
 
         try await ledger.undo(second.undo)
         try await ledger.undo(first.undo)
         #expect(try await links(ledger) == [shot: tapped, bare(lunch): lunch])
+        #expect(try await JournalKeeper.run(journal: journal, ledger: ledger, now: paidAt + 1_200) == Changes(adopted: [bare(lunch)]))
         #expect(try await JournalKeeper.run(journal: journal, ledger: ledger, now: paidAt + 1_200).isEmpty)
         #expect(try await live(journal) == [shot, bare(lunch)])
         #expect(try await ledger.visitSpending(for: [shot, bare(lunch)]) == SpendingTotal(confirmed: .inr(paise: 640_00), awaiting: .inr(paise: 180_00)))

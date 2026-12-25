@@ -127,6 +127,32 @@ public final class JournalStore: Sendable {
         try await writer.read { db in try Self.liveVisits(db) }
     }
 
+    /// Every visit, deleted ones too, for `JournalKeeper`.
+    func allVisits() async throws -> [Visit] {
+        try await writer.read { db in try Visit.order(Column("id")).fetchAll(db) }
+    }
+
+    /// Says whose the visit's payment is to decide. Not a change the user made,
+    /// so `updatedAt` stays.
+    func setPairing(_ pairing: Visit.Pairing?, for id: Visit.ID) async throws {
+        try await writer.write { db in
+            try db.execute(sql: "UPDATE visit SET pairing = ? WHERE id = ? AND deletedAt IS NULL", arguments: [pairing?.rawValue, id])
+        }
+    }
+
+    /// Takes away a row that stood for a payment and had no photo: for
+    /// `JournalKeeper`, when the payment has another visit or is no visit after
+    /// all. Nothing is left behind, so the payment can be taken in again.
+    @discardableResult
+    func removeBareVisit(_ id: Visit.ID) async throws -> Bool {
+        try await writer.write { db in
+            try db.execute(
+                sql: "DELETE FROM visit WHERE id = ? AND origin = 'payment' AND fileName IS NULL AND deletedAt IS NULL", arguments: [id]
+            )
+            return db.changesCount > 0
+        }
+    }
+
     /// Attaches the photo, or replaces the one there. The files of a replaced
     /// photo are queued for sweeping.
     @discardableResult
@@ -185,8 +211,21 @@ public final class JournalStore: Sendable {
 
     // MARK: - Delete
 
+    // Rows and files are changed in this order, so that no visit on screen ever
+    // points at a file that is gone:
+    //
+    // - Deleting: `deleteVisit` first. The files stay on disk, queued. Later,
+    //   `filesToSweep` hands their names out and in the same write ends every
+    //   undo of a delete that old. Only then are the files removed, and
+    //   `didSweep` says so. Stopped anywhere, the next sweep names them again.
+    // - Clearing the sample or erasing: `eraseAllRecords` returns the names of
+    //   the files its rows referred to as it removes the rows. The files are
+    //   removed after that, never before.
+    // - Adding: the files are written before `addVisit` or `setMoment` names them.
+
     /// Takes a visit out of every screen. Its row and files stay for now: the
-    /// files are queued for `filesToSweep`, and `undo` brings the visit back.
+    /// files are queued for `filesToSweep`, and `undo` brings the visit back
+    /// until a sweep passes it.
     public func deleteVisit(_ id: Visit.ID, now: Date = .now) async throws -> JournalUndo {
         try await writer.write { db in
             guard var visit = try Visit.fetchOne(db, key: id), !visit.isDeleted else { throw JournalError.visitNotFound }
@@ -194,16 +233,21 @@ public final class JournalStore: Sendable {
             visit.updatedAt = now
             try visit.update(db)
             if let moment = visit.moment { try Self.discard(moment, keeping: nil, now: now, db) }
-            return JournalUndo(visitID: id, deletedAt: now)
+            // The file keeps milliseconds. `undo` compares with what is stored,
+            // not with the clock's finer reading.
+            guard let stored = try Visit.fetchOne(db, key: id)?.deletedAt else { throw JournalError.visitNotFound }
+            return JournalUndo(visitID: id, deletedAt: stored)
         }
     }
 
-    /// Brings a deleted visit back, with its photo if that wasn't swept yet.
+    /// Brings a deleted visit back with its photo. Refused once `filesToSweep`
+    /// has handed the delete's files out, and when the visit was deleted again
+    /// since.
     public func undo(_ undo: JournalUndo, now: Date = .now) async throws {
         try await writer.write { db in
-            guard var visit = try Visit.fetchOne(db, key: undo.visitID), visit.deletedAt == undo.deletedAt else {
-                throw JournalError.changedSinceUndo
-            }
+            guard var visit = try Visit.fetchOne(db, key: undo.visitID), visit.deletedAt == undo.deletedAt,
+                  try Bool.fetchOne(db, sql: "SELECT sweptAt IS NULL FROM visit WHERE id = ?", arguments: [undo.visitID]) == true
+            else { throw JournalError.changedSinceUndo }
             visit.deletedAt = nil
             visit.updatedAt = now
             try visit.update(db)
@@ -211,16 +255,31 @@ public final class JournalStore: Sendable {
         }
     }
 
-    /// Photo files nothing shows any more, queued before `moment`. Giving undo
-    /// its time is the caller's choice of `moment`.
+    /// Hands out the photo files nothing shows any more, queued up to `moment`,
+    /// for the caller to remove from disk. Giving undo its time is the caller's
+    /// choice of `moment`.
+    ///
+    /// In the same write, every delete made up to `moment` becomes final: its
+    /// `JournalUndo` is refused from now on and the deleted row lets go of the
+    /// files. So a file named here can never be shown again. Remove the files
+    /// after this returns and then call `didSweep`; until then the same names
+    /// are handed out again.
     public func filesToSweep(discardedBefore moment: Date) async throws -> [String] {
-        try await writer.read { db in
-            try String.fetchAll(db, sql: "SELECT name FROM discardedFile WHERE discardedAt <= ? ORDER BY name", arguments: [moment])
+        try await writer.write { db in
+            let names = try String.fetchAll(db, sql: "SELECT name FROM discardedFile WHERE discardedAt <= ? ORDER BY name", arguments: [moment])
+            let passed = try Visit.filter(Column("deletedAt") != nil && Column("deletedAt") <= moment && Column("sweptAt") == nil).fetchAll(db)
+            for var visit in passed {
+                if let photo = visit.moment, names.contains(photo.fileName) || names.contains(photo.thumbName) {
+                    visit.moment = nil
+                    try visit.update(db)
+                }
+                try db.execute(sql: "UPDATE visit SET sweptAt = ? WHERE id = ?", arguments: [moment, visit.id])
+            }
+            return names
         }
     }
 
-    /// The caller removed these files. A deleted visit that is undone after
-    /// this comes back without its photo.
+    /// The caller removed these files from disk.
     public func didSweep(_ names: [String]) async throws {
         try await writer.write { db in
             try DiscardedFile.filter(names.contains(Column("name"))).deleteAll(db)
@@ -270,54 +329,74 @@ public final class JournalStore: Sendable {
     // MARK: - Remembered shops
 
     /// Keeps the user's answer to "which place is this shop?", by
-    /// `MerchantIdentity.key`. A later answer replaces an earlier one.
-    public func rememberShop(_ merchantKey: String, at placeID: Place.ID, now: Date = .now) async throws {
-        guard !merchantKey.isEmpty else { return }
-        try await writer.write { db in
+    /// `MerchantIdentity.key`. A shop with branches keeps one answer for each
+    /// place given; `PlaceMatcher` and `JournalKeeper` use an answer only where
+    /// it can mean one place. Returns `false` and keeps nothing for a payment
+    /// gateway or an empty key, which stand for many shops.
+    @discardableResult
+    public func rememberShop(_ merchantKey: String, at placeID: Place.ID, now: Date = .now) async throws -> Bool {
+        guard MerchantIdentity(name: merchantKey).canBeRemembered else { return false }
+        return try await writer.write { db in
             guard try Place.exists(db, key: placeID) else { throw JournalError.placeNotFound }
             try ShopPlace(merchantKey: merchantKey, placeID: placeID, answeredAt: now).save(db)
+            return true
         }
     }
 
-    public func forgetShop(_ merchantKey: String) async throws {
-        _ = try await writer.write { db in try ShopPlace.deleteOne(db, key: merchantKey) }
+    /// Takes back an answer: the one about `placeID`, or every answer for the
+    /// shop. For a correction, forget the wrong place and remember the right one.
+    public func forgetShop(_ merchantKey: String, at placeID: Place.ID? = nil) async throws {
+        _ = try await writer.write { db in
+            var answers = ShopPlace.filter(Column("merchantKey") == merchantKey)
+            if let placeID { answers = answers.filter(Column("placeID") == placeID) }
+            return try answers.deleteAll(db)
+        }
     }
 
-    public func rememberedShops() async throws -> [String: Place.ID] {
+    public func rememberedShops() async throws -> RememberedShops {
         try await writer.read { db in
-            Dictionary(uniqueKeysWithValues: try ShopPlace.fetchAll(db).map { ($0.merchantKey, $0.placeID) })
+            let answers = try ShopPlace.order(Column("answeredAt"), Column("placeID")).fetchAll(db)
+            return RememberedShops(Dictionary(grouping: answers, by: \.merchantKey).mapValues { $0.map(\.placeID) })
         }
     }
 
     // MARK: - Capture windows
 
-    /// Two reports this close together are one payment: the tap and the bank's
-    /// message about it.
-    static let samePayment: TimeInterval = 3 * 60
-
-    /// Opens the window for a payment and returns the one that is open for it.
-    /// The same item again changes nothing. A second report of the same payment
-    /// joins the window the first one opened, and adds what only it knows.
+    /// Opens the window for a payment, and says whether to ask for the photo.
+    ///
+    /// One payment is asked about once. The same item again, and a second
+    /// report of the same payment (within a few minutes, naming the same shop
+    /// or no shop) share the window the first one opened and never prompt,
+    /// whether that window is still open, was used or was sent away. Two
+    /// reports that name different shops are two payments with a window each.
+    ///
+    /// A later report adds where the tap was if the window doesn't know. It
+    /// never changes the window's shop: that a message came a minute after a
+    /// tap doesn't make it about the same shop.
+    ///
+    /// - Parameter now: A report that arrives after its half hour opens no prompt.
     @discardableResult
-    public func openWindow(_ window: CaptureWindow) async throws -> CaptureWindow {
+    public func openWindow(_ window: CaptureWindow, now: Date = .now) async throws -> WindowOpening {
         try await writer.write { db in
-            if let known = try CaptureWindow.fetchOne(db, key: window.sourceItemID) { return known }
-            let twin = try CaptureWindow
-                .filter(Column("visitID") == nil && Column("closedAt") == nil)
-                .filter((window.openedAt - Self.samePayment...window.openedAt + Self.samePayment).contains(Column("openedAt")))
-                .order(Column("openedAt"), Column("sourceItemID"))
-                .fetchOne(db)
+            if let known = try CaptureWindow.fetchOne(db, key: window.sourceItemID) {
+                return WindowOpening(window: known, shouldPrompt: false)
+            }
+            let around = window.openedAt - CaptureWindow.samePayment...window.openedAt + CaptureWindow.samePayment
+            let twin = try CaptureWindow.filter(around.contains(Column("openedAt"))).fetchAll(db)
+                .filter { $0.isSamePayment(as: window) }
+                .min {
+                    (abs($0.openedAt.timeIntervalSince(window.openedAt)), $0.sourceItemID) < (abs($1.openedAt.timeIntervalSince(window.openedAt)), $1.sourceItemID)
+                }
             guard var twin else {
                 try window.insert(db)
-                return window
+                return WindowOpening(window: window, shouldPrompt: window.isOpen(at: now))
             }
-            if twin.coordinate == nil {
+            if twin.coordinate == nil, window.coordinate != nil {
                 twin.coordinate = window.coordinate
                 twin.accuracy = window.accuracy
+                try twin.update(db)
             }
-            twin.merchantKey = twin.merchantKey ?? window.merchantKey
-            try twin.update(db)
-            return twin
+            return WindowOpening(window: twin, shouldPrompt: false)
         }
     }
 
@@ -354,6 +433,13 @@ public final class JournalStore: Sendable {
         }
     }
 
+    /// Windows that know where their tap was.
+    func windowsWithFix() async throws -> [CaptureWindow] {
+        try await writer.read { db in
+            try CaptureWindow.filter(Column("latitude") != nil && Column("longitude") != nil).order(Column("openedAt"), Column("sourceItemID")).fetchAll(db)
+        }
+    }
+
     func markWindowLinked(_ sourceItemID: String, now: Date) async throws {
         try await writer.write { db in
             try db.execute(
@@ -369,12 +455,24 @@ public final class JournalStore: Sendable {
 
     // MARK: - Erase
 
-    /// Removes every record from this journal only. Photo files are the
-    /// caller's to remove.
-    public func eraseAllRecords() async throws {
-        try await writer.write { db in try JournalSchema.deleteAllRecords(db) }
+    /// Removes every record from this journal only, and returns the names of
+    /// the photo files those records referred to: kept, replaced and deleted
+    /// ones alike, never a sample picture. The files are the caller's to remove,
+    /// and only after this returns, so nothing on screen loses its picture if
+    /// the erase fails.
+    @discardableResult
+    public func eraseAllRecords() async throws -> [String] {
+        let names = try await writer.write { db in
+            let kept = try Row.fetchAll(db, sql: "SELECT fileName, thumbName FROM visit WHERE fileName IS NOT NULL").flatMap { row in
+                [row["fileName"] as String?, row["thumbName"] as String?].compactMap { $0 }
+            }
+            let queued = try String.fetchAll(db, sql: "SELECT name FROM discardedFile")
+            try JournalSchema.deleteAllRecords(db)
+            return Set(kept + queued).filter { !$0.hasPrefix(Moment.samplePrefix) }.sorted()
+        }
         // As for the ledger: shrinking the file is housekeeping.
         try? await writer.vacuum()
+        return names
     }
 
     /// Everything stored, for comparing two journals.
@@ -392,9 +490,11 @@ public final class JournalStore: Sendable {
     }
 }
 
-/// Reverses one delete. Kept in memory only, as `LedgerUndo` is.
+/// Reverses one delete. Kept in memory only, as `LedgerUndo` is, and good
+/// until `JournalStore.filesToSweep` passes the delete it reverses.
 public struct JournalUndo: Sendable {
     public let visitID: Visit.ID
+    /// As the journal stored it.
     let deletedAt: Date
 }
 

@@ -145,4 +145,22 @@ struct DemoJournalTests {
             #expect(!visit.note.contains("₹") && !visit.note.contains { $0.isNumber })
         }
     }
+
+    @Test("A sample visit that lost its payment is tied again while the others keep theirs")
+    func tiedOneByOne() async throws {
+        let ledger = try LedgerVault.inMemory(now: Fixture.now).demo
+        let vault = try JournalVault.inMemory(now: Fixture.now)
+        try await vault.loadDemo(alongside: ledger, now: Fixture.now, calendar: Fixture.calendar)
+        func ties() async throws -> [Visit.ID: LedgerEntry.ID] {
+            Dictionary(uniqueKeysWithValues: try await ledger.visitLinks().map { ($0.visitID, $0.entryID) })
+        }
+        let whole = try await ties()
+        #expect(whole.count == 24)
+
+        // Stopped part of the way through: most visits tied, three not.
+        for visitID in whole.keys.sorted(by: { $0.rawValue < $1.rawValue }).prefix(3) { try await ledger.unlinkVisit(visitID) }
+        let journal = try await vault.loadDemo(alongside: ledger, now: Fixture.now, calendar: Fixture.calendar)
+        #expect(try await ties() == whole)
+        #expect(try await journal.visits().count == 25)
+    }
 }
