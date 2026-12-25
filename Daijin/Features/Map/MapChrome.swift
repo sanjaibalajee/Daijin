@@ -1,0 +1,188 @@
+import DaijinCore
+import SwiftUI
+
+/// The controls that float on the map: the city top left, search and profile
+/// top right, locate and capture bottom right, and the week above the tab bar.
+struct MapChrome: View {
+    @Bindable var map: MapModel
+    var locate: () -> Void
+    @Environment(AppModel.self) private var app
+
+    /// The capture button, the largest control on the map.
+    static let captureSide: CGFloat = 60
+
+    var body: some View {
+        VStack(spacing: 0) {
+            top
+            Spacer(minLength: Space.medium)
+            // A place's sheet takes the bottom of the screen.
+            if map.sheet != .place {
+                bottom.fades()
+            }
+        }
+        .padding(.horizontal, Space.page)
+        .padding(.vertical, Space.small)
+        // Controls on a map stay the size of a bar's: beyond this they would
+        // cover it. Held down, each shows itself large.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .motion(Motion.fade, value: map.sheet == .place)
+    }
+
+    // MARK: - Top
+
+    private var top: some View {
+        GlassGroup {
+            HStack(spacing: Space.small) {
+                cityMenu
+                if app.isDemo {
+                    // Every screen of the sample says so.
+                    Text("Sample")
+                        .type(.stamp)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .foregroundStyle(Color.secondaryInk)
+                        .padding(.horizontal, Space.row)
+                        .frame(minHeight: 32)
+                        .floatingSurface()
+                        .accessibilityLabel("Sample data")
+                        .accessibilityIdentifier("sample-mark")
+                }
+                Spacer(minLength: Space.small)
+                GlassCircle("Search", symbol: "magnifyingglass") { map.sheet = .search }
+                    .accessibilityIdentifier("map-search")
+                GlassCircle("Profile", symbol: "person") { map.sheet = .profile }
+                    .accessibilityIdentifier("map-profile")
+            }
+        }
+    }
+
+    private var cityMenu: some View {
+        Menu {
+            Picker("City", selection: Binding { map.city } set: { map.choose($0) }) {
+                ForEach(City.allCases) { Text($0.name).tag($0) }
+            }
+        } label: {
+            HStack(spacing: Space.half) {
+                Text(map.city.name).fontWeight(.semibold)
+                Image(systemName: "chevron.down").font(TextRole.stamp.font).foregroundStyle(Color.secondaryInk)
+            }
+            .lineLimit(1)
+            // The city is never cut short. "Sample" beside it gives way.
+            .fixedSize()
+            .padding(.horizontal, Space.medium)
+            .frame(minHeight: Row.target)
+            .contentShape(.capsule)
+            .floatingSurface(isInteractive: true)
+        }
+        .menuOrder(.fixed)
+        .layoutPriority(1)
+        .accessibilityShowsLargeContentViewer { Text(map.city.name) }
+        .accessibilityLabel("City, \(map.city.name)")
+        .accessibilityIdentifier("map-city")
+    }
+
+    // MARK: - Bottom
+
+    private var bottom: some View {
+        HStack(alignment: .bottom, spacing: Space.medium) {
+            if let week = map.week {
+                WeekStrip(week: week) { app.tab = .journal }
+                    // In line with the middle of the capture button.
+                    .padding(.bottom, (Self.captureSide - Row.target) / 2)
+                    .fades()
+            }
+            Spacer(minLength: 0)
+            VStack(spacing: Space.row) {
+                GlassCircle("Show where I am", symbol: map.isOnUser ? "location.fill" : "location", action: locate)
+                    .accessibilityIdentifier("map-locate")
+                Button { app.startCapture() } label: {
+                    Image(systemName: "camera")
+                        .type(.title)
+                        .fontWeight(.regular)
+                        .frame(width: Self.captureSide - 14, height: Self.captureSide - 14)
+                }
+                .prominentAction(.persimmon, ink: .onAccent)
+                .buttonBorderShape(.circle)
+                .accessibilityShowsLargeContentViewer { Label("Take a photo", systemImage: "camera") }
+                .accessibilityLabel("Take a photo")
+                .accessibilityIdentifier("capture")
+            }
+        }
+        .motion(Motion.fade, value: map.week)
+    }
+}
+
+/// "This week · 5 places · ₹3,240". Opens the journal.
+private struct WeekStrip: View {
+    var week: MapModel.Week
+    var open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 0) {
+                Text("This week").fontWeight(.semibold)
+                Text(" · \(places)").foregroundStyle(Color.secondaryInk)
+                if week.spent.minorUnits > 0 {
+                    Text(" · \(week.spent.wholeRupees)").foregroundStyle(Color.secondaryInk).monospacedDigit()
+                }
+            }
+            .font(TextRole.sub.font)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, Space.medium)
+            .frame(minHeight: Row.target)
+            .contentShape(.capsule)
+            .floatingSurface(isInteractive: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityShowsLargeContentViewer { Text(spoken) }
+        .accessibilityLabel(spoken)
+        .accessibilityHint("Opens Journal")
+        .accessibilityIdentifier("week-strip")
+    }
+
+    private var places: String { week.places == 1 ? "1 place" : "\(week.places) places" }
+
+    private var spoken: String {
+        week.spent.minorUnits > 0 ? "This week, \(places), \(week.spent.wholeRupees)" : "This week, \(places)"
+    }
+}
+
+/// A round control on glass, 44 points across.
+struct GlassCircle: View {
+    var name: String
+    var symbol: String
+    var action: () -> Void
+
+    init(_ name: String, symbol: String, action: @escaping () -> Void) {
+        self.name = name
+        self.symbol = symbol
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .type(.body)
+                .frame(width: Row.target, height: Row.target)
+                .contentShape(.circle)
+                .floatingSurface(in: .circle, isInteractive: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityShowsLargeContentViewer { Label(name, systemImage: symbol) }
+        .accessibilityLabel(name)
+    }
+}
+
+/// Lets neighbouring glass controls share one sheet of glass, where there is glass.
+struct GlassGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if #available(iOS 26, *) {
+            GlassEffectContainer(spacing: Space.small) { content }
+        } else {
+            content
+        }
+    }
+}

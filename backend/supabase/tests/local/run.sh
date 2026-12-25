@@ -1,0 +1,90 @@
+#!/bin/bash
+# TEST ONLY. Proves the row rules without Supabase or Docker.
+#
+# Starts a throwaway Postgres in a scratch folder, applies shim.sql, every
+# migration in order, then runs ../*.sql, and applies seed.sql to a second
+# database. The cluster is stopped and removed at the end.
+#
+#   bash backend/supabase/tests/local/run.sh
+#
+# DAIJIN_PG_DIR   scratch folder for the cluster (default: a new temp folder)
+# DAIJIN_PG_PORT  spare port (default 54329)
+# DAIJIN_PG_BIN   folder with postgres, initdb, pg_ctl and psql (default: looked
+#                 for on PATH, then in /opt/homebrew/bin and the usual places)
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+port="${DAIJIN_PG_PORT:-54329}"
+dir="${DAIJIN_PG_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/daijin-pg.XXXXXX")}"
+bin="${DAIJIN_PG_BIN:-}"
+if [ -z "$bin" ]; then
+  # The folder must hold the server too; libpq alone ships initdb without it.
+  for candidate in "$(dirname "$(command -v postgres 2>/dev/null || echo /nowhere/postgres)")" \
+    /opt/homebrew/bin /usr/local/bin /usr/lib/postgresql/*/bin; do
+    if [ -x "$candidate/postgres" ] && [ -x "$candidate/initdb" ] && [ -x "$candidate/psql" ]; then
+      bin="$candidate"
+      break
+    fi
+  done
+fi
+if [ -z "$bin" ]; then
+  echo "No Postgres server found. Set DAIJIN_PG_BIN to the folder with postgres, initdb, pg_ctl and psql." >&2
+  exit 2
+fi
+
+data="$dir/data"
+log="$dir/postgres.log"
+mkdir -p "$dir"
+rm -rf "$data"
+
+stop() {
+  "$bin/pg_ctl" -D "$data" -m immediate stop >/dev/null 2>&1 || true
+  rm -rf "$data"
+}
+trap stop EXIT
+
+"$bin/initdb" -D "$data" -U postgres -A trust -E UTF8 --no-sync >/dev/null
+# Small on purpose: this runs next to Xcode on an 8 GB Mac.
+"$bin/pg_ctl" -D "$data" -l "$log" -w start -o "\
+  -p $port -c listen_addresses=127.0.0.1 -c unix_socket_directories='' \
+  -c shared_buffers=16MB -c max_connections=8 -c fsync=off \
+  -c autovacuum=off -c max_wal_senders=0 -c wal_level=minimal \
+  -c max_worker_processes=2 -c max_parallel_workers=0" >/dev/null
+
+# Loopback only, and only while this script runs. (A socket in the scratch
+# folder would be simpler, but macOS caps socket paths at 104 characters.)
+run() { "$bin/psql" -X -q -h 127.0.0.1 -p "$port" -U postgres -v ON_ERROR_STOP=1 "$@"; }
+
+build() {
+  local db="$1"
+  run -d postgres -c "create database $db"
+  run -d "$db" -f "$here/shim.sql"
+  for migration in "$root"/migrations/*.sql; do
+    echo "apply $(basename "$migration")"
+    run -d "$db" -f "$migration" >/dev/null
+  done
+}
+
+echo "== migrations on a clean database"
+build daijin_test
+
+echo "== seed.sql on a second database"
+build daijin_seed >/dev/null
+run -d daijin_seed -f "$root/seed.sql" >/dev/null
+echo "seed.sql applied"
+
+failed=0
+for test in "$root"/tests/*.sql; do
+  echo "== $(basename "$test")"
+  out="$(run -d daijin_test -A -t -f "$test" 2>&1)" || { echo "$out"; echo "ERROR: $(basename "$test") stopped"; failed=1; continue; }
+  echo "$out"
+  if echo "$out" | grep -q '^not ok'; then failed=1; fi
+  if ! echo "$out" | grep -q '^1\.\.[0-9]'; then echo "ERROR: no plan line"; failed=1; fi
+done
+
+if [ "$failed" -ne 0 ]; then
+  echo "RESULT: FAIL"
+  exit 1
+fi
+echo "RESULT: PASS"

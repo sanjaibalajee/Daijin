@@ -1,0 +1,181 @@
+import Foundation
+import GRDB
+
+/// The one photo of a visit: where its two files are, and facts about them.
+/// The picture itself is a file beside the journal, never a row in it.
+public struct Moment: Hashable, Codable, Sendable {
+    public enum Lens: String, Codable, Sendable {
+        case back
+        case front
+    }
+
+    /// A demo photo ships inside the app under a name that starts like this.
+    public static let samplePrefix = "sample-"
+
+    /// The 2048-pixel photo.
+    public var fileName: String
+    /// The 400-pixel thumbnail.
+    public var thumbName: String
+    public var pixelWidth: Int
+    public var pixelHeight: Int
+    public var byteCount: Int
+    /// Of the photo file, so a damaged or swapped file can be told.
+    public var sha256: String
+    public var takenAt: Date
+    public var lens: Lens
+    /// Where the shutter was pressed, if location was allowed.
+    public var coordinate: Coordinate?
+    /// Metres the fix may be off by.
+    public var accuracy: Double?
+
+    public var isSample: Bool { fileName.hasPrefix(Self.samplePrefix) }
+
+    public init(
+        fileName: String,
+        thumbName: String,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        byteCount: Int,
+        sha256: String,
+        takenAt: Date,
+        lens: Lens = .back,
+        coordinate: Coordinate? = nil,
+        accuracy: Double? = nil
+    ) {
+        self.fileName = fileName
+        self.thumbName = thumbName
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.byteCount = byteCount
+        self.sha256 = sha256
+        self.takenAt = takenAt
+        self.lens = lens
+        self.coordinate = coordinate
+        self.accuracy = accuracy
+    }
+}
+
+/// One place, one time, at most one photo and one line of what you had. What it
+/// cost is not here and never will be: that stays in the ledger.
+public struct Visit: Identifiable, Hashable, Codable, Sendable {
+    public typealias ID = RecordID<Visit>
+
+    /// How the visit came about.
+    public enum Origin: String, Codable, Sendable {
+        /// The user took a photo there.
+        case photo
+        /// A payment at a known place, taken in by itself.
+        case payment
+    }
+
+    public enum Audience: String, Codable, Sendable {
+        case friends
+        case onlyMe
+    }
+
+    public let id: ID
+    /// `nil` until the place is known.
+    public var placeID: Place.ID?
+    public var startedAt: Date
+    /// What you had.
+    public var note: String
+    public var origin: Origin
+    public var audience: Audience
+    /// The user set `audience`. Otherwise it follows the kind of place.
+    public var isAudienceChosen: Bool
+    public var moment: Moment?
+    public var createdAt: Date
+    public var updatedAt: Date
+    /// Deleted visits stay as a row, so their files can be swept and the delete
+    /// undone.
+    public var deletedAt: Date?
+
+    public var isDeleted: Bool { deletedAt != nil }
+
+    public init(
+        id: ID = .make(),
+        placeID: Place.ID?,
+        startedAt: Date,
+        note: String = "",
+        origin: Origin,
+        audience: Audience,
+        isAudienceChosen: Bool = false,
+        moment: Moment? = nil,
+        createdAt: Date
+    ) {
+        self.id = id
+        self.placeID = placeID
+        self.startedAt = startedAt
+        self.note = note
+        self.origin = origin
+        self.audience = audience
+        self.isAudienceChosen = isAudienceChosen
+        self.moment = moment
+        self.createdAt = createdAt
+        self.updatedAt = createdAt
+    }
+
+    /// Friends for a place that shares by default. A bar, a brewery, or a visit
+    /// whose place isn't known yet stays with the user.
+    public static func defaultAudience(at category: PlaceCategory?) -> Audience {
+        category?.sharesByDefault == true ? .friends : .onlyMe
+    }
+}
+
+extension Visit: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "visit"
+
+    public init(row: Row) throws {
+        id = row["id"]
+        placeID = row["placeID"]
+        startedAt = row["startedAt"]
+        note = row["note"]
+        origin = Origin(rawValue: row["origin"]) ?? .photo
+        audience = Audience(rawValue: row["audience"]) ?? .onlyMe
+        isAudienceChosen = row["audienceChosen"]
+        createdAt = row["createdAt"]
+        updatedAt = row["updatedAt"]
+        deletedAt = row["deletedAt"]
+        if let fileName: String = row["fileName"] {
+            let latitude: Double? = row["photoLatitude"], longitude: Double? = row["photoLongitude"]
+            moment = Moment(
+                fileName: fileName,
+                thumbName: row["thumbName"] ?? fileName,
+                pixelWidth: row["pixelWidth"] ?? 0,
+                pixelHeight: row["pixelHeight"] ?? 0,
+                byteCount: row["byteCount"] ?? 0,
+                sha256: row["sha256"] ?? "",
+                takenAt: row["takenAt"] ?? startedAt,
+                lens: (row["lens"] as String?).flatMap(Moment.Lens.init(rawValue:)) ?? .back,
+                coordinate: latitude.flatMap { latitude in longitude.map { Coordinate(latitude: latitude, longitude: $0) } },
+                accuracy: row["photoAccuracy"]
+            )
+        } else {
+            moment = nil
+        }
+    }
+
+    public func encode(to container: inout PersistenceContainer) throws {
+        container["id"] = id
+        container["placeID"] = placeID
+        container["startedAt"] = startedAt
+        container["note"] = note
+        container["origin"] = origin.rawValue
+        container["audience"] = audience.rawValue
+        container["audienceChosen"] = isAudienceChosen
+        container["fileName"] = moment?.fileName
+        container["thumbName"] = moment?.thumbName
+        container["pixelWidth"] = moment?.pixelWidth
+        container["pixelHeight"] = moment?.pixelHeight
+        container["byteCount"] = moment?.byteCount
+        container["sha256"] = moment?.sha256
+        container["takenAt"] = moment?.takenAt
+        container["lens"] = moment?.lens.rawValue
+        container["photoLatitude"] = moment?.coordinate?.latitude
+        container["photoLongitude"] = moment?.coordinate?.longitude
+        container["photoAccuracy"] = moment?.accuracy
+        container["createdAt"] = createdAt
+        container["updatedAt"] = updatedAt
+        container["deletedAt"] = deletedAt
+    }
+}

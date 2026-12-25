@@ -7,6 +7,8 @@ public struct LedgerExport: Codable, Equatable, Sendable {
     public var ledger: LedgerKind
     public var exportedAt: Date
     public var weeklyLimitMinor: Int64?
+    public var categoryTargets: [CategoryTarget]
+    public var monthlyBudgets: [MonthlyBudget]
     public var accounts: [Account]
     public var categories: [SpendingCategory]
     public var entries: [LedgerEntry]
@@ -14,6 +16,18 @@ public struct LedgerExport: Codable, Equatable, Sendable {
     public var links: [EntryLink]
     public var overrides: [EntryOverride]
     public var merchantRules: [MerchantRule]
+    /// Payments still waiting to be told which account they belong to.
+    public var heldPayments: [ObservationCandidate]
+    /// Payments still waiting for their amount.
+    public var drafts: [PaymentDraft]
+    /// The statements the ledger was checked against.
+    public var statements: [StatementImport]
+    public var creditLimits: [CreditLimit]
+    /// Which cards each of those covers.
+    public var creditLimitCards: [Account.ID: CreditLimit.ID]
+    public var cardBills: [CardBill]
+    /// Which entry paid for which visit. The visits are in the journal's own file.
+    public var visitLinks: [VisitLink]
 
     public func jsonData() throws -> Data {
         let encoder = JSONEncoder()
@@ -65,13 +79,22 @@ extension LedgerStore {
                 ledger: self.kind,
                 exportedAt: now,
                 weeklyLimitMinor: try Self.weeklyLimit(db)?.minorUnits,
+                categoryTargets: try CategoryTarget.order(Column("categoryID")).fetchAll(db),
+                monthlyBudgets: try MonthlyBudget.order(Column("firstMonth")).fetchAll(db),
                 accounts: try Account.order(Column("id")).fetchAll(db),
                 categories: try SpendingCategory.order(Column("sortOrder")).fetchAll(db),
                 entries: try LedgerEntry.order(Column("occurredAt"), Column("id")).fetchAll(db),
                 observations: try PaymentObservation.order(Column("receivedAt"), Column("id")).fetchAll(db),
                 links: try EntryLink.order(Column("id")).fetchAll(db),
                 overrides: try EntryOverride.order(Column("entryID"), Column("field")).fetchAll(db),
-                merchantRules: try MerchantRule.order(Column("merchantKey")).fetchAll(db)
+                merchantRules: try MerchantRule.order(Column("merchantKey")).fetchAll(db),
+                heldPayments: try HeldObservation.order(Column("sourceItemID")).fetchAll(db).map(\.candidate),
+                drafts: try PaymentDraft.order(Column("eventAt"), Column("sourceItemID")).fetchAll(db),
+                statements: try StatementImport.order(Column("importedAt"), Column("id")).fetchAll(db),
+                creditLimits: try CreditLimit.order(Column("id")).fetchAll(db),
+                creditLimitCards: Dictionary(uniqueKeysWithValues: try CreditLimitCard.fetchAll(db).map { ($0.accountID, $0.limitID) }),
+                cardBills: try CardBill.order(Column("dueAt"), Column("id")).fetchAll(db),
+                visitLinks: try VisitLink.order(Column("visitID")).fetchAll(db)
             )
         }
     }

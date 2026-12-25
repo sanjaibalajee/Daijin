@@ -1,0 +1,209 @@
+import DaijinCore
+import MapKit
+import Observation
+
+/// What the map screen knows: the city, the pins, what is selected and the
+/// week. It owns the canvas and tells it what to show.
+@Observable
+final class MapModel {
+    enum Sheet: Identifiable, Equatable {
+        case place
+        case search
+        case profile
+
+        var id: Self { self }
+    }
+
+    /// "This week · 5 places · ₹3,240". The count is the journal's, the money the ledger's.
+    struct Week: Equatable {
+        var places: Int
+        var spent: Money
+    }
+
+    private(set) var city = City.chennai {
+        didSet { canvas.view.accessibilityLabel = "Map of \(city.name)" }
+    }
+    var sheet: Sheet?
+    /// The place whose sheet is open. It may be in no journal yet.
+    private(set) var place: Place?
+    /// Whether the user has been there, known before its sheet has read anything.
+    private(set) var placeIsVisited = false
+    private(set) var week: Week?
+    /// Still centred on the user since locate was tapped.
+    private(set) var isOnUser = false
+    /// Count up for the hand to feel: a pin picked, the cat landing.
+    private(set) var selections = 0
+    private(set) var catLandings = 0
+
+    @ObservationIgnored let canvas: MapCanvas
+    @ObservationIgnored private var pins: [Place.ID: Pin] = [:]
+    @ObservationIgnored private var hasOpened = false
+    @ObservationIgnored private var landed = 0
+    @ObservationIgnored private var hasLastVisit = false
+    @ObservationIgnored private weak var app: AppModel?
+
+    init(app: AppModel) {
+        self.app = app
+        canvas = MapCanvas(moments: app.moments)
+        canvas.onSelect = { [weak self] pin in self?.picked(pin) }
+        canvas.onSettle = { [weak self] centre in self?.settled(at: centre) }
+        canvas.onFollow = { [weak self] in self?.isOnUser = $0 }
+        canvas.onLocate = { [weak app] in app?.locator.found(Coordinate($0)) }
+        canvas.onCatLanded = { [weak self] in self?.catLandings += 1 }
+        canvas.view.accessibilityLabel = "Map of \(city.name)"
+    }
+
+    // MARK: - Loading
+
+    /// Reads the journal for the pins and the week, and the ledger for what
+    /// the week cost. Two files, two questions.
+    func load() async {
+        guard let app, let journal = app.journal, let ledger = app.store else { return }
+        do {
+            // The sample lives in its own time, so "this week" is the ledger's.
+            let now = app.now
+            let own = try await journal.mapPins().map(Pin.init)
+            let last = try await journal.lastVisit(asOf: now)
+            let summary = try await journal.weekSummary(containing: now, calendar: app.calendar)
+            let spent = try await ledger.visitSpending(for: summary.visitIDs)
+            guard !Task.isCancelled, journal.kind == app.ledger else { return }
+
+            let known = Set(own.map(\.id))
+            let starters = app.catalogue.places.lazy.filter { !known.contains($0.placeID) }.map { Pin($0.place(now: now), kind: .starter, fame: $0.score) }
+            let all = own + starters
+            pins = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            // A visit added just now lands, once.
+            var landing: Place.ID?
+            if let arrival = app.arrival, arrival.count != landed {
+                landed = arrival.count
+                landing = arrival.place
+            }
+            canvas.show(all, landing: landing)
+            hasLastVisit = last != nil
+            if !hasOpened {
+                hasOpened = true
+                open(on: last?.place)
+            }
+            canvas.sitCat(on: last?.place.id, at: last?.place.coordinate.location ?? city.heart)
+            week = summary.placeCount > 0 ? Week(places: summary.placeCount, spent: spent.confirmed) : nil
+            if let place, let fresh = pins[place.id] { self.place = fresh.place }
+        } catch is CancellationError {
+            return
+        } catch {
+            app.problem = "The map couldn’t be loaded. Unlock your iPhone and try again."
+        }
+    }
+
+    /// Opens on the city of the last visit, else the one nearest to the user,
+    /// else the one picked last, else Chennai. Set once, without a flight.
+    private func open(on last: Place?) {
+        guard let app else { return }
+        var centre: CLLocationCoordinate2D?
+        if let last, let lastCity = last.city ?? City.containing(last.coordinate) {
+            city = lastCity
+            // Somewhere out of the opening view: open on the place instead.
+            if last.coordinate.distance(to: Coordinate(lastCity.heart)) > 3_200 { centre = last.coordinate.location }
+        } else if app.locator.access == .allowed, let here = app.locator.lastKnown, let near = City.nearest(to: here) {
+            city = near
+        } else if let chosen = app.chosenCity {
+            city = chosen
+        }
+        var width = City.openingWidth
+        #if DEBUG
+        // To look at a screen without tapping there: `-mapCity`, `-mapSpan` (metres across).
+        if let name = UserDefaults.standard.string(forKey: "mapCity"), let asked = City(rawValue: name) {
+            city = asked
+            centre = nil
+        }
+        let span = UserDefaults.standard.double(forKey: "mapSpan")
+        if span > 0 { width = span }
+        if span > 0, span < 3_000, let last, last.city == city { centre = last.coordinate.location }
+        #endif
+        canvas.look(at: centre ?? city.heart, width: width, animated: false)
+    }
+
+    // MARK: - City
+
+    func choose(_ city: City) {
+        self.city = city
+        app?.chosenCity = city
+        close()
+        canvas.look(at: city.heart, width: City.openingWidth)
+        if !hasLastVisit { canvas.sitCat(on: nil, at: city.heart) }
+    }
+
+    /// The label follows the map when it is carried to the other city.
+    private func settled(at centre: CLLocationCoordinate2D) {
+        if let here = City.containing(Coordinate(centre)), here != city { city = here }
+    }
+
+    // MARK: - Selection
+
+    private func picked(_ pin: Pin?) {
+        if let pin {
+            place = pin.place
+            placeIsVisited = pin.kind == .visited
+            sheet = .place
+            selections += 1
+        } else if sheet == .place {
+            sheet = nil
+        }
+    }
+
+    /// Opens a place's sheet and flies to it: from search, or from another tab.
+    func show(_ place: Place) {
+        let pin = pins[place.id] ?? Pin(place, kind: .found)
+        self.place = pin.place
+        placeIsVisited = pin.kind == .visited
+        sheet = .place
+        canvas.choose(pin, flying: true)
+    }
+
+    /// The same for a place known only by its identifier. Nothing happens for
+    /// one the map doesn't have.
+    @discardableResult
+    func show(_ id: Place.ID) -> Bool {
+        guard let pin = pins[id] else { return false }
+        show(pin.place)
+        return true
+    }
+
+    /// For a debug launch: a place by its name.
+    func show(named name: String) {
+        if let pin = pins.values.first(where: { $0.place.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) { show(pin.place) }
+    }
+
+    func close() {
+        sheet = nil
+    }
+
+    /// The sheet went, by a tap or a swipe: the pin lets go.
+    func sheetChanged() {
+        guard sheet != .place else { return }
+        canvas.choose(nil)
+        canvas.cover(0)
+    }
+
+    /// Every place the user visited or saved, newest first, for search.
+    var ownPins: [Pin] {
+        pins.values.filter { $0.kind == .visited || $0.kind == .saved }
+            .sorted { ($0.lastVisitAt ?? .distantPast, $1.place.name) > ($1.lastVisitAt ?? .distantPast, $0.place.name) }
+    }
+
+    func starters(matching text: String, limit: Int = 30) -> [Pin] {
+        pins.values.filter { $0.kind == .starter && $0.place.name.localizedStandardContains(text) }
+            .sorted { ($0.place.city == city ? 0 : 1, $0.place.name) < ($1.place.city == city ? 0 : 1, $1.place.name) }
+            .prefix(limit).map { $0 }
+    }
+
+    // MARK: - Where the user is
+
+    func locate() {
+        guard let app else { return }
+        if app.locator.isPretending, let here = app.locator.lastKnown {
+            canvas.look(at: here.location, width: 1_800)
+        } else {
+            canvas.lookAtUser()
+        }
+    }
+}

@@ -1,0 +1,7 @@
+// The OAuth client ID is not a secret, but each person builds with their own.
+// Put it in Google.local.xcconfig, which git ignores. Without one the app
+// works fully and Gmail says it isn't set up.
+GOOGLE_CLIENT =
+#include? "Google.local.xcconfig"
+GOOGLE_CLIENT_ID = $(GOOGLE_CLIENT).apps.googleusercontent.com
+GOOGLE_URL_SCHEME = com.googleusercontent.apps.$(GOOGLE_CLIENT)

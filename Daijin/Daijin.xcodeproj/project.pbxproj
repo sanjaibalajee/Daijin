@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		DA1100000000000000000001 /* DaijinCore in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000002 /* DaijinCore */; };
+		DA1100000000000000000071 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000072 /* GoogleSignIn */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -23,14 +24,41 @@
 /* Begin PBXFileReference section */
 		DA1100000000000000000004 /* Daijin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Daijin.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DA1100000000000000000005 /* DaijinUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DaijinUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DA1100000000000000000074 /* Google.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Google.xcconfig; sourceTree = "<group>"; };
+		DA1100000000000000000075 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		DA1100000000000000000031 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
-		DA1100000000000000000032 /* DesignSystem */ = {isa = PBXFileSystemSynchronizedRootGroup; path = DesignSystem; sourceTree = "<group>"; };
-		DA1100000000000000000033 /* Features */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Features; sourceTree = "<group>"; };
-		DA1100000000000000000034 /* Resources */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Resources; sourceTree = "<group>"; };
-		DA1100000000000000000035 /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = UITests; sourceTree = "<group>"; };
+		DA1100000000000000000031 /* App */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = App;
+			sourceTree = "<group>";
+		};
+		DA1100000000000000000032 /* DesignSystem */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = DesignSystem;
+			sourceTree = "<group>";
+		};
+		DA1100000000000000000033 /* Features */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Features;
+			sourceTree = "<group>";
+		};
+		DA1100000000000000000034 /* Resources */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		DA1100000000000000000035 /* UITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		DA1100000000000000000036 /* Intents */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Intents;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -39,6 +67,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DA1100000000000000000001 /* DaijinCore in Frameworks */,
+				DA1100000000000000000071 /* GoogleSignIn in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -56,8 +85,10 @@
 			isa = PBXGroup;
 			children = (
 				DA1100000000000000000031 /* App */,
+				DA1100000000000000000076 /* Config */,
 				DA1100000000000000000032 /* DesignSystem */,
 				DA1100000000000000000033 /* Features */,
+				DA1100000000000000000036 /* Intents */,
 				DA1100000000000000000034 /* Resources */,
 				DA1100000000000000000035 /* UITests */,
 				DA1100000000000000000012 /* Products */,
@@ -71,6 +102,15 @@
 				DA1100000000000000000005 /* DaijinUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		DA1100000000000000000076 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				DA1100000000000000000074 /* Google.xcconfig */,
+				DA1100000000000000000075 /* Info.plist */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -93,10 +133,12 @@
 				DA1100000000000000000032 /* DesignSystem */,
 				DA1100000000000000000033 /* Features */,
 				DA1100000000000000000034 /* Resources */,
+				DA1100000000000000000036 /* Intents */,
 			);
 			name = Daijin;
 			packageProductDependencies = (
 				DA1100000000000000000002 /* DaijinCore */,
+				DA1100000000000000000072 /* GoogleSignIn */,
 			);
 			productName = Daijin;
 			productReference = DA1100000000000000000004 /* Daijin.app */;
@@ -153,6 +195,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				DA1100000000000000000013 /* XCLocalSwiftPackageReference "../Packages/DaijinCore" */,
+				DA1100000000000000000073 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = DA1100000000000000000012 /* Products */;
@@ -256,21 +299,26 @@
 		};
 		DA1100000000000000000063 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = DA1100000000000000000074 /* Google.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Daijin;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.daijin.Daijin;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sanjaibalajee.daijin;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -279,21 +327,26 @@
 		};
 		DA1100000000000000000064 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = DA1100000000000000000074 /* Google.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Daijin;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.daijin.Daijin;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sanjaibalajee.daijin;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -305,7 +358,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.daijin.DaijinUITests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sanjaibalajee.daijin.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_TARGET_NAME = Daijin;
 			};
@@ -316,7 +369,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.daijin.DaijinUITests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sanjaibalajee.daijin.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TEST_TARGET_NAME = Daijin;
 			};
@@ -361,10 +414,26 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		DA1100000000000000000073 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 9.2.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		DA1100000000000000000002 /* DaijinCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = DaijinCore;
+		};
+		DA1100000000000000000072 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DA1100000000000000000073 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -9,10 +9,10 @@ struct GetStartedView: View {
             VStack(spacing: Space.large) {
                 CatView().frame(maxWidth: 200)
                 Text("See where the week went")
-                    .font(.title.weight(.semibold))
+                    .type(.display)
                     .multilineTextAlignment(.center)
             }
-            .padding(Space.large)
+            .padding(Space.page)
             .frame(maxWidth: .infinity)
             .containerRelativeFrame(.vertical, alignment: .center) { height, _ in height * 0.9 }
         }
@@ -21,14 +21,14 @@ struct GetStartedView: View {
         .bottomAction {
             VStack(spacing: Space.small) {
                 Button { begin { await model.startPersonal() } } label: {
-                    Text("Start").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 36)
+                    Text("Start").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: Row.target)
                 }
                 .prominentAction()
                 .buttonBorderShape(.capsule)
                 .accessibilityIdentifier("start-personal")
 
                 Button { begin { await model.startWithDemo() } } label: {
-                    Text("Try with sample data").frame(maxWidth: .infinity, minHeight: 44)
+                    Text("Try with sample data").frame(maxWidth: .infinity, minHeight: Row.target)
                 }
                 .accessibilityIdentifier("start-demo")
             }

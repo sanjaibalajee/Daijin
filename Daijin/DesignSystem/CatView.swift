@@ -26,26 +26,26 @@ struct CatView: View {
             KeyframeTrack(\.height) {
                 CubicKeyframe(0.84, duration: 0.10)
                 CubicKeyframe(1.08, duration: 0.14)
-                SpringKeyframe(1, duration: 0.45, spring: .bouncy)
+                SpringKeyframe(1, duration: 0.45, spring: Motion.landing)
             }
             KeyframeTrack(\.width) {
                 CubicKeyframe(1.10, duration: 0.10)
                 CubicKeyframe(0.95, duration: 0.14)
-                SpringKeyframe(1, duration: 0.45, spring: .bouncy)
+                SpringKeyframe(1, duration: 0.45, spring: Motion.landing)
             }
             KeyframeTrack(\.lift) {
                 CubicKeyframe(0, duration: 0.10)
                 // A peeking cat has its paws on a ledge, so it stays put.
                 CubicKeyframe(pose == .peek ? 0 : -10, duration: 0.14)
-                SpringKeyframe(0, duration: 0.45, spring: .bouncy)
+                SpringKeyframe(0, duration: 0.45, spring: Motion.landing)
             }
         }
         .scaleEffect(y: hasArrived || reduceMotion ? 1 : 0.1, anchor: .bottom)
         .onAppear {
-            withAnimation(.spring(duration: 0.55, bounce: 0.4).delay(0.15)) { hasArrived = true }
+            withAnimation(Motion.arrive.delay(0.15)) { hasArrived = true }
         }
         .onTapGesture { if !reduceMotion { pokes += 1 } }
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: pokes)
+        .sensoryFeedback(Haptic.cat, trigger: pokes)
         .accessibilityHidden(true)
     }
 

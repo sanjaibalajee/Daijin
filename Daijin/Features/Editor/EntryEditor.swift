@@ -25,6 +25,7 @@ struct EntryEditor: View {
     @State private var note = ""
     @State private var isPrepared = false
     @State private var isSaving = false
+    @State private var isPasting = false
     @FocusState private var isAmountFocused: Bool
     @FocusState private var isMerchantFocused: Bool
 
@@ -40,6 +41,10 @@ struct EntryEditor: View {
                     .tint(.gray)
                 TextField("Note", text: $note, axis: .vertical)
                     .lineLimit(1...4)
+                if !isEditing, !model.isDemo {
+                    Button("Paste a bank message") { isPasting = true }
+                        .accessibilityIdentifier("open-paste")
+                }
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(isEditing ? "Edit" : model.isDemo ? "Add to sample" : "Add")
@@ -54,6 +59,7 @@ struct EntryEditor: View {
                         .accessibilityIdentifier("save-entry")
                 }
             }
+            .sheet(isPresented: $isPasting) { PasteSheet { dismiss() } }
             .onAppear(perform: prepare)
             .task(id: merchant) { await lookUpCategory() }
             .onChange(of: kind) { normalizeAccounts() }
@@ -118,7 +124,7 @@ struct EntryEditor: View {
                 accountPicker(kind == .refund ? "Refunded to" : "Paid from", selection: $accountID, options: selectableAccounts)
                 if methodOptions.count > 1 {
                     Picker("Paid with", selection: $method) {
-                        ForEach(methodOptions, id: \.self) { Text($0.title).tag($0) }
+                        ForEach(methodOptions, id: \.self) { Text($0.title(on: accountKind ?? .bank)).tag($0) }
                     }
                 }
             }
@@ -161,9 +167,10 @@ struct EntryEditor: View {
     }
 
     private var methodOptions: [LedgerEntry.PaymentMethod] {
-        guard let account = model.accounts.first(where: { $0.id == accountID }) else { return [] }
-        return LedgerEntry.PaymentMethod.options(for: account.kind)
+        accountKind.map(LedgerEntry.PaymentMethod.options(for:)) ?? []
     }
+
+    private var accountKind: Account.Kind? { model.accounts.first { $0.id == accountID }?.kind }
 
     private var canSave: Bool {
         guard amount != nil, accountID != nil, !isSaving else { return false }
@@ -174,7 +181,9 @@ struct EntryEditor: View {
         guard !isPrepared else { return }
         if let row = editedRow {
             kind = row.entry.kind
-            amountText = AmountInput.fieldText(for: row.entry.amount.magnitude)
+            // The editor works in rupees. A foreign figure must not pass for them.
+            amountText = row.entry.amount.currencyCode == Money.zero.currencyCode
+                ? AmountInput.fieldText(for: row.entry.amount.magnitude) : ""
             // Leave an unnamed purchase blank instead of naming it "Purchase".
             merchant = row.entry.merchantKey.isEmpty && row.entry.merchantName == placeholderName(for: row.entry)
                 ? "" : row.entry.merchantName

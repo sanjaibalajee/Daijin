@@ -1,13 +1,15 @@
 import Foundation
 import GRDB
 
-/// A made-up month for an invented person. The same week always produces the
+/// Half a made-up year for an invented person. The same week always produces the
 /// same rows, identifiers and totals: nothing here is random.
 enum DemoLedger {
     static let axisCardID = Account.ID("demo.axis-card")
+    static let hsbcCardID = Account.ID("demo.hsbc-card")
     static let hsbcSavingsID = Account.ID("demo.hsbc-savings")
 
     static let weeklyLimit = Money.inr(paise: 5_000_00)
+    static let monthlyBudget = Money.inr(paise: 45_000_00)
 
     /// The demo's "now": 8:30 in the evening on the fifth day of a week, so
     /// there is always a full stretch of days to look at. Uses this week once
@@ -32,9 +34,21 @@ enum DemoLedger {
             )
             try insertAccounts(db, weekStart: weekStart, calendar: calendar)
             for payment in payments {
-                try insert(payment, weekStart: weekStart, calendar: calendar, db)
+                let first = payment.monthsBack.map { back in
+                    let month = calendar.dateInterval(of: .month, for: reference)?.start ?? reference
+                    return calendar.date(byAdding: .month, value: -back, to: month) ?? month
+                }
+                try insert(payment, at: moment(
+                    day: payment.day, payment.hour, payment.minute, weekStart: first ?? weekStart, calendar: calendar
+                ), db)
             }
-            for link in links {
+            let start = moment(day: -120, 9, 0, weekStart: weekStart, calendar: calendar)
+            try MonthlyBudget(
+                firstMonth: MonthlyBudget.month(of: SpendingPeriod(.month, containing: start, calendar: calendar), calendar),
+                amountMinor: monthlyBudget.minorUnits
+            ).insert(db)
+            try insertCards(db, weekStart: weekStart, calendar: calendar)
+            for link in links + olderBillLinks {
                 try EntryLink(
                     id: .init("demo.link.\(link.from)"),
                     kind: link.kind,
@@ -50,10 +64,13 @@ enum DemoLedger {
     // MARK: - Inserting
 
     private static func insertAccounts(_ db: Database, weekStart: Date, calendar: Calendar) throws {
-        let opened = moment(day: -40, 9, 0, weekStart: weekStart, calendar: calendar)
+        let opened = moment(day: -180, 9, 0, weekStart: weekStart, calendar: calendar)
         try Account(
             id: axisCardID, name: "Axis Credit Card", kind: .creditCard, issuer: .axis, lastFour: "0027",
             openingBalance: .inr(paise: -12_500_00), createdAt: opened
+        ).save(db)
+        try Account(
+            id: hsbcCardID, name: "HSBC Live", kind: .creditCard, issuer: .hsbc, lastFour: "0058", createdAt: opened + 1
         ).save(db)
         try Account(
             id: hsbcSavingsID, name: "HSBC Savings", kind: .bank, issuer: .hsbc, lastFour: "0043",
@@ -61,8 +78,33 @@ enum DemoLedger {
         ).save(db)
     }
 
-    private static func insert(_ payment: Payment, weekStart: Date, calendar: Calendar, _ db: Database) throws {
-        let occurredAt = moment(day: payment.day, payment.hour, payment.minute, weekStart: weekStart, calendar: calendar)
+    /// Limits, what the bank last printed, and bills the invented person agreed to.
+    /// None of it waits in Review.
+    private static func insertCards(_ db: Database, weekStart: Date, calendar: Calendar) throws {
+        for (card, limit, item, figures) in [
+            (axisCardID, Int64(2_00_000_00), "swiggy-5.sms", CardFigures(availableMinor: 1_81_540_00, limitMinor: 2_00_000_00)),
+            (hsbcCardID, 1_50_000_00, "m0-0.sms", CardFigures(availableMinor: 1_42_580_00, owedMinor: 7_420_00)),
+        ] {
+            let agreed = moment(day: -100, 9, 0, weekStart: weekStart, calendar: calendar)
+            let id = CreditLimit.ID("\(card.rawValue).limit")
+            try CreditLimit(id: id, amountMinor: limit, origin: .bank, confirmedAt: agreed).insert(db)
+            try CreditLimitCard(accountID: card, limitID: id).insert(db)
+            try CardSnapshot(source: .sms, scope: "demo", item: item, figures: figures).insert(db)
+        }
+        for bill in bills {
+            let day = { moment(day: $0, 12, 0, weekStart: weekStart, calendar: calendar) }
+            let draft = BillDraft(
+                accountID: bill.card, total: .inr(paise: bill.total), minimum: .inr(paise: bill.minimum), due: day(bill.due), issued: day(bill.issued),
+                calendar: calendar
+            )
+            try CardBill(
+                id: .init("demo.bill.\(bill.card.rawValue).\(-bill.issued)"), accountID: draft.accountID, totalMinor: bill.total,
+                minimumMinor: bill.minimum, dueAt: draft.dueAt, issuedAt: draft.issuedAt, state: .confirmed, updatedAt: day(bill.issued)
+            ).insert(db)
+        }
+    }
+
+    private static func insert(_ payment: Payment, at occurredAt: Date, _ db: Database) throws {
         let merchant = MerchantIdentity(name: payment.merchant)
         let isCategorizable = payment.kind.isCategorizable
         let categoryID = isCategorizable ? (payment.category ?? merchant.knownCategoryID) : nil
@@ -109,7 +151,7 @@ enum DemoLedger {
         }
     }
 
-    private static func moment(day: Int, _ hour: Int, _ minute: Int, weekStart: Date, calendar: Calendar) -> Date {
+    static func moment(day: Int, _ hour: Int, _ minute: Int, weekStart: Date, calendar: Calendar) -> Date {
         let date = calendar.date(byAdding: .day, value: day, to: weekStart) ?? weekStart
         return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: date) ?? date
     }
@@ -120,6 +162,8 @@ enum DemoLedger {
         var id: String
         /// Days from the start of the demo's current week.
         var day: Int
+        /// Instead, the first of a month: 0 for the demo's current one.
+        var monthsBack: Int?
         var hour: Int
         var minute: Int
         var merchant: String

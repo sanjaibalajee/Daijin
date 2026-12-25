@@ -27,8 +27,9 @@ private struct LedgerBottomBar: ViewModifier {
                             isAdding = true
                         } label: {
                             Image(systemName: "plus")
-                                .font(.title2)
-                                .frame(width: 40, height: 40)
+                                .type(.title)
+                                .fontWeight(.regular)
+                                .frame(width: Row.target, height: Row.target)
                         }
                         .prominentAction(.persimmon, ink: .onAccent)
                         .buttonBorderShape(.circle)
@@ -38,7 +39,7 @@ private struct LedgerBottomBar: ViewModifier {
                 }
                 .padding(.horizontal, Space.medium)
                 .padding(.bottom, Space.small)
-                .animation(.snappy, value: model.toast?.id)
+                .motion(Motion.quick, value: model.toast?.id)
             }
             .sheet(isPresented: $isAdding) { EntryEditor(mode: .add) }
     }
@@ -53,27 +54,27 @@ private struct UndoToast: View {
     var body: some View {
         HStack(spacing: Space.medium) {
             Text(toast.message)
-                .font(.subheadline)
+                .font(TextRole.sub.font)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if toast.undo != nil {
                 Button("Undo") { Task { await model.undo(toast) } }
                     .fontWeight(.semibold)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: Row.target, minHeight: Row.target)
                     .accessibilityIdentifier("undo")
                 // With VoiceOver the message waits for an answer, so it needs one
                 // that isn't undoing.
                 if voiceOverEnabled {
                     Button("Dismiss", systemImage: "xmark") { model.dismissToast(toast.id) }
                         .labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minWidth: Row.target, minHeight: Row.target)
                 }
             }
         }
         .padding(.leading, Space.large)
         .padding(.trailing, Space.medium)
         .padding(.vertical, Space.half)
-        .frame(minHeight: 52)
-        .floatingSurface(in: .rect(cornerRadius: 26))
+        .frame(minHeight: Row.height)
+        .floatingSurface()
         .accessibilityAction(.escape) { model.dismissToast(toast.id) }
     }
 }

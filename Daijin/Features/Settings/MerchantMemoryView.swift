@@ -11,7 +11,7 @@ struct MerchantMemoryView: View {
                 FigureRow(name: rule.merchantName, figure: categoryName(rule))
                     .accessibilityElement(children: .combine)
                     .swipeActions {
-                        Button("Forget", role: .destructive) { forget(rule) }
+                        Button("Forget", role: .destructive) { forget(rule) }.tint(.red)
                     }
                     .contextMenu {
                         Button("Forget", systemImage: "trash", role: .destructive) { forget(rule) }

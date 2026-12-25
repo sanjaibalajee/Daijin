@@ -36,7 +36,6 @@ struct SpendingTotalTests {
         try await store.insertRaw(kind, lifecycle, amount: .inr(paise: -649_00))
         #expect(try await store.spending() == .zero)
         #expect(try await store.reviewItems().isEmpty)
-        #expect(try await store.today(now: Fixture.now, calendar: Fixture.calendar).cards[0].outstanding == .zero)
     }
 
     @Test("Provisional purchases and unidentified payments wait outside the confirmed total")
@@ -67,7 +66,7 @@ struct SpendingTotalTests {
         let query = try await demo.spending(matching: filter)
         let activity = try await demo.activity(matching: filter, calendar: Fixture.calendar)
         let evidence = try await demo.confirmedRows(matching: filter)
-        let awaiting = try await demo.awaitingRows(in: today.week)
+        let awaiting = try await demo.awaitingRows(matching: LedgerFilter(interval: today.week))
 
         #expect(today.total == query)
         #expect(activity.total == query)
@@ -140,6 +139,18 @@ struct SpendingTotalTests {
         guard items.count > 1 else { return [items] }
         return items.flatMap { item in
             permutations(items.filter { $0 != item }).map { [item] + $0 }
+        }
+    }
+
+    @Test("Credit and debit card payments are told apart by the account that paid")
+    func cardKinds() async throws {
+        let store = try await LedgerStore.fixture()
+        let credit = try await store.add(paise: 100_00, account: Fixture.card.id)
+        let debit = try await store.add(paise: 40_00, account: Fixture.bank.id)
+        for (kind, id, paise) in [(Account.Kind.creditCard, credit, Int64(100_00)), (.bank, debit, 40_00)] {
+            let filter = LedgerFilter(paymentMethod: .card, accountKind: kind)
+            #expect(try await store.spending(matching: filter).confirmed == .inr(paise: paise))
+            #expect(try await store.activity(matching: filter, calendar: Fixture.calendar).days.flatMap(\.rows).map(\.id) == [id])
         }
     }
 }

@@ -5,7 +5,6 @@ import SwiftUI
 struct AmountField: View {
     @Binding var text: String
     var isFocused: FocusState<Bool>.Binding
-    @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 48
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -20,14 +19,13 @@ struct AmountField: View {
                     .accessibilityLabel("Amount in rupees")
                     .accessibilityIdentifier("amount")
             }
-            .font(.system(size: min(size, 76), weight: .semibold))
+            .type(.hero)
             .monospacedDigit()
 
             if let reading {
                 Text(reading)
-                    .font(.subheadline)
+                    .type(.sub)
                     .monospacedDigit()
-                    .foregroundStyle(Color.secondaryInk)
                     .accessibilityIdentifier("amount-reading")
             }
         }

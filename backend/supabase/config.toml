@@ -1,0 +1,56 @@
+# Supabase CLI settings for the Daijin places server. Kept minimal: anything
+# not written here is the CLI's default. No secret belongs in this file.
+#
+# Not yet run against the CLI or a hosted project (see README.md).
+
+project_id = "daijin"
+
+[api]
+# "private" is deliberately absent: its helpers must never be callable over HTTP.
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+major_version = 17
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+# The phone is local-first and pulls with changes_since(). Nothing subscribes.
+[realtime]
+enabled = false
+
+[auth]
+enable_signup = true
+enable_anonymous_sign_ins = false
+
+[auth.email]
+enable_signup = false
+
+# Native Sign in with Apple: the app sends Apple's ID token, so only the
+# bundle ID is needed here. No services ID, no OAuth secret, nothing to rotate.
+[auth.external.apple]
+enabled = true
+client_id = "com.sanjaibalajee.daijin"
+
+[storage]
+file_size_limit = "1MiB"
+
+# The migration creates the same bucket with the same limits; this keeps the
+# local stack and `supabase config push` in step with it.
+[storage.buckets.moments]
+public = false
+file_size_limit = "1MiB"
+allowed_mime_types = ["image/jpeg"]
+
+[functions.delete-account]
+verify_jwt = true
+
+[functions.apple-token]
+verify_jwt = true
+
+# Called by a Database Webhook with the project's secret key, not a user's JWT.
+[functions.report-notify]
+verify_jwt = false

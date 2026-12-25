@@ -109,6 +109,249 @@ enum LedgerSchema {
                 ) STRICT;
                 """)
         }
+        migrator.registerMigration("v2.sources") { db in
+            try db.execute(sql: """
+                ALTER TABLE observation ADD COLUMN needsCheck INTEGER NOT NULL DEFAULT 0;
+                CREATE INDEX observation_reference ON observation(referenceKind, referenceValue);
+
+                -- One connected mailbox per source. `sessionID` changes whenever
+                -- the user stops or disconnects, which refuses late writes.
+                CREATE TABLE sourceConnection (
+                    source TEXT PRIMARY KEY NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    sessionID TEXT NOT NULL,
+                    hasImported INTEGER NOT NULL,
+                    checkpoint TEXT,
+                    completedThrough TEXT,
+                    lastSuccessAt TEXT,
+                    problem TEXT,
+                    connectedAt TEXT NOT NULL
+                ) STRICT;
+
+                -- Every item already dealt with, and a reason code. No content.
+                CREATE TABLE sourceItem (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    sourceItemID TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    parserVersion TEXT NOT NULL,
+                    processedAt TEXT NOT NULL,
+                    PRIMARY KEY (source, sourceScope, sourceItemID)
+                ) STRICT;
+
+                -- The user's answer to "which account is this card?".
+                CREATE TABLE accountBinding (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    issuer TEXT NOT NULL,
+                    instrument TEXT NOT NULL,
+                    digits TEXT NOT NULL,
+                    accountID TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+                    createdAt TEXT NOT NULL,
+                    PRIMARY KEY (source, sourceScope, issuer, instrument, digits)
+                ) STRICT;
+
+                -- Payments waiting for that answer. Parsed fields only.
+                CREATE TABLE heldObservation (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    sourceItemID TEXT NOT NULL,
+                    issuer TEXT NOT NULL,
+                    instrument TEXT NOT NULL,
+                    digits TEXT NOT NULL,
+                    candidate TEXT NOT NULL,
+                    PRIMARY KEY (source, sourceScope, sourceItemID)
+                ) STRICT;
+                """)
+        }
+        migrator.registerMigration("v3.wallet") { db in
+            try db.execute(sql: """
+                -- The card the user chose for Apple Pay. Other sources leave it empty.
+                ALTER TABLE sourceConnection ADD COLUMN accountID TEXT REFERENCES account(id) ON DELETE RESTRICT;
+
+                -- Payments whose amount is missing or unclear. They count nowhere
+                -- until the user fills it in.
+                CREATE TABLE paymentDraft (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    sourceItemID TEXT NOT NULL,
+                    accountID TEXT REFERENCES account(id) ON DELETE RESTRICT,
+                    merchantText TEXT NOT NULL,
+                    eventAt TEXT NOT NULL,
+                    receivedAt TEXT NOT NULL,
+                    parserVersion TEXT NOT NULL,
+                    PRIMARY KEY (source, sourceScope, sourceItemID)
+                ) STRICT;
+                """)
+        }
+        migrator.registerMigration("v4.statements") { db in
+            try db.execute(sql: """
+                -- One imported file. The file itself is never kept.
+                CREATE TABLE statementImport (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    accountID TEXT NOT NULL REFERENCES account(id) ON DELETE RESTRICT,
+                    fingerprint TEXT NOT NULL UNIQUE,
+                    layout TEXT NOT NULL,
+                    periodStart TEXT,
+                    periodEnd TEXT,
+                    rowCount INTEGER NOT NULL,
+                    openingMinor INTEGER,
+                    closingMinor INTEGER,
+                    problems TEXT NOT NULL,
+                    importedAt TEXT NOT NULL
+                ) STRICT;
+                CREATE INDEX statementImport_accountID ON statementImport(accountID);
+
+                -- Every row that was read, in parsed fields only, and what became of
+                -- it. Its evidence is the observation with the import as scope and
+                -- the ordinal as item.
+                CREATE TABLE statementRow (
+                    importID TEXT NOT NULL REFERENCES statementImport(id) ON DELETE CASCADE,
+                    ordinal INTEGER NOT NULL,
+                    day TEXT NOT NULL,
+                    amountMinor INTEGER NOT NULL,
+                    signature TEXT NOT NULL,
+                    outcome TEXT NOT NULL CHECK (outcome IN ('placed', 'question', 'covered')),
+                    -- The same row in an overlapping statement.
+                    coveredByImportID TEXT,
+                    coveredByOrdinal INTEGER,
+                    -- The purchase a question is about.
+                    suggestedEntryID TEXT REFERENCES ledgerEntry(id) ON DELETE SET NULL,
+                    -- What the purchase was taken for before this row named it.
+                    replacedKind TEXT,
+                    candidate TEXT NOT NULL,
+                    PRIMARY KEY (importID, ordinal)
+                ) STRICT;
+                CREATE INDEX statementRow_coveredBy ON statementRow(coveredByImportID, coveredByOrdinal);
+                CREATE INDEX statementRow_suggestedEntryID ON statementRow(suggestedEntryID);
+                """)
+        }
+        migrator.registerMigration("v5.messages") { db in
+            try db.execute(sql: """
+                -- One connection per channel instead of per source: Gmail and the
+                -- Mail automation both bring in email, and each is turned off by
+                -- itself. The channels that exist so far are named after their source.
+                CREATE TABLE newSourceConnection (
+                    channel TEXT PRIMARY KEY NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    sessionID TEXT NOT NULL,
+                    hasImported INTEGER NOT NULL,
+                    checkpoint TEXT,
+                    completedThrough TEXT,
+                    lastSuccessAt TEXT,
+                    problem TEXT,
+                    connectedAt TEXT NOT NULL,
+                    accountID TEXT REFERENCES account(id) ON DELETE RESTRICT
+                ) STRICT;
+                INSERT INTO newSourceConnection
+                    SELECT source, sourceScope, label, sessionID, hasImported, checkpoint, completedThrough,
+                        lastSuccessAt, problem, connectedAt, accountID
+                    FROM sourceConnection;
+                DROP TABLE sourceConnection;
+                ALTER TABLE newSourceConnection RENAME TO sourceConnection;
+                """)
+        }
+        migrator.registerMigration("v6.guidance") { db in
+            try db.execute(sql: """
+                -- What the user set for a category's week. Daijin never adds one.
+                CREATE TABLE categoryTarget (
+                    categoryID TEXT PRIMARY KEY NOT NULL REFERENCES category(id) ON DELETE CASCADE,
+                    weeklyMinor INTEGER NOT NULL CHECK (weeklyMinor > 0)
+                ) STRICT;
+
+                -- How far back a mailbox has been read.
+                ALTER TABLE sourceConnection ADD COLUMN coveredFrom TEXT;
+                """)
+        }
+        migrator.registerMigration("v7.shops") { db in try refreshMerchants(db) }
+        migrator.registerMigration("v8.budget") { db in
+            try db.execute(sql: """
+                -- One row per change, so a past month keeps the budget it had. No
+                -- amount: turned off from that month on.
+                CREATE TABLE monthlyBudget (
+                    firstMonth INTEGER PRIMARY KEY CHECK (firstMonth BETWEEN 100001 AND 999912),
+                    amountMinor INTEGER CHECK (amountMinor > 0)
+                ) STRICT;
+                """)
+        }
+        migrator.registerMigration("v9.cards") { db in
+            try db.execute(sql: """
+                -- What a bank printed beside a payment about the card's limit. Found
+                -- through the evidence with the same three keys, never by itself.
+                CREATE TABLE cardSnapshot (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    sourceItemID TEXT NOT NULL,
+                    availableMinor INTEGER,
+                    limitMinor INTEGER,
+                    owedMinor INTEGER,
+                    PRIMARY KEY (source, sourceScope, sourceItemID)
+                ) STRICT;
+
+                -- Agreed to by the user. One limit can cover several cards.
+                CREATE TABLE creditLimit (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    amountMinor INTEGER NOT NULL CHECK (amountMinor > 0),
+                    origin TEXT NOT NULL CHECK (origin IN ('bank', 'user')),
+                    confirmedAt TEXT NOT NULL
+                ) STRICT;
+                CREATE TABLE creditLimitCard (
+                    accountID TEXT PRIMARY KEY NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+                    limitID TEXT NOT NULL REFERENCES creditLimit(id) ON DELETE CASCADE
+                ) STRICT;
+                CREATE TABLE refusedLimit (
+                    accountID TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+                    amountMinor INTEGER NOT NULL,
+                    PRIMARY KEY (accountID, amountMinor)
+                ) STRICT;
+
+                -- One per card and due date. Whether it is paid is worked out from
+                -- repayments and never stored.
+                CREATE TABLE cardBill (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    accountID TEXT REFERENCES account(id) ON DELETE CASCADE,
+                    issuer TEXT,
+                    digits TEXT,
+                    totalMinor INTEGER NOT NULL CHECK (totalMinor > 0),
+                    minimumMinor INTEGER CHECK (minimumMinor >= 0),
+                    dueAt TEXT NOT NULL,
+                    issuedAt TEXT,
+                    state TEXT NOT NULL CHECK (state IN ('proposed', 'confirmed', 'dismissed')),
+                    updatedAt TEXT NOT NULL,
+                    UNIQUE (accountID, dueAt)
+                ) STRICT;
+                CREATE TABLE cardBillSource (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    sourceItemID TEXT NOT NULL,
+                    billID TEXT NOT NULL REFERENCES cardBill(id) ON DELETE CASCADE,
+                    PRIMARY KEY (source, sourceScope, sourceItemID)
+                ) STRICT;
+                CREATE INDEX cardBillSource_billID ON cardBillSource(billID);
+
+                -- A mailbox connected before Daijin kept this was read from 30 days
+                -- back. The first one kept afterwards was only that of a later check,
+                -- which looks again at the two days before it.
+                UPDATE sourceConnection SET coveredFrom = strftime('%Y-%m-%d %H:%M:%f', connectedAt, '-30 days')
+                    WHERE channel = 'email' AND hasImported = 1 AND (coveredFrom IS NULL OR coveredFrom > strftime('%Y-%m-%d %H:%M:%f', connectedAt, '-3 days'));
+                """)
+        }
+        migrator.registerMigration("v10.visits") { db in
+            try db.execute(sql: """
+                -- Which entry stands behind a visit in the journal, a separate file.
+                -- All the ledger knows of a visit is its made-up identifier.
+                CREATE TABLE visitLink (
+                    visitID TEXT PRIMARY KEY NOT NULL,
+                    entryID TEXT NOT NULL REFERENCES ledgerEntry(id) ON DELETE CASCADE,
+                    -- The tap or message the visit was captured from, if any.
+                    sourceItemID TEXT,
+                    createdAt TEXT NOT NULL
+                ) STRICT;
+                CREATE INDEX visitLink_entryID ON visitLink(entryID);
+                """)
+        }
         return migrator
     }
 
@@ -121,7 +364,7 @@ enum LedgerSchema {
     }
 
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
+        for table in ["visitLink", "cardBillSource", "cardBill", "refusedLimit", "creditLimitCard", "creditLimit", "cardSnapshot", "monthlyBudget", "categoryTarget", "statementRow", "statementImport", "paymentDraft", "heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
     }

@@ -8,12 +8,20 @@ public struct LedgerUndo: Sendable {
     let scope: UndoScope
     let before: LedgerCapture
     let after: LedgerCapture
+    /// The visits these entries stood behind, kept apart from the captures: the
+    /// journal may link a visit at any moment, and that must not refuse an undo.
+    let visitsBefore: [VisitLink]
+    let visitsAfter: [VisitLink]
 }
 
 /// The entries and merchant rules one change is allowed to touch.
 struct UndoScope: Sendable {
     var entryIDs: Set<LedgerEntry.ID>
     var ruleKeys: Set<String> = []
+    /// The statement row an answer was about.
+    var question: StatementQuestion?
+    /// The change is about limits and bills.
+    var includesCards = false
 }
 
 /// The stored rows for an `UndoScope` at one moment.
@@ -23,6 +31,11 @@ struct LedgerCapture: Equatable, Sendable {
     var links: [EntryLink]
     var overrides: [EntryOverride]
     var rules: [MerchantRule]
+    /// Rows waiting for an answer about these entries.
+    var statementRows: [StatementRowRecord]
+    /// The evidence its source still remembers. Removing a source forgets it.
+    var knownItems: Set<PaymentObservation.ID>
+    var cards: CardCapture?
 
     init(_ db: Database, scope: UndoScope) throws {
         let ids = scope.entryIDs.sorted { $0.rawValue < $1.rawValue }
@@ -40,6 +53,19 @@ struct LedgerCapture: Equatable, Sendable {
             .filter(scope.ruleKeys.sorted().contains(Column("merchantKey")))
             .order(Column("merchantKey"))
             .fetchAll(db)
+        statementRows = try StatementRowRecord
+            .filter(ids.contains(Column("suggestedEntryID"))
+                || Column("importID") == scope.question?.importID && Column("ordinal") == scope.question?.ordinal)
+            .order(Column("importID"), Column("ordinal"))
+            .fetchAll(db)
+        knownItems = try Self.knownItems(observations, db)
+        cards = scope.includesCards ? try CardCapture(db) : nil
+    }
+
+    static func knownItems(_ observations: [PaymentObservation], _ db: Database) throws -> Set<PaymentObservation.ID> {
+        Set(try observations.filter {
+            try SourceItem.exists(db, key: ["source": $0.source.rawValue, "sourceScope": $0.sourceScope, "sourceItemID": $0.sourceItemID])
+        }.map(\.id))
     }
 
     /// Replaces whatever the scope holds now with this capture.
@@ -58,6 +84,8 @@ struct LedgerCapture: Equatable, Sendable {
         for link in links { try link.insert(db) }
         for override in overrides { try override.insert(db) }
         for rule in rules { try rule.insert(db) }
+        for row in statementRows { try row.update(db) }
+        try cards?.restore(db)
     }
 }
 
@@ -69,8 +97,18 @@ extension LedgerStore {
             guard try LedgerCapture(db, scope: undo.scope) == undo.after else {
                 throw LedgerError.changedSinceUndo
             }
+            // The statement it came from was undone meanwhile.
+            for scope in Set(undo.before.observations.filter { $0.source == .statement }.map(\.sourceScope)) {
+                guard try StatementImport.exists(db, key: scope) else { throw LedgerError.changedSinceUndo }
+            }
+            // Or its source was turned off, and what it added removed for good.
+            guard try undo.before.knownItems.isSubset(of: LedgerCapture.knownItems(undo.before.observations, db)) else {
+                throw LedgerError.changedSinceUndo
+            }
+            let visits = try VisitLink.touching(undo.scope.entryIDs, or: undo.visitsBefore + undo.visitsAfter, db)
             do {
                 try undo.before.restore(db, scope: undo.scope)
+                try VisitLink.restore(before: undo.visitsBefore, after: undo.visitsAfter, current: visits, db)
             } catch let error as DatabaseError where error.resultCode == .SQLITE_CONSTRAINT {
                 // An account or linked entry this change relied on is gone.
                 throw LedgerError.changedSinceUndo
@@ -86,8 +124,12 @@ extension LedgerStore {
         try await writer.write { db in
             let scope = try scope(db)
             let before = try LedgerCapture(db, scope: scope)
+            let visitsBefore = try VisitLink.touching(scope.entryIDs, db)
             try change(db)
-            return LedgerUndo(scope: scope, before: before, after: try LedgerCapture(db, scope: scope))
+            return LedgerUndo(
+                scope: scope, before: before, after: try LedgerCapture(db, scope: scope),
+                visitsBefore: visitsBefore, visitsAfter: try VisitLink.touching(scope.entryIDs, db)
+            )
         }
     }
 }

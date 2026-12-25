@@ -1,37 +1,54 @@
 import SwiftUI
 
+/// The three places: the map, the journal and the money. Capture is a button on
+/// the map, never a tab.
 struct MainTabs: View {
-    enum Destination: Hashable { case today, activity, review }
+    enum Destination: String, Hashable { case map, journal, money }
 
     @Environment(AppModel.self) private var model
-    @State private var selection = Self.first
-
-    /// Debug builds can open on any tab, to look at a screen without tapping there.
-    private static var first: Destination {
-        #if DEBUG
-        switch UserDefaults.standard.string(forKey: "startTab") {
-        case "activity": return .activity
-        case "review": return .review
-        default: break
-        }
-        #endif
-        return .today
-    }
 
     var body: some View {
-        TabView(selection: $selection) {
-            Tab("Today", systemImage: "sun.max.fill", value: Destination.today) {
-                TodayView()
-            }
-            Tab("Activity", systemImage: "list.bullet", value: Destination.activity) {
-                ActivityView()
-            }
-            Tab("Review", systemImage: "tray.full.fill", value: Destination.review) {
-                ReviewView()
-            }
-            // Zero hides the badge.
-            .badge(model.reviewItems.count)
+        TabView(selection: selection) {
+            Tab(value: Destination.map) { MapView() } label: { label("Map", "map") }
+            Tab(value: Destination.journal) { JournalView() } label: { label("Journal", "book") }
+            Tab(value: Destination.money) { HomeView() } label: { label("Money", "indianrupeesign.circle") }
+                // What waits in Review. Zero hides the badge.
+                .badge(model.reviewItems.count)
         }
         .minimizesTabBar()
+        // A reminder is about money, whatever was in front.
+        .onChange(of: model.wantsWeek || model.wantsBills, initial: true) { _, wants in
+            if wants { model.tab = .money }
+        }
     }
+
+    /// Tapping the tab in front again goes back to its first page.
+    private var selection: Binding<Destination> {
+        Binding { model.tab } set: { tab in
+            if tab == model.tab, tab == .money { model.moneyPath = [] }
+            model.tab = tab
+        }
+    }
+
+    /// Outline icons like everywhere else.
+    private func label(_ title: String, _ symbol: String) -> some View {
+        Label { Text(title) } icon: {
+            if let outline = Self.outline(symbol) { Image(uiImage: outline) } else { Image(systemName: symbol) }
+        }
+    }
+
+    /// The tab bar swaps any symbol for its filled twin, whatever the environment
+    /// asks for, so it is handed the outline as a finished drawing. Tab icons keep
+    /// one size at every text size, so nothing is lost by fixing it here.
+    private static func outline(_ symbol: String) -> UIImage? {
+        if let drawn = outlines[symbol] { return drawn }
+        let shape = UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)
+        guard let source = UIImage(systemName: symbol, withConfiguration: shape) else { return nil }
+        let drawn = UIGraphicsImageRenderer(size: source.size).image { _ in source.draw(at: .zero) }
+            .withRenderingMode(.alwaysTemplate)
+        outlines[symbol] = drawn
+        return drawn
+    }
+
+    private static var outlines: [String: UIImage] = [:]
 }

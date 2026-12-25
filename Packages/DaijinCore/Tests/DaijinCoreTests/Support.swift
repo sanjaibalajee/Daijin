@@ -98,3 +98,12 @@ extension LedgerExport {
         return copy
     }
 }
+
+extension String {
+    /// Whether these digits stand in the text as a number of their own. Random
+    /// identifiers are left out, because any four digits turn up in one sometimes.
+    func showsNumber(_ digits: String) -> Bool {
+        let identifier = #/[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/#
+        return replacing(identifier, with: "").split { !$0.isNumber }.contains { $0 == digits }
+    }
+}

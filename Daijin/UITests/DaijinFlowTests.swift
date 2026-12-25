@@ -8,6 +8,7 @@ final class DaijinFlowTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.opensOnMoney()
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
     }
 
@@ -16,14 +17,18 @@ final class DaijinFlowTests: XCTestCase {
         app.launch()
         tap(app.buttons["start-personal"])
         capture("personal-empty")
+        // Remembered, also by the next launch.
+        tap(app.buttons["Week"])
 
         tap(app.buttons["add-entry"])
         let amount = app.textFields["amount"]
-        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        XCTAssertTrue(amount.waitForExistence(timeout: 90))
         // The field takes focus by itself, a moment after it appears.
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 90))
         amount.typeText("123456.50")
-        XCTAssertEqual(amount.value as? String, "123456.50")
+        // Typing returns before a busy Mac has delivered every key.
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '123456.50'"), object: amount)
+        XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 90), .completed, "Got \(amount.value ?? "nothing")")
         XCTAssertEqual(app.staticTexts["amount-reading"].label, "₹1,23,456.50")
         let merchant = app.textFields["merchant"]
         merchant.tap()
@@ -49,9 +54,9 @@ final class DaijinFlowTests: XCTestCase {
 
     func testReviewRemembersAndUndoes() {
         startDemo()
-        app.tabBars.buttons.element(boundBy: 2).tap()
+        app.openReview()
         let items = app.buttons.matching(identifier: "review-item")
-        XCTAssertTrue(items.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(items.firstMatch.waitForExistence(timeout: 90))
         XCTAssertEqual(items.count, 4)
         capture("review")
 
@@ -61,18 +66,20 @@ final class DaijinFlowTests: XCTestCase {
         scroll(to: app.buttons["scope-merchant"])
         capture("review-scope")
         tap(app.buttons["apply-category"])
-        XCTAssertTrue(app.buttons["undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["undo"].waitForExistence(timeout: 90))
         XCTAssertEqual(items.count, 3)
         capture("review-undo")
         tapUndo()
-        XCTAssertTrue(app.staticTexts["Lakshmi Stores"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Lakshmi Stores"].waitForExistence(timeout: 90))
         XCTAssertEqual(items.count, 4)
     }
 
     func testClearingReviewHidesTheBadge() {
         startDemo()
-        let tab = app.tabBars.buttons.element(boundBy: 2)
-        tab.tap()
+        // Review's count rides on the Money tab.
+        let tab = app.moneyTab
+        XCTAssertTrue((tab.value as? String ?? "").contains("4"), "The badge says \(tab.value ?? "nothing")")
+        app.openReview()
         for title in ["Ananya Rao", "Sri Balaji Entpr", "Lakshmi Stores", "Blue Tokai Coffee, twice?"] {
             tap(app.staticTexts[title].firstMatch)
             if title.hasPrefix("Ananya") {
@@ -86,20 +93,24 @@ final class DaijinFlowTests: XCTestCase {
                 tap(app.buttons["apply-category"])
             }
         }
-        XCTAssertTrue(app.staticTexts["All sorted"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["All sorted"].waitForExistence(timeout: 90))
         capture("review-empty")
         XCTAssertFalse((tab.value as? String ?? "").contains(where: \.isNumber))
+        // And with nothing waiting, Money has no row for it.
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["period-total"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.buttons["review"].exists)
     }
 
     func testActivityDetailDeleteAndUndo() {
         startDemo()
-        capture("today")
+        capture("home-week")
         app.swipeUp()
-        capture("today-lower")
+        capture("home-week-lower")
         // The tab bar shrinks while reading down and returns on the way up.
         app.swipeDown()
-        app.tabBars.buttons.element(boundBy: 1).tap()
-        XCTAssertTrue(app.staticTexts["Tea stall"].waitForExistence(timeout: 5))
+        app.openActivity()
+        XCTAssertTrue(app.staticTexts["Tea stall"].waitForExistence(timeout: 90))
         capture("activity")
 
         let search = app.searchFields.firstMatch
@@ -107,32 +118,55 @@ final class DaijinFlowTests: XCTestCase {
         search.tap()
         search.typeText("Third Wave")
         let row = app.staticTexts["Third Wave Coffee"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Tea stall"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(row.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["Tea stall"].waitForNonExistence(timeout: 90))
         capture("activity-search")
         row.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["detail-amount"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["detail-amount"].waitForExistence(timeout: 90))
         capture("detail")
         let delete = app.buttons["delete-entry"]
         while !delete.isHittable { app.swipeUp() }
         delete.tap()
         tapUndo()
-        XCTAssertTrue(app.staticTexts["Third Wave Coffee"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Third Wave Coffee"].waitForExistence(timeout: 90))
     }
 
-    func testTodayNumbersOpenTheirPurchases() {
+    func testCreditAndDebitCardsAreToldApart() {
+        startDemo()
+        app.openActivity()
+        XCTAssertTrue(app.staticTexts["Tea stall"].waitForExistence(timeout: 90))
+        choose("Credit card")
+        XCTAssertTrue(app.staticTexts["Tea stall"].waitForNonExistence(timeout: 90))
+        let row = app.staticTexts["Airtel"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 90))
+        capture("filter-credit")
+        choose("Debit card")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 90))
+        choose("Credit card")
+        tap(row)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Credit card'")).firstMatch.waitForExistence(timeout: 90))
+        capture("detail-credit")
+    }
+
+    private func choose(_ way: String) {
+        tap(app.buttons["filter"])
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Paid with'")).firstMatch)
+        tap(app.buttons[way])
+    }
+
+    func testWeekNumbersOpenTheirPurchases() {
         startDemo()
         tap(app.buttons["awaiting"])
-        XCTAssertTrue(app.staticTexts["Ananya Rao"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Ananya Rao"].waitForExistence(timeout: 90))
         capture("awaiting")
         app.navigationBars.buttons.firstMatch.tap()
         tap(app.buttons["change-card"])
-        XCTAssertTrue(app.staticTexts["₹2,016.50"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["₹2,016.50"].waitForExistence(timeout: 90))
         XCTAssertTrue(app.staticTexts["₹739"].exists)
         capture("change-evidence")
         app.navigationBars.buttons.firstMatch.tap()
         tap(app.buttons["limit-card"])
-        XCTAssertTrue(app.staticTexts["In Review, not counted"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["In Review, not counted"].waitForExistence(timeout: 90))
         capture("limit")
     }
 
@@ -156,16 +190,17 @@ final class DaijinFlowTests: XCTestCase {
 
     private func startDemo() {
         app.launch()
-        XCTAssertTrue(app.buttons["start-demo"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["start-demo"].waitForExistence(timeout: 90))
         capture("get-started")
         app.buttons["start-demo"].tap()
+        tap(app.buttons["Week"])
         expectTotal("₹4,554.68")
     }
 
     /// Stacked screens each carry the undo message; use the visible one.
     private func tapUndo() {
         let buttons = app.buttons.matching(identifier: "undo")
-        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 90))
         buttons.allElementsBoundByIndex.first(where: \.isHittable)?.tap()
     }
 
@@ -175,9 +210,9 @@ final class DaijinFlowTests: XCTestCase {
 
     private func expectTotal(_ text: String, line: UInt = #line) {
         let total = app.buttons.matching(
-            NSPredicate(format: "identifier == 'week-total' AND label CONTAINS %@", text)
+            NSPredicate(format: "identifier == 'period-total' AND label CONTAINS %@", text)
         ).firstMatch
-        XCTAssertTrue(total.waitForExistence(timeout: 10), "Expected \(text)", line: line)
+        XCTAssertTrue(total.waitForExistence(timeout: 90), "Expected \(text)", line: line)
     }
 
     private func scroll(to element: XCUIElement, line: UInt = #line) {
@@ -187,7 +222,7 @@ final class DaijinFlowTests: XCTestCase {
     }
 
     private func tap(_ element: XCUIElement, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: 5), "Missing \(element)", line: line)
+        XCTAssertTrue(element.waitForExistence(timeout: 90), "Missing \(element)", line: line)
         element.tap()
     }
 

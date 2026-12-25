@@ -14,25 +14,48 @@ public struct LedgerFilter: Hashable, Sendable {
     public var category: CategoryMatch?
     public var accountID: Account.ID?
     public var paymentMethod: LedgerEntry.PaymentMethod?
+    /// The kind of account that paid. With `.card`, a credit or a debit card.
+    public var accountKind: Account.Kind?
+    /// How it was paid, by account and method together.
+    public var way: PaymentWay?
     public var searchText: String
+    /// One shop, by `MerchantIdentity.key`. A refund belongs to the shop it was
+    /// linked to, whatever the bank called it.
+    public var merchantKey: String?
+    /// `false` for only payments that may still be a transfer, `true` for all
+    /// the others.
+    public var isDecided: Bool?
     /// Categories counted by the weekly flexible limit. Uncategorized purchases
     /// count, payments that may be transfers do not.
     public var flexibleOnly: Bool
+    /// Only the entries that paid for these visits. An entry behind two of them
+    /// is still one entry.
+    public var visitIDs: Set<Visit.ID>?
 
     public init(
         interval: DateInterval? = nil,
         category: CategoryMatch? = nil,
         accountID: Account.ID? = nil,
         paymentMethod: LedgerEntry.PaymentMethod? = nil,
+        accountKind: Account.Kind? = nil,
+        way: PaymentWay? = nil,
         searchText: String = "",
-        flexibleOnly: Bool = false
+        merchantKey: String? = nil,
+        isDecided: Bool? = nil,
+        flexibleOnly: Bool = false,
+        visitIDs: Set<Visit.ID>? = nil
     ) {
         self.interval = interval
         self.category = category
         self.accountID = accountID
         self.paymentMethod = paymentMethod
+        self.accountKind = accountKind
+        self.way = way
         self.searchText = searchText
+        self.merchantKey = merchantKey
+        self.isDecided = isDecided
         self.flexibleOnly = flexibleOnly
+        self.visitIDs = visitIDs
     }
 
     public static let everything = LedgerFilter()
@@ -57,10 +80,22 @@ public struct LedgerFilter: Hashable, Sendable {
         if let paymentMethod {
             conditions.append("e.paymentMethod = \(paymentMethod)")
         }
+        if let accountKind {
+            conditions.append("EXISTS (SELECT 1 FROM account a WHERE a.id = e.accountID AND a.kind = \(accountKind))")
+        }
+        if let way {
+            conditions.append("\(PaymentWay.sql) = \(way)")
+        }
         let search = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !search.isEmpty {
             let pattern = "%\(Self.escapedForLike(search))%"
             conditions.append("(e.merchantName LIKE \(pattern) ESCAPE '\\' OR e.note LIKE \(pattern) ESCAPE '\\')")
+        }
+        if let merchantKey {
+            conditions.append("\(SpendingLedger.shop) = \(merchantKey)")
+        }
+        if let isDecided {
+            conditions.append(isDecided ? "e.kind <> 'unresolved'" : "e.kind = 'unresolved'")
         }
         if flexibleOnly {
             conditions.append("""
@@ -69,6 +104,10 @@ public struct LedgerFilter: Hashable, Sendable {
                     OR EXISTS (SELECT 1 FROM category c WHERE c.id = e.categoryID AND c.isFlexible)
                 )
                 """)
+        }
+        if let visitIDs {
+            let ids = visitIDs.sorted { $0.rawValue < $1.rawValue }
+            conditions.append(ids.isEmpty ? "0" : "e.id IN (SELECT entryID FROM visitLink WHERE visitID IN \(ids))")
         }
         return conditions.map { "(\($0))" as SQL }.joined(separator: " AND ")
     }
@@ -79,5 +118,6 @@ public struct LedgerFilter: Hashable, Sendable {
 }
 
 extension LedgerEntry.PaymentMethod: DatabaseValueConvertible {}
+extension Account.Kind: DatabaseValueConvertible {}
 extension LedgerEntry.Kind: DatabaseValueConvertible {}
 extension LedgerEntry.Lifecycle: DatabaseValueConvertible {}

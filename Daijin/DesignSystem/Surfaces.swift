@@ -2,10 +2,12 @@ import SwiftUI
 
 extension View {
     /// Liquid Glass on iOS 26 and later, a standard material before that.
+    ///
+    /// - Parameter isInteractive: For a control: the glass answers the finger.
     @ViewBuilder
-    func floatingSurface(in shape: some InsettableShape = .capsule) -> some View {
+    func floatingSurface(in shape: some InsettableShape = .capsule, isInteractive: Bool = false) -> some View {
         if #available(iOS 26, *) {
-            glassEffect(.regular, in: shape)
+            glassEffect(.regular.interactive(isInteractive), in: shape)
         } else {
             background(.regularMaterial, in: shape)
                 .overlay { shape.strokeBorder(.separator) }
@@ -24,13 +26,27 @@ extension View {
     }
 
     /// Pins the main action below scrolling content, which never shows behind it.
-    func bottomAction(@ViewBuilder _ action: () -> some View) -> some View {
+    ///
+    /// - Parameter floats: Over a map or a photo, where a slab in the page's color
+    ///   would cover content. The action then stands on its own glass.
+    func bottomAction(floats: Bool = false, @ViewBuilder _ action: () -> some View) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {
             action()
-                .padding(.horizontal, Space.large)
+                .padding(.horizontal, Space.page)
                 .padding(.vertical, Space.small)
                 .frame(maxWidth: .infinity)
-                .background(Color.ground)
+                .background(floats ? Color.clear : Color.ground)
+        }
+    }
+
+    /// A sheet that leaves the map showing above it. Where there is glass the
+    /// system draws the sheet on it; before that it stands on the page's colour.
+    @ViewBuilder
+    func groundedSheet() -> some View {
+        if #available(iOS 26, *) {
+            self
+        } else {
+            presentationBackground(Color.ground)
         }
     }
 
@@ -55,6 +71,6 @@ struct PressableStyle: ButtonStyle {
             .contentShape(.rect)
             .opacity(configuration.isPressed ? 0.5 : 1)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
-            .animation(.snappy(duration: 0.2), value: configuration.isPressed)
+            .animation(Motion.gentle(Motion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }

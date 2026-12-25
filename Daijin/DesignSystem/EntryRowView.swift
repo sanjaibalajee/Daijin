@@ -1,50 +1,93 @@
 import DaijinCore
 import SwiftUI
 
-/// One ledger entry in a list.
-struct EntryRowView: View {
-    var row: EntryRow
-    var showsDate = false
+/// A payment on one line: icon, name, day, amount. Entries in the ledger and
+/// payments only read from a source so far both use it, so one looks the way the
+/// other will. It owns the row's height.
+struct PaymentLine: View {
+    /// `nil` where something else leads the row, such as a checkmark.
+    var symbol: String?
+    var name: String
+    var day: Date?
+    /// Beside the amount, when it is not simply confirmed spending.
+    var statusSymbol: String?
+    var amount: Money
+    var showsPlusSign = false
+    /// Whether the amount is part of confirmed spending.
+    var isCounted = true
+    var isFailed = false
+    /// The icons say this to everyone else.
+    var spokenDetail = ""
+    /// Shares one row with a caption, which then decides the height.
+    var hasCaption = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small))
             : AnyLayout(HStackLayout(spacing: Space.medium))
+        // The day goes under the name in large text, so neither is cut.
+        let title = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
         layout {
-            CategoryIcon(row: row)
-            HStack(alignment: .firstTextBaseline, spacing: Space.small) {
-                Text(row.entry.merchantName).lineLimit(2)
-                if showsDate {
-                    Text(row.entry.occurredAt.formatted(.dateTime.day().month(.abbreviated)))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondaryInk)
-                        .fixedSize()
+            if let symbol { IconSlot(symbol) }
+            title {
+                Text(name).lineLimit(2)
+                if let day {
+                    Text(day.formatted(.dateTime.day().month(.abbreviated))).type(.sub).fixedSize()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: Space.half) {
-                if row.statusText != nil {
-                    Image(systemName: row.statusSymbol)
+                if let statusSymbol {
+                    Image(systemName: statusSymbol)
                         .imageScale(.small)
                         .foregroundStyle(Color.secondaryInk)
                         .accessibilityHidden(true)
                 }
-                AmountText(money: displayAmount, showsPlusSign: row.entry.kind == .refund || row.entry.kind == .income)
-                    .foregroundStyle(row.isCounted ? Color.primary : Color.secondaryInk)
-                    .strikethrough(row.entry.lifecycle == .failed)
+                AmountText(money: amount, showsPlusSign: showsPlusSign)
+                    .foregroundStyle(isCounted ? Color.primary : Color.secondaryInk)
+                    .strikethrough(isFailed)
             }
         }
-        .padding(.vertical, typeSize.isAccessibilitySize ? 12 : 0)
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
+        .frame(minHeight: hasCaption ? nil : Row.height)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        // The icons say these to everyone else.
         .accessibilityValue(spokenDetail)
+    }
+}
+
+/// One ledger entry in a list.
+struct EntryRowView: View {
+    var row: EntryRow
+    var showsDate = false
+    /// Off where a checkmark takes its place.
+    var showsIcon = true
+    var hasCaption = false
+
+    var body: some View {
+        PaymentLine(
+            symbol: showsIcon ? CategoryIcon(row: row).symbol : nil,
+            name: row.entry.merchantName,
+            day: showsDate ? row.entry.occurredAt : nil,
+            statusSymbol: row.statusText == nil ? nil : row.statusSymbol,
+            amount: displayAmount,
+            showsPlusSign: isArriving,
+            isCounted: row.isCounted,
+            isFailed: row.entry.lifecycle == .failed,
+            spokenDetail: spokenDetail,
+            hasCaption: hasCaption
+        )
     }
 
     /// Outgoing amounts read as plain prices; arriving money carries a plus.
-    private var displayAmount: Money {
-        row.entry.kind == .refund || row.entry.kind == .income ? row.entry.amount : row.entry.amount.magnitude
+    private var displayAmount: Money { isArriving ? row.entry.amount : row.entry.amount.magnitude }
+
+    private var isArriving: Bool {
+        row.entry.kind == .refund || row.entry.kind == .income || (row.entry.kind == .ownTransfer && !row.entry.amount.isNegative)
     }
 
     private var spokenDetail: String {
@@ -55,11 +98,16 @@ struct EntryRowView: View {
         case .income: "Money in"
         case .purchase, .fee, .refund: row.category?.name ?? "No category yet"
         }
-        return [place, row.statusText].compactMap(\.self).joined(separator: ", ")
+        // Unless the status already says so.
+        let kind = row.entry.kind == .refund && row.statusText != "Refund" ? "Refund" : nil
+        return [kind, place, row.statusText].compactMap(\.self).joined(separator: ", ")
     }
 }
 
 extension EntryRow {
+    /// A statement alone gives the day, not the time.
+    var when: String { sources == [.statement] ? entry.occurredAt.bankDay : entry.occurredAt.stamp }
+
     /// Whether the amount is part of confirmed spending.
     var isCounted: Bool {
         entry.kind.isCategorizable && (entry.lifecycle == .confirmed || entry.lifecycle == .posted)

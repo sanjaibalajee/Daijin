@@ -4,6 +4,69 @@ import Testing
 
 @Suite("Merchant memory and Review")
 struct MerchantMemoryTests {
+    @Test("A gateway's code in front of a shop doesn't hide the shop")
+    func gatewayCodes() {
+        #expect(MerchantIdentity(name: "RAZ*SWIGGY").key == MerchantIdentity(name: "Swiggy").key)
+        #expect(MerchantIdentity(name: "PHP*Zepto").knownCategoryID == SpendingCategory.groceries)
+        // Not a code, and a code alone.
+        #expect(MerchantIdentity(name: "ORCHID *LAMP").key == "orchid lamp")
+        #expect(!MerchantIdentity(name: "PAY*").key.isEmpty)
+    }
+
+    @Test("A known shop is recognized however a bank prints it", arguments: [
+        // Cut at 11 characters, with and without a company's name.
+        ("ZEPTO MARKE", "zepto", SpendingCategory.groceries),
+        ("DISTRICT DI", "district dining", SpendingCategory.cafes),
+        ("Blink Comme", "blinkit", SpendingCategory.groceries),
+        ("CALIFORNIA ", "california burrito", SpendingCategory.cafes),
+        ("INDIGO AIRL", "indigo airlines", SpendingCategory.travel),
+        ("SWIGGY INST", "swiggy instamart", SpendingCategory.groceries),
+        ("ETERNAL LIM", "eternal", SpendingCategory.foodDelivery),
+        ("ASSPL", "amazon", SpendingCategory.shopping),
+        // Spaces, web addresses, gateways and more words.
+        ("BOOK MY SHOW SMART G", "bookmyshow", SpendingCategory.entertainment),
+        ("PAY*BIGTREE ENTERTAINM", "bookmyshow", SpendingCategory.entertainment),
+        ("MC DONALDS", "mcdonalds", SpendingCategory.cafes),
+        ("7-ELEVEN", "7 eleven", SpendingCategory.groceries),
+        ("WWW AMAZON IN", "amazon", SpendingCategory.shopping),
+        ("TATA STARBUCKS PRIVATE", "starbucks", SpendingCategory.cafes),
+        ("REDBUS INDIA PRIVATE LIMI", "redbus", SpendingCategory.travel),
+        ("OPENAI *CHA", "openai", SpendingCategory.bills),
+    ])
+    func knownShops(name: String, key: String, category: SpendingCategory.ID) {
+        let shop = MerchantIdentity(name: name)
+        #expect(shop.key == key)
+        #expect(shop.knownCategoryID == category)
+        #expect(shop.canBeRemembered)
+    }
+
+    @Test("A name that could be someone else's isn't taken for a known shop", arguments: [
+        "Hyderabad", "Bangalore", "Eternal Beauty", "District", "Supermarket Lane", "Ola", "Ananya Rao", "Amazon Pay", "Sharma Traders",
+    ])
+    func unknownShops(name: String) {
+        let shop = MerchantIdentity(name: name)
+        #expect(shop.key == name.lowercased())
+        #expect(name == "Supermarket Lane" || shop.knownCategoryID == nil)
+    }
+
+    @Test("What a shop calls itself settles the category only when it's certain")
+    func tellingWords() {
+        #expect(MerchantIdentity(name: "Meera Pharmacy").knownCategoryID == SpendingCategory.health)
+        #expect(MerchantIdentity(name: "Meera Pharmacy").key == "meera pharmacy")
+        #expect(MerchantIdentity(name: "Orchid Supermarket").knownCategoryID == SpendingCategory.groceries)
+        // Two kinds at once, and a word that fits several.
+        #expect(MerchantIdentity(name: "Airport Cafe").knownCategoryID == nil)
+        let hotel = MerchantIdentity(name: "Hotel Orchid")
+        #expect(hotel.knownCategoryID == nil && hotel.suggestedCategoryID == SpendingCategory.travel)
+    }
+
+    @Test("The end of PRIVATE LIMITED cut short is not part of a name")
+    func cutLegalForm() {
+        #expect(MerchantIdentity(name: "ORCHID LAMPS PRIV").key == "orchid lamps")
+        #expect(MerchantIdentity(name: "ORCHID LAMPS PRIVATE LIMI").key == "orchid lamps")
+        #expect(MerchantIdentity(name: "Cafe Pri").key == "cafe pri")
+    }
+
     @Test("Bank spellings of one shop share a key", arguments: [
         ("SWIGGY*ORDER 88213", "Swiggy"),
         ("Domino's Pizza", "DOMINOS PIZZA PVT LTD"),
@@ -82,6 +145,28 @@ struct MerchantMemoryTests {
         }
         _ = try await store.categorize(id, as: SpendingCategory.shopping, scope: .justThisOne)
         #expect(try await store.entry(id).categoryID == SpendingCategory.shopping)
+    }
+
+    @Test("Payments to people are settled together, all or none, and undone together")
+    func settlesPeople() async throws {
+        let store = try await LedgerStore.fixture()
+        var people: [LedgerEntry.ID] = []
+        for (index, name) in ["Ananya", "Ravi", "Meera", "Kiran"].enumerated() {
+            people.append(try await store.insertRaw(.unresolved, .confirmed, amount: .inr(paise: -Int64(index + 1) * 100_00), merchant: name, account: Fixture.bank.id))
+        }
+        let before = try await store.export().entries
+        let undo = try await store.settle(Array(people.prefix(3)), asSpending: true, categoryID: SpendingCategory.other)
+        #expect(try await store.spending() == SpendingTotal(confirmed: .inr(paise: 600_00), awaiting: .inr(paise: 400_00)))
+        #expect(try await store.entry(people[0]).categorySource == .explicit)
+        // One of them has been answered already, so none of these change.
+        await #expect(throws: LedgerError.unsupportedEdit) { try await store.settle([people[3], people[0]], asSpending: true) }
+        #expect(try await store.entry(people[3]).kind == .unresolved)
+        try await store.undo(undo)
+        #expect(try await store.export().entries == before)
+
+        _ = try await store.settle(people, asSpending: false)
+        #expect(try await store.spending() == .zero)
+        #expect(try await store.reviewItems().isEmpty)
     }
 
     @Test("Review puts the most rupees at stake first and empties when resolved")

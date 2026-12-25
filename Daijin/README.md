@@ -16,26 +16,164 @@ xcodebuild -project Daijin/Daijin.xcodeproj -scheme Daijin \
 
 `test` instead of `build` runs `UITests/`, which drives the real app against a
 throwaway ledger folder. On a small Mac, add `-jobs 2` and keep one simulator booted.
-Debug builds accept the launch argument `-startTab activity` (or `review`) to open on that tab.
+The app skips animations then, and screenshots replace video, which makes the tests much faster.
+
+The app opens on the map. Debug builds accept the launch argument `-startTab journal` or `-startTab money` to open on
+that tab, and `-startTab activity` or `-startTab review` for those pages inside Money. The tests of the money flows
+start on Money this way (`UITests/Shell.swift`).
+
+To look at a map screen without tapping there, debug builds also take `-mapCity bengaluru`, `-mapSpan 1500` (metres
+across), `-mapPlace "Kaapi Kadai"` (opens that place's sheet), `-mapDetent medium` or `large`, `-mapPhoto 1` (opens its
+first photo), `-mapSheet search` or `profile`, and `-mapQuery text`. `DAIJIN_FAKE_LOCATION=12.97,77.59` pretends the iPhone
+is there without asking for location, and `DAIJIN_KEEP_MOTION=1` leaves animations on under a test ledger.
+
+To run against a pretend mailbox, set the environment variables `DAIJIN_TEST_LEDGER=anything` and
+`DAIJIN_FAKE_GMAIL=alerts` (or `signed`, `cards`, `people`, `empty`, `adverts`, `expiring`, `offline`, `refused`, `slow`). Every
+alert in it is synthetic. `DAIJIN_OPEN_SAMPLE=1` opens the sample ledger and its journal, and `DAIJIN_NUDGE_SOON=1` sends
+the first reminder after 8 seconds. A test ledger named `X` keeps its journal and photos in `UITests/X-journal`.
+
+## Install it on an iPhone
+
+1. Copy `Config/Google.local.example.xcconfig` to `Config/Google.local.xcconfig`, which git ignores, and set `DEVELOPMENT_TEAM`.
+   For Gmail, set `GOOGLE_CLIENT` too (see below).
+2. Make the ready shortcuts: `python3 Daijin/Shortcuts/make-shortcuts.py`. Shortcuts only opens files that Apple has signed, so
+   this sends them to Apple. They hold the names of Daijin's actions and nothing about you. Git ignores the result.
+3. Run the `Daijin` scheme on the iPhone.
+
+## Connect a source through Shortcuts
+
+Apple Pay taps, Wallet notifications, bank app notifications, bank SMS and Mail each come in through an automation. All are
+optional and stand on their own. In Daijin: Settings > Sources, pick one, turn it on, and follow the steps there.
+
+- An app can't create an automation. On iOS 27 a shared shortcut can carry one, so Daijin offers “Add to Shortcuts” when the
+  build has the signed files. Imported automations arrive switched off: tap Edit, then the arrow, and turn on Automation.
+- Without the files, or before iOS 27, the steps explain how to make the automation by hand.
+- A tap covers paying in a shop. Paying in an app or on the web has no tap, so that comes from Wallet's notification, the bank's
+  app, SMS or email. Notification automations need iOS 27.
+- Notification actions take no date. Shortcuts drops the whole action when it can't convert one.
+
+`UITests/WalletFlowTests.swift` and `UITests/MessageFlowTests.swift` have the debug app run the real actions with made-up
+messages. To see Shortcuts start one in the simulator, make a Notification automation for an app that may notify, then
+`xcrun simctl push booted <bundle ID> <payload.json>`. SMS, email and Wallet can't be simulated, and Apple doesn't document
+what they hand over while the iPhone is locked, so those need an iPhone.
+
+An SMS format counts by itself only once it is listed in `BankMessageReader.provenFormats`:
+
+1. Put the redacted message in `Packages/DaijinCore/Tests/DaijinCoreTests/RedactedSamples/<format>.txt` (ignored by git), after
+   the lines `Amount: -425.00`, `Merchant: CAFE`, `Sender: VM-AXISBK-S`, `Received: 2026-12-15T13:06:00Z` and a blank line.
+2. Add the format to `provenFormats` and run `swift test --package-path Packages/DaijinCore --filter BankMessageTests`.
+
+## Import statements
+
+Settings > Sources > Statements reads Axis card and account CSVs and HSBC India card and account PDFs. The layouts are
+written from public descriptions, so every import waits for a look in Review until a real one passes:
+
+1. Put redacted statements in `Packages/DaijinCore/Tests/DaijinCoreTests/RedactedSamples/` (ignored by git), without a password.
+   Two complete card cycles in a row, and the account that pays the card.
+2. Run `swift test --package-path Packages/DaijinCore --filter RedactedStatementTests`. It is skipped while the folder is empty.
+3. Add the layout to `StatementLayout.proven`.
+
+UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `torn`, `locked`, `other`), which skips the Files screen.
+`testChoosingAFileInFiles` covers that when asked to.
+
+## Connect a real Gmail
+
+1. Signed in to Google as the Gmail you want to connect, make an iOS client for `com.sanjaibalajee.daijin` in [Personal mode](https://console.cloud.google.com/auth/overview/personal), then enable the Gmail API in that project.
+2. Put the client ID in `Config/Google.local.xcconfig` as `GOOGLE_CLIENT`, without `.apps.googleusercontent.com`.
+3. Personal mode works only for the account that made it, and needs no verification. An External project in Testing also works, but needs test users and ends access after 7 days.
 
 ## Layout
 
-- `App/` — App entry point, 3-tab shell (`Today`, `Activity`, `Review`) + `Settings`, dependency wiring
-- `DesignSystem/` — Theme tokens, the card-free `Page`, the cat, Liquid Glass controls, reusable rows
-- `Features/Today/` — Weekly spending summary, flexible-spending allowance, single largest-change insight, quick cash add
-- `Features/Activity/` — Unified ledger list, search/filters, transaction evidence & split controls
-- `Features/Review/` — Unknown merchants, possible duplicates, transfers/refunds prioritized by rupees at stake
-- `Features/Settings/` — Accounts, sources overview, remembered merchants, demo, export/erase
+- `App/` — App entry point, the three tabs (`Map`, `Journal`, `Money`), dependency wiring, `MomentFiles`, which finds a visit's
+  photo, and `Locator`, which asks where the iPhone is, and only once the locate button is tapped
+- `DesignSystem/` — Tokens (`Type.swift`: six kinds of text; `Motion.swift`: four curves and the haptics; `Theme.swift`: space,
+  corners, row sizes), the card-free `Page`, the cat, Liquid Glass controls, reusable rows, and what every tab shows a visit
+  with: `MomentPhoto`, the black `PhotoViewer` with its zoom transition, and the stamps (`StampMark`)
+- `Features/Map/` — The city, muted, with Apple's own places hidden. `MapCanvas` owns the `MKMapView`, `PinArt` draws every pin
+  as a plain image, `MapModel` decides what is shown, `MapChrome` is the glass on top (city, search, profile, locate, capture,
+  the week). `PlaceSheet` is a place at three heights and `PlaceSearch` the search sheet. The camera itself is not built yet
+- `Features/Profile/` — The sheet behind the map's profile button: the city, places and visits, "Amounts: Only you", and Settings
+- `Features/Journal/` — This month's visits: the photo when there is one, and two lines. The grid, viewer and recap are not built yet
+- `Features/Home/` — The `Money` tab. Review's row, then a week or month: total, budget, chart, categories, ways to pay, money in and out, habits, merchants, and the entries behind every figure
+- `Features/Cards/` — The user's cards with limit, bill and due date, a card's own page, and the sheets that save a bill or a limit
+- `Features/Activity/` — Unified ledger list, search/filters, transaction evidence & split controls. Opens from "Latest" on Money
+- `Features/Review/` — Unknown merchants, possible duplicates, transfers/refunds, card bills and limits, and all payments to people at once. Opens from the first row of Money, and the Money tab carries its count
+- `Features/Settings/` — Accounts, sources, Gmail connection and preview, the sources that use Shortcuts, statements, remembered merchants, demo, export/erase
 - `Features/GetStarted/`, `Features/Editor/` — First launch; add and edit sheet
-- `Intents/` — Empty until Phase 3 (Wallet, SMS and Mail App Intents). Not in the Xcode project yet.
-- `Resources/` — Asset catalog, privacy manifest, licence text
+- `Intents/` — “Record Wallet tap”, “Add Wallet notification”, “Add bank app notification”, “Add bank SMS” and “Add bank email”, which the user's Shortcuts automations run, and sample actions that add nothing
+- `Shortcuts/` — Makes the ready shortcuts. Not shipped in the app
+- `Config/` — `Info.plist`, the Google client ID and your developer team
+- `Resources/` — Asset catalog, privacy manifest, licence text, the starter places (`Places/`) and the sample journal's
+  pictures (`SamplePhotos/`). Everything in here lands in one folder in the app, so every file name says what it belongs to
 - `Artwork/` — Full-size cat originals behind `Assets.xcassets/Cat`. Not shipped in the app
 
 ## How data flows
 
 - `AppModel` owns the open ledger. Every change goes through `AppModel.perform`, which reloads the shared summaries.
 - The personal ledger and the demo are separate SQLite files, opened by `LedgerVault`. Clearing the demo only opens the demo's file.
-- `SpendingLedger.lines(matching:)` in `DaijinCore` is the only definition of spending. Views never add up amounts themselves.
-- Phase 2–5 adapters implement the protocols in `DaijinCore/Sources/ObservationSource.swift`.
+- The journal (places, visits, photos' names) is a second pair of files in its own folder, opened by `JournalVault`.
+  `AppModel.journal` is the one that goes with the ledger on screen. No query reads both: a screen asks the journal for
+  visits and the ledger what they cost (`visitPayments`). No amount is ever written to the journal.
+- `JournalKeeper.run` keeps the two in step, on the user's own files only: after waiting taps and messages are taken in, and
+  whenever the app comes forward. An eating-out payment at a known place becomes a visit that way. The starter places it
+  knows are read once from `Resources/Places/places-*.json` (`AppModel.catalogue`).
+- The sample journal is loaded whenever the sample ledger is. Clearing the sample empties the sample journal and removes
+  only the photos it names. "Erase my ledger" empties both journals and removes every photo.
+- `MomentFiles` turns a photo's name into a file: one that starts with `sample-` ships with the app, any other is in
+  `Journal/Moments/`. It decodes pictures off the main thread at the size asked for and keeps them in memory.
+- The map draws three kinds of place: the journal's own (`mapPins`), and the starter places the user has no history with.
+  It reloads when `AppModel.journalRevision` or the ledger's revision changes. A pin's picture depends on how close the map
+  is (`MapTier`): a dot, a round photo, a photo with its name.
+- `AppModel.startCapture()` is the one way into capture, from the map's button and later the strip. Today it only counts
+  the request (`captureRequests`). `AppModel.showPlace(_:)` brings the map forward with that place's sheet open, and
+  `AppModel.visitAdded(at:)` reloads the journal's screens and has that place's pin land with the cat.
+- From Apple's search only a place's identifier, the name the user picked and the coordinate are kept. Its area and
+  category are asked for again each time the place is shown (`AppleDetails`).
+- `AppModel.tab` is the tab in front and `AppModel.moneyPath` what Money has pushed. A reminder, or "Open Review" in a
+  source's settings, changes those two and nothing else.
+- `SpendingLedger.lines(matching:)` in `DaijinCore` is the only definition of spending. Views only add up lines and days that came from it.
+- `GmailModel` runs sign-in, preview, import and disconnect. It only ever writes to the personal ledger.
+- `WalletModel` turns Apple Pay on and off. A tap is first written to `WalletInbox`, one file each, and then moved into
+  the personal ledger. The ledger can't be opened while the iPhone is locked, but a new inbox file can be created then.
+  The tap keeps its ID on the way, so stopping between the two steps neither loses it nor adds it twice.
+- `MessageModel` does the same for bank SMS, Mail and both kinds of notification, through a `MessageInbox` each. The text is read in memory
+  when it arrives, and only a payment's parsed fields are written. Codes, adverts and reminders leave nothing behind.
+- The same alert through two channels (an SMS delivered and pasted, an email from Gmail and Mail) counts once. The same text
+  twice through one channel is a question in Review, because two real purchases can read alike.
+- A forwarded email counts from when the bank sent it, read from the `Date` line above it. Forwarded twice, it counts once if
+  that line gives the seconds; otherwise Review asks.
+- The ledger is the only truth. Every tap, notification, SMS, email and statement row is a witness (`PaymentObservation`), and
+  matching files each witness under at most one entry. Two reports from different sources with the same amount, card and shop
+  within minutes are one purchase. Two from the same source are two, or a question in Review when that isn't clear.
+- A tap is filed under the card chosen in Settings, which may be wrong. A bank's report, or a Wallet notification that shows the
+  card's number, moves it to the card it names (`CardWord`). Two reports that each name another card are two purchases.
+- Whichever source knows more fills in the entry: a bank's card number, time and reference beat Wallet's. Taking a source away
+  removes only its witness, and the entry stays while another one, or the user, still vouches for it.
+- A pasted message belongs to no source that can be turned off. The user saw it and added it.
+- `StatementModel` holds a chosen file until its sheet closes. `StatementFile` reads it in memory, and `LedgerStore` files each
+  row to at most one purchase in a single transaction. The preview is that same import, rolled back.
+- A statement is checked only while its own totals explain every paisa and the ledger still agrees with every row. That is
+  worked out each time it is shown, so a later edit can take it away.
+- `GoogleAuthorizer` signs in with GoogleSignIn, and `DaijinApp` hands it the link that comes back. `GmailRESTClient` only sends GET requests.
+- A bank email format counts by itself only once it is listed in `BankEmailReader.provenFormats`, which needs a passing
+  redacted sample in `DaijinCore/Tests/DaijinCoreTests/RedactedSamples/` (ignored by git). Until then it goes to Review.
+- `spendingReport` slices the same `SpendingLedger` lines into categories and merchants, so the parts add up to the total on
+  Money and Activity. A figure's list is an `Evidence`: the same `LedgerFilter` gives both the rows and their total.
+- Two periods are compared only over equal stretches, with three purchases or more in each, and only while nothing known is
+  missing from either. `SpendingGap` is the list of reasons, shown next to the figure.
+- Averages are for reading only. The monthly budget, weekly limits and targets are the user's own numbers. Daijin never fills one in.
+- `NudgeModel` hands iOS one dated reminder a week from `NudgePlan`, for twelve weeks, and adds later ones on each visit. A new
+  day or time starts at least a week after the last reminder. Notifications are asked for when it is turned on.
+- What a bank prints about a card (limit, available, owed) is kept as a `CardSnapshot` beside the payment it came with. The newest by the
+  bank's own time wins. "Used" on Money is always that figure with its date, never a sum of purchases.
+- A `CardBill` or a limit read from mail waits in Review and shows nowhere else until the user saves it. Whether a bill is paid is worked
+  out from repayments each time (`BillStatus`), never stored. A payment belongs to the card whose number the bank printed, and one
+  that is still a question in Review counts once.
+- `CashFlow` counts money in, and spending as `SpendingLedger` does. Refunds, own transfers and card repayments are not money in.
+- `DueReminderModel` hands iOS two notices for each card's newest bill while it is unpaid: some days ahead, and on the day. They never say how much or which card.
+- Later adapters implement the protocols in `DaijinCore/Sources/ObservationSource.swift`.
 
-Phase 1 of [`BUILD_PLAN.md`](../BUILD_PLAN.md) is implemented.
+Phases 1 to 6 of [`BUILD_PLAN.md`](../BUILD_PLAN.md) are implemented. Gmail sign-in and forwarded Axis alerts work on an
+iPhone, and the email reader was checked against a year of real Axis and HSBC mail. Not tested yet: Apple Pay with a real tap,
+notifications, SMS and Mail automations with real messages on an iPhone (also while locked), statements with a real file, the weekly
+and the bill reminder on an iPhone, and whether forwarding from iCloud keeps the bank's signature.

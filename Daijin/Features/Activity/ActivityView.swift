@@ -1,6 +1,7 @@
 import DaijinCore
 import SwiftUI
 
+/// Every entry, newest first, with search and filters. Opens from "Latest" on Money.
 struct ActivityView: View {
     @Environment(AppModel.self) private var model
     @State private var filter = LedgerFilter.everything
@@ -13,33 +14,29 @@ struct ActivityView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Page {
-                if let summary, !summary.isEmpty {
-                    if filter != .everything { filteredTotal(summary) }
-                    ForEach(summary.days) { day in
-                        Section {
-                            ForEach(day.rows) { row in entryLink(row) }
-                        } header: {
-                            dayHeader(day)
-                        }
+        Page {
+            if let summary, !summary.isEmpty {
+                if filter != .everything { filteredTotal(summary) }
+                ForEach(summary.days) { day in
+                    Section {
+                        ForEach(day.rows) { row in entryLink(row) }
+                    } header: {
+                        dayHeader(day)
                     }
                 }
             }
-            .overlay { emptyState }
-            .navigationTitle("Activity")
-            .navigationBarTitleDisplayMode(.inline)
-            .marksSample(model.isDemo)
-            .searchable(text: $filter.searchText, prompt: "Search")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { ActivityFilterMenu(filter: $filter) }
-            }
-            .ledgerBottomBar()
-            .ledgerDestinations()
-            .task(id: LoadKey(filter: filter, revision: model.revision)) { await load() }
-            .sheet(item: $categorizing) { row in
-                CategoryDecisionSheet(rows: [row], suggestion: row.category?.id)
-            }
+        }
+        .overlay { emptyState }
+        .navigationTitle("Activity")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $filter.searchText, prompt: "Search")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { ActivityFilterMenu(filter: $filter) }
+        }
+        .ledgerBottomBar()
+        .task(id: LoadKey(filter: filter, revision: model.revision)) { await load() }
+        .sheet(item: $categorizing) { row in
+            CategoryDecisionSheet(rows: [row], suggestion: row.category?.id)
         }
     }
 
@@ -47,7 +44,7 @@ struct ActivityView: View {
         NavigationLink(value: LedgerRoute.entry(row.id)) { EntryRowView(row: row) }
             .navigationLinkIndicatorVisibility(.hidden)
             .swipeActions(edge: .trailing) {
-                Button("Delete", systemImage: "trash", role: .destructive) { delete(row) }
+                Button("Delete", systemImage: "trash", role: .destructive) { delete(row) }.tint(.red)
             }
             .swipeActions(edge: .leading) {
                 if row.entry.kind.isCategorizable {
@@ -64,17 +61,17 @@ struct ActivityView: View {
             // An upcoming payment hasn't spent anything, not even zero.
             if day.date <= model.now {
                 AmountText(money: day.total.confirmed)
+                    .fixedSize()
                     .accessibilityLabel("\(day.total.confirmed.formatted()) spent")
             }
         }
-        .font(.subheadline)
-        .foregroundStyle(Color.secondaryInk)
+        .type(.sub)
         .textCase(nil)
     }
 
     private func filteredTotal(_ summary: ActivitySummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            AmountText(money: summary.total.confirmed).font(.title.weight(.semibold))
+            AmountText(money: summary.total.confirmed).type(.display)
             if !summary.total.awaiting.isZero {
                 Text("\(summary.total.awaiting.formatted()) awaiting")
                     .monospacedDigit()
@@ -98,7 +95,7 @@ struct ActivityView: View {
             } else {
                 ContentUnavailableView {
                     CatView(pose: .sit).frame(width: 132)
-                    Text("No entries yet").font(.body).foregroundStyle(Color.secondaryInk)
+                    Text("No entries yet").type(.body).foregroundStyle(Color.secondaryInk)
                 }
             }
         }
@@ -123,7 +120,8 @@ struct ActivityView: View {
         do {
             let loaded = try await store.activity(matching: filter, calendar: model.calendar)
             guard !Task.isCancelled else { return }
-            withAnimation(summary == nil ? nil : .default) { summary = loaded }
+            // The first rows just stand there; later ones fade over.
+            withAnimation(summary == nil ? nil : Motion.fade) { summary = loaded }
         } catch is CancellationError {
             return
         } catch {
