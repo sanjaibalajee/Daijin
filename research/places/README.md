@@ -27,7 +27,7 @@ Launch cities: Chennai and Bengaluru.
 | Empty map | Day one shows the starter places as quiet dots and every past eating-out payment whose place is known. |
 | Amounts | Stay on this iPhone. What is sent to the server has no amount field at all, and a test proves it. Beside a photo an amount is small, gray, whole rupees and last. |
 | Totals | "Spent here" and every recap figure come from `SpendingLedger`, the same query as Money. |
-| Sharing | Past visits only, never live location. A visit goes to the server soon after Keep, and the server holds it back from friends for two hours after it first had it and its photo, whatever time the phone gave. At an Apple place it carries where the photo was taken; the agreement at sign-in says so. Only cafés, restaurants, bakeries and dessert places share by default; bars, breweries and any place of no known kind are "Only me" unless changed. Each visit has an "Only me" switch. A deleted visit leaves friends once its Undo is gone. Taken back on one phone, it stays taken back on the others until the user shares it again. |
+| Sharing | Past visits only, never live location. A visit goes to the server soon after Keep, and the server holds it back from friends for two hours after it first had it and its photo, whatever time the phone gave. At an Apple place it carries where the photo was taken; the agreement at sign-in says so. Only cafés, restaurants, bakeries and dessert places share by default; bars, breweries and any place of no known kind are "Only me" unless changed. Each visit has an "Only me" switch. A deleted visit leaves friends once its Undo is gone. Taken back on one phone, it stays taken back on the others until the user shares it again. One limit: a phone that was signed out at the time never heard of it, and answering "Share them" there at the next sign-in shares it again. |
 | Friends | Mutual, by handle. An invite link needs the public page first (below). No contacts upload. Paw reaction only, no comments, no public feed. |
 | Sign-in | Sign in with Apple, asked for when the user opens Friends, never at first launch. The map, journal and money work signed out. 18+ and a plain list of what is uploaded. |
 | Backend | Supabase in Mumbai: Postgres with row rules, Auth, Storage, a few functions. No Realtime. The phone stays local-first. |
@@ -96,14 +96,16 @@ while scrolling, tab changes, the map while a finger is on it, anything looping 
 
 ## Data
 
-Two stores, never one query across them.
+Three stores, never one query across them.
 
 - **Ledger** (`personal.sqlite`, sealed while locked, as now). Gains only `visitLink`: which entry stands behind which visit.
   It moves with the entry when two reports merge, and delete, undo, export and erase carry it.
 - **Journal** (`Journal/journal.sqlite` and a separate demo file; readable after first unlock; always backed up). Places,
-  visits, the photo's file names and facts, saved places, the remembered shop-to-place answers, and later the outbox.
+  visits, the photo's file names and facts, saved places and the remembered shop-to-place answers.
   Photos are files in `Journal/Moments/`: `<id>.heic` at 2048 px and `<id>.thumb.heic` at 400 px. No amount is ever
   written to this store.
+- **Friends** (a file of its own beside those, one more for the demo). What friends shared, the outbox, and what the server
+  is still owed after a sign-out or an erase. No amount here either.
 - **Starter places** are read-only JSON in the app. A place enters the journal only when the user visits or saves it.
 - From Apple Maps only the place identifier is kept for good. A place found near a photo gets the photo's own spot. One
   picked in search is looked over first: the user agrees to its name, kind and spot on the page that adds a place, which
@@ -119,7 +121,7 @@ with fakes, as Gmail does.
 ## Tap to pin
 
 1. The Apple Pay automation runs `RecordWalletTapIntent` in the background. The tap is saved first, as today.
-2. If Shortcuts handed over a location, it is kept with the tap. Otherwise none; the shutter gives one later.
+2. If Shortcuts handed over a location, it is kept with the tap and forgotten at the first launch two days later. Otherwise none; the shutter gives one later.
 3. If the user turned the reminder on (Settings, off at first), the intent posts a time-sensitive notice that says only
    "Take your photo". Tapping it opens the camera, over whatever was open. The strip on the map is there either way.
 4. At the shutter the app takes a location fix, saves the photo and thumbnail, then the visit.
@@ -156,22 +158,23 @@ Stop after each step with tests passing.
 - [x] 7 Friends with a pretend server
 - [x] 8 Sign-in and the real server (authentication)
 - [ ] 9 Screenshots and reviews. In this order:
-  - [ ] Every screen test once on the combined code. Since the steps were put together only the ones that were touched ran.
+  - [x] Every screen test once on the combined code. Since the steps were put together only the ones that were touched ran.
         Build once with `build-for-testing`, then `-parallel-testing-enabled NO test-without-building`, a class at a time.
         The old money tests (`MessageFlow`, `ShortcutsRun`, `Statement`, `Wallet`) last ran at step 3.
-  - [ ] A Release build
-  - [ ] Pictures of the four tabs, a place with friends, a visit's page, the place search, adding a place and the camera's
+  - [x] A Release build
+  - [x] Pictures of the four tabs, a place with friends, a visit's page, the place search, adding a place and the camera's
         look, in light, dark and the largest text. Look at them, then polish.
-  - [ ] The `reviewer` agent on the whole branch, then a pull request into `main`
-- [ ] Rough edges already known:
-  - [ ] The dark map has a navy cast, and pins can sit under the week strip
-  - [ ] "Sample" is a second capsule next to the city
-  - [ ] The photo viewer closes onto the photo it opened from, also after swiping far away, and doesn't name the friend
-  - [ ] The undo message may cover a caption; the camera's hint is partly hidden at the largest text
-  - [ ] The recap is blank for a moment on a cold start
-  - [ ] "Keep them to myself" takes back earlier shares when someone signs in again
-  - [ ] Shares still to be taken back are forgotten when everything is erased offline
-  - [ ] A second phone tells the server today's date for the agreement, not the day it was given
+  - [x] The `reviewer` agent on the whole branch, and what it found
+  - [ ] A pull request into `main`, when the owner says so
+- [x] Rough edges already known:
+  - [x] The dark map has a navy cast, and pins can sit under the week strip
+  - [x] "Sample" is a second capsule next to the city
+  - [x] The photo viewer closes onto the photo it opened from, also after swiping far away, and doesn't name the friend
+  - [x] The undo message may cover a caption; the camera's hint is partly hidden at the largest text
+  - [x] The recap is blank for a moment on a cold start
+  - [x] "Keep them to myself" takes back earlier shares when someone signs in again
+  - [x] Shares still to be taken back are forgotten when everything is erased offline
+  - [x] A second phone tells the server today's date for the agreement, not the day it was given
 - [ ] Later: Home and Lock Screen widget, "a year ago today", neighbourhood scratch map, shared table, printed year book,
       front-and-back photo, Google sign-in, a Live Activity for the window
 
