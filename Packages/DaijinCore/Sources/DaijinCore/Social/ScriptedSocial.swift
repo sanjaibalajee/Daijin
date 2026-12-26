@@ -130,6 +130,8 @@ public actor ScriptedSocial: SocialBackend {
         var createdAt: Date
         var photoChangedAt: Date
         var visibleAt: Date
+        /// Friends could read it at some time, whatever `visibleAt` says since.
+        var wasVisible = false
         var updatedAt: Date
         var deletedAt: Date?
         var hiddenAt: Date?
@@ -472,7 +474,8 @@ public actor ScriptedSocial: SocialBackend {
             if row.deletedAt == nil {
                 // All that is kept of when: whether friends could ever have
                 // read it, so that they hear it is gone, or never hear of it.
-                row.visibleAt = row.visibleAt <= moment ? moment : .distantFuture
+                row.wasVisible = row.wasVisible || row.visibleAt <= moment
+                row.visibleAt = row.wasVisible ? moment : .distantFuture
                 row.deletedAt = moment
                 row.visitedAt = moment
             }
@@ -523,7 +526,9 @@ public actor ScriptedSocial: SocialBackend {
             id: upload.id, userID: me, placeID: place.id, visitedAt: upload.visitedAt, note: note.isEmpty ? nil : note,
             photoPath: upload.photoPath, thumbPath: upload.thumbPath, latitude: spot?.latitude, longitude: spot?.longitude, placeLabel: label,
             createdAt: createdAt, photoChangedAt: photoChangedAt,
-            visibleAt: max(upload.visitedAt, createdAt, photoChangedAt) + Self.visibilityDelay, updatedAt: moment, deletedAt: nil,
+            visibleAt: max(upload.visitedAt, createdAt, photoChangedAt) + Self.visibilityDelay,
+            wasVisible: existing.map { $0.wasVisible || ($0.deletedAt == nil && $0.visibleAt <= moment) } ?? false,
+            updatedAt: moment, deletedAt: nil,
             hiddenAt: existing?.hiddenAt
         )
     }
@@ -680,7 +685,7 @@ public actor ScriptedSocial: SocialBackend {
                 if readable(visit, by: me) {
                     // Never behind the cursor when it turns visible, or when we became friends.
                     feed.append((Self.micros(max(visit.updatedAt, visit.visibleAt, since)), visit.id, false))
-                } else if let gone = visit.deletedAt ?? visit.hiddenAt, visit.visibleAt <= gone, Self.micros(visit.updatedAt) >= after.at {
+                } else if let gone = visit.deletedAt ?? visit.hiddenAt, visit.wasVisible || visit.visibleAt <= gone, Self.micros(visit.updatedAt) >= after.at {
                     // Deleted or hidden after friends could see it.
                     feed.append((Self.micros(visit.updatedAt), visit.id, true))
                 }

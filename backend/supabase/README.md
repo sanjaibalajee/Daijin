@@ -12,7 +12,7 @@ Nothing here has run against a real Supabase project yet. What was proven locall
 
 | Path | What |
 | --- | --- |
-| `migrations/` | Seven SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it |
+| `migrations/` | Eight SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too |
 | `load_seed_places.sh` | Loads the starter places the app ships (`Daijin/Resources/Places/places-*.json`) as the owner |
 | `functions/` | `delete-account`, `apple-token`, `report-notify`; `.env.example` lists the secret names |
 | `config.toml` | CLI settings: no Realtime, Apple provider, the bucket, which functions check a user's JWT |

@@ -169,6 +169,98 @@ struct SocialTakeBackTests {
         #expect(try await me.store.contents().owed.isEmpty)
     }
 
+    @Test("What an earlier session owed is taken back, and the visit shared since goes up again even when the first try drops", arguments: [false, true])
+    func owedRemovalIsNotADeleteElsewhere(readFails: Bool) async throws {
+        let server = server()
+        let me = try await Handset.joined("me", on: server)
+        let visit = try await me.visit()
+        try await me.share()
+        try await me.journal.setAudience(.onlyMe, for: visit.id, now: t)
+        await server.setOffline(true)
+        try await me.share()
+        try? await me.backend.signOut()
+        _ = try await me.sync.restore(now: t)
+        await server.setOffline(false)
+        try await me.journal.setAudience(.friends, for: visit.id, now: t + 60)
+
+        // Signed in again. The tombstone goes, and the pictures that follow don't.
+        try await me.sync.signIn(with: .scripted("me"), sharingEarlierVisits: true, now: t + 60)
+        await server.fail { call, _ in
+            if case .upload = call { return SocialError.offline }
+            return nil
+        }
+        try await me.sync.refresh(journal: me.journal, now: t + 60)
+        #expect(try await me.store.contents().owed.isEmpty)
+        #expect(await server.rows(of: me.me).isEmpty)
+
+        // "Keep to myself" is about the visits never shared, and this one was.
+        try await me.sync.setSharesEarlierVisits(false, keepingShared: true, now: t + 60)
+        if readFails { await server.fail { call, _ in call == .changes ? .offline : nil } } else { await server.fail(nil) }
+        _ = try? await me.sync.refresh(journal: me.journal, now: t + 4_000, force: true)
+        await server.fail(nil)
+        try await me.sync.refresh(journal: me.journal, now: t + 8_000, force: true)
+        #expect(await server.rows(of: me.me).map(\.note) == ["Filter coffee"])
+        #expect(try await me.store.shareStatus(of: visit.id) == .shared)
+        #expect(try await me.journal.visit(visit.id)?.audience != .onlyMe)
+    }
+
+    @Test("Deleting an account forgets what was owed for it, and not what someone else on this phone still owes")
+    func deletedAccountKeepsOthersDebts() async throws {
+        let server = server()
+        let me = try await Handset.joined("me", on: server)
+        let visit = try await me.visit()
+        try await me.share()
+        try await me.journal.setAudience(.onlyMe, for: visit.id, now: t)
+        await server.setOffline(true)
+        try await me.sync.note(visit.id, in: me.journal, now: t)
+        try? await me.backend.signOut()
+        _ = try await me.sync.restore(now: t)
+        await server.setOffline(false)
+
+        try await me.sync.signIn(with: .scripted("guest"), sharingEarlierVisits: false, now: t)
+        try await me.sync.saveProfile(ProfileDraft(handle: "guest_test", displayName: "Guest", adultConfirmedAt: t, consentAt: t))
+        try await me.sync.deleteAccount()
+        let left = try await me.store.contents()
+        #expect(left.hasNoSession && left.owed.map(\.userID) == [me.me] && left.profiles.isEmpty && left.outbox.isEmpty)
+    }
+
+    @Test("Shared again and taken back within the two hours, a visit still leaves the friend who read it before")
+    func secondTakeBackReachesFriends() async throws {
+        let server = server()
+        let me = try await Handset.joined("me", on: server), asha = try await Handset.joined("asha", on: server)
+        try await server.befriend(me, asha)
+        let visit = try await me.visit()
+        try await me.share()
+        await server.passTwoHours()
+        try await asha.sync.pull(now: t)
+        #expect(try await asha.feedNotes() == ["Filter coffee"])
+
+        for audience in [Visit.Audience.onlyMe, .friends, .onlyMe] {
+            try await me.journal.setAudience(audience, for: visit.id, now: t)
+            try await me.share()
+        }
+        try await asha.sync.pull(now: t)
+        #expect(try await asha.feedNotes().isEmpty)
+    }
+
+    @Test("A picture whose visit is taken back while it is being fetched is not kept")
+    func fetchedTooLate() async throws {
+        let server = server()
+        let me = try await Handset.joined("me", on: server), asha = try await Handset.joined("asha", on: server)
+        try await server.befriend(me, asha)
+        let coffee = try await asha.visit(photo: "a1")
+        try await asha.share()
+        await server.passTwoHours()
+        try await me.sync.pull(now: t)
+        let path = try #require(try await asha.paths(of: coffee.id).last)
+        #expect(try await me.store.shows(path))
+        // The server still hands it over, and this phone has heard that she took it back.
+        _ = try await me.store.forget(asha.me)
+        #expect(try await !me.store.shows(path))
+        await #expect(throws: SocialError.notFound) { try await me.sync.photo(at: path) }
+        #expect(!me.hasCached(path))
+    }
+
     @Test("Erased while offline, a visit that was taken back is still taken back when the same person signs in again")
     func eraseKeepsWhatIsOwed() async throws {
         let server = server()

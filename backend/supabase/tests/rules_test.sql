@@ -1446,6 +1446,23 @@ select t.is(
 select t.is(t.rows('hari', $$select 1 from storage.objects where name like '%' || t.id('v_late')::text || '%'$$), 0::bigint,
   'and its files are no longer anybody else''s to download');
 
+-- Shared again and taken back again before the two hours were over: hari read
+-- the first version, so his phone has to hear of it.
+select t.is(
+  t.changed('esha', $$update public.visits set deleted_at = null, place_id = t.id('p_seed'), visited_at = now() - interval '1 hour',
+                        photo_path = t.path('esha', 'v_late', 'Swapped003.jpg')
+                      where id = t.id('v_late')$$)
+    || '/' || t.rows('hari', $$select 1 from public.visits where id = t.id('v_late')$$),
+  '1/0', 'esha shares it again, and for two hours it is hers alone');
+select t.is(t.value('hari', $$select count(*) from private.friend_tombstones('-infinity') f where f.id = t.id('v_late')$$), '0',
+  'while it is shared there is no tombstone');
+select t.is(
+  t.changed('esha', $$update public.visits set deleted_at = now() where id = t.id('v_late')$$)
+    || '/' || t.value('hari', $$select count(*) from private.friend_tombstones('-infinity') f where f.id = t.id('v_late')$$),
+  '1/1', 'taken back inside those two hours, hari still gets the tombstone');
+select t.is(t.err('esha', $$update public.visits set was_visible = false where id = t.id('v_late')$$), '42501',
+  'and the phone cannot say that nobody had read it');
+
 select t.is(t.err('esha', $$select public.purge_expired()$$), '42501',
   'housekeeping is not for the app');
 select t.is(t.value('service', $$select public.purge_expired() ->> 'visits'$$), '0',

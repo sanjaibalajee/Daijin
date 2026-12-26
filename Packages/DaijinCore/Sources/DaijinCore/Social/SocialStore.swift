@@ -165,6 +165,21 @@ public final class SocialStore: Sendable {
         try? await writer.vacuum()
     }
 
+    /// The account is gone from the server, and with it all that was owed for
+    /// it. What someone else who used this phone still owes stays.
+    func eraseAccount() async throws {
+        try await writer.write { db in
+            if let account = try SignedIn.fetchOne(db) { try OwedRemoval.filter(Column("userID") == account.userID).deleteAll(db) }
+            try SocialSchema.deleteSessionRecords(db)
+        }
+        try? await writer.vacuum()
+    }
+
+    /// Whether anything kept here still shows the picture at `path`.
+    func shows(_ path: String) async throws -> Bool {
+        try await writer.read { db in try Self.referencedPaths(db).contains(path) }
+    }
+
     /// The session is over on this phone: signed out, or no longer taken by
     /// the server. Everything about friends goes. What the server still has
     /// to be told stays, as identifiers and paths, for when the same person
@@ -215,11 +230,19 @@ public final class SocialStore: Sendable {
 
     /// The server did it, or has nothing of it. The copy of the visit the
     /// last read brought is no longer what the server has.
-    func settle(_ owed: OwedRemoval) async throws {
+    ///
+    /// - Parameter isGone: The server took the tombstone just now, so it comes
+    ///   back in a read. By then the visit may be waiting here to be sent
+    ///   again, and must not be taken for one deleted from another phone.
+    func settle(_ owed: OwedRemoval, isGone: Bool, now: Date) async throws {
         try await writer.write { db in
             try OwedRemoval.deleteOne(db, key: ["userID": owed.userID.rawValue, "remoteID": owed.remoteID.rawValue])
             if owed.tombstone {
                 try SharedVisit.filter(Column("id") == owed.remoteID && Column("userID") == owed.userID).deleteAll(db)
+                if isGone, var row = try OutboxRow.filter(Column("remoteID") == owed.remoteID).fetchOne(db), !row.removal {
+                    row.goneAt = now
+                    try row.update(db)
+                }
             }
         }
     }
@@ -255,7 +278,9 @@ public final class SocialStore: Sendable {
             let remoteID = existing?.remoteID ?? SocialPaths.remoteID(for: visit.id)
             // The server's own copy, as the last read brought it.
             let known = try Self.ownCopy(remoteID, of: account.userID, db)
-            let isKeptFromBefore = account.keepsEarlierShares && (known != nil || existing.map { !$0.removal && $0.sent != nil } == true)
+            // Also while it is on its way again: what an earlier session owed
+            // took the server's copy away, and nobody asked for that.
+            let isKeptFromBefore = account.keepsEarlierShares && (known != nil || existing.map { !$0.removal && ($0.sent != nil || $0.isPending) } == true)
             guard SharePolicy.shares(visit, at: place, sharingSince: account.sharingSince, now: now, isKeptFromBefore: isKeptFromBefore),
                   let place, let moment = visit.moment else {
                 return try Self.queueRemoval(existing, of: visit.id, remoteID: remoteID, known: known, account: account, now: now, db)

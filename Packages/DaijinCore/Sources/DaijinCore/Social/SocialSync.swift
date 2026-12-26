@@ -160,7 +160,9 @@ public actor SocialSync {
     /// from this phone. If the server can't be reached nothing is erased.
     public func deleteAccount() async throws {
         try await backend.deleteAccount()
-        try await eraseEverything()
+        epoch += 1
+        try await store.eraseAccount()
+        await cache?.removeAllCached()
     }
 
     /// Erases everything about friends from this phone and tells no one: the
@@ -321,11 +323,11 @@ public actor SocialSync {
                     }
                     if !owed.paths.isEmpty { try await backend.removePhotos(at: owed.paths) }
                     guard epoch == started else { throw SocialError.signedOut }
-                    try await store.settle(owed)
+                    try await store.settle(owed, isGone: owed.tombstone, now: now)
                     outcome.confirmed += 1
                 } catch SocialError.notFound {
                     // Nothing of it is there.
-                    try await store.settle(owed)
+                    try await store.settle(owed, isGone: false, now: now)
                 } catch let error as SocialError where error == .refused || error == .conflict {
                     // Kept, and tried again with the next run.
                     outcome.refused += 1
@@ -484,7 +486,14 @@ public actor SocialSync {
     /// erase. `.notFound` without a cache.
     public func photo(at path: String) async throws -> URL {
         guard let cache else { throw SocialError.notFound }
-        return try await fetch(path, to: cache.file(for: path))
+        let isKept = FileManager.default.fileExists(atPath: cache.file(for: path).path(percentEncoded: false))
+        let file = try await fetch(path, to: cache.file(for: path))
+        // Taken back, or the friend gone, while it was on its way: it isn't kept.
+        if !isKept, try await !store.shows(path) {
+            await cache.removeCached(paths: [path])
+            throw SocialError.notFound
+        }
+        return file
     }
 
     private func fetch(_ path: String, to file: URL) async throws -> URL {
