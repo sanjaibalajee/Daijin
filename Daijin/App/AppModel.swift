@@ -163,6 +163,7 @@ final class AppModel {
         do {
             let vault = try await openVault()
             try await openJournal()
+            capture.forgetOldQuestions()
             await sweepJournal()
             await loadCatalogue()
             await takeInWaiting()
@@ -329,6 +330,7 @@ final class AppModel {
             let kept = try await journal.visits().compactMap(\.moment) + sample.visits().compactMap(\.moment)
             try await moments.removeStrays(keeping: Set(kept.flatMap { [$0.fileName, $0.thumbName] }))
             // A window that old is nobody's any more.
+            try await journal.forgetTapSpots(openedBefore: .now - 2 * 86_400)
             try await journal.pruneWindows(openedBefore: .now - 30 * 86_400)
         } catch {
             // The same names are handed out at the next launch.

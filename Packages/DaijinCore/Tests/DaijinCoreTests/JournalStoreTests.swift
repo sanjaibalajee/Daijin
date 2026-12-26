@@ -427,6 +427,12 @@ struct JournalStoreTests {
 
         try await store.markWindowLinked("tap-1", now: paid + 900)
         #expect(try await store.windowsAwaitingLink().isEmpty)
+        try await store.noteWhere(Spots.kiosk.coordinate, accuracy: 20, forWindow: "tap-2")
+        try await store.forgetTapSpots(openedBefore: paid)
+        #expect(try await store.window("tap-2")?.coordinate != nil)
+        try await store.forgetTapSpots(openedBefore: paid + 86_400)
+        let forgotten = try #require(try await store.window("tap-2"))
+        #expect(forgotten.coordinate == nil && forgotten.accuracy == nil)
         try await store.pruneWindows(openedBefore: paid + 30)
         #expect(try await store.window("tap-1") == nil)
         #expect(try await store.window("tap-2") != nil)

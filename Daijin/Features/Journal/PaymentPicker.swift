@@ -60,7 +60,7 @@ struct PaymentPicker: View {
             // Newest first, like every list of payments.
             candidates = try await JournalKeeper.paymentsThatMayBelong(to: visitID, journal: journal, ledger: ledger).reversed()
         } catch {
-            candidates = []
+            app.problem = "The payments couldn’t be loaded. Unlock your iPhone and try again."
         }
     }
 

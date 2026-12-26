@@ -21,7 +21,7 @@ struct JournalView: View {
     @State private var recap: RecapRequest?
     /// The month shown, read for its recap as well, so that opens at once.
     @State private var ahead: RecapMonth?
-    @State private var placing: UnplacedPayment?
+    @State private var placing: WaitingPayment?
     @Namespace private var photos
 
     private nonisolated struct Shown: Equatable {

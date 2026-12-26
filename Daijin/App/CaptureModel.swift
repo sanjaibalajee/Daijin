@@ -169,6 +169,13 @@ final class CaptureModel {
         return asked.contains { $0.shop == report.merchantKey && abs(report.paidAt.timeIntervalSince($0.at)) < CaptureWindow.length }
     }
 
+    /// Which shops were asked about is only of use for an hour.
+    func forgetOldQuestions() {
+        guard defaults.data(forKey: Self.askedKey) != nil else { return }
+        let fresh = asked.filter { abs($0.at.timeIntervalSinceNow) < 2 * CaptureWindow.length }
+        if fresh.isEmpty { defaults.removeObject(forKey: Self.askedKey) } else { asked = fresh }
+    }
+
     private func noteAsked(about report: CaptureReport) {
         guard !report.merchantKey.isEmpty else { return }
         asked = asked.filter { abs($0.at.timeIntervalSinceNow) < 2 * CaptureWindow.length } + [Asked(shop: report.merchantKey, at: report.paidAt)]

@@ -66,7 +66,7 @@ struct RecordWalletTapIntent: AppIntent {
 /// get never costs the tap itself.
 struct AddTapLocationIntent: AppIntent {
     static let title: LocalizedStringResource = "Add tap location"
-    static let description = IntentDescription("Tells Daijin where the last Apple Pay tap was, to find the place of your photo. It isn’t kept beyond that.")
+    static let description = IntentDescription("Tells Daijin where the last Apple Pay tap was, to find the place of your photo. It stays on this iPhone and is deleted a few days later.")
     static let openAppWhenRun = false
     static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
 

@@ -453,6 +453,14 @@ public final class JournalStore: Sendable {
         _ = try await writer.write { db in try CaptureWindow.filter(Column("openedAt") < moment).deleteAll(db) }
     }
 
+    /// Takes the tap's position off windows opened before `moment`. By then
+    /// it has helped to find the place, or never will.
+    public func forgetTapSpots(openedBefore moment: Date) async throws {
+        try await writer.write { db in
+            try db.execute(sql: "UPDATE captureWindow SET latitude = NULL, longitude = NULL, accuracy = NULL WHERE openedAt < ?", arguments: [moment])
+        }
+    }
+
     // MARK: - Erase
 
     /// Removes every record from this journal only, and returns the names of

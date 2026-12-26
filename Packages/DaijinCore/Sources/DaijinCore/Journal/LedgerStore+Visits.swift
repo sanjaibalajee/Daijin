@@ -49,6 +49,15 @@ public struct VisitPayment: Hashable, Sendable {
     public var spent: SpendingTotal
 }
 
+/// An eating-out payment without a visit, and the figure to show for it.
+public struct WaitingPayment: Identifiable, Hashable, Sendable {
+    public var payment: EatingOutPayment
+    /// What it adds to spending, refunds taken off, as `VisitPayment.spent`.
+    public var spent: SpendingTotal
+
+    public var id: LedgerEntry.ID { payment.entryID }
+}
+
 /// A purchase in "Cafés & eating out" that no visit stands for yet.
 public struct EatingOutPayment: Identifiable, Hashable, Sendable {
     public var entryID: LedgerEntry.ID
@@ -210,6 +219,13 @@ extension LedgerStore {
                 \(Self.eatingOut) AND NOT EXISTS (SELECT 1 FROM visitLink l WHERE l.entryID = e.id)
                 """)
         }
+    }
+
+    /// `payments` with what each adds to spending. A foreign payment has its
+    /// rupees, or none until they are known; a refunded one has what is left.
+    public func waiting(_ payments: [EatingOutPayment]) async throws -> [WaitingPayment] {
+        let spent = try await writer.read { db in try Self.spent(db, on: Set(payments.map(\.entryID))) }
+        return payments.map { WaitingPayment(payment: $0, spent: spent[$0.entryID] ?? .zero) }
     }
 
     /// Every purchase in "Cafés & eating out" that counts, with or without a

@@ -10,7 +10,7 @@ struct JournalMonth: Equatable {
     /// The ledger's answer for these visits. A visit nobody paid for isn't in it.
     var payments: [Visit.ID: VisitPayment] = [:]
     /// Eating-out payments of the month that no visit stands for, newest first.
-    var unplaced: [UnplacedPayment] = []
+    var unplaced: [WaitingPayment] = []
     /// There is a visit before this month to step back to, or a payment that
     /// still looks for its place.
     var hasEarlier = false
@@ -53,29 +53,8 @@ struct JournalMonth: Equatable {
         month.hasEarlier = [oldest, unlinked.first?.occurredAt].contains { $0.map { $0 < period.interval.start } ?? false }
 
         let waiting = unlinked.filter { period.contains($0.occurredAt) }
-        if !waiting.isEmpty {
-            // Their amounts are the entries' own, read with the filter Activity uses.
-            let filter = LedgerFilter(interval: period.interval, category: .category(SpendingCategory.cafes))
-            let entries = try await ledger.activity(matching: filter, calendar: calendar).days.flatMap(\.rows)
-            let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            month.unplaced = waiting.reversed().map { UnplacedPayment(payment: $0, entry: byID[$0.entryID]) }
-        }
+        month.unplaced = try await ledger.waiting(waiting.reversed())
         return month
-    }
-}
-
-/// An eating-out payment that isn't a visit yet, because nobody said where it was.
-struct UnplacedPayment: Identifiable, Equatable {
-    var payment: EatingOutPayment
-    var entry: EntryRow?
-
-    var id: LedgerEntry.ID { payment.entryID }
-
-    /// Whole rupees, as beside a photo.
-    var amount: String? {
-        guard let entry else { return nil }
-        let rupees = entry.entry.amount.magnitude.wholeRupees
-        return entry.isCounted ? rupees : "\(rupees) awaiting"
     }
 }
 

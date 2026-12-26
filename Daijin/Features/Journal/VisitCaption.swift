@@ -94,7 +94,7 @@ struct VisitCell: View {
 
 /// A payment for eating out that has no place yet. Quiet, and one tap from a place.
 struct UnplacedRow: View {
-    var item: UnplacedPayment
+    var item: WaitingPayment
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -123,6 +123,6 @@ struct UnplacedRow: View {
 
     /// "20 Dec · ₹425"
     private var detail: String {
-        [item.payment.occurredAt.formatted(.dateTime.day().month(.abbreviated)), item.amount].compactMap { $0 }.joined(separator: " · ")
+        [item.payment.occurredAt.formatted(.dateTime.day().month(.abbreviated)), item.spent.besideAPhoto].compactMap { $0 }.joined(separator: " · ")
     }
 }

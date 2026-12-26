@@ -189,6 +189,27 @@ struct VisitLinkTests {
 
     // MARK: - Payments that may be visits
 
+    @Test("A waiting payment shows what it adds to spending: nothing once refunded, and never dollars as rupees")
+    func waitingFigures() async throws {
+        let store = try await LedgerStore.fixture()
+        let coffee = try await cafe(store, at: Fixture.date(14, 9))
+        let dinner = try await cafe(store, at: Fixture.date(14, 20))
+        let abroad = try await store.insertRaw(.purchase, .confirmed, amount: Money(minorUnits: -12_50, currencyCode: "USD"))
+        let refund = try await store.insertRaw(.refund, .confirmed, amount: .inr(paise: 240_00))
+        let price = try await store.entry(dinner).amount.magnitude.minorUnits
+        try await store.writer.write { db in
+            try db.execute(sql: "UPDATE ledgerEntry SET amountMinor = ? WHERE id = ?", arguments: [price, refund])
+            try db.execute(sql: "UPDATE ledgerEntry SET categoryID = ? WHERE id IN (?, ?)", arguments: [SpendingCategory.cafes, refund, abroad])
+            try EntryLink(kind: .refundOf, from: refund, to: dinner, state: .accepted, createdAt: Fixture.now).insert(db)
+        }
+        let waiting = try await store.waiting(try await store.unlinkedEatingOutPayments())
+        let spent = Dictionary(uniqueKeysWithValues: waiting.map { ($0.id, $0.spent) })
+        #expect(Set(spent.keys) == [coffee, dinner, abroad])
+        #expect(spent[coffee]?.confirmed == (try await store.entry(coffee).amount.magnitude))
+        #expect(spent[dinner]?.confirmed.minorUnits == 0)
+        #expect(spent[abroad]?.confirmed.minorUnits == 0)
+    }
+
     @Test("Only purchases in cafés and eating out wait to become visits, and each says whether its time is known")
     func eatingOut() async throws {
         let store = try await LedgerStore.fixture()
