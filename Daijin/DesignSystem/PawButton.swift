@@ -7,6 +7,13 @@ struct PawButton: View {
     var name: String
     var set: (Bool) -> Void
     @State private var given = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// A paw pressed down: it gathers, lands large and settles.
+    private struct Press {
+        var scale: CGFloat = 1
+        var turn: Double = 0
+    }
 
     var body: some View {
         Button {
@@ -22,6 +29,20 @@ struct PawButton: View {
                 .rotationEffect(.degrees(isOn ? -10 : 0))
                 .scaleEffect(isOn ? 1.06 : 1)
                 .motion(Motion.arrive, value: isOn)
+                .keyframeAnimator(initialValue: Press(), trigger: reduceMotion ? 0 : given) { paw, press in
+                    paw.scaleEffect(press.scale).rotationEffect(.degrees(press.turn))
+                } keyframes: { _ in
+                    KeyframeTrack(\.scale) {
+                        CubicKeyframe(0.78, duration: 0.09)
+                        CubicKeyframe(1.28, duration: 0.14)
+                        SpringKeyframe(1, duration: 0.4, spring: Motion.landing)
+                    }
+                    KeyframeTrack(\.turn) {
+                        CubicKeyframe(8, duration: 0.09)
+                        CubicKeyframe(-12, duration: 0.14)
+                        SpringKeyframe(0, duration: 0.4, spring: Motion.landing)
+                    }
+                }
                 .frame(minWidth: Row.target, minHeight: Row.target)
                 .contentShape(.rect)
         }

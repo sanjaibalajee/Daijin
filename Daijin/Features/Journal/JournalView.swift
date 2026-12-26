@@ -19,8 +19,15 @@ struct JournalView: View {
     @State private var path: [JournalRoute] = []
     @State private var viewing: PhotoViewing?
     @State private var recap: RecapRequest?
+    /// The month shown, read for its recap as well, so that opens at once.
+    @State private var ahead: RecapMonth?
     @State private var placing: UnplacedPayment?
     @Namespace private var photos
+
+    private nonisolated struct Shown: Equatable {
+        var period: SpendingPeriod
+        var layout: JournalLayout
+    }
 
     private struct LoadKey: Equatable {
         var journal: Int
@@ -37,7 +44,8 @@ struct JournalView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     heading
-                    if let month { content(month) }
+                    // Another month, or the other layout, comes in softly in its place.
+                    if let month { content(month).fadesIn(on: Shown(period: month.period, layout: layout)) }
                 }
                 .padding(.horizontal, Space.page)
                 .padding(.top, Space.small)
@@ -45,6 +53,7 @@ struct JournalView: View {
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
             }
+            .followsPhotoViewer(viewing)
             .background(Color.ground)
             #if DEBUG
             .defaultScrollAnchor(JournalDebug.startsAtEnd ? .bottom : .top)
@@ -111,7 +120,7 @@ struct JournalView: View {
             if let month, !month.rows.isEmpty {
                 Button { openRecap() } label: {
                     HStack(spacing: Space.half) {
-                        Text(month.counts).monospacedDigit()
+                        Facts(month.counts)
                         Image(systemName: "chevron.right").font(TextRole.stamp.font).accessibilityHidden(true)
                     }
                     .type(.sub)
@@ -241,7 +250,8 @@ struct JournalView: View {
 
     private func openRecap() {
         guard let month, !month.rows.isEmpty else { return }
-        recap = RecapRequest(month: month.period.interval.start)
+        let start = month.period.interval.start
+        recap = RecapRequest(month: start, ready: ahead.flatMap { $0.recap.interval.contains(start) ? $0 : nil })
     }
 
     private func load() async {
@@ -261,6 +271,11 @@ struct JournalView: View {
             #if DEBUG
             applyDebug(loaded)
             #endif
+            guard !loaded.rows.isEmpty else { return }
+            let recap = try? await RecapMonth.load(containing: loaded.period.interval.start, journal: journal, ledger: ledger, calendar: model.calendar)
+            // Another ledger's month is never kept for this one.
+            guard !Task.isCancelled, journal.kind == model.ledger else { return }
+            ahead = recap
         } catch is CancellationError {
             return
         } catch {

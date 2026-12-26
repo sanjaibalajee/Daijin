@@ -67,6 +67,12 @@ extension View {
         modifier(RollingDigits(value: value, direction: amount))
     }
 
+    /// Fades in whenever `value` changes, for content that is replaced as a
+    /// whole. It stands there from the start when it first shows.
+    func fadesIn(on value: some Equatable & SendableMetatype) -> some View {
+        modifier(FadesIn(value: value))
+    }
+
     /// Fades in and out when it comes and goes.
     func fades() -> some View { transition(.opacity) }
 }
@@ -95,5 +101,18 @@ private struct RollingDigits<Value: Equatable>: ViewModifier {
     private var transition: ContentTransition {
         if reduceMotion { return .opacity }
         return direction.map { .numericText(value: $0) } ?? .numericText()
+    }
+}
+
+private struct FadesIn<Value: Equatable & SendableMetatype>: ViewModifier {
+    var value: Value
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: 1.0, trigger: value) { content, opacity in
+            content.opacity(opacity)
+        } keyframes: { _ in
+            MoveKeyframe(0)
+            LinearKeyframe(1, duration: 0.25, timingCurve: .easeOut)
+        }
     }
 }

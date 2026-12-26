@@ -35,23 +35,12 @@ struct MapChrome: View {
         GlassGroup {
             HStack(spacing: Space.small) {
                 cityMenu
-                if app.isDemo {
-                    // Every screen of the sample says so.
-                    Text("Sample")
-                        .type(.stamp)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(Color.secondaryInk)
-                        .padding(.horizontal, Space.row)
-                        .frame(minHeight: 32)
-                        .floatingSurface()
-                        .accessibilityLabel("Sample data")
-                        .accessibilityIdentifier("sample-mark")
-                }
                 Spacer(minLength: Space.small)
                 GlassCircle("Search", symbol: "magnifyingglass") { map.sheet = .search }
+                    .isOrigin(.search)
                     .accessibilityIdentifier("map-search")
                 GlassCircle("Profile", symbol: "person") { map.sheet = .profile }
+                    .isOrigin(.profile)
                     .accessibilityIdentifier("map-profile")
             }
         }
@@ -65,10 +54,12 @@ struct MapChrome: View {
         } label: {
             HStack(spacing: Space.half) {
                 Text(map.city.name).fontWeight(.semibold)
+                // Every screen of the sample says so.
+                if app.isDemo { Text("Sample").foregroundStyle(Color.secondaryInk) }
                 Image(systemName: "chevron.down").font(TextRole.stamp.font).foregroundStyle(Color.secondaryInk)
             }
             .lineLimit(1)
-            // The city is never cut short. "Sample" beside it gives way.
+            // Never cut short.
             .fixedSize()
             .padding(.horizontal, Space.medium)
             .frame(minHeight: Row.target)
@@ -78,7 +69,7 @@ struct MapChrome: View {
         .menuOrder(.fixed)
         .layoutPriority(1)
         .accessibilityShowsLargeContentViewer { Text(map.city.name) }
-        .accessibilityLabel("City, \(map.city.name)")
+        .accessibilityLabel(app.isDemo ? "City, \(map.city.name), sample data" : "City, \(map.city.name)")
         .accessibilityIdentifier("map-city")
     }
 
@@ -109,6 +100,7 @@ struct MapChrome: View {
                 }
                 .prominentAction(.persimmon, ink: .onAccent)
                 .buttonBorderShape(.circle)
+                .isOrigin(.capture)
                 .accessibilityShowsLargeContentViewer { Label("Take a photo", systemImage: "camera") }
                 .accessibilityLabel("Take a photo")
                 .accessibilityIdentifier("capture")
@@ -185,6 +177,8 @@ struct GlassCircle: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .type(.body)
+                .contentTransition(.symbolEffect(.replace))
+                .motion(Motion.quick, value: symbol)
                 .frame(width: Row.target, height: Row.target)
                 .contentShape(.circle)
                 .floatingSurface(in: .circle, isInteractive: true)

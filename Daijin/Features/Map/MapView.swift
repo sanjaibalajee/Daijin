@@ -44,8 +44,8 @@ private struct MapScreen: View {
             switch sheet {
             case .place: PlaceSheet(map: map)
             case .search:
-                PlacePicker(title: "Search", purpose: .look, city: map.city) { map.show($0) }
-            case .profile: ProfileView(city: map.city)
+                PlacePicker(title: "Search", purpose: .look, city: map.city, known: map.known) { map.show($0) }.grows(from: .search)
+            case .profile: ProfileView(city: map.city).grows(from: .profile)
             }
         }
         .onChange(of: map.sheet) { map.sheetChanged() }

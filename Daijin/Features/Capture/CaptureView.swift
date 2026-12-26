@@ -8,6 +8,15 @@ struct CaptureView: View {
     @Bindable var session: CaptureSession
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var travel
+    /// The stage whose photo has arrived. `nil` until the first one stands.
+    @State private var arrived: CaptureSession.Stage?
+
+    /// Between two stages the photo is on its way, and drawn by `traveller` alone.
+    private var isTravelling: Bool {
+        arrived != nil && arrived != session.stage && session.image != nil && !reduceMotion
+    }
 
     var body: some View {
         ZStack {
@@ -16,8 +25,10 @@ struct CaptureView: View {
             case .look: LookStage(session: session).uncovered(at: session.step)
             case .stamp: StampStage(session: session).uncovered(at: session.step)
             }
+            traveller
         }
-        .motion(Motion.fade, value: session.stage)
+        .environment(\.photoTravel, PhotoTravel(namespace: travel, stage: session.stage, isUnderway: isTravelling))
+        .motion(Motion.move, value: session.stage)
         // Behind the stages, not among them: a later stage lies lower than an earlier one.
         .background { Color.black.ignoresSafeArea() }
         // Black whatever the iPhone is set to.
@@ -25,6 +36,10 @@ struct CaptureView: View {
         .preferredColorScheme(.dark)
         .tint(.white)
         .task { await session.prepare() }
+        .task(id: session.stage) {
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            arrived = session.stage
+        }
         .onChange(of: app.locator.access) { _, access in
             if access == .allowed { session.locationAllowed() }
         }
@@ -36,6 +51,26 @@ struct CaptureView: View {
         // VoiceOver starts over on the new stage, also when a stamp has come.
         .onChange(of: session.stage) { AccessibilityNotification.ScreenChanged().post() }
         .presentsProblems()
+    }
+
+    private static let blank = UIGraphicsImageRenderer(size: CGSize(width: 3, height: 4)).image { _ in }
+
+    /// The one photo of a capture, going from the viewfinder to the look and on
+    /// to its stamp. The stages fade under it and it never does, so it doesn't
+    /// darken on the way. It always lies on the photo of the stage in front, and
+    /// only shows while that changes.
+    private var traveller: some View {
+        // An image is always there, if a clear one of a photo's shape: put in at
+        // the last moment it would stand at the end of the way from the start.
+        Color.clear
+            .overlay { Image(uiImage: session.image ?? Self.blank).resizable().scaledToFill() }
+            .clipShape(.rect(cornerRadius: Radius.photo, style: .continuous))
+            // Shown and hidden at once. Only the way there is animated.
+            .animation(nil) { $0.opacity(isTravelling ? 1 : 0) }
+            .matchedGeometryEffect(id: session.stage, in: travel, isSource: false)
+            .zIndex(1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -51,6 +86,34 @@ private extension View {
             .background { Color.black.ignoresSafeArea() }
             .transition(.asymmetric(insertion: .identity, removal: .opacity))
             .zIndex(-Double(step))
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var photoTravel: PhotoTravel?
+}
+
+/// Where the photo is going, and whether it is on its way.
+private struct PhotoTravel {
+    var namespace: Namespace.ID
+    var stage: CaptureSession.Stage
+    var isUnderway: Bool
+}
+
+/// The place of the photo on one stage. While the photo is on its way there
+/// the place is empty.
+private struct TravellingPhoto: ViewModifier {
+    var stage: CaptureSession.Stage
+    @Environment(\.photoTravel) private var travel
+
+    func body(content: Content) -> some View {
+        if let travel {
+            content
+                .animation(nil) { $0.opacity(travel.isUnderway && travel.stage == stage ? 0 : 1) }
+                .matchedGeometryEffect(id: stage, in: travel.namespace)
+        } else {
+            content
+        }
     }
 }
 
@@ -176,6 +239,7 @@ private struct Viewfinder: View {
             // The blink of a shutter.
             .overlay { Color.black.opacity(session.isTaking ? 0.6 : 0).motion(Motion.fade, value: session.isTaking) }
             .clipShape(.rect(cornerRadius: Radius.photo, style: .continuous))
+            .modifier(TravellingPhoto(stage: .camera))
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Viewfinder")
             .accessibilityIdentifier("viewfinder")
@@ -308,7 +372,7 @@ private struct StampStage: View {
         VStack(spacing: Space.large) {
             Spacer(minLength: 0)
             if let image = session.image {
-                CapturedPhoto(image: image, place: session.place?.name)
+                CapturedPhoto(image: image, place: session.place?.name, stage: .stamp)
                     .frame(maxWidth: 300)
                     .layoutPriority(-1)
             }
@@ -341,12 +405,14 @@ private struct StampStage: View {
 struct CapturedPhoto: View {
     var image: UIImage
     var place: String?
+    var stage: CaptureSession.Stage
 
     var body: some View {
         Color.surfaceRaised
             .aspectRatio(3 / 4, contentMode: .fit)
             .overlay { Image(uiImage: image).resizable().scaledToFill() }
             .clipShape(.rect(cornerRadius: Radius.photo, style: .continuous))
+            .modifier(TravellingPhoto(stage: stage))
             .accessibilityElement()
             .accessibilityLabel(place.map { "Photo, \($0)" } ?? "Photo")
             .accessibilityAddTraits(.isImage)

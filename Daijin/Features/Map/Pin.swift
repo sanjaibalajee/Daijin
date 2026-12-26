@@ -60,10 +60,10 @@ enum MapTier: Int, Comparable {
     /// Streets: photos with a name.
     case street
 
-    /// Metres of ground under one point of screen. 20 is about 8 km across an
+    /// Metres of ground under one point of screen. 23 is about 9 km across an
     /// iPhone, 4.5 just under 2 km.
     init(metresPerPoint: Double) {
-        self = metresPerPoint > 20 ? .city : metresPerPoint > 4.5 ? .neighbourhood : .street
+        self = metresPerPoint > 23 ? .city : metresPerPoint > 4.5 ? .neighbourhood : .street
     }
 
     static func < (lhs: MapTier, rhs: MapTier) -> Bool { lhs.rawValue < rhs.rawValue }

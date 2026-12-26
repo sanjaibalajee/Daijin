@@ -14,7 +14,7 @@ struct LookStage: View {
                 // The largest text needs the room, so the photo steps back.
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.medium) {
-                        photo.frame(maxWidth: 220).frame(maxWidth: .infinity)
+                        photo.frame(maxWidth: 180).frame(maxWidth: .infinity)
                         details
                     }
                     .padding(.horizontal, Space.page)
@@ -48,23 +48,31 @@ struct LookStage: View {
     @ViewBuilder
     private var photo: some View {
         if let image = session.image {
-            CapturedPhoto(image: image, place: session.place?.name)
+            CapturedPhoto(image: image, place: session.place?.name, stage: .look)
                 .onTapGesture { isWriting = false }
         }
     }
 
     private var details: some View {
         VStack(alignment: .leading, spacing: typeSize.isAccessibilitySize ? Space.medium : Space.row) {
+            // At the largest text the end is below the edge, and a warning that
+            // has to be scrolled to isn't one. There it comes first.
+            if typeSize.isAccessibilitySize { billLine }
             whereItIs
             noteField
             if !session.usual.isEmpty { chips }
-            if session.showsBillLine {
-                // Said once, at the first photo ever.
-                Text("A bill in the photo shows the amount.")
-                    .type(.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("bill-line")
-            }
+            if !typeSize.isAccessibilitySize { billLine }
+        }
+    }
+
+    /// Said once, at the first photo ever.
+    @ViewBuilder
+    private var billLine: some View {
+        if session.showsBillLine {
+            Text("A bill in the photo shows the amount.")
+                .type(.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("bill-line")
         }
     }
 
@@ -111,10 +119,7 @@ struct LookStage: View {
                     Text(time.formatted(date: .omitted, time: .shortened)).type(.sub).fixedSize()
                 }
             }
-            let facts = [place.neighbourhood, session.amount].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
-            if !facts.isEmpty {
-                Text(facts).type(.sub).monospacedDigit().accessibilityIdentifier("look-facts")
-            }
+            Facts([place.neighbourhood, session.amount]).type(.sub).accessibilityIdentifier("look-facts")
         }
         .frame(minHeight: Row.target)
     }
@@ -171,7 +176,7 @@ struct LookStage: View {
                         HStack(spacing: Space.half) {
                             // Never by its fill alone.
                             if isOn { Image(systemName: "checkmark").font(TextRole.stamp.font) }
-                            Text(dish).font(TextRole.sub.font)
+                            Text(dish.prefix(1).uppercased() + dish.dropFirst()).font(TextRole.sub.font)
                         }
                         .lineLimit(1)
                         .foregroundStyle(isOn ? Color.black : Color.white)

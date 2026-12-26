@@ -72,10 +72,9 @@ struct VisitLines: View {
                 : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
             line {
                 Text(name).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading)
-                Text(time).type(.sub).fixedSize()
+                Text(time).type(.sub).fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
             }
-            let words = detail.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            if !words.isEmpty { Text(words).type(.sub) }
+            Facts(detail).type(.sub)
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)

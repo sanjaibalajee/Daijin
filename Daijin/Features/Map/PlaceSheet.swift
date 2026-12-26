@@ -121,6 +121,7 @@ private struct PlaceCard: View {
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .followsPhotoViewer(viewing)
         .groundedSheet()
         .presentationDetents(isVisited ? [low, .medium, .large] : [low], selection: $detent)
         .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.height, height: $0.safeAreaInsets.bottom) } action: { size in
@@ -233,6 +234,8 @@ private struct PlaceCard: View {
         return row {
             Button { Task { await toggleSaved() } } label: {
                 Label("Want to go", systemImage: isSaved ? "bookmark.fill" : "bookmark")
+                    .contentTransition(.symbolEffect(.replace))
+                    .motion(Motion.quick, value: isSaved)
                     .frame(maxWidth: .infinity, minHeight: Row.target - 14)
             }
             .accessibilityValue(isSaved ? "Saved" : "Not saved")
@@ -244,8 +247,7 @@ private struct PlaceCard: View {
             }
             .accessibilityIdentifier("place-directions")
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
+        .buttonStyle(.quietCapsule)
         .fontWeight(.medium)
         .lineLimit(1)
         .minimumScaleFactor(0.8)

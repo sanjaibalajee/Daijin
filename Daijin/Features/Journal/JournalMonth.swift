@@ -22,10 +22,10 @@ struct JournalMonth: Equatable {
     var placeCount: Int { Set(rows.compactMap(\.visit.placeID)).count }
 
     /// "9 visits · 6 places"
-    var counts: String {
+    var counts: [String] {
         let visits = rows.count == 1 ? "1 visit" : "\(rows.count) visits"
         let places = placeCount == 1 ? "1 place" : "\(placeCount) places"
-        return placeCount == 0 ? visits : "\(visits) · \(places)"
+        return placeCount == 0 ? [visits] : [visits, places]
     }
 
     /// The month's photos as the viewer pages through them, newest first.

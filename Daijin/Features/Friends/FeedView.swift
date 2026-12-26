@@ -37,6 +37,7 @@ struct FeedView: View {
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
+        .followsPhotoViewer(viewing) { SharedVisit.ID($0.rawValue) }
         .overlay {
             if social.weeks.isEmpty, social.me != nil {
                 VStack(spacing: Space.medium) {
@@ -106,7 +107,10 @@ extension AppModel {
         items.compactMap { item in
             item.moment.map {
                 let facts = social.facts(SharedSpot(item))
-                return ViewedPhoto(id: item.photoID, moment: $0, place: facts.name, time: item.visit.visitedAt, note: item.visit.note ?? "", area: facts.area)
+                return ViewedPhoto(
+                    id: item.photoID, moment: $0, place: facts.name, time: item.visit.visitedAt, person: item.author.displayName, note: item.visit.note ?? "", area: facts.area,
+                    paw: .init(visit: item.id, isOn: item.isPawedByMe)
+                )
             }
         }
     }

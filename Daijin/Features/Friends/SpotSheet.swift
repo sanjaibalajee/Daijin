@@ -22,8 +22,7 @@ struct SpotSheet: View {
                             .shrinksToFit(.display)
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("spot-name")
-                        let words = [facts.area, facts.category == .other ? nil : facts.category.name].compactMap { $0 }.joined(separator: " · ")
-                        if !words.isEmpty { Text(words).type(.sub) }
+                        Facts([facts.area, facts.category == .other ? nil : facts.category.name]).type(.sub)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     CloseCircle { dismiss() }
@@ -38,6 +37,8 @@ struct SpotSheet: View {
                             Task { _ = await app.wantToGo(place) }
                         } label: {
                             Label("Want to go", systemImage: isSaved ? "bookmark.fill" : "bookmark")
+                                .contentTransition(.symbolEffect(.replace))
+                                .motion(Motion.quick, value: isSaved)
                                 .frame(maxWidth: .infinity, minHeight: Row.target - 14)
                         }
                         .disabled(isSaved || !facts.isNamed)
@@ -48,14 +49,14 @@ struct SpotSheet: View {
                                 .frame(maxWidth: .infinity, minHeight: Row.target - 14)
                         }
                     }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.quietCapsule)
                     .fontWeight(.medium)
                     .lineLimit(1)
                     Map(initialPosition: .region(MKCoordinateRegion(center: coordinate.location, latitudinalMeters: 900, longitudinalMeters: 900)), interactionModes: [.pan, .zoom]) {
                         Annotation(facts.name, coordinate: coordinate.location) {
                             Circle().fill(.primary).frame(width: 18, height: 18).overlay { Circle().strokeBorder(Color.ground, lineWidth: 3) }
                         }
+                        MapWash(around: coordinate.location)
                     }
                     .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
                     .frame(height: 260)

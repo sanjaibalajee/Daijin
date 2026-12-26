@@ -29,7 +29,10 @@ struct PersonView: View {
             .padding(.vertical, Space.small)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
+            .motion(Motion.move, value: tie)
+            .motion(Motion.move, value: showsAllPlaces)
         }
+        .followsPhotoViewer(viewing)
         .background(Color.ground)
         .navigationTitle(profile.displayName)
         .navigationBarTitleDisplayMode(.inline)
@@ -52,16 +55,16 @@ struct PersonView: View {
                     .shrinksToFit(.display)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("person-name")
-                Text(summary).type(.sub).monospacedDigit().accessibilityIdentifier("person-summary")
+                Facts(summary).type(.sub).accessibilityIdentifier("person-summary")
             }
         }
     }
 
     /// "@asha · 5 visits"
-    private var summary: String {
+    private var summary: [String] {
         let count = page?.visits.count ?? 0
-        guard app.social.tie(with: profile.id) == .friend, count > 0 else { return "@\(profile.handle)" }
-        return "@\(profile.handle) · \(count == 1 ? "1 visit" : "\(count) visits")"
+        guard app.social.tie(with: profile.id) == .friend, count > 0 else { return ["@\(profile.handle)"] }
+        return ["@\(profile.handle)", count == 1 ? "1 visit" : "\(count) visits"]
     }
 
     @ViewBuilder
@@ -80,8 +83,7 @@ struct PersonView: View {
                 Text("Asked to be friends").foregroundStyle(Color.secondaryInk).accessibilityIdentifier("person-asked")
                 Spacer(minLength: Space.medium)
                 Button("Cancel") { Task { await app.social.remove(profile.id) } }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.quietCapsule)
             }
         case .friend:
             EmptyView()

@@ -26,7 +26,8 @@ struct PeopleView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { InviteLink() }
         }
-        .motion(Motion.fade, value: social.incoming)
+        // An answered request goes down to the friends, and one just sent to the asked.
+        .motion(Motion.move, value: [social.incoming.map(\.id), social.friends.map(\.id), social.outgoing.map(\.id)])
         #if DEBUG
         .onAppear { if text.isEmpty { text = FriendsDebug.query } }
         #endif
@@ -176,8 +177,7 @@ struct PersonRow: View {
                 } label: {
                     Text(action).font(TextRole.sub.font).fontWeight(.semibold).frame(minHeight: Row.target - 14)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.quietCapsule)
                 .disabled(isBusy)
                 .accessibilityLabel("\(action) \(profile.displayName)")
                 .accessibilityIdentifier("person-action")
@@ -218,7 +218,7 @@ struct RequestAnswers: View {
                 .accessibilityLabel("Accept \(profile.displayName)")
                 .accessibilityIdentifier("request-accept")
             Button { answer { await app.social.remove(profile.id) } } label: { label("Decline") }
-                .buttonStyle(.bordered)
+                .buttonStyle(.quietCapsule)
                 .accessibilityLabel("Decline \(profile.displayName)")
                 .accessibilityIdentifier("request-decline")
         }
@@ -281,8 +281,7 @@ struct BlockedView: View {
                     Button { Task { await social.unblock(person.id) } } label: {
                         Text("Unblock").font(TextRole.sub.font).fontWeight(.semibold).frame(minHeight: Row.target - 14)
                     }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.quietCapsule)
                     .accessibilityLabel("Unblock \(person.displayName)")
                     .accessibilityIdentifier("unblock")
                 }

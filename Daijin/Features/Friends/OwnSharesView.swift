@@ -22,6 +22,7 @@ struct OwnSharesView: View {
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
+        .followsPhotoViewer(viewing) { SharedVisit.ID($0.rawValue) }
         .background(Color.ground)
         .overlay {
             if shares?.isEmpty == true {

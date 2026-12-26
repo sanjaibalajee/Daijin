@@ -54,7 +54,7 @@ final class MapFlowTests: XCTestCase {
         XCTAssertTrue(pins.firstMatch.waitForExistence(timeout: 90))
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'pin' AND label CONTAINS 'visit'")).firstMatch.exists)
         XCTAssertFalse(app.buttons["week-strip"].exists)
-        XCTAssertFalse(app.staticTexts["sample-mark"].exists)
+        XCTAssertEqual(app.buttons["map-city"].label, "City, Chennai")
         XCTAssertTrue(app.buttons["capture"].isHittable)
 
         tap(app.buttons["map-search"])
@@ -170,11 +170,11 @@ final class MapFlowTests: XCTestCase {
         opensSample()
         let city = app.buttons["map-city"]
         XCTAssertTrue(city.waitForExistence(timeout: 90))
-        XCTAssertEqual(city.label, "City, Chennai")
+        XCTAssertEqual(city.label, "City, Chennai, sample data")
         XCTAssertEqual(map.label, "Map of Chennai")
         city.tap()
         tap(app.buttons["Bengaluru"])
-        let there = NSPredicate(format: "label == 'City, Bengaluru'")
+        let there = NSPredicate(format: "label == 'City, Bengaluru, sample data'")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: there, object: city)], timeout: 90), .completed)
         XCTAssertEqual(map.label, "Map of Bengaluru")
         XCTAssertTrue(pin("Cubbon Park Café").waitForExistence(timeout: 90))
@@ -184,7 +184,7 @@ final class MapFlowTests: XCTestCase {
         city.tap()
         tap(app.buttons["Chennai"])
         XCTAssertTrue(pin("Kaapi Kadai").waitForExistence(timeout: 90))
-        XCTAssertEqual(city.label, "City, Chennai")
+        XCTAssertEqual(city.label, "City, Chennai, sample data")
     }
 
     /// With nothing visited yet, the map opens on the city nearest to the user,

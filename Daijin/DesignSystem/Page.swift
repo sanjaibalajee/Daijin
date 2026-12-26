@@ -37,23 +37,26 @@ struct FigureRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
+        let isLarge = typeSize.isAccessibilitySize
+        let outer = AnyLayout(HStackLayout(alignment: isLarge ? .firstTextBaseline : .center, spacing: Space.medium))
+        // The figure goes under the name when both are large, never under the icon.
+        let layout = isLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.half))
             : AnyLayout(HStackLayout(spacing: 0))
-        layout {
-            HStack(spacing: Space.medium) {
-                if let icon { IconSlot(icon) }
+        outer {
+            if let icon { IconSlot(icon) }
+            layout {
                 Text(name)
+                if !isLarge { Spacer(minLength: Space.medium) }
+                HStack(spacing: Space.half) {
+                    if let symbol { Image(systemName: symbol).imageScale(.small).accessibilityHidden(true) }
+                    Text(figure)
+                        .monospacedDigit()
+                        .rollsDigits(figure)
+                        .multilineTextAlignment(isLarge ? .leading : .trailing)
+                }
+                .foregroundStyle(Color.secondaryInk)
             }
-            if !typeSize.isAccessibilitySize { Spacer(minLength: Space.medium) }
-            HStack(spacing: Space.half) {
-                if let symbol { Image(systemName: symbol).imageScale(.small).accessibilityHidden(true) }
-                Text(figure)
-                    .monospacedDigit()
-                    .rollsDigits(figure)
-                    .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
-            }
-            .foregroundStyle(Color.secondaryInk)
         }
         .multilineTextAlignment(.leading)
         // Stacked lines need air to read as one row.

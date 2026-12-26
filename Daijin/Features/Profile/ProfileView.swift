@@ -87,7 +87,7 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: 2) {
                 let home = (counts?.city ?? city).name
                 Text(name.isEmpty ? home : name).type(.title)
-                Text(name.isEmpty ? summary : "\(home) · \(summary)").type(.sub).monospacedDigit()
+                Facts(name.isEmpty ? summary : [home] + summary).type(.sub)
             }
         }
         .padding(.vertical, Space.medium)
@@ -96,11 +96,11 @@ struct ProfileView: View {
     }
 
     /// "12 places · 25 visits"
-    private var summary: String {
-        guard let counts, counts.visits > 0 else { return "No visits yet" }
+    private var summary: [String] {
+        guard let counts, counts.visits > 0 else { return ["No visits yet"] }
         let places = counts.places == 1 ? "1 place" : "\(counts.places) places"
         let visits = counts.visits == 1 ? "1 visit" : "\(counts.visits) visits"
-        return "\(places) · \(visits)"
+        return [places, visits]
     }
 
     private func load() async {

@@ -5,6 +5,9 @@ import SwiftUI
 struct RecapRequest: Identifiable {
     /// Any moment in it.
     var month: Date
+    /// The month as the Journal read it ahead, so the recap opens with
+    /// something on it. It is read again either way.
+    var ready: RecapMonth?
 
     var id: Date { month }
 }
@@ -13,7 +16,7 @@ extension View {
     /// Opens a month's recap over everything. Set the request to open it; it
     /// clears itself on closing.
     func recap(_ request: Binding<RecapRequest?>) -> some View {
-        fullScreenCover(item: request, onDismiss: RecapPoster.discard) { RecapView(month: $0.month) }
+        fullScreenCover(item: request, onDismiss: RecapPoster.discard) { RecapView(request: $0) }
     }
 }
 
@@ -24,7 +27,7 @@ extension View {
 /// At the accessibility text sizes a page may be taller than the screen. It then
 /// scrolls like any other, so nothing is cut or left out.
 struct RecapView: View {
-    var month: Date
+    private let month: Date
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -35,6 +38,11 @@ struct RecapView: View {
     @State private var seen: Set<RecapPage> = []
     @State private var poster: UIImage?
     @State private var posterFile: URL?
+
+    init(request: RecapRequest) {
+        month = request.month
+        _loaded = State(initialValue: request.ready)
+    }
 
     var body: some View {
         GeometryReader { screen in
@@ -333,7 +341,7 @@ private struct TopPlacesPage: View {
                         .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(top.place.name).fontWeight(.semibold).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                            Text(detail(top)).type(.sub).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                            Facts(detail(top)).type(.sub).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         }
                     }
                     .accessibilityElement(children: .combine)
@@ -344,8 +352,8 @@ private struct TopPlacesPage: View {
     }
 
     /// "3 visits · Mylapore"
-    private func detail(_ top: RecapMonth.Top) -> String {
-        [RecapMonth.count(top.visitCount, "visit"), top.place.neighbourhood].compactMap { $0 }.joined(separator: " · ")
+    private func detail(_ top: RecapMonth.Top) -> [String?] {
+        [RecapMonth.count(top.visitCount, "visit"), top.place.neighbourhood]
     }
 }
 

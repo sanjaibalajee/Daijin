@@ -35,6 +35,7 @@ struct AddPlacePage: View {
     @State private var centre: Coordinate
     @State private var isMoving = false
     @State private var camera: MapCameraPosition
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var isNaming: Bool
 
     init(draft: PlaceDraft, onAdd: @escaping (Place) -> Void) {
@@ -51,13 +52,22 @@ struct AddPlacePage: View {
             VStack(alignment: .leading, spacing: Space.medium) {
                 map
                 VStack(alignment: .leading, spacing: 0) {
-                    TextField("Name", text: $name, prompt: Text("Name").foregroundStyle(Color.secondaryInk))
+                    TextField(
+                        "Name", text: $name, prompt: Text("Name").foregroundStyle(Color.secondaryInk),
+                        // A large name needs more than one line.
+                        axis: typeSize.isAccessibilitySize ? .vertical : .horizontal
+                    )
                         .type(.title)
                         .focused($isNaming)
                         .submitLabel(.done)
                         .onSubmit { isNaming = false }
                         .onChange(of: name) { _, text in
                             if text.count > PlaceDraft.nameLimit { name = String(text.prefix(PlaceDraft.nameLimit)) }
+                            // On several lines Return writes a new one, where it should finish.
+                            if text.contains(where: \.isNewline) {
+                                name = text.filter { !$0.isNewline }
+                                isNaming = false
+                            }
                         }
                         .frame(minHeight: Row.target)
                         .accessibilityIdentifier("add-name")
@@ -89,7 +99,7 @@ struct AddPlacePage: View {
     // MARK: - Where
 
     private var map: some View {
-        Map(position: $camera, interactionModes: [.pan, .zoom])
+        Map(position: $camera, interactionModes: [.pan, .zoom]) { MapWash(around: draft.coordinate.location) }
             .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
             .mapControlVisibility(.hidden)
             .onMapCameraChange(frequency: .continuous) { context in

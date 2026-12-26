@@ -36,6 +36,8 @@ final class MapModel {
     private(set) var catLandings = 0
 
     @ObservationIgnored let canvas: MapCanvas
+    /// The user's own places, for the search to open with.
+    @ObservationIgnored private(set) var known: [DaijinCore.MapPin] = []
     @ObservationIgnored private var pins: [Place.ID: Pin] = [:]
     /// The map stands on its first city.
     @ObservationIgnored private(set) var hasOpened = false
@@ -63,14 +65,15 @@ final class MapModel {
         do {
             // The sample lives in its own time, so "this week" is the ledger's.
             let now = app.now
-            let own = try await journal.mapPins().map(Pin.init)
+            let mine = try await journal.mapPins()
+            let own = mine.map(Pin.init)
             let last = try await journal.lastVisit(asOf: now)
             let summary = try await journal.weekSummary(containing: now, calendar: app.calendar)
             let spent = try await ledger.visitSpending(for: summary.visitIDs)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
 
-            let known = Set(own.map(\.id))
-            let starters = app.catalogue.places.lazy.filter { !known.contains($0.placeID) }.map { Pin($0.place(now: now), kind: .starter, fame: $0.score) }
+            let ownIDs = Set(own.map(\.id))
+            let starters = app.catalogue.places.lazy.filter { !ownIDs.contains($0.placeID) }.map { Pin($0.place(now: now), kind: .starter, fame: $0.score) }
             let all = own + starters
             pins = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             // A visit added just now lands, once.
@@ -80,6 +83,7 @@ final class MapModel {
                 landing = arrival.place
             }
             canvas.show(all, landing: landing)
+            known = mine
             hasLastVisit = last != nil
             if !hasOpened {
                 hasOpened = true

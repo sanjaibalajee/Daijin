@@ -32,10 +32,10 @@ struct VisitCaption: View {
 
     /// "Chai · Mylapore · ✓ ₹40"
     private var detail: Text? {
-        let words = [row.visit.note, row.place?.neighbourhood ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let words = [row.visit.note, row.place?.neighbourhood ?? ""].filter { !$0.isEmpty }.joined(separator: typeSize.factSeparator)
         guard let payment else { return words.isEmpty ? nil : Text(words) }
         let check = Text(Image(systemName: "checkmark")).font(TextRole.stamp.font)
-        let lead = words.isEmpty ? "" : "\(words) · "
+        let lead = words.isEmpty ? "" : "\(words)\(typeSize.factSeparator)"
         guard let amount = payment.besideAPhoto else { return Text("\(lead)\(check)") }
         return Text("\(lead)\(check)\u{00A0}\(amount)")
     }

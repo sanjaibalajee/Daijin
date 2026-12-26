@@ -26,17 +26,40 @@ struct PlacePicker: View {
     var spot: Coordinate?
     /// Whether the keyboard is up from the start.
     var startsTyping = true
+    /// The user's places, when the screen before has them: they are listed
+    /// from the first frame, and read again after it.
+    var known: [DaijinCore.MapPin]?
     var onPick: (Place) -> Void
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
-    @State private var isTyping = false
+    @State private var isTyping: Bool
     @State private var own: [DaijinCore.MapPin]?
-    @State private var searchCity = City.chennai
+    @State private var hasLoaded = false
+    @State private var searchCity: City
     @State private var apple = AppleSearch()
     @State private var resolving: AppleSearch.Suggestion.ID?
     @State private var draft: PlaceDraft?
+
+    init(
+        title: String, purpose: Purpose = .choose, hint: String = "", city: City? = nil, kind: LedgerKind? = nil, spot: Coordinate? = nil,
+        startsTyping: Bool = true, known: [DaijinCore.MapPin]? = nil, onPick: @escaping (Place) -> Void
+    ) {
+        self.title = title
+        self.purpose = purpose
+        self.hint = hint
+        self.city = city
+        self.kind = kind
+        self.spot = spot
+        self.startsTyping = startsTyping
+        self.known = known
+        self.onPick = onPick
+        // The field is in its place from the start, so nothing moves once the sheet stands.
+        _isTyping = State(initialValue: startsTyping)
+        _own = State(initialValue: known)
+        _searchCity = State(initialValue: city ?? .chennai)
+    }
 
     var body: some View {
         NavigationStack {
@@ -74,13 +97,9 @@ struct PlacePicker: View {
         }
         .presentationDetents([.large])
         .onChange(of: typed) { apple.suggest(typed, in: searchCity) }
-        .onAppear {
-            guard own == nil else { return }
-            isTyping = startsTyping
-            #if DEBUG
-            if purpose == .look { text = MapDebug.query }
-            #endif
-        }
+        #if DEBUG
+        .onAppear { if !hasLoaded, purpose == .look { text = MapDebug.query } }
+        #endif
     }
 
     private var typed: String { text.trimmingCharacters(in: .whitespaces) }
@@ -247,10 +266,11 @@ struct PlacePicker: View {
 
     private func load() async {
         // Back from the page that adds a place, everything is still there.
-        guard own == nil, let journal = try? await app.openJournal().store(for: kind ?? app.ledger) else { return }
+        guard !hasLoaded, let journal = try? await app.openJournal().store(for: kind ?? app.ledger) else { return }
         let last = city == nil ? try? await journal.lastVisit(asOf: app.now) : nil
         searchCity = city ?? last?.place.city ?? app.chosenCity ?? .chennai
         own = (try? await journal.mapPins()) ?? []
+        hasLoaded = true
         if !typed.isEmpty { apple.suggest(typed, in: searchCity) }
         #if DEBUG
         // To look at the page that adds a place without typing: `-pickerAdd "Amma Kitchen"`.

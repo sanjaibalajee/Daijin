@@ -144,7 +144,7 @@ struct VisitPage: View {
                             .accessibilityHidden(true)
                     }
                 }
-                Text(whenAndWhere(loaded)).type(.sub).multilineTextAlignment(.leading)
+                Facts(whenAndWhere(loaded)).type(.sub)
             }
             .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
             .contentShape(.rect)
@@ -157,8 +157,8 @@ struct VisitPage: View {
     }
 
     /// "24 Dec, 4:15 PM · Mylapore"
-    private func whenAndWhere(_ loaded: Loaded) -> String {
-        [loaded.visit.startedAt.stamp, loaded.place?.neighbourhood].compactMap { $0 }.joined(separator: " · ")
+    private func whenAndWhere(_ loaded: Loaded) -> [String?] {
+        [loaded.visit.startedAt.stamp, loaded.place?.neighbourhood]
     }
 
     // MARK: - What you had

@@ -93,3 +93,25 @@ private struct ShrinksToFit: ViewModifier {
         content.lineLimit(lines).minimumScaleFactor(min(1, TextRole.floor / size.wrappedValue))
     }
 }
+
+/// Short facts on one line, a dot between them. At the largest sizes the line
+/// breaks anyway, so there each has its own and no dot is left hanging.
+struct Facts: View {
+    var parts: [String]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(_ parts: [String?]) { self.parts = parts.compactMap { $0 }.filter { !$0.isEmpty } }
+
+    var body: some View {
+        if !parts.isEmpty {
+            Text(parts.joined(separator: typeSize.factSeparator))
+                .monospacedDigit()
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+extension DynamicTypeSize {
+    var factSeparator: String { isAccessibilitySize ? "\n" : " · " }
+}

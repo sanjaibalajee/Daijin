@@ -4,6 +4,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @Namespace private var origins
 
     var body: some View {
         ZStack {
@@ -26,8 +27,13 @@ struct RootView: View {
         // The camera comes up over whatever is there, also while the app opens.
         .fullScreenCover(item: Bindable(model.capture).session) { session in
             CaptureView(session: session)
+                .grows(from: .capture)
+                // Closing goes through the session, never a stray drag: a photo not yet kept would be gone.
+                .interactiveDismissDisabled()
                 .environment(model)
+                .environment(\.origins, origins)
         }
+        .environment(\.origins, origins)
         #if DEBUG
         .onChange(of: model.phase, initial: true) { model.capture.applyDebug() }
         #endif

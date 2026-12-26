@@ -26,16 +26,18 @@ struct MomentPhoto: View {
             .aspectRatio(3 / 4, contentMode: .fit)
             .overlay {
                 if let image = image ?? model.moments.remembered(moment.fileName, side: side) {
-                    Image(uiImage: image).resizable().scaledToFill()
+                    Image(uiImage: image).resizable().scaledToFill().fades()
                 }
             }
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { side = $0 }
             .task(id: LoadKey(name: moment.fileName, side: side, attempt: isMissing ? model.social.revision : 0)) {
                 guard side > 0 else { return }
+                let isKnown = image != nil || model.moments.remembered(moment.fileName, side: side) != nil
                 let loaded = await model.moments.photo(of: moment, side: side)
                 guard !Task.isCancelled else { return }
-                image = loaded
+                // Read from the file, it comes in softly. Known already, it was there from the first frame.
+                withAnimation(isKnown ? nil : Motion.fade) { image = loaded }
                 isMissing = loaded == nil
             }
             .accessibilityElement()

@@ -42,6 +42,8 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
     /// Pins handed to the map again because their group changed, with the size they had.
     private var resized: [Place.ID: CGFloat] = [:]
     private var isRetiering = false
+    /// Until the map has come to rest on its first view.
+    private var isOpening = true
     private var recentre: Task<Void, Never>?
 
     private var cat: CatAnnotation?
@@ -125,6 +127,8 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
         view.removeAnnotations(removed)
         view.addAnnotations(added)
         if let chosen, view.selectedAnnotations.isEmpty { view.selectAnnotation(chosen, animated: false) }
+        // The map may have come to rest before its pins were read.
+        if isOpening { settle() }
     }
 
     /// Draws a pin again after its place changed. In a cluster, the cluster.
@@ -273,6 +277,39 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
         }
     }
 
+    /// Slides the map a little, before anyone has touched it, so that none of the
+    /// user's own places opens under the controls. As far as it takes and no further.
+    private func uncoverOwnPins(widening: Int = 0) {
+        let size = view.bounds.size, margins = view.layoutMargins, radius: CGFloat = 26
+        let points = annotations.values.filter { $0.pin.kind != .starter }.map { view.convert($0.coordinate, toPointTo: view) }
+            .filter { (-radius...size.width + radius).contains($0.x) }
+        func covered(by shift: CGFloat) -> Int {
+            points.count { point in
+                let y = point.y + shift
+                guard y > -radius, y < size.height + radius else { return false }
+                // Locate stands above the capture button, at the trailing side only.
+                let foot = point.x > size.width - margins.right - MapChrome.captureSide - radius ? margins.bottom + Row.target + Space.row : margins.bottom
+                return y < margins.top + radius || y > size.height - foot - radius
+            }
+        }
+        let shifts = stride(from: CGFloat(0), through: 160, by: 8).flatMap { [-$0, $0] }
+        // The first of the best: the shortest way.
+        guard let shift = shifts.min(by: { covered(by: $0) < covered(by: $1) }) else { return }
+        if covered(by: shift) > 0, widening < 3, MapTier(metresPerPoint: metresPerPoint * 1.06) == MapTier(metresPerPoint: metresPerPoint) {
+            // Something stays covered either way, so it steps back a little, and
+            // never so far that the photos turn into dots.
+            var region = view.region
+            region.span.latitudeDelta *= 1.06
+            region.span.longitudeDelta *= 1.06
+            view.setRegion(region, animated: false)
+            return uncoverOwnPins(widening: widening + 1)
+        }
+        guard shift != 0 else { return }
+        var centre = MKMapPoint(view.centerCoordinate)
+        centre.y -= shift * view.visibleMapRect.width / size.width
+        view.setCenter(centre.coordinate, animated: false)
+    }
+
     /// Flies to the user, asking the map to find them first if it hasn't.
     func lookAtUser() {
         view.showsUserLocation = true
@@ -417,6 +454,10 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
     }
 
     private func settled() {
+        if isOpening, !annotations.isEmpty, view.bounds.height > 0, view.layoutMargins.bottom > MapChrome.captureSide {
+            isOpening = false
+            if !touch.isDown, chosen == nil { uncoverOwnPins() }
+        }
         retier()
         seatCat()
         if let id = awaited, let annotation = annotations[id] {
@@ -477,12 +518,8 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
 
     // MARK: - Muting
 
-    /// Apple's muted map is still a blue and green one, most of all in the
-    /// dark. A veil in the page's colour under the labels takes most of the
-    /// colour out and leaves roads and names readable.
     private var washColor: UIColor {
-        let isDark = view.traitCollection.userInterfaceStyle == .dark
-        return isDark ? UIColor(white: 0.07, alpha: 0.58) : UIColor(white: 1, alpha: 0.34)
+        UIColor.mapWash.resolvedColor(with: view.traitCollection)
     }
 
     private func repaintWash() {
