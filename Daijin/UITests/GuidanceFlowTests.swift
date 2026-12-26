@@ -133,6 +133,12 @@ final class GuidanceFlowTests: XCTestCase {
         tap(app.buttons["weekly-reminder"])
         XCTAssertTrue(toggle.waitForExistence(timeout: 90))
         setToggle(to: "0")
+        // One from before may have come while the switch was being reached. A new
+        // visit would schedule the next, and off means it doesn't.
+        XCTAssertTrue(reminder.waitForNonExistence(timeout: 90))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 90))
         XCTAssertFalse(reminder.waitForExistence(timeout: 12), "It came although it was off")
     }
 
