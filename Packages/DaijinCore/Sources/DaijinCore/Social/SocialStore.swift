@@ -31,9 +31,8 @@ public enum SharePolicy {
     ///   - sharingSince: When the user signed in having said that earlier
     ///     visits stay private. Those are shared only once the user picks
     ///     "Friends" on one and has touched it since. `nil` shares them all.
-    ///   - isKeptFromBefore: The session came back without the user being
-    ///     asked about earlier visits, and the server already has this one as
-    ///     theirs. It stays shared: nobody said otherwise.
+    ///   - isKeptFromBefore: The server already has this one from an earlier
+    ///     session. It stays shared: signing in again takes nothing back.
     public static func shares(_ visit: Visit, at place: Place?, sharingSince: Date?, now: Date, isKeptFromBefore: Bool = false) -> Bool {
         guard !visit.isDeleted, let place, visit.placeID == place.id, let moment = visit.moment, !moment.isSample else { return false }
         // An Apple place is told by its identifier. One without it has only
@@ -128,9 +127,12 @@ public final class SocialStore: Sendable {
     }
 
     /// The user's own answer about earlier visits, which replaces any guess.
-    func setSharingSince(_ date: Date?) async throws {
+    ///
+    /// - Parameter keepsEarlierShares: What the server already has of earlier
+    ///   visits stays shared, also when the others stay private.
+    func setSharingSince(_ date: Date?, keepsEarlierShares: Bool = false) async throws {
         try await writer.write { db in
-            try db.execute(sql: "UPDATE signedIn SET sharingSince = ?, keepsEarlierShares = 0", arguments: [date])
+            try db.execute(sql: "UPDATE signedIn SET sharingSince = ?, keepsEarlierShares = ?", arguments: [date, keepsEarlierShares])
         }
     }
 
@@ -152,8 +154,13 @@ public final class SocialStore: Sendable {
     ///
     /// Friends' pictures are files the app keeps; `SocialSync.eraseEverything`
     /// removes those as well and is what the app should call.
-    public func eraseAllRecords() async throws {
-        try await writer.write { db in try SocialSchema.deleteAllRecords(db) }
+    ///
+    /// - Parameter keepingOwed: Leave what the server still has to be told to
+    ///   remove: identifiers and paths, and nothing of what they stood for.
+    public func eraseAllRecords(keepingOwed: Bool = false) async throws {
+        try await writer.write { db in
+            if keepingOwed { try SocialSchema.deleteSessionRecords(db) } else { try SocialSchema.deleteAllRecords(db) }
+        }
         // As for the ledger: shrinking the file is housekeeping.
         try? await writer.vacuum()
     }

@@ -193,8 +193,13 @@ actor SupabaseSocial: SocialBackend {
         let row = SupabaseRows.ProfileWrite(draft, userID: try userID())
         return try await attempt {
             let table = SupabaseRows.Table.profiles
+            let rows = self.database.from(table.rawValue)
+            // Without the times of the two confirmations only a profile that
+            // is there can change, and it keeps the ones it has.
             let data = try await self.body(
-                self.database.from(table.rawValue).upsert(row, onConflict: table.conflictColumns).select(SupabaseRows.profileColumns)
+                draft.isComplete
+                    ? rows.upsert(row, onConflict: table.conflictColumns).select(SupabaseRows.profileColumns)
+                    : rows.update(row).eq("id", value: row.id).select(SupabaseRows.profileColumns)
             )
             guard let profile = try SupabaseRows.profiles(from: data).first else { throw SocialError.refused }
             return profile

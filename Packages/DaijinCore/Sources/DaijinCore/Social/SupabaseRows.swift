@@ -200,20 +200,21 @@ private extension Character {
 
 extension SupabaseRows {
     /// A row of `profiles`, upserted on `id`. The picture's path is left
-    /// alone: there is no key for it here.
+    /// alone: there is no key for it here. Without the two times there is no
+    /// key for them either, and the row can only be an update.
     public struct ProfileWrite: Encodable, Hashable, Sendable {
         public var id: String
         public var handle: String
         public var displayName: String
-        public var adultConfirmedAt: String
-        public var consentAt: String
+        public var adultConfirmedAt: String?
+        public var consentAt: String?
 
         public init(_ draft: ProfileDraft, userID: SocialProfile.ID) {
             id = userID.rawValue.lowercased()
             handle = draft.handle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             displayName = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-            adultConfirmedAt = SupabaseRows.text(draft.adultConfirmedAt)
-            consentAt = SupabaseRows.text(draft.consentAt)
+            adultConfirmedAt = draft.adultConfirmedAt.map(SupabaseRows.text)
+            consentAt = draft.consentAt.map(SupabaseRows.text)
         }
 
         private enum CodingKeys: String, CodingKey {

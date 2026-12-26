@@ -34,12 +34,17 @@ public struct SocialProfile: Identifiable, Hashable, Codable, Sendable {
 public struct ProfileDraft: Hashable, Codable, Sendable {
     public var handle: String
     public var displayName: String
-    /// When the user said they are 18 or older.
-    public var adultConfirmedAt: Date
-    /// When the user agreed to the list of what is uploaded.
-    public var consentAt: Date
+    /// When the user said they are 18 or older. `nil` changes a profile that
+    /// is there already and leaves both times as the server has them: said on
+    /// another iPhone, they aren't known on this one.
+    public var adultConfirmedAt: Date?
+    /// When the user agreed to the list of what is uploaded. `nil` as above.
+    public var consentAt: Date?
 
-    public init(handle: String, displayName: String, adultConfirmedAt: Date, consentAt: Date) {
+    /// Whether the server can make a new profile from this.
+    public var isComplete: Bool { adultConfirmedAt != nil && consentAt != nil }
+
+    public init(handle: String, displayName: String, adultConfirmedAt: Date? = nil, consentAt: Date? = nil) {
         self.handle = handle
         self.displayName = displayName
         self.adultConfirmedAt = adultConfirmedAt

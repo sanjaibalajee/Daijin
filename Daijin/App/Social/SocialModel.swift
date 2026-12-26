@@ -517,10 +517,10 @@ final class SocialModel {
     /// Makes the profile, or changes its handle and name.
     func saveProfile(handle: String, name: String) async throws {
         guard let line else { throw SocialError.signedOut }
-        // When these were said on this iPhone. On another one than the first
-        // they aren't known, and the server only has to have a time.
-        let adult = defaults.object(forKey: Self.adultKey) as? Date ?? .now
-        let consent = defaults.object(forKey: Self.consentKey) as? Date ?? .now
+        // When these were said, if that was on this iPhone and in this session.
+        // Otherwise the server keeps the times it has.
+        let adult = defaults.object(forKey: Self.adultKey) as? Date
+        let consent = defaults.object(forKey: Self.consentKey) as? Date
         try await line.sync.saveProfile(ProfileDraft(handle: handle, displayName: name, adultConfirmedAt: adult, consentAt: consent))
         await reload()
     }
@@ -529,7 +529,8 @@ final class SocialModel {
     func finishSetup(sharingEarlier: Bool) async {
         guard let line else { return }
         do {
-            try await line.sync.setSharesEarlierVisits(sharingEarlier, now: joinedAt)
+            // Signing in again takes nothing back from friends.
+            try await line.sync.setSharesEarlierVisits(sharingEarlier, keepingShared: true, now: joinedAt)
         } catch {
             return tell(error)
         }
@@ -604,7 +605,9 @@ final class SocialModel {
         if let line = try await personalLine() {
             await noteLast(on: line)
             try await line.sync.signOut(now: .now)
-            try await line.sync.eraseEverything()
+            // What the server couldn't be told to remove is all that stays, as
+            // identifiers only, for when this person signs in here again.
+            try await line.sync.eraseEverything(keepingOwed: true)
             forgetAnswers(of: line)
         } else {
             try await openVault().personal.eraseAllRecords()

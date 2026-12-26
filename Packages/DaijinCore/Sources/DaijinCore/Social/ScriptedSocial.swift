@@ -412,6 +412,8 @@ public actor ScriptedSocial: SocialBackend {
               !Self.hasBannedWord(name, .name) else { throw SocialError.refused }
         guard !people.contains(where: { $0.key != id && $0.value?.handle == handle }) else { throw SocialError.conflict }
         let isNew = profile(of: id) == nil
+        // As on the server: no profile without the two confirmations.
+        guard !isNew || draft.isComplete else { throw SocialError.refused }
         people[id] = Profile(handle: handle, displayName: name, avatarPath: profile(of: id)?.avatarPath)
         if isNew, !castIDs.contains(id) { meetCast(id) }
         try finish()

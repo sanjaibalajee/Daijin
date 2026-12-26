@@ -351,8 +351,8 @@ private struct EarlierStep: View {
             VStack(alignment: .leading, spacing: Space.medium) {
                 Text(words).foregroundStyle(Color.secondaryInk).fixedSize(horizontal: false, vertical: true)
                 VStack(spacing: 0) {
-                    choice("Keep them to myself", false, "earlier-no")
-                    choice("Share them with friends", true, "earlier-yes")
+                    choice(isReturning ? "Keep the others to myself" : "Keep them to myself", false, "earlier-no")
+                    choice(isReturning ? "Share the others too" : "Share them with friends", true, "earlier-yes")
                 }
             }
         } action: {
@@ -371,9 +371,11 @@ private struct EarlierStep: View {
         .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
     }
 
+    private var isReturning: Bool { app.social.setup?.isReturning == true }
+
     private var words: String {
         let setup = app.social.setup
-        if setup?.isReturning == true { return "Visits you shared before are taken back, unless you share your earlier visits now." }
+        if isReturning { return "Visits you shared before stay with your friends." }
         return switch setup?.earlierCount ?? 0 {
         case 0: "Your journal has no earlier visits friends could see."
         case 1: "Your journal has 1 visit with a photo that friends could see."

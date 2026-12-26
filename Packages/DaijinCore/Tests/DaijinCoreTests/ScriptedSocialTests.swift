@@ -325,6 +325,12 @@ struct ScriptedSocialTests {
         #expect(try await bala.phone.saveProfile(draft("Bala_2", "Bala R")).handle == "bala_2")
         #expect(try await bala.phone.saveProfile(draft("padmini_22", "Padmini from the Phelps team")).handle == "padmini_22")
 
+        // Without the two confirmations a name can change, and no profile can be made.
+        #expect(try await bala.phone.saveProfile(ProfileDraft(handle: "bala_2", displayName: "Bala")).displayName == "Bala")
+        let newcomer = server.phone("newcomer")
+        _ = try await newcomer.signIn(with: .scripted("newcomer"))
+        await #expect(throws: SocialError.refused) { try await newcomer.saveProfile(ProfileDraft(handle: "newcomer", displayName: "New")) }
+
         // Files: only in your own folder, only the three shapes, at most 1 MB, never replaced.
         let files = try await shelf.uploads(forPhoto: "p", thumb: "t")
         let good = upload(1, by: asha.id)

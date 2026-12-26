@@ -308,6 +308,12 @@ struct SupabaseRowsTests {
             "id": asha.rawValue, "handle": "asha_t", "display_name": "Asha", "adult_confirmed_at": "2026-12-15T07:30:00.000Z",
             "consent_at": "2026-12-15T07:31:00.000Z",
         ]))
+        // From an iPhone they weren't said on, they aren't mentioned, and the server keeps its own.
+        let rename = ProfileDraft(handle: "asha_t", displayName: "Asha K")
+        #expect(!rename.isComplete)
+        #expect(try sends(SupabaseRows.ProfileWrite(rename, userID: asha), [
+            "id": asha.rawValue, "handle": "asha_t", "display_name": "Asha K",
+        ]))
     }
 
     @Test("A place is told with all seven arguments, null where it has none")

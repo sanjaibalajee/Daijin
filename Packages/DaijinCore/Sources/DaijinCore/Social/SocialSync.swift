@@ -100,19 +100,24 @@ public actor SocialSync {
     /// - Parameter sharingEarlierVisits: The user's answer to whether visits
     ///   from before now go to friends as well. If not, only visits from now
     ///   on are queued, and earlier ones one by one when the user says so.
+    ///   What friends see from an earlier session stays with them either way.
     @discardableResult
     public func signIn(with credential: AppleCredential, sharingEarlierVisits: Bool, now: Date = .now) async throws -> SocialSession {
         let session = try await backend.signIn(with: credential)
         epoch += 1
         if try await store.session()?.userID != session.userID { await cache?.removeAllCached() }
         try await store.begin(session, sharingSince: sharingEarlierVisits ? nil : now, now: now)
-        try await store.setSharingSince(sharingEarlierVisits ? nil : now)
+        try await store.setSharingSince(sharingEarlierVisits ? nil : now, keepsEarlierShares: !sharingEarlierVisits)
         return session
     }
 
     /// Changes the answer given at sign-in.
-    public func setSharesEarlierVisits(_ shares: Bool, now: Date = .now) async throws {
-        try await store.setSharingSince(shares ? nil : now)
+    ///
+    /// - Parameter keepingShared: With "no": whether earlier visits the server
+    ///   already has stay with friends. At a new sign-in they do; switched off
+    ///   later, they are taken back.
+    public func setSharesEarlierVisits(_ shares: Bool, keepingShared: Bool = false, now: Date = .now) async throws {
+        try await store.setSharingSince(shares ? nil : now, keepsEarlierShares: !shares && keepingShared)
     }
 
     /// Makes the profile, or changes its handle and name.
@@ -163,9 +168,13 @@ public actor SocialSync {
     /// a friend's. For "erase everything on this phone". It does not sign out
     /// on the server and takes nothing back there; `signOut` and
     /// `deleteAccount` do.
-    public func eraseEverything() async throws {
+    ///
+    /// - Parameter keepingOwed: Keep what `signOut` couldn't take back, as
+    ///   identifiers only, until the same person signs in on this phone again.
+    ///   Forgetting it would leave with friends what the user took back.
+    public func eraseEverything(keepingOwed: Bool = false) async throws {
         epoch += 1
-        try await store.eraseAllRecords()
+        try await store.eraseAllRecords(keepingOwed: keepingOwed)
         await cache?.removeAllCached()
     }
 

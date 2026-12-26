@@ -53,9 +53,18 @@ struct SocialTakeBackTests {
         #expect(try await me.sync.refresh(journal: me.journal, now: t).push == SocialSync.PushOutcome())
         #expect(await server.calls == [.changes])
 
-        // "Not my earlier visits" at the next sign-in means the ones already up as well.
+        // "Not my earlier visits" at the next sign-in leaves the ones already up where they are.
         try await me.sync.signOut(now: t)
+        let bonda = try await me.visit(on: Fixture.date(16, 16), note: "Bonda", photo: "p4")
         try await me.sync.signIn(with: .scripted("me"), sharingEarlierVisits: false, now: t)
+        // Also before the question about them is answered: backing out there takes nothing back.
+        #expect(try await me.sync.refresh(journal: me.journal, now: t).push == SocialSync.PushOutcome())
+        try await me.sync.setSharesEarlierVisits(false, keepingShared: true, now: t)
+        #expect(try await me.sync.refresh(journal: me.journal, now: t).push == SocialSync.PushOutcome())
+        #expect(await server.rows(of: me.me).map(\.note) == ["Vada"])
+        #expect(try await me.store.shareStatus(of: bonda.id) == .notShared)
+        // Switched off later, on purpose, they go.
+        try await me.sync.setSharesEarlierVisits(false, now: t)
         #expect(try await me.sync.refresh(journal: me.journal, now: t).push == SocialSync.PushOutcome(confirmed: 1))
         #expect(await server.rows(of: me.me).isEmpty)
         #expect(await server.storedPaths().isEmpty)
@@ -158,6 +167,36 @@ struct SocialTakeBackTests {
         #expect(await Set(server.storedPaths()) == Set(now + others))
         #expect(await server.rows(of: me.me).compactMap(\.note).sorted() == ["Dosa", "Idli", "Vada"])
         #expect(try await me.store.contents().owed.isEmpty)
+    }
+
+    @Test("Erased while offline, a visit that was taken back is still taken back when the same person signs in again")
+    func eraseKeepsWhatIsOwed() async throws {
+        let server = server()
+        let me = try await Handset.joined("me", on: server)
+        let coffee = try await me.visit(photo: "p1")
+        try await me.share()
+        try await me.journal.setAudience(.onlyMe, for: coffee.id, now: t)
+
+        await server.setOffline(true)
+        #expect(try await me.sync.note(coffee.id, in: me.journal, now: t) == .removalQueued)
+        try await me.sync.signOut(now: t)
+        try await me.sync.eraseEverything(keepingOwed: true)
+        try await me.journal.eraseAllRecords()
+        await server.setOffline(false)
+        // Identifiers and paths are all that is left on this phone.
+        let left = try await me.store.contents()
+        #expect(left.owed.count == 1 && left.visits.isEmpty && left.profiles.isEmpty && left.outbox.isEmpty)
+        #expect(await server.rows(of: me.me).count == 1)
+
+        try await me.sync.signIn(with: .scripted("me"), sharingEarlierVisits: false, now: t)
+        try await me.sync.refresh(journal: me.journal, now: t)
+        #expect(await server.rows(of: me.me).isEmpty)
+        #expect(await server.storedPaths().isEmpty)
+        #expect(try await me.store.contents().owed.isEmpty)
+
+        // Erased for good, nothing stays.
+        try await me.sync.eraseEverything()
+        #expect(try await me.store.contents().isEmpty)
     }
 
     @Test("A session this phone knows nothing about keeps what the server already has, and nothing else of before")
