@@ -36,10 +36,10 @@ struct MapChrome: View {
             HStack(spacing: Space.small) {
                 cityMenu
                 Spacer(minLength: Space.small)
-                GlassCircle("Search", symbol: "magnifyingglass") { map.sheet = .search }
+                GlassCircle("Search", symbol: "magnifyingglass") { map.open(.search) }
                     .isOrigin(.search)
                     .accessibilityIdentifier("map-search")
-                GlassCircle("Profile", symbol: "person") { map.sheet = .profile }
+                GlassCircle("Profile", symbol: "person") { map.open(.profile) }
                     .isOrigin(.profile)
                     .accessibilityIdentifier("map-profile")
             }

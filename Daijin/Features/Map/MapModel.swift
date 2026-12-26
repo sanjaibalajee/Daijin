@@ -23,7 +23,16 @@ final class MapModel {
     private(set) var city = City.chennai {
         didSet { canvas.view.accessibilityLabel = "Map of \(city.name)" }
     }
-    var sheet: Sheet?
+    var sheet: Sheet? {
+        didSet {
+            if sheet != nil { isCovered = true } else if oldValue != nil { expectGone() }
+        }
+    }
+    /// A sheet is up, or still on its way out. One opened over another that is
+    /// leaving is now and then never shown, so the next waits in `next`.
+    @ObservationIgnored private var isCovered = false
+    @ObservationIgnored private var next: Sheet?
+    @ObservationIgnored private var leaving: Task<Void, Never>?
     /// The place whose sheet is open. It may be in no journal yet.
     private(set) var place: Place?
     /// Whether the user has been there, known before its sheet has read anything.
@@ -148,10 +157,11 @@ final class MapModel {
         if let pin {
             place = pin.place
             placeIsVisited = pin.kind == .visited
-            sheet = .place
+            open(.place)
             selections += 1
-        } else if sheet == .place {
-            sheet = nil
+        } else {
+            if next == .place { next = nil }
+            if sheet == .place { sheet = nil }
         }
     }
 
@@ -163,7 +173,7 @@ final class MapModel {
     private func show(_ pin: Pin) {
         self.place = pin.place
         placeIsVisited = pin.kind == .visited
-        sheet = .place
+        open(.place)
         canvas.choose(pin, flying: true)
     }
 
@@ -182,12 +192,40 @@ final class MapModel {
     }
 
     func close() {
+        next = nil
         sheet = nil
+    }
+
+    /// Opens a sheet, after the one before it has gone.
+    func open(_ wanted: Sheet) {
+        guard sheet != wanted else { return }
+        guard isCovered else { return sheet = wanted }
+        next = wanted
+        sheet = nil
+    }
+
+    /// The last sheet is off the screen.
+    func sheetGone() {
+        leaving?.cancel()
+        guard sheet == nil else { return }
+        isCovered = false
+        guard let wanted = next else { return }
+        next = nil
+        sheet = wanted
+    }
+
+    /// A sheet taken back before it came up never says that it went.
+    private func expectGone() {
+        leaving?.cancel()
+        leaving = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { self?.sheetGone() }
+        }
     }
 
     /// The sheet went, by a tap or a swipe: the pin lets go.
     func sheetChanged() {
-        guard sheet != .place else { return }
+        guard sheet != .place, next != .place else { return }
         canvas.choose(nil)
         canvas.cover(0)
     }

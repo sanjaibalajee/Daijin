@@ -40,7 +40,7 @@ private struct MapScreen: View {
                 .ignoresSafeArea()
         }
         .overlay { MapChrome(map: map, locate: locate) }
-        .sheet(item: $map.sheet) { sheet in
+        .sheet(item: $map.sheet, onDismiss: map.sheetGone) { sheet in
             switch sheet {
             case .place: PlaceSheet(map: map)
             case .search:
@@ -105,8 +105,8 @@ private struct MapScreen: View {
         MapDebug.isSpent = true
         if let name = UserDefaults.standard.string(forKey: "mapPlace") { map.show(named: name) }
         switch UserDefaults.standard.string(forKey: "mapSheet") {
-        case "search": map.sheet = .search
-        case "profile": map.sheet = .profile
+        case "search": map.open(.search)
+        case "profile": map.open(.profile)
         default: break
         }
         #endif
