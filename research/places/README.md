@@ -69,7 +69,10 @@ you had, the area, and the amount last.
 | `fade` | `.easeOut(duration: 0.2)` | Opacity |
 
 Haptics: selection for a pin, medium impact for the shutter (after the capture), rigid for a stamp, soft for the cat,
-success and error for saving. Photos open with the system zoom transition. Never animated: totals on first load, rows
+success and error for saving. Photos open with the system zoom transition, and so do
+the camera, the search and the profile, out of the buttons that open them (`Origin.swift`). Leaving a photo after swiping
+closes onto the photo in front, and the list behind has scrolled there. The picture taken travels from the viewfinder to the
+look and on to the stamp. Never animated: totals on first load, rows
 while scrolling, tab changes, the map while a finger is on it, anything looping but the cat.
 
 ## Screens

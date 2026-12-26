@@ -133,7 +133,7 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   `SharedPhotos` with `PhotoShrinker`, which make the two JPEGs that go up. `SocialModel` is what the screens talk to, and
   `SampleFriends` the sample's pretend people. `App/SocialActions.swift` has what Friends asks of the rest of the app
 - `DesignSystem/` — Tokens (`Type.swift`: six kinds of text; `Motion.swift`: four curves and the haptics; `Theme.swift`: space,
-  corners, row sizes), the card-free `Page`, the cat, Liquid Glass controls, reusable rows, and what every tab shows a visit
+  corners, row sizes; `Origin.swift`: the camera, search and profile grow out of their buttons), the card-free `Page`, the cat, Liquid Glass controls, reusable rows, and what every tab shows a visit
   with: `MomentPhoto`, the black `PhotoViewer` with its zoom transition, the stamps (`StampMark`), and `visitUndoBar()`,
   "Visit deleted" with its Undo
 - `Features/Map/` — The city, muted, with Apple's own places hidden. `MapCanvas` owns the `MKMapView`, `PinArt` draws every pin
@@ -282,10 +282,12 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   or the app leaves the screen. One taken back on another phone becomes "Only me" here before anything else is sent
   (`SocialSync.takeWithdrawals`).
 - Joining shares nothing from before. That is the last question of the sign-in, "No" unless changed, and until it is answered
-  nothing is sent. Changing it later is in the Friends account.
+  nothing is sent. Changing it later is in the Friends account. Signing in again takes nothing back, whatever the answer:
+  only the switch in the account does. A second iPhone sends no dates for the confirmations, so the server keeps the first.
 - Signing out or deleting the account empties the Friends file and its pictures, and touches neither journal nor ledger.
   "Erase everything" signs out first, then empties the journal: the other way round would take back every shared visit. The
-  account stays on the server until it is deleted in Friends.
+  account stays on the server until it is deleted in Friends. Removals the server couldn't be told about stay behind as
+  identifiers and go up when the same person signs in here again.
 - A friend's picture is a `Moment` named by its path on the server. `MomentFiles.elsewhere` fetches it through
   `SocialSync.photo(at:)`, so `MomentPhoto` and the photo viewer show it like any other.
 - A friend's place opens on the map when the map knows it, and otherwise in `SpotSheet`. Neither adds it to the journal.
