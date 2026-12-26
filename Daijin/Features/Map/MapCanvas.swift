@@ -442,7 +442,11 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
 
     func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
         // Only a finger can take the map away from the user's dot.
-        if touch.isDown { isOnUser = false }
+        if touch.isDown {
+            isOnUser = false
+            // The user has taken the map somewhere: its first view is over.
+            isOpening = false
+        }
     }
 
     func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {

@@ -266,7 +266,11 @@ struct PlacePicker: View {
 
     private func load() async {
         // Back from the page that adds a place, everything is still there.
-        guard !hasLoaded, let journal = try? await app.openJournal().store(for: kind ?? app.ledger) else { return }
+        guard !hasLoaded else { return }
+        guard let journal = try? await app.openJournal().store(for: kind ?? app.ledger) else {
+            app.problem = "Your places couldn’t be loaded. Unlock your iPhone and try again."
+            return
+        }
         let last = city == nil ? try? await journal.lastVisit(asOf: app.now) : nil
         searchCity = city ?? last?.place.city ?? app.chosenCity ?? .chennai
         own = (try? await journal.mapPins()) ?? []

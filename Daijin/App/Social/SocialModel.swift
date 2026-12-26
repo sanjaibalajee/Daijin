@@ -284,6 +284,10 @@ final class SocialModel {
 
     private func signedOut() {
         setup = nil
+        // The next to sign in may be someone else: they say their own age and agree themselves.
+        if line?.kind == .personal {
+            for key in [Self.adultKey, Self.consentKey] { defaults.removeObject(forKey: key) }
+        }
         forgetScreens()
         phase = .signedOut
     }
@@ -697,10 +701,13 @@ final class SocialModel {
     }
 
     /// Gives a paw, or takes it back. It shows at once and is sent after.
-    func setPaw(_ isOn: Bool, on id: SharedVisit.ID) async {
-        guard let line, await attempt([.notFound: "That visit is no longer there."], { try await $0.setPaw(isOn, on: id, now: self.clock) }) else { return }
+    /// `false` when it could not be given.
+    @discardableResult
+    func setPaw(_ isOn: Bool, on id: SharedVisit.ID) async -> Bool {
+        guard let line, await attempt([.notFound: "That visit is no longer there."], { try await $0.setPaw(isOn, on: id, now: self.clock) }) else { return false }
         await reload()
         await inTurn { _ = try? await line.sync.push(now: self.clock) }
+        return true
     }
 
     func markSeen() async {

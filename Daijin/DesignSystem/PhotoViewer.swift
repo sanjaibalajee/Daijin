@@ -131,7 +131,7 @@ private struct PhotoPage: View {
                 if let paw = photo.paw {
                     PawButton(isOn: hasPaw ?? paw.isOn, name: "\(photo.person ?? "")’s visit to \(photo.place)") { isOn in
                         hasPaw = isOn
-                        Task { await app.social.setPaw(isOn, on: paw.visit) }
+                        Task { if await !app.social.setPaw(isOn, on: paw.visit) { hasPaw = nil } }
                     }
                 }
             }
