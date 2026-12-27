@@ -79,7 +79,7 @@ struct SupportingEntriesView: View {
         }
         .navigationTitle(evidence.title)
         .navigationBarTitleDisplayMode(.inline)
-        .ledgerBottomBar(showsAdd: false)
+        .ledgerBottomBar()
         .task(id: model.revision) { await load() }
     }
 

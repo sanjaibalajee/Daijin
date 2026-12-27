@@ -68,12 +68,12 @@ final class JournalFlowTests: XCTestCase {
         tap(app.buttons["photo-close"])
         XCTAssertTrue(lines.waitForNonExistence(timeout: 90))
 
+        tap(app.buttons["journal-more"])
         tap(app.buttons["journal-layout"])
         let cells = app.buttons.matching(identifier: "journal-grid-photo")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 90))
         XCTAssertFalse(visits.firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "unplaced").firstMatch.exists)
-        XCTAssertEqual(app.buttons["journal-layout"].label, "Show as a feed")
         let count = cells.count
         capture("journal-grid")
 
@@ -90,7 +90,10 @@ final class JournalFlowTests: XCTestCase {
         tap(app.buttons["photo-close"])
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 90))
 
-        tap(app.buttons["journal-layout"])
+        tap(app.buttons["journal-more"])
+        XCTAssertTrue(app.buttons["journal-layout"].waitForExistence(timeout: 90))
+        XCTAssertEqual(app.buttons["journal-layout"].label, "Show as a feed")
+        app.buttons["journal-layout"].tap()
         XCTAssertTrue(visits.firstMatch.waitForExistence(timeout: 90))
         XCTAssertFalse(cells.firstMatch.exists)
     }
@@ -106,7 +109,7 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["journal-month"].exists)
         XCTAssertFalse(visits.firstMatch.exists)
         XCTAssertFalse(app.buttons["journal-recap"].exists)
-        XCTAssertFalse(app.buttons["journal-layout"].exists)
+        XCTAssertFalse(app.buttons["journal-more"].exists)
         XCTAssertFalse(app.buttons["journal-earlier"].exists)
         capture("journal-fresh")
 

@@ -3,7 +3,6 @@ import SwiftUI
 /// The icon on the Home Screen: Daijin's own, or the cat on a plain page.
 struct AppIconPage: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var chosen = Choice.current
     /// Counts icons changed, for the hand to feel.
     @State private var changes = 0
@@ -42,30 +41,24 @@ struct AppIconPage: View {
     }
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.medium), count: typeSize.isAccessibilitySize ? 1 : 4), spacing: Space.large) {
-                ForEach(Choice.allCases) { choice in
-                    Button { choose(choice) } label: { cell(choice) }
-                        .buttonStyle(PressableStyle())
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(choice.name)
-                        .accessibilityAddTraits(choice == chosen ? [.isButton, .isSelected] : .isButton)
-                        .accessibilityIdentifier("icon-\(choice.rawValue)")
-                }
+        Page {
+            ForEach(Choice.allCases) { choice in
+                Button { choose(choice) } label: { row(choice) }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(choice.name)
+                    .accessibilityAddTraits(choice == chosen ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityIdentifier("icon-\(choice.rawValue)")
             }
-            .padding(.horizontal, Space.page)
-            .padding(.vertical, Space.large)
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
         }
-        .background(Color.ground)
         .navigationTitle("App icon")
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(Haptic.selection, trigger: changes)
     }
 
-    private func cell(_ choice: Choice) -> some View {
-        VStack(spacing: Space.small) {
+    /// One to a row: four side by side left a narrow iPhone and large words no room.
+    private func row(_ choice: Choice) -> some View {
+        HStack(spacing: Space.medium) {
             choice.picture
                 .resizable()
                 .scaledToFit()
@@ -73,12 +66,10 @@ struct AppIconPage: View {
                 // The shape and hairline of the Home Screen, or white on white has no edge.
                 .clipShape(.rect(cornerRadius: 15, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(.separator) }
-            HStack(spacing: Space.half) {
-                if choice == chosen { Image(systemName: "checkmark").font(TextRole.stamp.font) }
-                Text(choice.name).font(TextRole.sub.font).fontWeight(choice == chosen ? .semibold : .regular).lineLimit(1).fixedSize()
-            }
+            Text(choice.name).frame(maxWidth: .infinity, alignment: .leading)
+            if choice == chosen { Image(systemName: "checkmark").fontWeight(.semibold).fades() }
         }
-        .frame(maxWidth: .infinity, minHeight: Row.target)
+        .padding(.vertical, Space.small)
         .contentShape(.rect)
         .motion(Motion.quick, value: chosen)
     }

@@ -78,12 +78,12 @@ final class TogetherFlowTests: XCTestCase {
         capture("plan-cannot")
     }
 
-    /// The rows above the feed are three at most, and "All" has the rest.
+    /// The rows above the feed are two at most, and "Plans and notes" has the rest.
     func testTheFeedStaysAFeed() {
         opensSample()
         XCTAssertTrue(app.buttons["feed-requests"].waitForExistence(timeout: 90))
         let rows = app.buttons.matching(NSPredicate(format: "identifier IN {'feed-requests', 'feed-plan', 'feed-note', 'feed-want'}"))
-        XCTAssertLessThanOrEqual(rows.count, 3)
+        XCTAssertLessThanOrEqual(rows.count, 2)
         capture("feed")
         tap(app.buttons["feed-together"])
         XCTAssertTrue(app.buttons.matching(identifier: "plan-row").firstMatch.waitForExistence(timeout: 90))

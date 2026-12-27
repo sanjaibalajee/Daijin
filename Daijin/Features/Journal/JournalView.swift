@@ -60,6 +60,7 @@ struct JournalView: View {
                 .frame(maxWidth: .infinity)
             }
             .followsPhotoViewer(viewing)
+            .clearsBar()
             .background(Color.ground)
             #if DEBUG
             .defaultScrollAnchor(JournalDebug.startsAtEnd ? .bottom : .top)
@@ -142,7 +143,16 @@ struct JournalView: View {
                     .accessibilityIdentifier("journal-month")
                 if canStep { steps }
             }
-            if let month, !month.rows.isEmpty {
+            // Side by side while they fit, so the first photo stays high on the page.
+            WrappingRow { lines }
+        }
+    }
+
+    /// The month's counts, and what there is besides the month.
+    @ViewBuilder
+    private var lines: some View {
+        if let month {
+            if !month.rows.isEmpty {
                 Button { openRecap() } label: {
                     HStack(spacing: Space.half) {
                         Facts(month.counts)
@@ -156,7 +166,7 @@ struct JournalView: View {
                 .accessibilityHint("Opens the month’s recap")
                 .accessibilityIdentifier("journal-recap")
             }
-            if let month, month.period.contains(model.now) {
+            if month.period.contains(model.now) {
                 if let sheet = month.week {
                     line("Your week, \(sheet.items.count) photos") { week = WeekRequest(sheet: sheet) }
                         .accessibilityHint("Opens the week’s photos on one sheet")
@@ -221,28 +231,30 @@ struct JournalView: View {
                     .accessibilityIdentifier("journal-search")
             }
         }
-        // Without a photo there is no grid to switch to.
-        if let month, !month.photoRows.isEmpty {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    layout = layout == .feed ? .grid : .feed
-                    JournalLayout.remembered = layout
-                } label: {
-                    Label(layout == .feed ? "Show as a grid" : "Show as a feed", systemImage: layout == .feed ? "square.grid.3x3" : "rectangle.grid.1x2")
-                }
-                .accessibilityIdentifier("journal-layout")
-            }
-        }
-        if let month, month.hasYear {
+        // One button for the rest: how the month is laid out, and looking back.
+        if let month, month.hasYear || !month.photoRows.isEmpty {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if !month.rows.isEmpty { Button("\(month.period.title) recap") { openRecap() } }
-                    let start = month.period.interval.start
-                    Button("\(start.formatted(.dateTime.year())) recap") { openYear(start) }
-                        .accessibilityIdentifier("journal-year-recap")
+                    // Without a photo there is no grid to switch to.
+                    if !month.photoRows.isEmpty {
+                        Button(layout == .feed ? "Show as a grid" : "Show as a feed", systemImage: layout == .feed ? "square.grid.3x3" : "rectangle.grid.1x2") {
+                            layout = layout == .feed ? .grid : .feed
+                            JournalLayout.remembered = layout
+                        }
+                        .accessibilityIdentifier("journal-layout")
+                    }
+                    if month.hasYear {
+                        Section {
+                            if !month.rows.isEmpty { Button("\(month.period.title) recap") { openRecap() } }
+                            let start = month.period.interval.start
+                            Button("\(start.formatted(.dateTime.year())) recap") { openYear(start) }
+                                .accessibilityIdentifier("journal-year-recap")
+                        }
+                    }
                 } label: {
-                    Label("Recaps", systemImage: "ellipsis")
+                    Label("More", systemImage: "ellipsis")
                 }
+                .menuOrder(.fixed)
                 .accessibilityIdentifier("journal-more")
             }
         }

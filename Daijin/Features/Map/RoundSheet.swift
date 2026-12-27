@@ -173,6 +173,7 @@ private struct PickStop: View {
     @State private var saves = 0
     /// The reminder was off when the page came up. Turned on here, its switch stays to be seen.
     @State private var offersReminder = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.medium) {
@@ -182,10 +183,12 @@ private struct PickStop: View {
                     StopName(name: place.name, detail: [place.neighbourhood, place.category == .other ? nil : place.category.name])
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                PickCat(category: place.category).frame(width: 96)
+                if !typeSize.isAccessibilitySize { PickCat(category: place.category).frame(width: 96) }
             }
             VStack(spacing: Space.small) {
-                HStack(spacing: Space.small) {
+                let row = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: Space.small)) : AnyLayout(HStackLayout(spacing: Space.small))
+                row {
                     Button { Task { await save() } } label: {
                         Label("Want to go", systemImage: isSaved ? "bookmark.fill" : "bookmark")
                             .swapsSymbol(isSaved)

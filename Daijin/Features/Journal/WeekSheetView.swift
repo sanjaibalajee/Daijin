@@ -69,8 +69,9 @@ struct WeekSheetView: View {
         .presentsProblems()
     }
 
+    /// A quiet week has large photos. Three to a row only once there are many.
     private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: Space.small, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 3)
+        Array(repeating: GridItem(.flexible(), spacing: Space.small, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : sheet.items.count > 6 ? 3 : 2)
     }
 
     private func cell(_ item: WeekSheet.Item) -> some View {
@@ -80,10 +81,11 @@ struct WeekSheetView: View {
             VStack(alignment: .leading, spacing: Space.half) {
                 MomentPhoto(moment: item.moment, place: item.placeName, radius: Radius.thumbnail)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(item.placeName).font(TextRole.sub.font).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    Text(item.placeName).font(TextRole.sub.font).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     Text(item.startedAt.formatted(.dateTime.weekday(.wide))).type(.sub).lineLimit(1)
                 }
             }
+            .multilineTextAlignment(.leading)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

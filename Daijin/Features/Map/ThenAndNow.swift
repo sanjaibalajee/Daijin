@@ -60,9 +60,11 @@ struct ThenAndNow: View {
                         .photoSource(photo.id, in: namespace)
                         .padding(.bottom, Space.half)
                     Text(day).monospacedDigit()
-                    // Its line is there without a note too, so nothing jumps under the finger.
-                    Text(photo.note.isEmpty ? " " : photo.note).type(.sub).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                    Text(photo.amount ?? " ").type(.sub).monospacedDigit()
+                    // Its line is there without a note too, so nothing jumps under the finger. Where no visit has one, neither is the line.
+                    if photos.contains(where: { !$0.note.isEmpty }) {
+                        Text(photo.note.isEmpty ? " " : photo.note).type(.sub).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                    }
+                    if photos.contains(where: { $0.amount != nil }) { Text(photo.amount ?? " ").type(.sub).monospacedDigit() }
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)

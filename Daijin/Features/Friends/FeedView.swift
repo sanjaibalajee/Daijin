@@ -50,6 +50,7 @@ struct FeedView: View {
             .motion(Motion.fade, value: social.isOffline)
         }
         .followsPhotoViewer(followed) { row(of: $0) }
+        .clearsBar()
         .overlay {
             if weeks.isEmpty, !query.isEmpty {
                 CatNote("Nothing from friends like that", .confused, width: 120).accessibilityIdentifier("feed-nothing-found")

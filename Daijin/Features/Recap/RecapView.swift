@@ -88,7 +88,7 @@ struct RecapView: View {
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     ForEach(loaded?.pages ?? []) { page in
-                        content(page, width: min(screen.size.width, 640) - Space.page * 2)
+                        content(page, width: min(screen.size.width, 640) - Space.page * 2, height: height)
                             .padding(.horizontal, Space.page)
                             .frame(maxWidth: 640)
                             // Below the close button, above the home indicator.
@@ -176,11 +176,11 @@ struct RecapView: View {
     // MARK: - Pages
 
     @ViewBuilder
-    private func content(_ page: RecapPage, width: CGFloat) -> some View {
+    private func content(_ page: RecapPage, width: CGFloat, height: CGFloat) -> some View {
         let isSeen = seen.contains(page)
         switch loaded {
         case .month(let month): content(page, of: month, width: width, isSeen: isSeen)
-        case .year(let year): content(page, of: year, width: width, isSeen: isSeen)
+        case .year(let year): content(page, of: year, width: width, height: height, isSeen: isSeen)
         case nil: EmptyView()
         }
     }
@@ -205,7 +205,7 @@ struct RecapView: View {
     }
 
     @ViewBuilder
-    private func content(_ page: RecapPage, of year: RecapYear, width: CGFloat, isSeen: Bool) -> some View {
+    private func content(_ page: RecapPage, of year: RecapYear, width: CGFloat, height: CGFloat, isSeen: Bool) -> some View {
         let recap = year.recap
         switch page {
         case .opening:
@@ -217,7 +217,9 @@ struct RecapView: View {
             NewPlacesPage(places: recap.newPlaces.map { .init(place: $0.place, moment: $0.moment) }, width: width, isSeen: isSeen, open: open)
         case .returned: if let returned = recap.returned { ReturnedPage(returned: returned, width: width, open: open) }
         case .home: if let home = recap.home { HomePage(home: home, width: width, open: open) }
-        case .busiest: if let busiest = recap.busiest { BusiestPage(months: year.months, busiest: busiest) }
+        case .busiest:
+            // Tall on a tall iPhone, or the chart is a strip in an empty page.
+            if let busiest = recap.busiest { BusiestPage(months: year.months, busiest: busiest, height: min(max(height * 0.42, 180), 420)) }
         case .dish: if let dish = recap.dish { DishPage(dish: dish) }
         case .wall: WallPage(photos: recap.wall, count: recap.photos.count, width: width, isSeen: isSeen)
         case .together: if let companion = recap.companion { TogetherPage(companion: companion) }

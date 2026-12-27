@@ -50,6 +50,7 @@ struct HomeView: View {
                     Button("Settings", systemImage: "gearshape") { sheet = .settings }
                         .accessibilityIdentifier("settings")
                 }
+                ToolbarItem(placement: .topBarTrailing) { AddEntryButton() }
             }
             .ledgerBottomBar()
             .ledgerDestinations()

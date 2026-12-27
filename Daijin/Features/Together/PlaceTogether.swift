@@ -1,14 +1,23 @@
 import DaijinCore
 import SwiftUI
 
-/// What a place offers with friends, on its sheet: a note that waits there, a
-/// plan to go, and the two things to begin. Nothing without friends.
+/// What a place has with friends: what waits, then what can be begun.
 struct PlaceTogether: View {
     var place: Place
-    /// Shut for good: what is there stays, and nothing new begins.
-    var isClosed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PlaceWaiting(place: place)
+            PlaceBeginning(place: place)
+        }
+    }
+}
+
+/// A note left for the user at a place, and a plan to go there. It is what
+/// somebody waits with, so it stands above the photos. Nothing without either.
+struct PlaceWaiting: View {
+    var place: Place
     @Environment(AppModel.self) private var app
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var page: TogetherRoute?
 
     var body: some View {
@@ -28,18 +37,32 @@ struct PlaceTogether: View {
                 }
                 .fades()
             }
-            if !isClosed, social.phase == .ready, !social.friends.isEmpty {
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Space.large))
-                layout {
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .motion(Motion.move, value: waiting.map(\.id))
+        .motion(Motion.move, value: plans.map(\.id))
+        .togetherSheet($page)
+    }
+}
+
+/// Going there with friends, or leaving one of them a line. Nothing without friends.
+struct PlaceBeginning: View {
+    var place: Place
+    /// Shut for good: nothing new begins.
+    var isClosed = false
+    @Environment(AppModel.self) private var app
+    @State private var page: TogetherRoute?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !isClosed, app.social.phase == .ready, !app.social.friends.isEmpty {
+                WrappingRow {
                     begin("Make a plan", "calendar.badge.plus", "place-make-plan") { page = .newPlan(PlanStart(spots: [TogetherPlace(place)])) }
                     begin("Leave a note", "envelope", "place-leave-note") { page = .newNote(TogetherPlace(place)) }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .motion(Motion.move, value: waiting.map(\.id))
-        .motion(Motion.move, value: plans.map(\.id))
         .togetherSheet($page)
     }
 

@@ -25,7 +25,7 @@ struct MerchantMemoryView: View {
         }
         .navigationTitle("Remembered merchants")
         .navigationBarTitleDisplayMode(.inline)
-        .ledgerBottomBar(showsAdd: false)
+        .ledgerBottomBar()
         .task(id: model.revision) { await load() }
     }
 

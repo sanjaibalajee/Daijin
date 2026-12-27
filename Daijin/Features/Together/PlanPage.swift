@@ -315,6 +315,10 @@ private struct PlanPlace: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(facts.name).font(isChosen ? TextRole.title.font : TextRole.body.font.weight(.semibold))
                         Facts([facts.area, facts.category == .other ? nil : facts.category.name]).type(.sub)
+                        // Under the name and not beside it, where each vote would take from its room.
+                        if !isChosen, !option.voters.isEmpty {
+                            PersonMarks(option.voters, side: 24).padding(.top, Space.half).motion(Motion.move, value: option.voters.map(\.id)).fades()
+                        }
                     }
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
@@ -358,10 +362,9 @@ private struct PlanPlace: View {
         .padding(.horizontal, isChosen ? -Space.page : 0)
     }
 
-    /// Whose vote it has, and the user's own.
+    /// The user's own vote.
     private func ballot(_ name: String) -> some View {
-        HStack(spacing: Space.half) {
-            PersonMarks(option.voters, side: 24).motion(Motion.move, value: option.voters.map(\.id))
+        ZStack {
             if let vote {
                 Button {
                     votes += 1

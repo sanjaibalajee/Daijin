@@ -23,6 +23,7 @@ struct LostPhotosView: View {
             .frame(maxWidth: .infinity)
         }
         .followsPhotoViewer(viewing)
+        .clearsBar()
         .background(Color.ground)
         .overlay {
             if rows?.isEmpty == true {

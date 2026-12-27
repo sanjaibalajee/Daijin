@@ -180,7 +180,7 @@ struct NotePage: View {
     }
 
     private func page(_ note: NoteItem) -> some View {
-        ScrollView {
+        CenteredPage {
             VStack(spacing: Space.large) {
                 if isOpen(note), let text = note.text {
                     Text(text)
@@ -198,10 +198,7 @@ struct NotePage: View {
             }
             .padding(.horizontal, Space.page)
             .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
-            .containerRelativeFrame(.vertical, alignment: .center) { height, _ in height * 0.9 }
         }
-        .scrollBounceBehavior(.basedOnSize)
     }
 
     private func about(_ note: NoteItem) -> some View {

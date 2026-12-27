@@ -187,7 +187,7 @@ struct CatPage<Action: View>: View {
     }
 
     var body: some View {
-        ScrollView {
+        CenteredPage {
             VStack(spacing: Space.medium) {
                 CatView(pose: pose).frame(maxWidth: 240)
                 Text(line)
@@ -196,10 +196,7 @@ struct CatPage<Action: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(Space.page)
-            .frame(maxWidth: .infinity)
-            .containerRelativeFrame(.vertical, alignment: .center) { height, _ in height * 0.9 }
         }
-        .scrollBounceBehavior(.basedOnSize)
         .background(Color.ground)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // Always something: with nothing in it the whole page goes missing.

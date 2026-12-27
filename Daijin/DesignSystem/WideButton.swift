@@ -27,6 +27,8 @@ struct WideLabel: View {
     var body: some View {
         Text(title)
             .fontWeight(.semibold)
+            // "Ask Asha, Kabir and Meera" may take two lines.
+            .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: Row.target)
     }
 }

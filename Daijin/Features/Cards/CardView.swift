@@ -61,7 +61,7 @@ struct CardView: View {
                     .disabled(report == nil)
             }
         }
-        .ledgerBottomBar(showsAdd: false)
+        .ledgerBottomBar()
         .task(id: model.revision) { await load() }
         .sheet(item: $sheet) { sheet in
             switch sheet {
