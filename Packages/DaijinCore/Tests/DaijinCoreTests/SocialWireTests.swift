@@ -106,12 +106,12 @@ struct SocialWireTests {
             "lng", "city", "category", "place", "visited_at", "note", "photo_path", "thumb_path", "place_label", "deleted", "kind", "visit_id", "removed",
             "place_id", "visible_at", "updated_at", "hidden", "reactions", "target_type", "target_id", "reason", "blocked_at", "device_id",
             "apns_token", "environment", "at", "visits", "tombstones", "places", "profiles", "friendships", "next_cursor", "has_more",
-            "server_time",
+            "server_time", "about", "audience", "close_friends", "suspended",
             "plans", "notes", "replies", "favourites", "owner_id", "starts_at", "settled_option_id", "options", "people", "profile", "answer", "votes",
             "asked_at", "answered_at", "author", "reader", "text", "opened_at", "thanked_at", "guest_id", "sender_id", "position", "reader_id",
         ]))
         #expect(try AmountWords.keys(of: upload) == [
-            "id", "place", "visited_at", "note", "photo_path", "thumb_path", "deleted", "provider", "name", "lat", "lng", "city", "category",
+            "id", "place", "visited_at", "note", "photo_path", "thumb_path", "deleted", "audience", "provider", "name", "lat", "lng", "city", "category",
         ])
     }
 
@@ -174,6 +174,7 @@ struct SocialWireTests {
                 "user_id": "5a3c9d1e-7b2f-4c8a-9e61-2f4b6d8a0c13", "status": "accepted", "requested_by_me": true,
                 "created_at": "2026-12-01T05:00:00Z", "accepted_at": "2026-12-01T06:00:00Z"
               }],
+              "close_friends": ["7e6d5c4b-3a2f-4e1d-8c9b-0a1b2c3d4e5f"], "suspended": false,
               "next_cursor": {"at": "2026-12-15T09:30:00.123456+00:00", "id": "0b0e4a52-3c1f-4d7e-9a57-0d6f2f6f8a11"},
               "has_more": false, "server_time": "2026-12-16T12:30:00Z"
             }
@@ -318,6 +319,10 @@ struct SocialWireTests {
         old.audience = .friends
         #expect(!old.isAudienceChosen && !shares(old, at: clinic))
         #expect(!shares(visit(audience: .onlyMe)))
+        // For close friends is shared too, and says so.
+        #expect(shares(visit(audience: .closeFriends)))
+        #expect(SharePolicy.circle(of: visit(audience: .closeFriends), at: Spots.kiosk) == .close)
+        #expect(SharePolicy.circle(of: visit(), at: Spots.kiosk) == .friends)
         #expect(!shares(visit(photo: nil)))
         #expect(!shares(visit(at: nil), at: nil))
         // A place that isn't the visit's doesn't make it shareable.

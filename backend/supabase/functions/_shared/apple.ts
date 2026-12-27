@@ -55,30 +55,20 @@ function pemToDer(pem: string): Uint8Array {
   return der
 }
 
-/**
- * The short-lived ES256 token Apple calls a client secret.
- * Made fresh for each call and valid for five minutes.
- */
-export async function clientSecret(
-  config: AppleConfig,
-  nowSeconds: number = Math.floor(Date.now() / 1000),
+/** A token signed with one of the owner's .p8 keys, as Apple's servers take it. */
+export async function signedToken(
+  privateKeyPem: string,
+  keyId: string,
+  claims: Record<string, unknown>,
 ): Promise<string> {
   const key = await crypto.subtle.importKey(
     'pkcs8',
-    pemToDer(config.privateKeyPem),
+    pemToDer(privateKeyPem),
     { name: 'ECDSA', namedCurve: 'P-256' },
     false,
     ['sign'],
   )
-  const head = base64urlJson({ alg: 'ES256', kid: config.keyId })
-  const claims = base64urlJson({
-    iss: config.teamId,
-    iat: nowSeconds,
-    exp: nowSeconds + 300,
-    aud: APPLE,
-    sub: config.clientId,
-  })
-  const signingInput = `${head}.${claims}`
+  const signingInput = `${base64urlJson({ alg: 'ES256', kid: keyId })}.${base64urlJson(claims)}`
   // WebCrypto gives r||s, which is what ES256 wants.
   const signature = await crypto.subtle.sign(
     { name: 'ECDSA', hash: 'SHA-256' },
@@ -86,6 +76,23 @@ export async function clientSecret(
     new TextEncoder().encode(signingInput),
   )
   return `${signingInput}.${base64url(new Uint8Array(signature))}`
+}
+
+/**
+ * The short-lived ES256 token Apple calls a client secret.
+ * Made fresh for each call and valid for five minutes.
+ */
+export function clientSecret(
+  config: AppleConfig,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): Promise<string> {
+  return signedToken(config.privateKeyPem, config.keyId, {
+    iss: config.teamId,
+    iat: nowSeconds,
+    exp: nowSeconds + 300,
+    aud: APPLE,
+    sub: config.clientId,
+  })
 }
 
 async function post(

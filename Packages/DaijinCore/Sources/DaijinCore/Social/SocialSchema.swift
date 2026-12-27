@@ -279,13 +279,39 @@ enum SocialSchema {
                 ) STRICT;
                 """)
         }
+        migrator.registerMigration("close.social") { db in
+            try db.execute(sql: """
+                -- A line about each person, which comes with their name.
+                ALTER TABLE profile ADD COLUMN about TEXT NOT NULL DEFAULT '';
+                ALTER TABLE signedIn ADD COLUMN about TEXT NOT NULL DEFAULT '';
+                -- The moderator stopped this account, as the last read had it.
+                ALTER TABLE signedIn ADD COLUMN isSuspended INTEGER NOT NULL DEFAULT 0;
+                -- The identifier under which this phone gets pushes, once the server has its token.
+                ALTER TABLE signedIn ADD COLUMN pushDeviceID TEXT;
+
+                -- Which friends one of the user's own visits is for. Nothing for a friend's.
+                ALTER TABLE sharedVisit ADD COLUMN audience TEXT CHECK (audience IN ('friends', 'close'));
+
+                -- The user's own list, the server's whole answer each time.
+                CREATE TABLE closeFriend (
+                    friendID TEXT PRIMARY KEY NOT NULL
+                ) STRICT;
+
+                -- What the user wants to hear of, and whether the server still has to be told.
+                CREATE TABLE noticeChoice (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    choices TEXT NOT NULL,
+                    waiting INTEGER NOT NULL
+                ) STRICT;
+                """)
+        }
         return migrator
     }
 
     /// The tables a session fills. Not the row that says which file this is,
     /// and not what is still owed to the server.
     private static let sessionTables = [
-        "replySeen", "togetherOutbox", "togetherAnswer",
+        "closeFriend", "noticeChoice", "replySeen", "togetherOutbox", "togetherAnswer",
         "pawOutbox", "outbox", "reaction", "sharedVisit", "sharedPlace", "blockedProfile", "friendship", "profile", "signedIn",
     ]
 
@@ -336,8 +362,13 @@ struct SignedIn: Codable, FetchableRecord, PersistableRecord {
     var activitySeenAt: Date?
     var peopleEdition = 0
     var togetherEdition = 0
+    var about = ""
+    var isSuspended = false
+    var pushDeviceID: String?
 
-    var profile: SocialProfile { SocialProfile(id: userID, handle: handle ?? "", displayName: displayName ?? "", avatarPath: avatarPath) }
+    var profile: SocialProfile {
+        SocialProfile(id: userID, handle: handle ?? "", displayName: displayName ?? "", avatarPath: avatarPath, about: about)
+    }
     var session: SocialSession { SocialSession(userID: userID, handle: handle, displayName: displayName, joinedAt: joinedAt) }
     var cursor: SocialCursor? {
         cursorAt.flatMap { at in cursorID.map { SocialCursor(at: at, id: $0) } }
@@ -418,6 +449,15 @@ struct TogetherRow: Codable, Hashable, FetchableRecord, MutablePersistableRecord
     static func databaseJSONDecoder(for column: String) -> JSONDecoder { JSONDecoder() }
 }
 
+/// The single row with what the user wants to hear of.
+struct NoticeRow: Codable, Hashable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "noticeChoice"
+
+    var id = 1
+    var choices: PushChoices
+    var waiting: Bool
+}
+
 struct ReplySeen: Codable, Hashable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "replySeen"
 
@@ -433,7 +473,7 @@ extension SocialProfile: FetchableRecord, PersistableRecord {
     public static let databaseTableName = "profile"
 
     public init(row: Row) throws {
-        self.init(id: row["id"], handle: row["handle"], displayName: row["displayName"], avatarPath: row["avatarPath"])
+        self.init(id: row["id"], handle: row["handle"], displayName: row["displayName"], avatarPath: row["avatarPath"], about: row["about"])
     }
 
     public func encode(to container: inout PersistenceContainer) throws {
@@ -441,6 +481,7 @@ extension SocialProfile: FetchableRecord, PersistableRecord {
         container["handle"] = handle
         container["displayName"] = displayName
         container["avatarPath"] = avatarPath
+        container["about"] = about
     }
 }
 
@@ -517,7 +558,8 @@ extension SharedVisit: FetchableRecord, PersistableRecord {
         self.init(
             id: row["id"], userID: row["userID"], placeID: row["placeID"], visitedAt: row["visitedAt"], visibleAt: row["visibleAt"],
             note: row["note"], photoPath: row["photoPath"], thumbPath: row["thumbPath"], coordinate: SharedPlace.coordinate(row),
-            placeLabel: row["placeLabel"], updatedAt: row["updatedAt"], isHidden: row["hidden"]
+            placeLabel: row["placeLabel"], updatedAt: row["updatedAt"], isHidden: row["hidden"],
+            audience: (row["audience"] as String?).flatMap(Audience.init(rawValue:))
         )
     }
 
@@ -535,5 +577,6 @@ extension SharedVisit: FetchableRecord, PersistableRecord {
         container["placeLabel"] = placeLabel
         container["updatedAt"] = updatedAt
         container["hidden"] = isHidden
+        container["audience"] = audience?.rawValue
     }
 }

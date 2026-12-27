@@ -6,8 +6,7 @@ import SwiftUI
 /// `SettingsPage`, and can then be searched for by itself.
 enum Setting: String, CaseIterable, Identifiable, Hashable {
     case account, homeTowns
-    case audience, muted, blocked
-    // Slot, engineer C: `case closeFriends` in `friends`, opening CloseFriendsView. State: how many.
+    case audience, closeFriends, muted, blocked
     case friendNotices, photoReminder, pickReminder, weeklyReminder, billReminder, quietHours
     case look, appIcon, haptics, widget
     case accounts, sources, merchants
@@ -30,7 +29,7 @@ enum Setting: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .switchPersonal, .clearDemo: .sample
         case .account, .homeTowns: .you
-        case .audience, .muted, .blocked: .friends
+        case .audience, .closeFriends, .muted, .blocked: .friends
         case .friendNotices, .photoReminder, .pickReminder, .weeklyReminder, .billReminder, .quietHours: .notifications
         case .look, .appIcon, .haptics, .widget: .look
         case .accounts, .sources, .merchants: .money
@@ -46,6 +45,7 @@ enum Setting: String, CaseIterable, Identifiable, Hashable {
         case .account: "Account"
         case .homeTowns: "Home town"
         case .audience: "Who sees what"
+        case .closeFriends: "Close friends"
         case .muted: "Muted"
         case .blocked: "Blocked"
         case .friendNotices: "From friends"
@@ -82,6 +82,7 @@ enum Setting: String, CaseIterable, Identifiable, Hashable {
         case .homeTowns: ["city where I live trips travel away vacation"]
         case .account: ["friends profile name handle picture sign in out delete"]
         case .audience: ["sharing default public private only me friends café restaurant bar brewery bakery dessert photos audience"]
+        case .closeFriends: ["list best private inner circle"]
         case .muted: ["mute friends hide silence unmute"]
         case .blocked: ["block people unblock"]
         case .friendNotices: ["notifications requests visits paws plans notes replies alerts"]
@@ -116,6 +117,7 @@ enum Setting: String, CaseIterable, Identifiable, Hashable {
         case .account: "account"
         case .homeTowns: "home-towns"
         case .audience: "who-sees-what"
+        case .closeFriends: "close-friends"
         case .muted: "muted"
         case .blocked: "blocked"
         case .friendNotices: "friend-notices"
@@ -151,7 +153,7 @@ enum Setting: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .account: model.social.isOffered && (model.social.isSignedIn || model.social.phase == .signedOut)
         case .audience: model.social.isOffered
-        case .muted, .blocked: model.social.phase == .ready
+        case .closeFriends, .muted, .blocked: model.social.phase == .ready
         // About the user's own days, never the sample's.
         case .friendNotices: !model.isDemo && model.social.phase == .ready
         case .photoReminder, .pickReminder, .weeklyReminder, .billReminder, .quietHours: !model.isDemo
@@ -182,6 +184,7 @@ extension Setting {
         // Chosen by the user. Otherwise Daijin works it out from the visits.
         case .homeTowns: return model.isDemo || model.homeTowns.isEmpty ? nil : model.homeTowns.compactMap { model.atlas.town($0)?.name }.formatted(.list(type: .and))
         case .audience: return model.audienceDefaults.isEmpty ? "Usual" : "Changed"
+        case .closeFriends: return social.closeFriends.isEmpty ? "None" : "\(social.closeFriends.count)"
         case .muted: return social.muted.isEmpty ? "None" : "\(social.muted.count)"
         case .blocked: return social.blocked.isEmpty ? "None" : "\(social.blocked.count)"
         case .friendNotices:

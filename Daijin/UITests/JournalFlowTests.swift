@@ -162,28 +162,37 @@ final class JournalFlowTests: XCTestCase {
     }
 
     /// A café is shared unless the user says otherwise, a brewery is not, and
-    /// the switch keeps what was chosen.
-    func testOnlyMeFollowsThePlaceUntilItIsChosen() {
+    /// the row keeps what was chosen.
+    func testWhoSeesAVisitFollowsThePlaceUntilItIsChosen() {
         opensSampleJournal()
         open(visit("Chai"))
-        let onlyMe = app.switches["visit-only-me"]
-        XCTAssertTrue(onlyMe.waitForExistence(timeout: 90))
-        XCTAssertEqual(onlyMe.value as? String, "0")
-        flip(onlyMe)
-        expect(onlyMe, value: "1")
-        capture("visit-only-me")
+        let audience = app.buttons["visit-audience"]
+        XCTAssertTrue(audience.waitForExistence(timeout: 90))
+        XCTAssertEqual(audience.value as? String, "Friends")
+        choose("Close friends", in: audience)
+        expect(audience, value: "Close friends")
+        capture("visit-audience")
         back()
         open(visit("Chai"))
-        XCTAssertTrue(onlyMe.waitForExistence(timeout: 90))
-        expect(onlyMe, value: "1")
+        XCTAssertTrue(audience.waitForExistence(timeout: 90))
+        expect(audience, value: "Close friends")
+        choose("Only me", in: audience)
+        expect(audience, value: "Only me")
         back()
 
         // A brewery starts as the user's own.
         open(find("Adyar Brew Works"))
-        XCTAssertTrue(onlyMe.waitForExistence(timeout: 90))
-        XCTAssertEqual(onlyMe.value as? String, "1")
-        flip(onlyMe)
-        expect(onlyMe, value: "0")
+        XCTAssertTrue(audience.waitForExistence(timeout: 90))
+        XCTAssertEqual(audience.value as? String, "Only me")
+        choose("Friends", in: audience)
+        expect(audience, value: "Friends")
+    }
+
+    private func choose(_ name: String, in menu: XCUIElement) {
+        reach(menu)
+        menu.tap()
+        // The tab bar has a "Friends" too. A menu's rows are a collection.
+        tap(app.collectionViews.buttons[name].firstMatch)
     }
 
     /// A photo a friend paid for has no payment, and nothing was paid around
@@ -519,16 +528,6 @@ final class JournalFlowTests: XCTestCase {
     /// Scrolls until the element can be tapped.
     private func reach(_ element: XCUIElement) {
         for _ in 0..<12 where !element.isHittable { app.swipeUp() }
-    }
-
-    /// A switch in a row answers a tap on the switch itself.
-    private func flip(_ toggle: XCUIElement) {
-        reach(toggle)
-        let before = toggle.value as? String
-        toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
-        if (toggle.value as? String) == before {
-            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        }
     }
 
     private func expect(_ element: XCUIElement, toSay matches: @escaping (String) -> Bool, line: UInt = #line) {

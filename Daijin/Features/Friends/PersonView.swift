@@ -272,9 +272,11 @@ struct PersonView: View {
         }
     }
 
-    // MARK: ABOUT, to be joined with `SocialProfile.about`
-    /// Their own line about themselves. Return `content?.page.profile.about ?? profile.about` here once the profile has it.
-    private var aboutLine: String? { nil }
+    /// Their own line about themselves.
+    private var aboutLine: String? {
+        let line = isMe ? app.social.me?.about : content?.page.profile.about ?? profile.about
+        return line.flatMap { $0.isEmpty ? nil : $0 }
+    }
 
     @ViewBuilder
     private func answer(_ tie: SocialModel.Tie) -> some View {

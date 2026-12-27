@@ -68,9 +68,20 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
         case payment
     }
 
-    public enum Audience: String, Codable, Sendable {
+    public enum Audience: String, Codable, Sendable, CaseIterable {
         case friends
+        /// Only the friends on the user's own list.
+        case closeFriends
         case onlyMe
+
+        /// How many it reaches, to tell which of two is the more private.
+        var reach: Int {
+            switch self {
+            case .friends: 2
+            case .closeFriends: 1
+            case .onlyMe: 0
+            }
+        }
     }
 
     /// How the visit came by its payment, where that is not plain evidence
@@ -167,7 +178,10 @@ extension Visit: FetchableRecord, PersistableRecord {
         startedAt = row["startedAt"]
         note = row["note"]
         origin = Origin(rawValue: row["origin"]) ?? .photo
-        audience = Audience(rawValue: row["audience"]) ?? .onlyMe
+        // Close friends are a mark beside "Only me", so that whatever reads
+        // the first column alone never takes such a visit for everybody's.
+        let isForClose: Bool = row["forCloseFriends"] ?? false
+        audience = isForClose ? .closeFriends : Audience(rawValue: row["audience"]) ?? .onlyMe
         isAudienceChosen = row["audienceChosen"]
         pairing = (row["pairing"] as String?).flatMap(Pairing.init(rawValue:))
         createdAt = row["createdAt"]
@@ -198,7 +212,8 @@ extension Visit: FetchableRecord, PersistableRecord {
         container["startedAt"] = startedAt
         container["note"] = note
         container["origin"] = origin.rawValue
-        container["audience"] = audience.rawValue
+        container["audience"] = audience == .friends ? Audience.friends.rawValue : Audience.onlyMe.rawValue
+        container["forCloseFriends"] = audience == .closeFriends
         container["audienceChosen"] = isAudienceChosen
         container["pairing"] = pairing?.rawValue
         container["fileName"] = moment?.fileName

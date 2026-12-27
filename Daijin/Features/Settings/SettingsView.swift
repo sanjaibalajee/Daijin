@@ -170,8 +170,8 @@ struct SettingsPage: View {
     private func page(_ setting: Setting) -> some View {
         switch setting {
         case .homeTowns: HomeTownsView()
-        // Slot, engineer C: `case .closeFriends: CloseFriendsView()`
         case .audience: AudienceView()
+        case .closeFriends: CloseFriendsView()
         case .muted: MutedView()
         case .blocked: BlockedView()
         case .friendNotices: FriendNoticesView()

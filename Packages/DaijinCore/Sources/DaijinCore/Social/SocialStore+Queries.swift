@@ -108,6 +108,9 @@ public struct MyProfile: Hashable, Sendable {
     public var waitingCount: Int
     /// Earlier visits stay private from this moment back, unless picked one by one.
     public var sharingSince: Date?
+    public var about = ""
+    /// The moderator stopped this account: the server takes nothing from it.
+    public var isSuspended = false
 }
 
 /// Something a friend did that is about the user.
@@ -348,7 +351,9 @@ extension SocialStore {
                     """, arguments: [account.userID]) ?? 0,
                 waitingCount: try OutboxRow.filter(Column("pendingSince") != nil).fetchCount(db) + PawRow.fetchCount(db) + TogetherRow.fetchCount(db)
                     + OwedRemoval.filter(Column("userID") == account.userID).fetchCount(db),
-                sharingSince: account.sharingSince
+                sharingSince: account.sharingSince,
+                about: account.about,
+                isSuspended: account.isSuspended
             )
         }
     }

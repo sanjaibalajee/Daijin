@@ -85,7 +85,10 @@ struct InviteLink: View {
     }
 
     static func words(handle: String) -> String {
-        "I’m @\(handle) on Daijin. Add me and we’ll see where each other eats."
+        let words = "I’m @\(handle) on Daijin. Add me and we’ll see where each other eats."
+        // A link says how to get the app too, where the owner has a page for that.
+        let link = FriendInvite(handle: handle)?.webURL(host: FriendInvite.hostOfThisBuild)
+        return link.map { "\(words) \($0.absoluteString)" } ?? words
     }
 
     /// Black on white in both modes: it leaves the app.
@@ -113,4 +116,9 @@ private struct InviteStyle: ViewModifier {
     func body(content: Content) -> some View {
         if isQuiet { content } else { content.prominentAction().buttonBorderShape(.capsule) }
     }
+}
+
+extension FriendInvite {
+    /// From `Config/Supabase.local.xcconfig`, by way of Info.plist. `nil` when it isn't set.
+    static let hostOfThisBuild = (Bundle.main.object(forInfoDictionaryKey: "DaijinInviteHost") as? String).flatMap(host)
 }

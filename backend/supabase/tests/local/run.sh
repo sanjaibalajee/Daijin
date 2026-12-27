@@ -80,13 +80,22 @@ bash "$root/load_seed_places.sh" --print | run -d daijin_seed -A -t
 bash "$root/load_seed_places.sh" --print | run -d daijin_seed -A -t
 echo "starter places: $(run -d daijin_seed -A -t -c "select count(*) || ' in ' || count(distinct city) || ' cities' from public.places where provider = 'seed' and provider_place_id !~ '^demo-'")"
 
+# Each file has a copy of the database to itself, so they run side by side.
 failed=0
+names=() jobs=()
 for test in "$root"/tests/*.sql; do
-  echo "== $(basename "$test")"
-  out="$(run -d daijin_test -A -t -f "$test" 2>&1)" || { echo "$out"; echo "ERROR: $(basename "$test") stopped"; failed=1; continue; }
-  echo "$out"
-  if echo "$out" | grep -q '^not ok'; then failed=1; fi
-  if ! echo "$out" | grep -q '^1\.\.[0-9]'; then echo "ERROR: no plan line"; failed=1; fi
+  name="$(basename "$test" .sql)"
+  run -d postgres -c "create database t_$name template daijin_test"
+  run -d "t_$name" -A -t -f "$test" >"$dir/$name.out" 2>&1 &
+  names+=("$name") jobs+=("$!")
+done
+for i in "${!names[@]}"; do
+  name="${names[$i]}" out="$dir/${names[$i]}.out"
+  echo "== $name.sql"
+  if ! wait "${jobs[$i]}"; then cat "$out"; echo "ERROR: $name.sql stopped"; failed=1; continue; fi
+  cat "$out"
+  if grep -q '^not ok' "$out"; then failed=1; fi
+  if ! grep -q '^1\.\.[0-9]' "$out"; then echo "ERROR: no plan line"; failed=1; fi
 done
 
 if [ "$failed" -ne 0 ]; then

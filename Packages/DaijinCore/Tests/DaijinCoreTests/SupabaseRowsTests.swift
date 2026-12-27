@@ -50,6 +50,7 @@ struct SupabaseRowsTests {
               "place_label": null,
               "updated_at": "2026-12-15T07:31:02.123456+00:00",
               "hidden": false,
+              "audience": "close",
               "reactions": [
                 {"user_id": "22222222-2222-4222-8222-222222222222", "kind": "paw", "created_at": "2026-12-15T10:00:00.5+00:00"},
                 {"user_id": "33333333-3333-4333-8333-333333333333", "kind": "confetti", "created_at": "2026-12-15T10:00:01+00:00"}
@@ -104,7 +105,7 @@ struct SupabaseRowsTests {
             }
           ],
           "profiles": [
-            {"id": "11111111-1111-4111-8111-111111111111", "handle": "asha_t", "display_name": "Asha", "avatar_path": null},
+            {"id": "11111111-1111-4111-8111-111111111111", "handle": "asha_t", "display_name": "Asha", "avatar_path": null, "about": "Coffee first"},
             {
               "id": "22222222-2222-4222-8222-222222222222", "handle": "bala_t", "display_name": "Bala",
               "avatar_path": "22222222-2222-4222-8222-222222222222/avatar-Face0001.jpg"
@@ -120,6 +121,8 @@ struct SupabaseRowsTests {
               "created_at": "2026-12-03T05:00:00+00:00", "accepted_at": null
             }
           ],
+          "close_friends": ["22222222-2222-4222-8222-222222222222"],
+          "suspended": false,
           "next_cursor": {"at": "2026-12-15T07:31:02.123457+00:00", "id": "aaaaaaaa-0000-4000-8000-000000000003"},
           "has_more": true,
           "server_time": "2026-12-16T12:30:00.654321+00:00"
@@ -167,6 +170,10 @@ struct SupabaseRowsTests {
         #expect(changes.friendships.map(\.status) == [.accepted, .pending])
         #expect(changes.friendships[0].userID == bala && changes.friendships[0].isRequestedByMe && changes.friendships[0].acceptedAt != nil)
         #expect(!changes.friendships[1].isRequestedByMe && changes.friendships[1].acceptedAt == nil)
+
+        // Whom a visit is for is said to its owner alone, and a server from before says nothing of any of this.
+        #expect(mine.audience == .close && hidden.audience == nil && changes.closeFriends == [bala] && !changes.isSuspended)
+        #expect(changes.profiles[0].about == "Coffee first" && changes.profiles[1].about == "")
 
         #expect(changes.hasMore)
         #expect(isClose(changes.serverTime, to: Fixture.date(16, 18).addingTimeInterval(0.654321)))
@@ -348,34 +355,53 @@ struct SupabaseRowsTests {
         #expect(SupabaseRows.PlaceArguments(odd).providerPlaceID == nil)
     }
 
-    @Test("A visit goes up with exactly the eleven columns the phone may write, deleted_at null, and a spot and label only at an Apple place")
+    /// The visit inside the arguments of `save_visit`.
+    private func row(_ write: SupabaseRows.VisitWrite) throws -> NSDictionary {
+        try #require(try object(write)["p_visit"] as? NSDictionary)
+    }
+
+    @Test("A visit goes up with nine columns of its own and who it is for, nothing of whose it is, and a spot and label only at an Apple place")
     func visitWrite() throws {
-        #expect(try sends(SupabaseRows.VisitWrite(upload, userID: asha, placeID: placeID), [
-            "id": visitID.rawValue, "user_id": asha.rawValue, "place_id": placeID.rawValue, "visited_at": "2026-12-15T07:30:00.000Z",
-            "note": "Filter coffee", "photo_path": "\(asha.rawValue)/\(visitID.rawValue)-k3Jx9QpL.jpg",
-            "thumb_path": "\(asha.rawValue)/\(visitID.rawValue)-k3Jx9QpL-t.jpg", "lat": NSNull(), "lng": NSNull(), "place_label": NSNull(),
-            "deleted_at": NSNull(),
+        #expect(try sends(SupabaseRows.VisitWrite(upload, placeID: placeID), [
+            "p_visit": [
+                "id": visitID.rawValue, "place_id": placeID.rawValue, "visited_at": "2026-12-15T07:30:00.000Z",
+                "note": "Filter coffee", "photo_path": "\(asha.rawValue)/\(visitID.rawValue)-k3Jx9QpL.jpg",
+                "thumb_path": "\(asha.rawValue)/\(visitID.rawValue)-k3Jx9QpL-t.jpg", "lat": NSNull(), "lng": NSNull(), "place_label": NSNull(),
+            ] as [String: Any],
+            "p_audience": "friends",
         ]))
+        var narrow = upload
+        narrow.audience = .close
+        #expect(try object(SupabaseRows.VisitWrite(narrow, placeID: placeID))["p_audience"] as? String == "close")
         // Where the user's own photo was taken, and the name they typed.
         let spot = Spots.mylapore.moved(north: 40)
         let corner = VisitUpload(
             id: visitID, place: PlaceReference(provider: .apple, providerPlaceID: "I63802885C8189B2B", city: "chennai"), visitedAt: upload.visitedAt,
             photoPath: upload.photoPath, thumbPath: upload.thumbPath, coordinate: spot, placeLabel: "  My   corner "
         )
-        let sent = try object(SupabaseRows.VisitWrite(corner, userID: asha, placeID: placeID))
+        let sent = try row(SupabaseRows.VisitWrite(corner, placeID: placeID))
         #expect(sent["lat"] as? Double == spot.latitude && sent["lng"] as? Double == spot.longitude && sent["place_label"] as? String == "My corner")
         // Put on a visit anywhere else by hand, they are still not sent.
         var forged = upload
         (forged.latitude, forged.longitude, forged.placeLabel) = (13, 80, "Renamed")
-        let kept = try object(SupabaseRows.VisitWrite(forged, userID: asha, placeID: placeID))
+        let kept = try row(SupabaseRows.VisitWrite(forged, placeID: placeID))
         #expect(kept["lat"] is NSNull && kept["lng"] is NSNull && kept["place_label"] is NSNull)
         var quiet = upload
         quiet.note = " \n "
-        #expect(try object(SupabaseRows.VisitWrite(quiet, userID: asha, placeID: placeID))["note"] is NSNull)
+        #expect(try row(SupabaseRows.VisitWrite(quiet, placeID: placeID))["note"] is NSNull)
         // An identifier in capitals is sent in lowercase: the photo paths are checked against it.
         let loud = VisitUpload(id: .init(visitID.rawValue.uppercased()), place: upload.place, visitedAt: upload.visitedAt, photoPath: upload.photoPath, thumbPath: upload.thumbPath)
-        #expect(SupabaseRows.VisitWrite(loud, userID: .init(asha.rawValue.uppercased()), placeID: placeID).id == visitID.rawValue)
-        #expect(SupabaseRows.VisitWrite(loud, userID: .init(asha.rawValue.uppercased()), placeID: placeID).userID == asha.rawValue)
+        #expect(SupabaseRows.VisitWrite(loud, placeID: placeID).id == visitID.rawValue)
+    }
+
+    @Test("What the user wants to hear of, and a close friend, go up as the server names them")
+    func circleWrites() throws {
+        let choices = PushChoices(off: [.visits, .paws], bells: [bala], quietFrom: 60, quietTo: 420, timeZone: "Asia/Kolkata")
+        let bare: [String: Any] = ["user_id": asha.rawValue, "off": ["paws", "visits"], "quiet_from": 60, "quiet_to": 420, "time_zone": "Asia/Kolkata"]
+        // Who is muted is only said by a phone that is sent pushes.
+        #expect(try sends(SupabaseRows.NoticeWrite(choices, silent: nil, userID: asha), bare))
+        #expect(try sends(SupabaseRows.NoticeWrite(choices, silent: [bala], userID: asha), bare.merging(["silent": [bala.rawValue]]) { $1 }))
+        #expect(try sends(SupabaseRows.CloseArguments(bala, true), ["p_friend": bala.rawValue, "p_is_close": true]))
     }
 
     @Test("A tombstone sets deleted_at and nothing else, on the row with this id and user")
@@ -390,10 +416,10 @@ struct SupabaseRowsTests {
         let flags = String(repeating: "🇮🇳", count: 200)
         var long = upload
         long.note = flags
-        let note = try #require(SupabaseRows.VisitWrite(long, userID: asha, placeID: placeID).note)
+        let note = try #require(SupabaseRows.VisitWrite(long, placeID: placeID).note)
         #expect(note.unicodeScalars.count == 280 && note.count == 140 && note.last == "🇮🇳")
         long.note = String(repeating: "a", count: 279) + "  b and more"
-        #expect(SupabaseRows.VisitWrite(long, userID: asha, placeID: placeID).note == String(repeating: "a", count: 279))
+        #expect(SupabaseRows.VisitWrite(long, placeID: placeID).note == String(repeating: "a", count: 279))
 
         let name = String(repeating: "Kaapi ", count: 30)
         let place = try #require(SupabaseRows.PlaceArguments(PlaceReference(provider: .manual, providerPlaceID: nil, name: name, coordinate: Spots.mylapore)).name)
@@ -403,7 +429,7 @@ struct SupabaseRowsTests {
             photoPath: upload.photoPath, thumbPath: upload.thumbPath
         )
         labelled.placeLabel = name
-        let label = try #require(SupabaseRows.VisitWrite(labelled, userID: asha, placeID: placeID).placeLabel)
+        let label = try #require(SupabaseRows.VisitWrite(labelled, placeID: placeID).placeLabel)
         #expect(label.unicodeScalars.count <= VisitUpload.labelLimit && label.hasPrefix("Kaapi Kaapi") && !label.hasSuffix(" "))
 
         let reason = SupabaseRows.ReportArguments(.visit(visitID, reason: " " + String(repeating: "é", count: 600)))
@@ -504,9 +530,9 @@ struct SupabaseRowsTests {
 
     private var everythingSent: [(String, any Encodable)] {
         [
-            ("profile", SupabaseRows.ProfileWrite(ProfileDraft(handle: "asha_t", displayName: "Asha", adultConfirmedAt: Fixture.now, consentAt: Fixture.now), userID: asha)),
+            ("profile", SupabaseRows.ProfileWrite(ProfileDraft(handle: "asha_t", displayName: "Asha", about: "Coffee first", adultConfirmedAt: Fixture.now, consentAt: Fixture.now), userID: asha)),
             ("place", SupabaseRows.PlaceArguments(PlaceReference(Spots.kiosk))),
-            ("visit", SupabaseRows.VisitWrite(upload, userID: asha, placeID: placeID)),
+            ("visit", SupabaseRows.VisitWrite(upload, placeID: placeID)),
             ("tombstone", SupabaseRows.VisitRemoval(upload.tombstone, userID: asha, at: Fixture.now)),
             ("paw", SupabaseRows.ReactionWrite(ReactionChange(visitID: visitID), userID: asha)),
             ("device", SupabaseRows.PushTokenWrite(PushRegistration(deviceID: "device-0001", token: Data(repeating: 1, count: 32), environment: .production), userID: asha)),
@@ -514,6 +540,8 @@ struct SupabaseRowsTests {
             ("target", SupabaseRows.Target(bala)),
             ("other", SupabaseRows.Other(bala)),
             ("report", SupabaseRows.ReportArguments(.visit(visitID, reason: "Not a place"))),
+            ("choices", SupabaseRows.NoticeWrite(PushChoices(), silent: [bala], userID: asha)),
+            ("close friend", SupabaseRows.CloseArguments(bala, true)),
             ("first read", SupabaseRows.ChangesArguments(after: nil, limit: 200)),
             ("next read", SupabaseRows.ChangesArguments(after: SocialCursor(at: "2026-12-15T07:31:02.123457+00:00", id: visitID.rawValue), limit: 200)),
             ("plan", SupabaseRows.PlanArguments(plan, placeIDs: [placeID, placeID])),
@@ -546,6 +574,7 @@ struct SupabaseRowsTests {
             "visit_id", "kind", "device_id", "apns_token", "environment", "handle_prefix", "target", "other", "target_type", "target_id",
             "p_plan", "p_starts_at", "p_options", "p_people", "p_answer", "p_votes", "p_option", "p_note", "p_reader", "p_place", "p_text", "p_place_label",
             "p_reply", "p_visit", "p_guest", "p_places",
+            "about", "p_audience", "p_friend", "p_is_close", "off", "silent", "quiet_from", "quiet_to", "time_zone",
             "reason", "p_cursor", "p_limit", "at", "authorization_code", "confirm",
         ])
         // Table, function and bucket names are checked the same way.
@@ -598,7 +627,10 @@ struct SupabaseRowsTests {
         let pattern = try Regex("grant \(action) \\(([^)]*)\\)\\s+on public\\.\(table) to authenticated").dotMatchesNewlines()
         // The newest grant is the one in force: a later migration takes the earlier one back and states it again.
         let list = try #require(sql.matches(of: pattern).last?.output[1].substring)
-        return Set(list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+        // A column added later comes with a grant of its own, for both actions at once.
+        let later = try Regex("grant insert \\(([^)]*)\\), update \\([^)]*\\)\\s+on public\\.\(table) to authenticated")
+        let added = sql.matches(of: later).compactMap { $0.output[1].substring }
+        return Set(([list] + added).joined(separator: ",").split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
     }
 
     @Test("The pretend server's limits, word lists and waits are the ones in the migrations")
@@ -670,6 +702,8 @@ struct SupabaseRowsTests {
             (.sendReply, SupabaseRows.ReplyArguments(reply)),
             (.removeReply, SupabaseRows.ReplyArgument(reply.id)),
             (.setFavourites, SupabaseRows.FavouritesArguments([corner], placeIDs: [placeID])),
+            (.saveVisit, SupabaseRows.VisitWrite(upload, placeID: placeID)),
+            (.setCloseFriend, SupabaseRows.CloseArguments(bala, true)),
         ]
         for (function, value) in sent {
             let keys = Set(try #require(try object(value).allKeys as? [String]))
@@ -691,16 +725,24 @@ struct SupabaseRowsTests {
         let sql = try Self.sql()
         func keys(_ value: some Encodable) throws -> Set<String> { Set(try #require(try object(value).allKeys as? [String])) }
 
-        let draft = ProfileDraft(handle: "asha_t", displayName: "Asha", adultConfirmedAt: Fixture.now, consentAt: Fixture.now)
+        let draft = ProfileDraft(handle: "asha_t", displayName: "Asha", about: "Coffee first", adultConfirmedAt: Fixture.now, consentAt: Fixture.now)
         let profile = try keys(SupabaseRows.ProfileWrite(draft, userID: asha))
         #expect(profile.isSubset(of: try Self.granted("insert", on: "profiles", in: sql)))
         #expect(profile.isSubset(of: try Self.granted("update", on: "profiles", in: sql)))
         #expect(try keys(SupabaseRows.AvatarWrite(nil)).isSubset(of: try Self.granted("update", on: "profiles", in: sql)))
         #expect(profile.union(["avatar_path"]) == (try Self.granted("insert", on: "profiles", in: sql)))
 
-        let visit = try keys(SupabaseRows.VisitWrite(upload, userID: asha, placeID: placeID))
-        #expect(visit == (try Self.granted("insert", on: "visits", in: sql)))
-        #expect(visit == (try Self.granted("update", on: "visits", in: sql)))
+        // `save_visit` writes as the user, so it can write no more than the user may.
+        let visit = Set(try #require(try row(SupabaseRows.VisitWrite(upload, placeID: placeID)).allKeys as? [String]))
+        let saving = try #require(sql.components(separatedBy: "function public.save_visit(").last?.components(separatedBy: "\n$$;").first)
+        for key in visit { #expect(saving.contains("p_visit ->> '\(key)'"), "save_visit never reads \(key)") }
+        #expect(!saving.contains("security definer"))
+        #expect(visit.union(["user_id", "deleted_at", "audience"]) == (try Self.granted("insert", on: "visits", in: sql)))
+        #expect(visit.union(["user_id", "deleted_at", "audience"]) == (try Self.granted("update", on: "visits", in: sql)))
+        let choices = try keys(SupabaseRows.NoticeWrite(PushChoices(), silent: [], userID: asha))
+        #expect(choices == (try Self.granted("insert", on: "notice_choices", in: sql)))
+        #expect(choices == (try Self.granted("update", on: "notice_choices", in: sql)))
+        #expect(sql.contains("char_length(about) <= \(SocialProfile.aboutLimit)"))
         #expect(try keys(SupabaseRows.VisitRemoval(upload, userID: asha, at: Fixture.now)).isSubset(of: try Self.granted("update", on: "visits", in: sql)))
 
         #expect(try keys(SupabaseRows.ReactionWrite(ReactionChange(visitID: visitID), userID: asha)) == (try Self.granted("insert", on: "reactions", in: sql)))

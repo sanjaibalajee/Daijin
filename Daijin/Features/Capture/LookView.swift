@@ -85,6 +85,8 @@ struct LookStage: View {
             if !session.usual.isEmpty { chips.fades() }
             noteField
             CompanyRow(names: $session.company, known: session.knownCompany, suggestsFriends: session.kind == app.ledger)
+            // Said here, before anything is kept, and not only afterwards.
+            if session.offersAudience { AudienceMenu(audience: $session.audience, isQuiet: true) }
             if !typeSize.isAccessibilitySize { billLine }
         }
     }

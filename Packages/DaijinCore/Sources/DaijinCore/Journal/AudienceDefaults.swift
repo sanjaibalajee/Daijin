@@ -50,7 +50,8 @@ public struct AudienceDefaults: Codable, Hashable, Sendable {
             // Possibly the user's own word, so it can only become more private.
             guard let old else { return }
             let followed = visit.audience == audience(at: old) && visit.audience != Visit.defaultAudience(at: old)
-            if followed, audience(at: category) == .onlyMe { visit.audience = .onlyMe }
+            let next = audience(at: category)
+            if followed, next.reach < visit.audience.reach { visit.audience = next }
             return
         }
         let usual = Visit.defaultAudience(at: category)

@@ -9,8 +9,10 @@ import UIKit
 /// with plans, notes and replies. Off until the user turns it on, and then
 /// each kind can be left out by itself.
 ///
-/// Nothing is pushed: iOS lets the app look now and then, and it looks. No
-/// notice ever has an amount, because nothing about friends has one.
+/// Where the server sends them through Apple (`PushDesk`), this says nothing
+/// itself, or each would come twice. Everywhere else iOS lets the app look now
+/// and then, and it looks. No notice ever has an amount, because nothing about
+/// friends has one.
 @Observable
 final class FriendNotices: ReminderDelivery {
     static let task = "com.sanjaibalajee.daijin.friends"
@@ -119,10 +121,12 @@ final class FriendNotices: ReminderDelivery {
 
     /// Looks at what is new. With the app in front it is only noted as known;
     /// behind, it is said once.
-    func follow(requests: [FriendRequest], activity: [SocialActivity], visits: [FeedItem]) async {
+    ///
+    /// - Parameter isPushed: The server says it all, so here it only counts as said.
+    func follow(requests: [FriendRequest], activity: [SocialActivity], visits: [FeedItem], isPushed: Bool) async {
         let isBehind = UIApplication.shared.applicationState == .background
         // Not noted as known either, so the first look after the quiet hours says it.
-        if isListening, isBehind, QuietHours.isNow { return }
+        if isListening, !isPushed, isBehind, QuietHours.isNow { return }
         var news: [(kind: NoticeChoices.Kind, item: FriendNews.Item)] = requests.map {
             (.requests, .init(id: "ask.\($0.id.rawValue)", words: "\($0.profile.firstName) wants to be friends"))
         }
@@ -138,7 +142,7 @@ final class FriendNotices: ReminderDelivery {
         // A friend's bell rings also when visits in general are off.
         let wanted = news.filter { QuietHours.choices[$0.kind] || $0.item.bell != nil }.map(\.item)
         let fresh = FriendNews(wanted, told: told, all: isOn), untold = fresh.items
-        guard let line = fresh.line, isBehind else { return }
+        guard !isPushed, let line = fresh.line, isBehind else { return }
         let content = UNMutableNotificationContent()
         content.title = "Daijin"
         // One notice for all of it, however much there was.
@@ -153,8 +157,17 @@ final class FriendNotices: ReminderDelivery {
     }
 
     func clearDelivered() {
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.prefix + "news"])
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: [Self.prefix + "news"])
+        // Those that came through Apple carry names of Apple's own.
+        Task {
+            let pushed = await center.deliveredNotifications().map(\.request).filter { Self.isPushed($0.content.userInfo) }.map(\.identifier)
+            if !pushed.isEmpty { center.removeDeliveredNotifications(withIdentifiers: pushed) }
+        }
     }
+
+    /// Sent by the server's function `push`.
+    nonisolated static func isPushed(_ userInfo: [AnyHashable: Any]) -> Bool { userInfo["daijin"] as? String == "friends" }
 
     /// Several of one kind open the list they are in. No single thing is noted under these.
     private static let requests = "ask.", all = "activity"

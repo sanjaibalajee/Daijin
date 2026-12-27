@@ -11,7 +11,7 @@ enum SampleFriends {
     static let credential = AppleCredential.scripted("sample-person")
 
     static func draft(now: Date) -> ProfileDraft {
-        ProfileDraft(handle: "nila", displayName: "Nila", adultConfirmedAt: now, consentAt: now)
+        ProfileDraft(handle: "nila", displayName: "Nila", about: "Coffee first, map second", adultConfirmedAt: now, consentAt: now)
     }
 
     /// The server starts a little earlier than the sample's own time, long
@@ -39,6 +39,8 @@ enum SampleFriends {
         }
         // Asha would go to the cake studio on the sample person's own list.
         try? await phone("asha", on: server).push(.reaction(ReactionChange(visitID: visit(12), kind: .want)))
+        // Asha is on the sample person's list of close friends.
+        try? await server.setCloseFriend(ScriptedSocial.userID(for: "scripted.asha"), true)
         await gather(on: server, as: me, shares: shares.map(\.id), journal: journal, now: now)
     }
 
@@ -48,7 +50,7 @@ enum SampleFriends {
         let wanted = await shares(of: journal, as: me, since: since)
         let there = Dictionary(await server.rows(of: me).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var hasChanged = false
-        for share in wanted where there[share.id]?.note ?? "" != share.note || there[share.id] == nil {
+        for share in wanted where there[share.id]?.note ?? "" != share.note || there[share.id]?.audience != share.audience {
             try? await server.push(.visit(share))
             hasChanged = true
         }
@@ -70,14 +72,15 @@ enum SampleFriends {
         let byID = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return visits.compactMap { visit in
             guard visit.moment != nil, let place = visit.placeID.flatMap({ byID[$0] }),
-                  SharePolicy.audience(of: visit, at: place) == .friends else { return nil }
+                  SharePolicy.audience(of: visit, at: place) != .onlyMe else { return nil }
             if let since, visit.startedAt < since, !visit.isAudienceChosen { return nil }
             let id = SocialPaths.remoteID(for: visit.id)
             // Always the same name, so sending it again is the same photo.
             let token = String(SocialPaths.uuid(named: "sample." + id.rawValue).filter { $0 != "-" }.prefix(12))
             return VisitUpload(
                 id: id, place: PlaceReference(place), visitedAt: visit.startedAt, note: visit.note,
-                photoPath: SocialPaths.photo(user: me, visit: id, token: token), thumbPath: SocialPaths.thumb(user: me, visit: id, token: token)
+                photoPath: SocialPaths.photo(user: me, visit: id, token: token), thumbPath: SocialPaths.thumb(user: me, visit: id, token: token),
+                audience: SharePolicy.circle(of: visit, at: place)
             )
         }
     }

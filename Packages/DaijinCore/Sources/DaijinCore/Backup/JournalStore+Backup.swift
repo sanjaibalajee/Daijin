@@ -130,6 +130,7 @@ extension JournalStore {
                 // friends, who lost it when it was deleted.
                 try db.execute(sql: "DELETE FROM visit WHERE id = ?", arguments: [id])
                 visit["audience"] = Visit.Audience.onlyMe.rawValue.databaseValue
+                visit["forCloseFriends"] = false.databaseValue
                 visit["audienceChosen"] = true.databaseValue
                 visit["updatedAt"] = now.databaseValue
             } else if !isGone, id.hasPrefix(Visit.adopted(from: .init("")).rawValue), try !hasPayment(.init(id)) {

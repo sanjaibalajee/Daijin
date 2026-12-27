@@ -141,6 +141,7 @@ extension AppModel {
         guard !permission.isDenied else { return }
         await round.reminder.recheck()
         await social.notices.recheck()
+        await social.pushes.follow()
         await capture.recheckReminder()
         // One that was never on waits for its own page, which knows the day and time.
         if nudge.plan.nudge != nil { await nudge.recheck(wanting: nil, calendar: calendar) }
@@ -151,6 +152,7 @@ extension AppModel {
     func setNotices(_ choices: NoticeChoices) async {
         let hasMoved = choices.quiet != preferences.notices.quiet
         preferences.notices = choices
+        await social.pushes.follow()
         guard hasMoved else { return }
         await nudge.extend(calendar: calendar)
         await round.reminder.scheduleAgain()

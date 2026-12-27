@@ -259,6 +259,44 @@ final class FriendsFlowTests: XCTestCase {
         }
     }
 
+    /// One friend more on the list needs no question, and is still there on coming back.
+    func testPuttingAFriendOnTheCloseList() {
+        opensSample(screen: "close")
+        let asha = app.buttons.matching(NSPredicate(format: "identifier == 'close-friend' AND label CONTAINS 'Asha'")).firstMatch
+        let kabir = app.buttons.matching(NSPredicate(format: "identifier == 'close-friend' AND label CONTAINS 'Kabir'")).firstMatch
+        XCTAssertTrue(asha.waitForExistence(timeout: 90))
+        XCTAssertTrue(asha.isSelected)
+        XCTAssertFalse(kabir.isSelected)
+        kabir.tap()
+        expect(kabir, "isSelected == true")
+        capture("close-friends")
+        back()
+        tap(app.buttons["account-close"])
+        XCTAssertTrue(kabir.waitForExistence(timeout: 90))
+        XCTAssertTrue(kabir.isSelected)
+    }
+
+    /// The line about oneself is typed in the editor and shows on the account.
+    func testTheLineAboutOneself() {
+        opensSample(screen: "edit")
+        let line = any("profile-about").firstMatch
+        tap(line)
+        line.typeText(", dosa third\n")
+        capture("about-line")
+        tap(app.buttons["profile-save"])
+        XCTAssertTrue(line.waitForNonExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["account-edit"].label.contains("dosa third"), app.buttons["account-edit"].label)
+    }
+
+    /// Stopped by the owner, the tab says so and leaves the way to the account open.
+    func testASuspendedAccountIsToldSo() {
+        opensSample(screen: "suspended")
+        XCTAssertTrue(app.staticTexts["Your account is suspended"].waitForExistence(timeout: 90))
+        capture("suspended")
+        tap(app.buttons["suspended-account"])
+        XCTAssertTrue(app.buttons["delete-account"].waitForExistence(timeout: 90))
+    }
+
     /// Deleting the account asks once, says what goes, and leaves the journal alone.
     func testDeletingTheAccount() {
         opensSample()

@@ -108,6 +108,17 @@ struct AudienceDefaultsTests {
         #expect(try await store.setPlace(Spots.tiffin.id, for: visit.id, now: Fixture.now).audience == .onlyMe)
     }
 
+    @Test("Close friends lies between the two")
+    func closeFriends() async throws {
+        let store = try await store {
+            $0.set(.friends, at: .brewery)
+            $0.set(.closeFriends, at: .restaurant)
+        }
+        let visit = try await shoot(store, at: Spots.brewery)
+        #expect(try await store.setPlace(Spots.tiffin.id, for: visit.id, now: Fixture.now).audience == .closeFriends)
+        #expect(try await store.setPlace(Spots.brewery.id, for: visit.id, now: Fixture.now).audience == .closeFriends)
+    }
+
     @Test("A payment without a photo carries no choice, and takes it with the photo")
     func barePayment() async throws {
         let store = try await store { $0.set(.onlyMe, at: .cafe) }

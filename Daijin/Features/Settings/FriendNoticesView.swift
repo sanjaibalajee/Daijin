@@ -8,7 +8,10 @@ struct FriendNoticesView: View {
     var body: some View {
         let notices = model.social.notices, isOn = notices.isOn && !model.permission.isDenied
         Page {
-            NoticeToggle("From friends", isOn: notices.isOn) { await notices.set($0) }
+            NoticeToggle("From friends", isOn: notices.isOn) {
+                await notices.set($0)
+                await model.social.pushes.follow()
+            }
                 .accessibilityIdentifier("friend-notices-toggle")
             if model.permission.isDenied { NotificationsOff() }
             Gap()

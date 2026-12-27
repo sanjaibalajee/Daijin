@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 // What friends' visits already on this phone can do: be left out, stand on the
-// map, and be found by their place. Nothing in here asks or tells the server.
+// map, and be found by their place. Nothing in here asks the server.
 
 /// A place where friends have been and the user hasn't, for the map.
 public struct FriendSpot: Identifiable, Hashable, Sendable {
@@ -20,8 +20,9 @@ extension SocialStore {
     // MARK: - Mute
 
     /// A friend stays a friend, and their visits leave the feed, the round,
-    /// the map, the count of new ones and the notices. They are never told,
-    /// and neither is the server.
+    /// the map, the count of new ones and the notices. They are never told.
+    /// The server hears of it only where it sends this phone's notices
+    /// (`getsPushes`): it has to know whose to leave out.
     public func setMuted(_ isMuted: Bool, _ id: SocialProfile.ID, now: Date = .now) async throws {
         try await writer.write { db in
             guard let me = try SignedIn.fetchOne(db)?.userID else { throw SocialError.signedOut }
@@ -32,6 +33,7 @@ extension SocialStore {
             } else {
                 try db.execute(sql: "DELETE FROM mutedFriend WHERE userID = ? AND friendID = ?", arguments: [me, id])
             }
+            try Self.mutesChanged(db)
         }
     }
 

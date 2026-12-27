@@ -360,9 +360,9 @@ public enum JournalKeeper {
             if !company.isEmpty {
                 try await journal.setCompanions(try await journal.companions(at: keptID).map(\.name) + company, at: keptID, now: now)
             }
-            // And "Only me" is not undone by a photo.
-            if bare.isAudienceChosen, bare.audience == .onlyMe, kept.audience != .onlyMe {
-                try await journal.setAudience(.onlyMe, for: keptID, now: now)
+            // And "Only me", or "Close friends", is not undone by a photo.
+            if bare.isAudienceChosen, bare.audience == .onlyMe && kept.audience != .onlyMe || bare.audience == .closeFriends && kept.audience == .friends {
+                try await journal.setAudience(bare.audience, for: keptID, now: now)
             }
         }
         try await journal.removeBareVisit(bare.id)

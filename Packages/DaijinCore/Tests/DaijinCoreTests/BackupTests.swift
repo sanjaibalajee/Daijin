@@ -342,6 +342,8 @@ struct BackupTests {
     func localChanges() async throws {
         try await withPhones { old, _, file in
             _ = try await fill(old)
+            // For close friends is for somebody too, and they lost it.
+            try await old.journal.setAudience(.closeFriends, for: .init("second"), now: Fixture.now)
             try await old.write(file)
             try await old.journal.setNote("Two coffees", for: .init("first"), now: Fixture.now)
             _ = try await old.journal.deleteVisit(.init("second"), now: Fixture.now)

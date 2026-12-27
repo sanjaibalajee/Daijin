@@ -11,9 +11,7 @@ struct AudienceView: View {
             GroupHeading("New photos")
             ForEach(PlaceCategory.allCases, id: \.self) { category in
                 Picker(selection: Binding { model.audienceDefaults.audience(at: category) } set: { model.setAudience($0, at: category) }) {
-                    Text("Friends").tag(Visit.Audience.friends)
-                    // Slot, engineer C: `Text("Close friends")` with its own tag.
-                    Text("Only me").tag(Visit.Audience.onlyMe)
+                    ForEach(Visit.Audience.allCases, id: \.self) { Text($0.name).tag($0) }
                 } label: {
                     HStack(spacing: Space.medium) {
                         IconSlot(category.symbol)
