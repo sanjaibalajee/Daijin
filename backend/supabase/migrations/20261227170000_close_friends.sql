@@ -526,8 +526,8 @@ begin
 end
 $$;
 
--- As in part 11, with who a visit is for (to its owner), the owner's list and
--- everybody's line.
+-- As in part 11, with who a visit is for (to its owner), the owner's list,
+-- everybody's line, and whether the caller is suspended.
 create or replace function public.changes_since(p_cursor jsonb default null, p_limit integer default 200)
 returns jsonb
 language plpgsql
@@ -666,6 +666,8 @@ begin
       p_cursor
     ),
     'has_more', (select count(*) from page) = page_size,
+    -- To the suspended person alone: their app says so, instead of an empty page.
+    'suspended', private.is_suspended(),
     'server_time', clock_timestamp()
   )
   into answer;

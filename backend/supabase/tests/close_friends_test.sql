@@ -213,6 +213,7 @@ select t.is(t.sees('bala', 'v_wait') || '/' || t.sees('bala', 'v_open'), '0/1', 
 select t.is(t.err('chitra', $$select public.set_close_friend(t.id('ana'), true)$$), null, 'chitra has a list of her own');
 select t.is(t.sees('chitra', 'v_wait'), 0::bigint, 'which opens nothing of ana''s');
 select private.suspend(t.id('ana'), 'Made up');
+select t.is((t.value('ana', 'select public.changes_since()')::jsonb ->> 'suspended') || '/' || (t.value('chitra', 'select public.changes_since()')::jsonb ->> 'suspended'), 'true/false', 'a suspended person''s own phone is told so, and nobody else''s');
 select t.is(t.err('ana', $$select public.set_close_friend(t.id('chitra'), true)$$), 'P0002', 'someone suspended changes no list');
 delete from auth.users where id = t.id('ana');
 select t.is((select count(*) from public.close_friends) + (select count(*) from private.taken_back), 0::bigint, 'and a deleted account leaves nothing on one');
