@@ -2,12 +2,13 @@ import DaijinCore
 import SwiftUI
 
 /// Every place that holds a stamp, like a page of a passport: by what the place
-/// is, and the cat on its cushion for a regular. Newest stamp first. A place opens on the map.
+/// is, and the cat on its cushion for a regular. The seasons the user was out in
+/// stand among them. Newest stamp first. A place opens on the map, a season its first visit.
 struct StampsView: View {
     /// Closes the profile, before the map shows the place.
     var close: () -> Void
     @Environment(AppModel.self) private var app
-    @State private var places: [Stamped]?
+    @State private var held: [Held]?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var columns: [GridItem] {
@@ -23,19 +24,53 @@ struct StampsView: View {
         var newest: Date { stamps.map(\.earnedAt).max() ?? .distantPast }
     }
 
+    /// One stamp on the page.
+    enum Held: Identifiable, Equatable {
+        case place(Stamped)
+        case season(SeasonStamp)
+
+        var id: String {
+            switch self {
+            case .place(let item): "place.\(item.id.rawValue)"
+            case .season(let stamp): "season.\(stamp.id)"
+            }
+        }
+
+        var earnedAt: Date {
+            switch self {
+            case .place(let item): item.newest
+            case .season(let stamp): stamp.earnedAt
+            }
+        }
+    }
+
     var body: some View {
         ScrollView {
             LazyVGrid(columns: columns, alignment: .center, spacing: Space.large) {
-                ForEach(places ?? []) { item in
-                    Button {
-                        close()
-                        app.showPlace(item.place.id)
-                    } label: {
-                        StampCell(item: item)
+                ForEach(held ?? []) { stamp in
+                    switch stamp {
+                    case .place(let item):
+                        Button {
+                            close()
+                            app.showPlace(item.place.id)
+                        } label: {
+                            StampCell(item: item)
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityHint("Shows the place on the map")
+                        .accessibilityIdentifier("stamp-place")
+                    case .season(let season):
+                        Button {
+                            close()
+                            app.visitToShow = season.visitID
+                            app.tab = .journal
+                        } label: {
+                            SeasonCell(stamp: season)
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityHint("Opens the visit that earned it")
+                        .accessibilityIdentifier("stamp-season")
                     }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityHint("Shows the place on the map")
-                    .accessibilityIdentifier("stamp-place")
                 }
             }
             .padding(.horizontal, Space.page)
@@ -45,7 +80,7 @@ struct StampsView: View {
         }
         .background(Color.ground)
         .overlay {
-            if places?.isEmpty == true {
+            if held?.isEmpty == true {
                 VStack(spacing: Space.medium) {
                     CatNote("No stamps yet", .sulk).accessibilityIdentifier("stamps-empty")
                     Button("Take a photo") { app.capture.beginFromSheet() }
@@ -66,16 +101,40 @@ struct StampsView: View {
             let visits = try await journal.visits()
             let byPlace = Dictionary(grouping: Stamp.stamps(from: visits), by: \.placeID)
             let counts = Dictionary(grouping: visits.compactMap(\.placeID)) { $0 }.mapValues(\.count)
-            let found = try await journal.places().compactMap { place in
+            let known = try await journal.places()
+            let found = known.compactMap { place in
                 byPlace[place.id].map { Stamped(place: place, stamps: $0, visitCount: counts[place.id] ?? 0) }
             }
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
-            places = found.sorted { ($1.newest, $0.place.name) < ($0.newest, $1.place.name) }
+            held = (found.map(Held.place) + SeasonStamp.stamps(from: visits, places: known).map(Held.season))
+                .sorted { ($1.earnedAt, $0.id) < ($0.earnedAt, $1.id) }
         } catch is CancellationError {
             return
         } catch {
             app.problem = "Your stamps couldn’t be loaded. Unlock your iPhone and try again."
         }
+    }
+}
+
+/// A season's stamp, and the city and the year it was.
+private struct SeasonCell: View {
+    var stamp: SeasonStamp
+
+    var body: some View {
+        VStack(spacing: Space.small) {
+            SeasonMark(season: stamp.season)
+                .frame(maxWidth: 104)
+                .rotationEffect(.degrees(Double((stamp.year + stamp.season.rawValue.count * 7) % 17) - 8))
+            VStack(spacing: 0) {
+                Text(stamp.season.name).lineLimit(2).multilineTextAlignment(.center)
+                Text(stamp.whereAndWhen).foregroundStyle(Color.secondaryInk).monospacedDigit().multilineTextAlignment(.center)
+            }
+            .type(.sub)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(.rect)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(stamp.season.name) stamp, \(stamp.whereAndWhen)")
     }
 }
 

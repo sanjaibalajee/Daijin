@@ -15,6 +15,7 @@ struct ProfileView: View {
     @State private var isSendingWanted = false
     #if DEBUG
     @State private var debugPage: String?
+    @State private var debugPerson: Companion.ID?
     #endif
 
     private struct Counts: Equatable {
@@ -22,6 +23,8 @@ struct ProfileView: View {
         var places = 0
         var visits = 0
         var stamps = 0
+        /// People named at a visit.
+        var company = 0
         var saved = 0
         /// Areas of the city the user has been to.
         var areas = 0
@@ -64,6 +67,16 @@ struct ProfileView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("profile-stamps")
+                // Only once somebody was there.
+                if let counts, counts.company > 0 {
+                    NavigationLink {
+                        CompanionsView { dismiss() }
+                    } label: {
+                        FigureRow(name: "With", figure: "\(counts.company)", icon: CompanyRow.symbol)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("profile-with")
+                }
                 NavigationLink {
                     saved
                 } label: {
@@ -122,12 +135,17 @@ struct ProfileView: View {
                     } else {
                         NeighbourhoodsView(city: counts?.city ?? city) { dismiss() }
                     }
+                case "with":
+                    if let person = debugPerson { CompanionView(id: person) { dismiss() } } else { CompanionsView { dismiss() } }
                 default: saved
                 }
             }
-            .onAppear {
+            .task {
                 guard !JournalDebug.isProfileSpent else { return }
                 JournalDebug.isProfileSpent = true
+                if let name = JournalDebug.person, let everyone = try? await app.journal?.companions() {
+                    debugPerson = everyone.first { Companion.isSame($0.name, name) }?.id
+                }
                 debugPage = JournalDebug.profilePage
             }
             #endif
@@ -212,7 +230,9 @@ struct ProfileView: View {
             let pins = try await journal.mapPins()
             let last = try await journal.lastVisit(asOf: app.now)
             // A stamp is worked out from the visits, never stored.
-            let stamps = Stamp.stamps(from: try await journal.visits())
+            let visits = try await journal.visits()
+            let stamps = Stamp.stamps(from: visits).count + SeasonStamp.stamps(from: visits, places: try await journal.places()).count
+            let company = try await journal.companions().count
             await app.loadCatalogue()
             let home = last?.place.city ?? city
             let areas = try await journal.neighbourhoods(of: home, catalogue: app.catalogue)
@@ -221,7 +241,8 @@ struct ProfileView: View {
                 city: home,
                 places: pins.count { $0.visitCount > 0 },
                 visits: pins.reduce(0) { $0 + $1.visitCount },
-                stamps: stamps.count,
+                stamps: stamps,
+                company: company,
                 saved: pins.count { $0.isSaved },
                 areas: areas.count { $0.name != nil && $0.visitedCount > 0 }
             )

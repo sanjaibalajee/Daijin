@@ -6,6 +6,8 @@ public enum JournalError: Error, Equatable, Sendable {
     case visitNotFound
     case changedSinceUndo
     case wrongJournalKind
+    case companionNotFound
+    case nameTaken
 }
 
 extension JournalError: LocalizedError {
@@ -15,6 +17,8 @@ extension JournalError: LocalizedError {
         case .visitNotFound: "This visit is no longer in your journal."
         case .changedSinceUndo: "This visit changed afterwards, so the earlier step can’t be undone."
         case .wrongJournalKind: "This file belongs to a different journal, so nothing was changed."
+        case .companionNotFound: "They are no longer in your journal."
+        case .nameTaken: "Someone else has that name already."
         }
     }
 }
@@ -132,11 +136,31 @@ enum JournalSchema {
             // When the user said the place has shut for good.
             try db.execute(sql: "ALTER TABLE place ADD COLUMN closedAt TEXT")
         }
+        migrator.registerMigration("v3.companions") { db in
+            try db.execute(sql: """
+                -- Who was there, as the user calls them. Never uploaded.
+                CREATE TABLE companion (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL,
+                    -- The name as it is compared, so one person is one row.
+                    key TEXT NOT NULL UNIQUE CHECK (key <> ''),
+                    createdAt TEXT NOT NULL
+                ) STRICT;
+
+                CREATE TABLE visitCompanion (
+                    visitID TEXT NOT NULL REFERENCES visit(id) ON DELETE CASCADE,
+                    companionID TEXT NOT NULL REFERENCES companion(id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL,
+                    PRIMARY KEY (visitID, companionID)
+                ) STRICT;
+                CREATE INDEX visitCompanion_companionID ON visitCompanion(companionID);
+                """)
+        }
         return migrator
     }
 
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["discardedFile", "captureWindow", "shopPlace", "savedPlace", "visit", "place"] {
+        for table in ["visitCompanion", "companion", "discardedFile", "captureWindow", "shopPlace", "savedPlace", "visit", "place"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
     }

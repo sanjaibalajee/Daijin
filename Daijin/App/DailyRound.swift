@@ -113,6 +113,7 @@ final class DailyRound {
             coming = saved.plan.days.compactMap { day in known[day.place].map { (day.date, $0) } }
             loaded = journal.kind
             app.widget.changed()
+            app.spotlight.follow()
             if !app.isDemo {
                 let coming = saved.plan.days.filter { !isDone || !calendar.isDate($0.date, inSameDayAs: now) }.compactMap { day in known[day.place].map { (day.date, $0.name) } }
                 await reminder.follow(coming, calendar: calendar)

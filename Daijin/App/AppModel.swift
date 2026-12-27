@@ -48,7 +48,7 @@ final class AppModel {
     /// Everything is being erased, which can take a few seconds.
     private(set) var isErasing = false
     /// Changes whenever the journal might have. Map and Journal reload when it does.
-    private(set) var journalRevision = 0 { didSet { social.journalChanged(); widget.changed() } }
+    private(set) var journalRevision = 0 { didSet { social.journalChanged(); widget.changed(); spotlight.changed() } }
     /// The starter places, read once from the app. Empty until then.
     private(set) var catalogue = SeedCatalogue.empty
     /// A problem to show the user. Never contains amounts or merchant names.
@@ -60,6 +60,8 @@ final class AppModel {
     var placeToShow: Place.ID?
     /// One of the user's visits the widget wants shown. The Journal takes it and clears it.
     var visitToShow: Visit.ID?
+    /// Something to look for in the Journal, asked of Siri. The Journal takes it and clears it.
+    var searchToShow: String?
     /// The place of a visit added just now. Its pin lands on the map, once.
     private(set) var arrival: Arrival?
 
@@ -111,6 +113,8 @@ final class AppModel {
     let round: DailyRound
     /// What the Home Screen widget knows, and what a tap on it opens.
     let widget: WidgetCourier
+    /// What Spotlight and Siri know of the journal, and what they open.
+    let spotlight: SpotlightShelf
     /// "Visit deleted", and the way back.
     let visitOffer = VisitOffer()
 
@@ -149,6 +153,7 @@ final class AppModel {
         )
         round = DailyRound(defaults: configuration.defaults)
         widget = WidgetCourier(shelf: configuration.feedsWidget ? WidgetShelf() : nil)
+        spotlight = SpotlightShelf(defaults: configuration.defaults, isKept: configuration.feedsWidget)
         tab = configuration.startTab
         moneyPath = configuration.startPath
         gmail.app = self
@@ -159,6 +164,7 @@ final class AppModel {
         social.attach(to: self)
         round.attach(to: self)
         widget.attach(to: self)
+        spotlight.attach(to: self)
     }
 
     var isDemo: Bool { ledger == .demo }
@@ -312,6 +318,7 @@ final class AppModel {
         Task {
             await social.finishBeforeLeaving()
             await widget.finish()
+            await spotlight.finish()
             moment.end()
         }
     }
@@ -449,6 +456,8 @@ final class AppModel {
         social.show(kind)
         widget.changed()
         widget.follow()
+        spotlight.changed()
+        spotlight.follow()
     }
 
     private func returnToStart() {
@@ -754,6 +763,7 @@ final class AppModel {
             await nudge.forget(calendar: calendar)
             await dueReminder.forget(calendar: calendar)
             widget.forget()
+            await spotlight.forget()
             // How the user left the screens says something about them too.
             for key in [Self.cityKey, Self.unitKey] { configuration.defaults.removeObject(forKey: key) }
             JournalLayout.forget()

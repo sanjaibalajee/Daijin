@@ -6,6 +6,8 @@ enum JournalRoute: Hashable {
     case visit(Visit.ID)
     /// Photos that were kept without a place.
     case lost
+    /// With these words typed already, or none.
+    case search(String)
 }
 
 /// A month of visits, newest first, as a feed of photos or a grid of them.
@@ -25,6 +27,7 @@ struct JournalView: View {
     @State private var ahead: RecapMonth?
     @State private var placing: WaitingPayment?
     @State private var sharing: VisitRef?
+    @State private var week: WeekRequest?
     @Namespace private var photos
 
     private nonisolated struct Shown: Equatable {
@@ -89,6 +92,7 @@ struct JournalView: View {
                 switch route {
                 case .visit(let id): VisitPage(visitID: id)
                 case .lost: LostPhotosView()
+                case .search(let words): JournalSearchView(words)
                 }
             }
             .task(id: LoadKey(journal: model.journalRevision, ledger: model.revision, period: period)) { await load() }
@@ -98,9 +102,15 @@ struct JournalView: View {
             model.visitToShow = nil
             path = [.visit(asked)]
         }
+        .onChange(of: model.searchToShow, initial: true) { _, asked in
+            guard let asked else { return }
+            model.searchToShow = nil
+            path = [.search(asked)]
+        }
         .photoViewer($viewing, in: photos)
         .recap($recap)
         .shareVisitSheet($sharing)
+        .sheet(item: $week) { WeekSheetView($0) }
         .sheet(item: $placing) { item in
             PlacePicker(title: item.payment.merchantName, hint: item.payment.merchantName, startsTyping: false) { place in
                 Task { await model.place(item.payment, at: place) }
@@ -147,6 +157,11 @@ struct JournalView: View {
                 .accessibilityIdentifier("journal-recap")
             }
             if let month, month.period.contains(model.now) {
+                if let sheet = month.week {
+                    line("Your week, \(sheet.items.count) photos") { week = WeekRequest(sheet: sheet) }
+                        .accessibilityHint("Opens the week’s photos on one sheet")
+                        .accessibilityIdentifier("journal-week")
+                }
                 if let year = month.offeredYear {
                     line("Your \(year.start.formatted(.dateTime.year()))") { openYear(year.start) }
                         .accessibilityHint("Opens the year’s recap")
@@ -198,6 +213,12 @@ struct JournalView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("This month") { anchor = nil }
                     .accessibilityIdentifier("journal-now")
+            }
+        }
+        if let month, !month.isJournalEmpty {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Search", systemImage: "magnifyingglass") { path.append(.search("")) }
+                    .accessibilityIdentifier("journal-search")
             }
         }
         // Without a photo there is no grid to switch to.
@@ -258,26 +279,10 @@ struct JournalView: View {
 
     /// Three upright photos to a row, and nothing else.
     private func grid(_ month: JournalMonth) -> some View {
-        let all = month.viewed
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.half), count: 3), spacing: Space.half) {
-            ForEach(all) { photo in
-                Button {
-                    viewing = PhotoViewing(photos: all, first: photo.id)
-                } label: {
-                    MomentPhoto(moment: photo.moment, place: photo.place, radius: Radius.thumbnail)
-                }
-                .buttonStyle(.plain)
-                .photoSource(photo.id, in: photos)
-                .contextMenu {
-                    Button("Open the visit", systemImage: "text.below.photo") { path.append(.visit(photo.id)) }
-                    if month.rows.contains(where: { $0.id == photo.id && $0.place != nil }) {
-                        Button("Share a picture", systemImage: "square.and.arrow.up") { sharing = VisitRef(id: photo.id) }
-                    }
-                }
-                .accessibilityLabel("Photo, \(photo.place), \(photo.time.formatted(.dateTime.day().month(.wide)))")
-                .accessibilityHint("Opens the photo")
-                .accessibilityIdentifier("journal-grid-photo")
-                .fades()
+        PhotoGrid(photos: month.viewed, viewing: $viewing, namespace: photos) { photo in
+            Button("Open the visit", systemImage: "text.below.photo") { path.append(.visit(photo.id)) }
+            if month.rows.contains(where: { $0.id == photo.id && $0.place != nil }) {
+                Button("Share a picture", systemImage: "square.and.arrow.up") { sharing = VisitRef(id: photo.id) }
             }
         }
         .padding(.top, Space.small)
@@ -371,6 +376,8 @@ struct JournalView: View {
         case "year": openYear(month.period.interval.start)
         case "photo": if let first = month.viewed.first { viewing = PhotoViewing(photos: month.viewed, first: first.id) }
         case "unplaced": placing = month.unplaced.first
+        case "search": path = [.search(JournalDebug.search ?? "")]
+        case "week", "weekpicture": Task { week = await WeekRequest.debug(journal: model.journal, now: model.now) }
         default: break
         }
     }

@@ -59,6 +59,13 @@ final class CaptureSession: Identifiable {
     var note = ""
     /// What the user had at this place before, as chips.
     private(set) var usual: [String] = []
+    /// Who is there, by the names the user gave them. Kept with the visit, and
+    /// only in the user's own journal.
+    var company: [String] = []
+    /// Who was there before, most often first.
+    private(set) var knownCompany: [String] = []
+    /// "Back after 8 months", at a place the user used to come to.
+    private(set) var back: String?
     /// What the payment behind the window came to, in whole rupees.
     private(set) var amount: String?
     /// The first capture says once that a bill in the photo shows the amount.
@@ -135,6 +142,7 @@ final class CaptureSession: Identifiable {
         #if DEBUG
         if await applyDebug() { return }
         #endif
+        await loadCompany()
         await loadAmount()
         if visit != nil, place != nil { await loadUsual() }
         await findEarly()
@@ -330,6 +338,7 @@ final class CaptureSession: Identifiable {
         guard !isKeeping else { return }
         place = nil
         usual = []
+        back = nil
     }
 
     /// A payment made while the camera was open: the photo answers it after all.
@@ -347,12 +356,23 @@ final class CaptureSession: Identifiable {
     }
 
     private func loadUsual() async {
-        guard let place, let journal = await journal else {
+        guard let place, let app, let journal = await journal else {
             usual = []
+            back = nil
             return
         }
         let found = (try? await journal.placePage(place.id))?.usual ?? []
-        if self.place?.id == place.id { usual = found }
+        let since = try? await journal.backAgain(at: place.id, on: kind == .demo ? app.now : takenAt ?? .now, leavingOut: visit?.id, calendar: app.calendar)
+        guard self.place?.id == place.id else { return }
+        usual = found
+        back = since
+    }
+
+    /// Who was there before, and who this visit has already.
+    private func loadCompany() async {
+        guard let journal = await journal else { return }
+        knownCompany = ((try? await journal.companions()) ?? []).map(\.name)
+        if let visit { company = ((try? await journal.companions(at: visit.id)) ?? []).map(\.name) }
     }
 
     /// What the payment behind the window adds to spending, when the ledger is
@@ -416,10 +436,11 @@ final class CaptureSession: Identifiable {
                 // The sample lives in its own time.
                 let startedAt = kind == .demo ? app.now : shot.takenAt
                 if let known = self.visit {
-                    visit = try await journal.addPhoto(moment, to: known.id, at: placeID, note: note, calendar: app.calendar, now: startedAt)
+                    visit = try await journal.addPhoto(moment, to: known.id, at: placeID, note: note, with: company, calendar: app.calendar, now: startedAt)
                 } else {
                     visit = try await journal.addVisit(
-                        at: placeID, startedAt: startedAt, note: note, origin: .photo, moment: moment, window: window?.sourceItemID, now: startedAt
+                        at: placeID, startedAt: startedAt, note: note, origin: .photo, moment: moment, window: window?.sourceItemID,
+                        with: company, now: startedAt
                     )
                 }
                 // The user's answer holds for this shop from now on.
@@ -440,6 +461,9 @@ final class CaptureSession: Identifiable {
             stamps = self.visit == nil ? ((try? await journal.stampsEarned(by: visit.id)) ?? []).map(\.kind) : []
             if !stamps.isEmpty, let area = try? await journal.areaFirstSeen(by: visit.id, catalogue: app.catalogue) {
                 fact = "First time in \(area)"
+            } else if !stamps.isEmpty, let placeID = visit.placeID {
+                // The place on the visit, which may have been chosen after the look.
+                fact = try? await journal.backAgain(at: placeID, on: visit.startedAt, leavingOut: visit.id, calendar: app.calendar)
             }
             await app.captured(in: kind)
             if stamps.isEmpty {
@@ -464,7 +488,10 @@ final class CaptureSession: Identifiable {
         let named = own.first { $0.name.localizedCaseInsensitiveCompare(debug.placeName ?? "") == .orderedSame }
         if debug.namesPlace { place = named ?? own.first ?? app.catalogue.places.first?.place(now: .now) }
         amount = debug.amount
+        await loadCompany()
         if place != nil { await loadUsual() }
+        // `take` looks the place up again only when it isn't known.
+        if let words = CaptureDebug.back { back = words }
         guard debug.takes else { return true }
         // Straight to the look step, without the search for a place.
         choseSelf = true
@@ -479,7 +506,7 @@ final class CaptureSession: Identifiable {
         }
         if let stamp = debug.stamp, place != nil {
             stamps = [stamp]
-            fact = UserDefaults.standard.string(forKey: "captureFact")
+            fact = UserDefaults.standard.string(forKey: "captureFact") ?? CaptureDebug.back
             stage = .stamp
         }
         return true
@@ -492,7 +519,8 @@ final class CaptureSession: Identifiable {
 /// screenshots and tests: `-captureState camera`, `window`, `look`, `choices`,
 /// `stamp`, `regular`, `strip` or `notice`, with `-capturePlace "Kaapi Kadai"` for the
 /// place it is about, `-capturePhoto cappuccino` for the picture and
-/// `-captureFact "First time in Indiranagar"` for the line under a stamp.
+/// `-captureFact "First time in Indiranagar"` for the line under a stamp, and
+/// `-captureBack "Back after 8 months"` for the one on the look step and the stamp.
 enum CaptureDebug {
     struct Preset {
         var hasWindow = false
@@ -510,6 +538,7 @@ enum CaptureDebug {
     static var isSpent = false
 
     static var state: String? { UserDefaults.standard.string(forKey: "captureState") }
+    static var back: String? { UserDefaults.standard.string(forKey: "captureBack") }
 
     static var preset: Preset? {
         let place = UserDefaults.standard.string(forKey: "capturePlace")

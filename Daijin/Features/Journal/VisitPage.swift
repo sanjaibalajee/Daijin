@@ -51,6 +51,9 @@ struct VisitPage: View {
         var place: Place?
         /// What was had here most often, as chips.
         var usual: [String] = []
+        /// Who was there, and everybody who ever was.
+        var company: [String] = []
+        var knownCompany: [String] = []
         var payment: VisitPayment?
         /// The shop's name on that payment.
         var paidAt: String?
@@ -77,6 +80,7 @@ struct VisitPage: View {
                     headline(loaded)
                     SharingLine(visit: loaded.visit) { if isSheet { dismiss() } }
                     what(loaded)
+                    CompanyRow(names: company(loaded), known: loaded.knownCompany).frame(minHeight: Row.height)
                     payment(loaded)
                     SameTableSection(visit: loaded.visit, place: loaded.place)
                     RepliesSection(visit: loaded.visit.id)
@@ -215,8 +219,8 @@ struct VisitPage: View {
             ScrollView(.horizontal) {
                 HStack(spacing: Space.small) {
                     ForEach(offered, id: \.self) { dish in
-                        Button { add(dish.uppercasedFirst) } label: { Chip(title: dish.uppercasedFirst) }
-                            .buttonStyle(PressableStyle())
+                        Button { add(dish.uppercasedFirst) } label: { ChoiceChip(title: dish.uppercasedFirst, isOn: false) }
+                            .buttonStyle(ChipStyle())
                             .accessibilityHint("Adds it to what you had")
                             .accessibilityIdentifier("visit-chip")
                     }
@@ -256,6 +260,16 @@ struct VisitPage: View {
         let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
         note = text.isEmpty ? chip : "\(text), \(chip)"
         saveNote()
+    }
+
+    private func company(_ loaded: Loaded) -> Binding<[String]> {
+        Binding {
+            loaded.company
+        } set: { names in
+            guard names != self.loaded?.company else { return }
+            self.loaded?.company = names
+            Task { await app.setCompany(names, for: visitID) }
+        }
     }
 
     // MARK: - The payment
@@ -368,6 +382,8 @@ struct VisitPage: View {
                 next.place = page.place
                 next.usual = page.usual
             }
+            next.company = try await journal.companions(at: visitID).map(\.name)
+            next.knownCompany = try await journal.companions().map(\.name)
             // The journal names the visit; the ledger says what stands behind it.
             next.payment = try await ledger.visitPayments(for: [visitID])[visitID]
             if let payment = next.payment {
@@ -443,23 +459,6 @@ struct VisitPage: View {
 private extension String {
     /// "vada" was written after a comma. As a chip it starts a line.
     var uppercasedFirst: String { prefix(1).uppercased() + dropFirst() }
-}
-
-/// Something had here before, one tap away. Drawn as in the camera's look step.
-private struct Chip: View {
-    var title: String
-
-    var body: some View {
-        Text(title)
-            .font(TextRole.sub.font)
-            .lineLimit(1)
-            .padding(.horizontal, Space.row)
-            .padding(.vertical, Space.half)
-            .frame(minHeight: 34)
-            .overlay { Capsule().strokeBorder(Color.secondaryInk.opacity(0.6)) }
-            .frame(minHeight: Row.target)
-            .contentShape(.rect)
-    }
 }
 
 /// The payment behind the visit: its check, the shop as the bank names it, and

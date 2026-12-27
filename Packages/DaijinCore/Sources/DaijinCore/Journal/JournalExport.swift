@@ -19,6 +19,12 @@ public struct JournalExport: Codable, Equatable, Sendable {
         public var answeredAt: Date
     }
 
+    /// Someone the user named, and the visits they were at.
+    public struct Company: Codable, Equatable, Sendable {
+        public var name: String
+        public var visitIDs: [Visit.ID]
+    }
+
     public var formatVersion = 1
     public var journal: LedgerKind
     public var exportedAt: Date
@@ -26,6 +32,7 @@ public struct JournalExport: Codable, Equatable, Sendable {
     public var visits: [Visit]
     public var wantToGo: [WantToGo]
     public var shopAnswers: [ShopAnswer]
+    public var companions: [Company]
 
     /// The photo of every visit that has one, without the thumbnails.
     public var photoNames: [String] { visits.compactMap(\.moment?.fileName) }
@@ -49,7 +56,14 @@ extension JournalStore {
                 wantToGo: try SavedPlace.order(Column("savedAt"), Column("placeID")).fetchAll(db)
                     .map { .init(placeID: $0.placeID, savedAt: $0.savedAt) },
                 shopAnswers: try ShopPlace.order(Column("merchantKey"), Column("placeID")).fetchAll(db)
-                    .map { .init(merchantKey: $0.merchantKey, placeID: $0.placeID, answeredAt: $0.answeredAt) }
+                    .map { .init(merchantKey: $0.merchantKey, placeID: $0.placeID, answeredAt: $0.answeredAt) },
+                companions: try Companion.order(Column("name"), Column("id")).fetchAll(db).compactMap { companion in
+                    let ids = try Visit.ID.fetchAll(db, sql: """
+                        SELECT v.id FROM visit v JOIN visitCompanion w ON w.visitID = v.id
+                        WHERE w.companionID = ? AND v.deletedAt IS NULL ORDER BY v.startedAt, v.id
+                        """, arguments: [companion.id])
+                    return ids.isEmpty ? nil : .init(name: companion.name, visitIDs: ids)
+                }
             )
         }
     }

@@ -41,6 +41,12 @@ extension AppModel {
         await changeJournal { journal, _ in try await journal.setAudience(onlyMe ? .onlyMe : .friends, for: id) }
     }
 
+    /// Who was there. A note of the user's own, which stays in the journal.
+    @discardableResult
+    func setCompany(_ names: [String], for id: Visit.ID) async -> Bool {
+        await changeJournal { journal, _ in try await journal.setCompanions(names, at: id) }
+    }
+
     /// The user says which payment a visit was.
     @discardableResult
     func linkPayment(_ entryID: LedgerEntry.ID, to id: Visit.ID) async -> Bool {
@@ -81,6 +87,26 @@ extension AppModel {
         return await changeJournal { journal, _ in
             if isClosed { try await journal.closePlace(place, now: now) } else { try await journal.reopenPlace(place.id) }
         }
+    }
+
+    // MARK: - Someone who was there
+
+    /// Another name for them, at every visit.
+    @discardableResult
+    func renameCompanion(_ id: Companion.ID, to name: String) async -> Bool {
+        await changeJournal { journal, _ in try await journal.renameCompanion(id, to: name) }
+    }
+
+    /// Two names turn out to be one person. The visits of both are theirs now.
+    @discardableResult
+    func mergeCompanion(_ id: Companion.ID, into other: Companion.ID) async -> Bool {
+        await changeJournal { journal, _ in try await journal.mergeCompanion(id, into: other) }
+    }
+
+    /// Takes the name off every visit. The visits stay.
+    @discardableResult
+    func forgetCompanion(_ id: Companion.ID) async -> Bool {
+        await changeJournal { journal, _ in try await journal.forgetCompanion(id) }
     }
 
     // MARK: - A payment that has no place yet
