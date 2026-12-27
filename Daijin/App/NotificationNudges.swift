@@ -140,6 +140,7 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
         let identifier = response.notification.request.identifier
         let isTap = response.actionIdentifier == UNNotificationDefaultActionIdentifier
         let windowID = NotificationCapturePrompts.windowID(in: response.notification.request.content.userInfo)
+        let subject = FriendNotices.subject(in: response.notification.request.content.userInfo)
         Task { @MainActor in
             guard isTap else { return }
             if NotificationCapturePrompts.isCapture(identifier) {
@@ -155,7 +156,7 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
                 app?.tab = .map
                 app?.wantsRound = true
             } else if FriendNotices.isFriends(identifier) {
-                app?.tab = .friends
+                app?.social.openNotice(subject)
             }
         }
         completionHandler()

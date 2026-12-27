@@ -5,7 +5,9 @@ import Foundation
 /// Debug launch arguments for looking at a Friends screen without tapping there:
 /// `-startTab friends`, and `-friendsScreen` with `people`, `search`, `person`,
 /// `stranger`, `account`, `edit`, `shares`, `blocked`, `activity`, `invite`, `agreement`, `photo`,
-/// `visit`, `spot` or `report`. `-friendsQuery text` types into the search.
+/// `visit`, `spot`, `report`, `common` (what the two have in common), `muted` (somebody's
+/// page, muted), `table` (the feed at a shared table; `-friendsQuery Nila` takes the one with that
+/// name at it) or `find`. `-friendsQuery text` types into the search.
 /// `-friendsStep adult|agreement|name|earlier` signs in and opens that step.
 enum FriendsDebug {
     static var screen: String? { UserDefaults.standard.string(forKey: "friendsScreen") }
@@ -32,6 +34,8 @@ enum FriendsDebug {
         return switch screen {
         case "people", "search": [.people]
         case "person": social.friends.first.map { [.person($0)] }
+        case "common": social.friends.first { $0.handle == "asha" }.map { [.person($0)] }
+        case "muted": await muted(social)
         case "stranger": (try? await social.find("nikhil"))?.first.map { [.people, .person($0)] }
         case "account", "edit": [.account]
         case "activity": [.activity]
@@ -48,6 +52,12 @@ enum FriendsDebug {
     private static func alone(_ social: SocialModel) async -> [FriendsRoute] {
         for id in social.friends.map(\.id) + social.incoming.map(\.profile.id) { _ = await Task { await social.remove(id) }.value }
         return []
+    }
+
+    private static func muted(_ social: SocialModel) async -> [FriendsRoute] {
+        guard let first = social.friends.first else { return [] }
+        await Task { await social.setMuted(true, first.id) }.value
+        return [.person(first)]
     }
 
     /// With somebody on the list.

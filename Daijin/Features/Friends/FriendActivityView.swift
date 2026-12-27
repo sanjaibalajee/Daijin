@@ -6,6 +6,8 @@ import SwiftUI
 struct FriendActivityView: View {
     @Environment(AppModel.self) private var app
     @State private var opened: VisitRef?
+    @State private var viewing: PhotoViewing?
+    @Namespace private var photos
     /// What was new when the page opened. Looking at it must not move it down.
     @State private var new: Set<SocialActivity.ID>?
 
@@ -32,6 +34,8 @@ struct FriendActivityView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await app.social.refresh() }
         .visitSheet($opened)
+        .photoViewer($viewing, in: photos)
+        .motion(Motion.move, value: all.map(\.id))
         .task(id: app.social.revision) {
             new = (new ?? []).union(app.social.activity.filter(\.isNew).map(\.id))
             await app.social.markActivitySeen()
@@ -41,7 +45,7 @@ struct FriendActivityView: View {
     @ViewBuilder
     private func row(_ activity: SocialActivity) -> some View {
         if let visit = activity.visit {
-            Button { Task { if let id = await app.social.ownVisit(visit.id) { opened = VisitRef(id: id) } } } label: {
+            Button { Task { await open(visit.id) } } label: {
                 FriendActivityRow(activity: activity)
             }
             .buttonStyle(PressableStyle())
@@ -49,6 +53,18 @@ struct FriendActivityView: View {
         } else {
             NavigationLink(value: FriendsRoute.person(activity.profile)) { FriendActivityRow(activity: activity) }
                 .navigationLinkIndicatorVisibility(.hidden)
+        }
+    }
+
+    /// The journal's page of the visit. One made on another iPhone isn't in
+    /// this journal, and then its photo shows as friends see it.
+    private func open(_ visit: SharedVisit.ID) async {
+        if let id = await app.social.ownVisit(visit) {
+            opened = VisitRef(id: id)
+        } else if let photo = await app.social.photo(of: visit) {
+            viewing = PhotoViewing(photos: [photo], first: photo.id)
+        } else {
+            app.problem = "That visit is no longer there."
         }
     }
 }

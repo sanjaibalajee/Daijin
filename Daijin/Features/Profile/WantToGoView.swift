@@ -51,14 +51,7 @@ struct WantToGoView: View {
     }
 
     private func remove(_ place: Place) {
-        guard let journal = app.journal else { return }
-        Task {
-            do {
-                try await journal.unsavePlace(place.id)
-                app.journalChanged()
-            } catch {
-                app.problem = "The place couldn’t be removed. Unlock your iPhone and try again."
-            }
-        }
+        // Also tells a friend who heard of it.
+        Task { await app.noLongerWantToGo(place.id) }
     }
 }

@@ -12,6 +12,9 @@ struct PinLook: Hashable {
         case ring
         /// A starter place: a small gray dot.
         case quiet(large: Bool)
+        /// Where only friends have been, seen from far: a small gray diamond.
+        /// Its shape says so, and not its color alone.
+        case diamond
         /// A symbol on a small disc: a bookmark, or a starter place's category.
         case glyph(String, isQuiet: Bool)
         /// The newest photo, round. `side` is the photo's diameter.
@@ -27,6 +30,8 @@ struct PinLook: Hashable {
     var mark: Mark
     /// The persimmon ring of the selected pin.
     var isChosen = false
+    /// A friend's photo, which a thin gray ring sets apart from the user's own.
+    var isFriends = false
     /// A cluster's number, on the corner.
     var badge: Int?
 }
@@ -50,23 +55,34 @@ extension PinLook {
                 .hollow(large: !isFar)
             }
         case .saved: isFar ? .ring : .glyph("bookmark", isQuiet: false)
+        case .friend:
+            if isFar { .diamond } else if let thumb = pin.thumbName { .photo(thumb, side: Self.friendSide(tier)) } else { .glyph("person.2", isQuiet: true) }
         case .starter: tier == .street ? .glyph(pin.place.category.symbol, isQuiet: true) : .quiet(large: false)
         case .found: .glyph(pin.place.category.symbol, isQuiet: false)
         }
+        isFriends = pin.kind == .friend
     }
 
     /// Several places drawn as one: the newest photo and how many.
     init(cluster pins: [Pin], tier: MapTier) {
         let isQuiet = pins.allSatisfy { $0.kind == .starter }
+        // Friends' places gather among themselves, so one speaks for all.
+        isFriends = pins.allSatisfy { $0.kind == .friend }
         if isQuiet {
             mark = .quiet(large: true)
+        } else if isFriends, tier == .city {
+            // How many there are says little from this far, and would be louder than the user's own dots.
+            mark = .diamond
         } else if let thumb = pins.sorted(by: { ($0.lastVisitAt ?? .distantPast) > ($1.lastVisitAt ?? .distantPast) }).lazy.compactMap(\.thumbName).first {
-            mark = .photo(thumb, side: tier == .street ? 44 : 36)
+            mark = .photo(thumb, side: isFriends ? Self.friendSide(tier) : tier == .street ? 44 : 36)
             badge = pins.count
         } else {
-            mark = .count(pins.count, isQuiet: false)
+            mark = .count(pins.count, isQuiet: isFriends)
         }
     }
+
+    /// Always a step smaller than the user's own photos.
+    private static func friendSide(_ tier: MapTier) -> CGFloat { tier == .street ? 36 : 28 }
 
     private static func symbol(of pin: Pin) -> String {
         pin.kind == .saved ? "bookmark" : pin.place.category.symbol
@@ -77,10 +93,18 @@ extension PinLook {
         if case .photo(let name, let side) = mark { (name, side) } else { nil }
     }
 
+    /// The diameter of the photo, whether or not it is here yet.
+    var photoSide: CGFloat? {
+        switch mark {
+        case .photo(_, let side), .blank(let side): side
+        default: nil
+        }
+    }
+
     /// The same pin while its photo is read.
     var waiting: PinLook {
         guard let photo else { return self }
-        return PinLook(mark: .blank(side: photo.side), isChosen: isChosen, badge: badge)
+        return PinLook(mark: .blank(side: photo.side), isChosen: isChosen, isFriends: isFriends, badge: badge)
     }
 }
 
@@ -154,7 +178,11 @@ final class PinArt {
         // Kept by the task itself, so everyone who waited for it finds it there.
         let task = Task<UIImage?, Never> { [weak self] in
             // A 3:4 picture has to be this long for its short side to fill the circle.
-            guard let thumb = await moments.thumbnail(named: name, side: (side * 4 / 3).rounded(.up)) else { return nil }
+            guard let thumb = await moments.thumbnail(named: name, side: (side * 4 / 3).rounded(.up)) else {
+                // A friend's photo that didn't get here is asked for again next time.
+                self?.cutting[key] = nil
+                return nil
+            }
             let disc = await Task.detached(priority: .userInitiated) { Self.cutRound(thumb, side: side, scale: scale) }.value
             self?.discs[key] = disc
             self?.cutting[key] = nil
@@ -215,6 +243,7 @@ final class PinArt {
         case .dot: 10
         case .hollow(let large): large ? 14 : 10
         case .ring: 10
+        case .diamond: 9
         case .quiet(let large): large ? 7.5 : 6
         case .glyph(_, let isQuiet): isQuiet ? 22 : 26
         case .photo(_, let side), .blank(let side): side
@@ -224,10 +253,11 @@ final class PinArt {
         let halo: CGFloat = switch look.mark {
         case .dot, .hollow, .ring: 1.5
         case .quiet: 1
+        case .diamond: 1.5
         case .glyph, .count: 0
         case .photo, .blank, .chosenGlyph: 2
         }
-        let ring: CGFloat = look.isChosen ? 3 : 0
+        let ring: CGFloat = look.isChosen ? 3 : look.isFriends && look.photoSide != nil ? 1.5 : 0
         let side = core + 2 * (halo + ring)
         let bleed = Self.bleed
         let canvas = CGRect(x: 0, y: 0, width: side + 2 * bleed, height: side + 2 * bleed)
@@ -240,6 +270,13 @@ final class PinArt {
             func circle(_ diameter: CGFloat) -> UIBezierPath {
                 UIBezierPath(ovalIn: CGRect(x: centre.x - diameter / 2, y: centre.y - diameter / 2, width: diameter, height: diameter))
             }
+            /// A square on its corner, as wide as a circle of that diameter.
+            func diamond(_ width: CGFloat) -> UIBezierPath {
+                let side = width / 2.squareRoot() + 1
+                let path = UIBezierPath(roundedRect: CGRect(x: -side / 2, y: -side / 2, width: side, height: side), cornerRadius: 1.5)
+                path.apply(CGAffineTransform(translationX: centre.x, y: centre.y).rotated(by: .pi / 4))
+                return path
+            }
             // What lifts the pin off the map: a soft shadow under anything
             // large enough to carry one.
             let casts = core >= 22
@@ -247,8 +284,12 @@ final class PinArt {
             if casts {
                 context.setShadow(offset: CGSize(width: 0, height: 1), blur: 4, color: UIColor.black.withAlphaComponent(0.22).cgColor)
             }
-            if look.isChosen {
-                colors.accent.setFill()
+            if look.mark == .diamond {
+                context.restoreGState()
+                colors.ground.setFill()
+                diamond(core + 2 * halo).fill()
+            } else if ring > 0 {
+                (look.isChosen ? colors.accent : colors.gray).setFill()
                 circle(side).fill()
                 context.restoreGState()
                 colors.ground.setFill()
@@ -275,6 +316,9 @@ final class PinArt {
                 circle(core).fill()
                 colors.ground.setFill()
                 circle(core - 3.5).fill()
+            case .diamond:
+                colors.gray.setFill()
+                diamond(core).fill()
             case .quiet:
                 colors.gray.withAlphaComponent(0.72).setFill()
                 circle(core).fill()

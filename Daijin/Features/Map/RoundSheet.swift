@@ -88,24 +88,41 @@ private struct StopName: View {
 private struct VisitStop: View {
     var item: FeedItem
     @Environment(AppModel.self) private var app
+    @State private var viewing: PhotoViewing?
+    @Namespace private var photos
 
     var body: some View {
         // The feed's own copy says whether a paw was just given.
         let item = app.social.weeks.lazy.flatMap(\.items).first { $0.id == self.item.id } ?? self.item
         let spot = SharedSpot(item), facts = app.social.facts(spot)
         StopLayout {
-            if let moment = item.moment { MomentPhoto(moment: moment, place: facts.name) }
-        } words: {
-            HStack(spacing: Space.small) {
-                PersonMark(item.author.displayName, picture: item.author.avatarPath, side: 28)
-                Text(item.author.firstName).fontWeight(.semibold)
+            if let moment = item.moment {
+                Button { viewing = PhotoViewing(photos: app.viewed([item]), first: item.photoID) } label: { MomentPhoto(moment: moment, place: facts.name) }
+                    .buttonStyle(.plain)
+                    .photoSource(item.photoID, in: photos)
+                    .accessibilityHint("Opens the photo")
+                    .accessibilityIdentifier("round-photo")
             }
+        } words: {
+            Button { app.social.show(item.author) } label: {
+                HStack(spacing: Space.small) {
+                    PersonMark(item.author.displayName, picture: item.author.avatarPath, side: 28)
+                    Text(item.author.firstName).fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
+            }
+            .buttonStyle(PressableStyle())
+            // In line with the top of the photo.
+            .padding(.top, -Space.small)
             .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens their page")
+            .accessibilityIdentifier("round-friend")
             StopName(name: facts.name, detail: [item.visit.note, facts.area])
             Text(app.friendlyTime(item.visit.visitedAt)).type(.sub)
             VisitActions(item: item, place: facts.name).padding(.leading, -11)
         }
         .task(id: spot.appleID) { await app.social.lookUp(spot.appleID) }
+        .photoViewer($viewing, in: photos)
     }
 }
 
@@ -113,14 +130,39 @@ private struct MemoryStop: View {
     var visit: Visit
     var place: Place
     var ago: String
+    @State private var viewing: PhotoViewing?
+    @State private var opened: VisitRef?
+    @Namespace private var photos
 
     var body: some View {
         StopLayout {
-            if let moment = visit.moment { MomentPhoto(moment: moment, place: place.name) }
+            if let moment = visit.moment {
+                Button { open(moment) } label: { MomentPhoto(moment: moment, place: place.name) }
+                    .buttonStyle(.plain)
+                    .photoSource(visit.id, in: photos)
+                    .accessibilityHint("Opens the photo")
+                    .accessibilityIdentifier("round-photo")
+            }
         } words: {
-            Text(ago).fontWeight(.semibold)
-            StopName(name: place.name, detail: [visit.note, place.neighbourhood])
+            Button { opened = VisitRef(id: visit.id) } label: {
+                VStack(alignment: .leading, spacing: Space.half) {
+                    Text(ago).fontWeight(.semibold)
+                    StopName(name: place.name, detail: [visit.note, place.neighbourhood])
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityHint("Opens the visit")
+            .accessibilityIdentifier("round-memory")
         }
+        .photoViewer($viewing, in: photos)
+        .visitSheet($opened)
+    }
+
+    private func open(_ moment: Moment) {
+        let photo = ViewedPhoto(id: visit.id, moment: moment, place: place.name, time: visit.startedAt, note: visit.note, area: place.neighbourhood)
+        viewing = PhotoViewing(photos: [photo], first: visit.id)
     }
 }
 
@@ -128,6 +170,7 @@ private struct PickStop: View {
     var place: Place
     @Environment(AppModel.self) private var app
     @State private var isSaved = false
+    @State private var saves = 0
     /// The reminder was off when the page came up. Turned on here, its switch stays to be seen.
     @State private var offersReminder = false
 
@@ -145,8 +188,7 @@ private struct PickStop: View {
                 HStack(spacing: Space.small) {
                     Button { Task { await save() } } label: {
                         Label("Want to go", systemImage: isSaved ? "bookmark.fill" : "bookmark")
-                            .contentTransition(.symbolEffect(.replace))
-                            .motion(Motion.quick, value: isSaved)
+                            .swapsSymbol(on: isSaved)
                             .frame(maxWidth: .infinity, minHeight: Row.target - 14)
                     }
                     .accessibilityValue(isSaved ? "Saved" : "Not saved")
@@ -173,12 +215,13 @@ private struct PickStop: View {
                 }
             }
         }
+        .sensoryFeedback(Haptic.saved, trigger: saves)
         .onAppear { offersReminder = !app.isDemo && !app.round.reminder.setting.isOn }
         .task(id: app.journalRevision) { isSaved = (try? await app.journal?.savedPlaces().contains { $0.id == place.id }) ?? false }
     }
 
     private func save() async {
-        if isSaved { await app.noLongerWantToGo(place.id) } else { _ = await app.wantToGo(place) }
+        if isSaved { await app.noLongerWantToGo(place.id) } else if await app.wantToGo(place) { saves += 1 }
     }
 }
 

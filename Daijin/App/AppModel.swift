@@ -115,6 +115,7 @@ final class AppModel {
     private static let ledgerKey = "activeLedger"
     private static let unitKey = "homeUnit"
     private static let cityKey = "mapCity"
+    private static let friendsOnMapKey = "mapFriends"
 
     init(configuration: LaunchConfiguration) {
         self.configuration = configuration
@@ -348,6 +349,12 @@ final class AppModel {
     var chosenCity: City? {
         get { configuration.defaults.string(forKey: Self.cityKey).flatMap(City.init(rawValue:)) }
         set { configuration.defaults.set(newValue?.rawValue, forKey: Self.cityKey) }
+    }
+
+    /// Whether the map has the places only friends went to. It does until it is switched off.
+    var showsFriendsOnMap: Bool {
+        get { configuration.defaults.object(forKey: Self.friendsOnMapKey) as? Bool ?? true }
+        set { configuration.defaults.set(newValue, forKey: Self.friendsOnMapKey) }
     }
 
     /// Moves waiting taps, messages and notifications into the personal ledger. While the

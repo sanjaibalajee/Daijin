@@ -9,6 +9,8 @@ import SwiftUI
 /// the visit's lines in a stack without spacing: it brings its own room above.
 struct SharingLine: View {
     var visit: Visit
+    /// Closes the page this is on, where it is a sheet, before a friend's page opens.
+    var leave: () -> Void = {}
     @Environment(AppModel.self) private var app
     @State private var sharing = SocialModel.Sharing.off
 
@@ -19,7 +21,7 @@ struct SharingLine: View {
 
     var body: some View {
         // The stack is there before the words are, for the task to run.
-        VStack(spacing: 0) { SharingWords(sharing: sharing, saysShared: true).padding(.top, Space.half) }
+        VStack(spacing: 0) { SharingWords(sharing: sharing, saysShared: true, leave: leave).padding(.top, Space.half) }
             .task(id: Key(visit: visit, revision: app.social.revision)) { sharing = await app.social.sharing(of: visit) }
     }
 }
@@ -30,19 +32,50 @@ struct SharingWords: View {
     /// Says "Friends see this" when nobody left a paw yet. Not needed where
     /// everything on the page is shared.
     var saysShared = false
+    var leave: () -> Void = {}
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if let line {
-            Label {
-                Text(line.words).fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: line.symbol)
+        if case .shared(let people) = sharing, let line, let first = people.first {
+            // The names lead to who they are.
+            Group {
+                if people.count == 1 {
+                    Button { open(first) } label: { label(line) }
+                } else {
+                    Menu {
+                        ForEach(people) { person in Button(person.displayName) { open(person) } }
+                    } label: {
+                        label(line)
+                    }
+                }
             }
-            .type(.sub)
-            .accessibilityElement(children: .combine)
+            .buttonStyle(PressableStyle())
+            // As easy to hit as a row, and no taller than its words.
+            .padding(.vertical, -Space.row)
+            .accessibilityHint(people.count == 1 ? "Opens their page" : "Opens one of their pages")
             .accessibilityIdentifier("sharing")
+        } else if let line {
+            label(line)
+                .padding(.vertical, -Space.row)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("sharing")
         }
+    }
+
+    private func label(_ line: (symbol: String, words: String)) -> some View {
+        Label {
+            Text(line.words).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: line.symbol)
+        }
+        .type(.sub)
+        .padding(.vertical, Space.row)
+        .contentShape(.rect)
+    }
+
+    private func open(_ person: SocialProfile) {
+        leave()
+        app.social.show(person)
     }
 
     private var line: (symbol: String, words: String)? {
@@ -57,7 +90,7 @@ struct SharingWords: View {
             if paws.isEmpty {
                 saysShared ? ("person.2", "Friends see this") : nil
             } else {
-                ("pawprint", "\(paws.formatted(.list(type: .and))) left a paw")
+                ("pawprint", "\(paws.map(\.firstName).formatted(.list(type: .and))) left a paw")
             }
         }
     }

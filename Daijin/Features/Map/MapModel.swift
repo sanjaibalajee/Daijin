@@ -39,6 +39,10 @@ final class MapModel {
     private(set) var place: Place?
     /// Whether the user has been there, known before its sheet has read anything.
     private(set) var placeIsVisited = false
+    /// Opened from a friend's pin, so its sheet comes up with their photos.
+    private(set) var placeIsFriends = false
+    /// The places only friends went to are on the map. Remembered.
+    private(set) var showsFriends: Bool
     private(set) var week: Week?
     /// Still centred on the user since locate was tapped.
     private(set) var isOnUser = false
@@ -50,6 +54,11 @@ final class MapModel {
     /// The user's own places, for the search to open with.
     @ObservationIgnored private(set) var known: [DaijinCore.MapPin] = []
     @ObservationIgnored private var pins: [Place.ID: Pin] = [:]
+    /// Where only friends have been, whether or not it shows.
+    @ObservationIgnored private var friendPins: [Pin] = []
+    /// Counts the reads of friends' places, so an older answer never lands on a newer one.
+    @ObservationIgnored private var friendRead = 0
+    @ObservationIgnored private var naming: Task<Void, Never>?
     /// The map stands on its first city.
     @ObservationIgnored private(set) var hasOpened = false
     @ObservationIgnored private var landed = 0
@@ -58,6 +67,7 @@ final class MapModel {
 
     init(app: AppModel) {
         self.app = app
+        showsFriends = app.showsFriendsOnMap
         canvas = MapCanvas(moments: app.moments)
         canvas.onSelect = { [weak self] pin in self?.picked(pin) }
         canvas.onSettle = { [weak self] centre in self?.settled(at: centre) }
@@ -77,38 +87,140 @@ final class MapModel {
             // The sample lives in its own time, so "this week" is the ledger's.
             let now = app.now
             let mine = try await journal.mapPins()
-            let own = mine.map(Pin.init)
             let last = try await journal.lastVisit(asOf: now)
             let summary = try await journal.weekSummary(containing: now, calendar: app.calendar)
             let spent = try await ledger.visitSpending(for: summary.visitIDs)
+            // Together with the user's own, so a place both have been to never stands there twice.
+            let friends = await readFriends(beyond: mine)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
-
-            let ownIDs = Set(own.map(\.id))
-            let starters = app.catalogue.places.lazy.filter { !ownIDs.contains($0.placeID) }.map { Pin($0.place(now: now), kind: .starter, fame: $0.score) }
-            let all = own + starters
-            pins = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            known = mine
+            if let friends { friendPins = friends }
             // A visit added just now lands, once.
             var landing: Place.ID?
             if let arrival = app.arrival, arrival.count != landed {
                 landed = arrival.count
                 landing = arrival.place
             }
-            canvas.show(all, landing: landing)
-            known = mine
+            compose(landing: landing)
             hasLastVisit = last != nil
-            if !hasOpened {
+            let isFirst = !hasOpened
+            if isFirst {
                 hasOpened = true
                 open(on: last?.place)
             }
             canvas.sitCat(on: last?.place.id, at: last?.place.coordinate.location ?? city.heart)
             week = summary.placeCount > 0 ? Week(places: summary.placeCount, spent: spent) : nil
-            if let place, let fresh = pins[place.id] { self.place = fresh.place }
+            // Friends may have come while the journal was read, or their read was overtaken.
+            if friends == nil || isFirst { await loadFriends() } else { nameFriendPins() }
         } catch is CancellationError {
             return
         } catch {
             app.problem = "The map couldn’t be loaded. Unlock your iPhone and try again."
         }
     }
+
+    /// Puts the pins together: the user's own, then friends' where the user has
+    /// none, then the starter places nobody known has been to.
+    private func compose(landing: Place.ID? = nil) {
+        guard let app else { return }
+        let now = app.now
+        var all = known.map(Pin.init), taken = Set(all.map(\.id))
+        if showsFriends {
+            let friends = friendPins.filter { !taken.contains($0.id) }
+            all += friends
+            taken.formUnion(friends.map(\.id))
+        }
+        all += app.catalogue.places.lazy.filter { !taken.contains($0.placeID) }.map { Pin($0.place(now: now), kind: .starter, fame: $0.score) }
+        pins = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        canvas.show(all, landing: landing)
+        if let place, let fresh = pins[place.id] { self.place = fresh.place }
+    }
+
+    // MARK: - Friends
+
+    /// There is somebody whose places could be on the map.
+    var offersFriends: Bool { app.map { $0.social.phase == .ready && !$0.social.friends.isEmpty } ?? false }
+
+    func showFriends(_ isOn: Bool) {
+        showsFriends = isOn
+        app?.showsFriendsOnMap = isOn
+        // The pin whose sheet is open stays until that closes.
+        compose()
+    }
+
+    /// Something about friends changed. The user's own pins are as they were read.
+    func loadFriends() async {
+        guard hasOpened, let friends = await readFriends(beyond: known), !Task.isCancelled else { return }
+        if friends != friendPins {
+            friendPins = friends
+            compose()
+        }
+        nameFriendPins()
+        #if DEBUG
+        showAskedFriend()
+        #endif
+    }
+
+    /// Compared and grouped off the main thread, by the store. `nil` when a newer read is under way.
+    private func readFriends(beyond mine: [DaijinCore.MapPin]) async -> [Pin]? {
+        guard let app, let journal = app.journal else { return nil }
+        friendRead += 1
+        let read = friendRead
+        let places = (try? await journal.places()) ?? []
+        let spots = await app.social.friendSpots(beyond: mine.map(\.place), known: places)
+        guard read == friendRead else { return nil }
+        return spots.compactMap(pin(for:))
+    }
+
+    /// The journal's row for the place, the catalogue's, or a new one that
+    /// stands for it until the user keeps it.
+    private func pin(for spot: FriendSpot) -> Pin? {
+        guard let app else { return nil }
+        let shared = SharedSpot(spot.place)
+        if let known = spot.known { return Pin(known, spot: spot, isNamed: true) }
+        if shared.reference.provider == .seed, let seed = shared.reference.providerPlaceID.flatMap({ app.catalogue.place(id: $0) }) {
+            return Pin(seed.place(now: app.now), spot: spot, isNamed: true)
+        }
+        let answer = shared.appleID.flatMap { app.social.appleAnswers[$0] }
+        guard let coordinate = answer?.coordinate ?? shared.coordinate else { return nil }
+        let name = answer?.name ?? shared.name
+        let place = shared.place(
+            named: name ?? City.containing(coordinate).map { "A place in \($0.name)" } ?? "A place", at: coordinate, category: shared.reference.placeCategory
+        )
+        return Pin(place, spot: spot, isNamed: name != nil)
+    }
+
+    /// Apple names its places only when asked, one at a time. The newest few
+    /// are asked for ahead; any other when it is picked.
+    private func nameFriendPins() {
+        guard showsFriends, naming == nil else { return }
+        let unnamed = friendPins.lazy.filter { !$0.isNamed }.prefix(20).compactMap(\.place.appleID)
+        guard !unnamed.isEmpty else { return }
+        naming = Task { [weak self] in
+            for id in unnamed { await self?.app?.social.lookUp(id) }
+            guard let self else { return }
+            naming = nil
+            if unnamed.contains(where: { self.app?.social.appleAnswers[$0]?.name != nil }) { await loadFriends() }
+        }
+    }
+
+    /// The name of the place whose sheet is open, if nobody has asked Apple yet.
+    /// `false` when it still isn't known.
+    func nameChosen() async -> Bool {
+        guard let id = place?.id, let pin = pins[id], !pin.isNamed else { return true }
+        await app?.social.lookUp(pin.place.appleID)
+        await loadFriends()
+        return pins[id]?.isNamed ?? true
+    }
+
+    #if DEBUG
+    /// `-mapFriend 1` opens the newest of friends' places, or the one with that name.
+    private func showAskedFriend() {
+        guard let asked = MapDebug.friend, !MapDebug.isFriendSpent, !friendPins.isEmpty else { return }
+        MapDebug.isFriendSpent = true
+        show(friendPins.first { $0.place.name.localizedCaseInsensitiveCompare(asked) == .orderedSame } ?? friendPins[0])
+    }
+    #endif
 
     /// Opens on the city of the last visit, else the one nearest to the user,
     /// else the one picked last, else Chennai. Set once, without a flight.
@@ -159,8 +271,10 @@ final class MapModel {
         if let pin {
             place = pin.place
             placeIsVisited = pin.kind == .visited
+            placeIsFriends = pin.kind == .friend
             open(.place)
             selections += 1
+            if !pin.isNamed { Task { _ = await nameChosen() } }
         } else {
             if next == .place { next = nil }
             if sheet == .place || sheet == .round { sheet = nil }
@@ -175,7 +289,9 @@ final class MapModel {
     private func show(_ pin: Pin) {
         self.place = pin.place
         placeIsVisited = pin.kind == .visited
+        placeIsFriends = pin.kind == .friend
         open(.place)
+        if !pin.isNamed { Task { _ = await nameChosen() } }
         canvas.choose(pin, flying: true)
     }
 

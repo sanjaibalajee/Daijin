@@ -7,21 +7,31 @@ struct PersonView: View {
     var profile: SocialProfile
     @Environment(AppModel.self) private var app
     @State private var page: FriendPage?
+    @State private var common: InCommon?
     @State private var showsAllPlaces = false
     @State private var viewing: PhotoViewing?
     @State private var spotShown: SharedSpot?
     @Namespace private var photos
 
     private static let fewPlaces = 4
+    /// Of what the two have in common. The rest is in Places.
+    private static let fewCommon = 3
+
+    private struct LoadKey: Equatable {
+        var friends: Int
+        var journal: Int
+    }
 
     var body: some View {
-        let tie = app.social.tie(with: profile.id)
+        let tie = app.social.tie(with: profile.id), isMuted = app.social.isMuted(profile.id)
         ScrollView {
             VStack(alignment: .leading, spacing: Space.large) {
                 header
                 if tie != .friend { answer(tie) }
+                if isMuted { muted }
                 if let page, tie == .friend {
                     grid(page.visits)
+                    if let common, !common.isEmpty { inCommon(common, page) }
                     places(page.places)
                 }
             }
@@ -31,6 +41,9 @@ struct PersonView: View {
             .frame(maxWidth: .infinity)
             .motion(Motion.move, value: tie)
             .motion(Motion.move, value: showsAllPlaces)
+            .motion(Motion.move, value: isMuted)
+            .motion(Motion.move, value: page?.visits.map(\.id))
+            .motion(Motion.move, value: common)
         }
         .followsPhotoViewer(viewing)
         .background(Color.ground)
@@ -43,7 +56,22 @@ struct PersonView: View {
         }
         .photoViewer($viewing, in: photos)
         .sheet(item: $spotShown) { SpotSheet(spot: $0) }
-        .task(id: app.social.revision) { page = await app.social.page(of: profile.id) }
+        .sensoryFeedback(Haptic.cat, trigger: asked)
+        .task(id: LoadKey(friends: app.social.revision, journal: app.journalRevision)) { await load() }
+        #if DEBUG
+        // `-friendsScreen common` stands at the end, where the places are.
+        .defaultScrollAnchor(FriendsDebug.screen == "common" ? .bottom : .top)
+        #endif
+    }
+
+    @State private var asked = 0
+
+    private func load() async {
+        let page = await app.social.page(of: profile.id)
+        let mine = (try? await app.journal?.mapPins()) ?? []
+        guard !Task.isCancelled else { return }
+        self.page = page
+        common = page.map { InCommon(theirs: $0.places, mine: mine) }
     }
 
     private var header: some View {
@@ -77,7 +105,10 @@ struct PersonView: View {
                 WideButton("Unblock") { Task { await app.social.unblock(profile.id) } }
                     .accessibilityIdentifier("person-unblock")
             } else {
-                WideButton("Add friend") { Task { await app.social.ask(profile.id) } }
+                WideButton("Add friend") {
+                    asked += 1
+                    Task { await app.social.ask(profile.id) }
+                }
                     .accessibilityIdentifier("add-friend")
             }
         case .askedByMe:
@@ -90,6 +121,70 @@ struct PersonView: View {
         case .friend:
             EmptyView()
         }
+    }
+
+    /// Why nothing of theirs is in the feed, and the way back.
+    private var muted: some View {
+        HStack {
+            Text("Muted").foregroundStyle(Color.secondaryInk).accessibilityIdentifier("person-muted")
+            Spacer(minLength: Space.medium)
+            Button("Unmute") { Task { await app.social.setMuted(false, profile.id) } }
+                .buttonStyle(.quietCapsule)
+                .accessibilityIdentifier("person-unmute")
+        }
+        .fades()
+    }
+
+    // MARK: - In common
+
+    private func inCommon(_ common: InCommon, _ page: FriendPage) -> some View {
+        VStack(alignment: .leading, spacing: Space.large) {
+            if !common.bothGoBack.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    heading("You both go back to")
+                    ForEach(common.bothGoBack.prefix(Self.fewCommon)) { row($0, identifier: "person-both") }
+                }
+            }
+            if !common.newToMe.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    heading("New to you")
+                    ForEach(common.newToMe.prefix(Self.fewCommon)) { place in
+                        let there = page.visits.filter { $0.place.id == place.id }
+                        HStack(spacing: Space.small) {
+                            row(place, identifier: "person-new")
+                            WantButton(isOn: there.contains(where: \.isWantedByMe), place: app.social.facts(SharedSpot(place)).name) { isOn in
+                                Task { await want(isOn, there) }
+                            }
+                            // The drawing ends where the page does.
+                            .padding(.trailing, -9)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Said of the newest visit there, and taken back from every one it was said of.
+    private func want(_ isOn: Bool, _ there: [FeedItem]) async {
+        if isOn {
+            if let newest = there.first { await app.social.setWant(true, on: newest) }
+        } else {
+            for item in there where item.isWantedByMe { await app.social.setWant(false, on: item) }
+        }
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title).fontWeight(.semibold).frame(minHeight: Row.target).accessibilityAddTraits(.isHeader)
+    }
+
+    /// A place of theirs, which opens on the map.
+    private func row(_ place: FriendPlace, identifier: String) -> some View {
+        let spot = SharedSpot(place)
+        return Button { if !app.showOnMap(spot) { spotShown = spot } } label: { FriendPlaceRow(facts: app.social.facts(spot), visits: place.visitCount) }
+            .buttonStyle(PressableStyle())
+            .accessibilityHint("Shows the place on the map")
+            .accessibilityIdentifier(identifier)
+            .task(id: spot.appleID) { await app.social.lookUp(spot.appleID) }
     }
 
     @ViewBuilder
@@ -118,7 +213,7 @@ struct PersonView: View {
         if !places.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text("Places").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                    heading("Places")
                     Spacer(minLength: Space.medium)
                     if !showsAllPlaces, places.count > Self.fewPlaces + 1 {
                         Button { showsAllPlaces = true } label: {
@@ -132,12 +227,7 @@ struct PersonView: View {
                 }
                 .frame(minHeight: Row.target)
                 ForEach(showsAllPlaces || places.count <= Self.fewPlaces + 1 ? places : Array(places.prefix(Self.fewPlaces))) { place in
-                    let spot = SharedSpot(place)
-                    Button { if !app.showOnMap(spot) { spotShown = spot } } label: { FriendPlaceRow(facts: app.social.facts(spot), visits: place.visitCount) }
-                        .buttonStyle(PressableStyle())
-                        .accessibilityHint("Shows the place on the map")
-                        .accessibilityIdentifier("person-place")
-                        .task(id: spot.appleID) { await app.social.lookUp(spot.appleID) }
+                    row(place, identifier: "person-place")
                 }
             }
         }

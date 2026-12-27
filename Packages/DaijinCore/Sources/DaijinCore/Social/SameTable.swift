@@ -84,6 +84,12 @@ public struct FeedGroupWeek: Identifiable, Hashable, Sendable {
 
     public var id: Date { interval.start }
 
+    /// Only what has a visit like this in it, or `nil` for a week without one. A table stays whole.
+    public func keeping(_ isWanted: (FeedItem) -> Bool) -> FeedGroupWeek? {
+        let kept = groups.filter { $0.items.contains(where: isWanted) }
+        return kept.isEmpty ? nil : FeedGroupWeek(interval: interval, groups: kept)
+    }
+
     /// Puts the visits of a table together, where its newest one was.
     ///
     /// - Parameter mine: The user's own visits as friends see them. Alone they

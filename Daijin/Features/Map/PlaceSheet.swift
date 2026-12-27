@@ -13,7 +13,7 @@ struct PlaceSheet: View {
 
     var body: some View {
         if let place = map.place {
-            PlaceCard(place: place, wasVisited: map.placeIsVisited, map: map)
+            PlaceCard(place: place, wasVisited: map.placeIsVisited, isFriends: map.placeIsFriends, map: map)
                 // Another place is another card: nothing of the last one stays.
                 .id(place.id)
                 .presentationBackgroundInteraction(.enabled)
@@ -26,6 +26,8 @@ private struct PlaceCard: View {
     var place: Place
     /// What the map knew when the sheet opened, so it opens at the right height.
     var wasVisited: Bool
+    /// Opened from a friend's pin: their photos are what it is about.
+    var isFriends: Bool
     var map: MapModel
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -40,15 +42,21 @@ private struct PlaceCard: View {
     @State private var details: AppleDetails?
     /// Friends have been where the user hasn't, which takes a line of its own.
     @State private var friendsWent = false
+    /// Their photos, for a place the user has none of.
+    @State private var friendVisits: [FeedItem] = []
+    /// Counts the times the place was put on the list, for the hand to feel.
+    @State private var saves = 0
     @Namespace private var photos
 
     private static let recent = 3
 
-    init(place: Place, wasVisited: Bool, map: MapModel) {
+    init(place: Place, wasVisited: Bool, isFriends: Bool, map: MapModel) {
         self.place = place
         self.wasVisited = wasVisited
+        self.isFriends = isFriends
         self.map = map
-        _detent = State(initialValue: Self.low(isVisited: wasVisited))
+        _friendsWent = State(initialValue: isFriends)
+        _detent = State(initialValue: isFriends ? .medium : Self.low(isVisited: wasVisited))
     }
 
     /// What one read of the two files found. Replaced as a whole.
@@ -99,6 +107,13 @@ private struct PlaceCard: View {
                 .padding(.top, PlaceHeader.top)
                 .padding(.bottom, PlaceHeader.bottom)
                 .frame(minHeight: lowHeight, alignment: .top)
+                if !isVisited, !friendVisits.isEmpty {
+                    FriendPhotos(items: friendVisits)
+                        .padding(.top, Space.small)
+                        .padding(.bottom, Space.large)
+                        .opacity(reveal)
+                        .accessibilityHidden(reveal == 0)
+                }
                 if let loaded, isVisited {
                     VStack(alignment: .leading, spacing: Space.large) {
                         VStack(spacing: 0) {
@@ -108,6 +123,7 @@ private struct PlaceCard: View {
                         grid(loaded)
                         visits(loaded)
                     }
+                    .motion(Motion.move, value: isFull)
                     .padding(.top, Space.small)
                     .padding(.bottom, Space.large)
                     // At its lowest the sheet ends with the header. The rest
@@ -123,11 +139,13 @@ private struct PlaceCard: View {
         .scrollBounceBehavior(.basedOnSize)
         .followsPhotoViewer(viewing)
         .groundedSheet()
-        .presentationDetents(isVisited ? [low, .medium, .large] : [low], selection: $detent)
+        .presentationDetents(isVisited || isFriends || !friendVisits.isEmpty ? [low, .medium, .large] : [low], selection: $detent)
         .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.height, height: $0.safeAreaInsets.bottom) } action: { size in
             sheetHeight = size.width
             map.canvas.cover(size.width + size.height)
         }
+        .sensoryFeedback(Haptic.saved, trigger: saves)
+        .sensoryFeedback(Haptic.selection, trigger: isFull)
         .photoViewer($viewing, in: photos)
         .visitSheet($opened)
         .visitUndoBar()
@@ -234,8 +252,7 @@ private struct PlaceCard: View {
         return row {
             Button { Task { await toggleSaved() } } label: {
                 Label("Want to go", systemImage: isSaved ? "bookmark.fill" : "bookmark")
-                    .contentTransition(.symbolEffect(.replace))
-                    .motion(Motion.quick, value: isSaved)
+                    .swapsSymbol(on: isSaved)
                     .frame(maxWidth: .infinity, minHeight: Row.target - 14)
             }
             .accessibilityValue(isSaved ? "Saved" : "Not saved")
@@ -271,6 +288,7 @@ private struct PlaceCard: View {
                     .accessibilityLabel("Photo, \(photo.time.formatted(.dateTime.day().month(.wide)))")
                     .accessibilityHint("Opens the photo")
                     .accessibilityIdentifier("place-photo")
+                    .fades()
                 }
             }
         }
@@ -318,6 +336,7 @@ private struct PlaceCard: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint("Opens the visit")
                     .accessibilityIdentifier("place-visit")
+                    .fades()
             }
         }
     }
@@ -327,7 +346,10 @@ private struct PlaceCard: View {
     /// Makes room for the friends' line where the sheet has only its lowest height.
     private func lookForFriends() async {
         let went = await !app.social.companions(at: place).isEmpty
-        guard !Task.isCancelled, went != friendsWent else { return }
+        let visits = await app.social.friendVisits(at: place)
+        guard !Task.isCancelled else { return }
+        friendVisits = visits
+        guard went != friendsWent else { return }
         let wasLow = detent == low
         friendsWent = went
         if wasLow { detent = low }
@@ -352,21 +374,16 @@ private struct PlaceCard: View {
         }
     }
 
-    /// Puts the place on the "want to go" list, or takes it off. A starter
-    /// place, or one found in search, enters the journal here.
+    /// Puts the place on the "want to go" list, or takes it off, which the
+    /// friends who heard of it hear too. A starter place, a friend's, or one
+    /// found in search enters the journal here.
     private func toggleSaved() async {
-        guard let journal = app.journal else { return }
-        do {
-            if loaded?.page?.isSaved == true {
-                try await journal.unsavePlace(place.id)
-            } else {
-                let kept = try await journal.upsertPlace(place)
-                try await journal.savePlace(kept.id)
-            }
-            app.journalChanged()
-        } catch {
-            app.problem = "The place couldn’t be saved. Unlock your iPhone and try again."
+        if loaded?.page?.isSaved == true { return await app.noLongerWantToGo(place.id) }
+        // Never kept under a name that only stands in for the real one.
+        guard await map.nameChosen(), let place = map.place, place.id == self.place.id else {
+            return app.problem = "Daijin doesn’t know that place yet. Try again when you’re online."
         }
+        if await app.wantToGo(place) { saves += 1 }
     }
 
     #if DEBUG

@@ -32,6 +32,8 @@ class MarkView: MKAnnotationView {
     private(set) var markSide: CGFloat = 0
     private var reading: Task<Void, Never>?
     private var shown: PinLook?
+    /// The picture that was there before, on its way out.
+    private var ghost: UIImageView?
 
     override init(annotation: (any MKAnnotation)?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -54,6 +56,11 @@ class MarkView: MKAnnotationView {
         reading?.cancel()
         reading = nil
         shown = nil
+        ghost?.removeFromSuperview()
+        ghost = nil
+        mark.alpha = 1
+        caption.alpha = 1
+        caption.isHidden = true
         mark.image = nil
         caption.image = nil
         transform = .identity
@@ -67,6 +74,9 @@ class MarkView: MKAnnotationView {
     fileprivate func show(_ look: PinLook, name: String?, isQuiet: Bool) {
         guard let art else { return }
         let picture = art.picture(look, traits: traitCollection)
+        // Already on the map: what it was fades into what it is.
+        let before = shown == nil || shown == look || window == nil ? nil : (image: mark.image, side: mark.bounds.width)
+        let hadName = shown != nil && !caption.isHidden
         let label = name.map { art.caption($0, isQuiet: isQuiet, traits: traitCollection) }
         let size = picture.size
         let width = max(size.width, label?.size.width ?? 0)
@@ -87,6 +97,11 @@ class MarkView: MKAnnotationView {
         markSide = size.width
 
         shown = look
+        if let before, let image = before.image { crossFade(from: image, side: before.side) }
+        if label != nil, !hadName, before != nil {
+            caption.alpha = 0
+            Motion.animate(Motion.fade) { self.caption.alpha = 1 }
+        }
 
         // A photo that wasn't read yet stands as a blank disc until it is.
         reading?.cancel()
@@ -95,8 +110,31 @@ class MarkView: MKAnnotationView {
             reading = Task { [weak self] in
                 await art.prepare(look)
                 guard !Task.isCancelled, let self, self.shown == look else { return }
-                self.mark.image = art.picture(look, traits: self.traitCollection).image
+                let blank = self.mark.image, picture = art.picture(look, traits: self.traitCollection).image
+                // It didn't get here: the disc stays, and is tried again with the next look.
+                guard picture !== blank else { return }
+                self.mark.image = picture
+                if let blank, self.window != nil { self.crossFade(from: blank, side: self.mark.bounds.width) }
             }
+        }
+    }
+
+    /// The larger of the two pictures is the one that comes or goes, over the
+    /// other. So the map never shows through a pin that is changing.
+    private func crossFade(from image: UIImage, side: CGFloat) {
+        ghost?.removeFromSuperview()
+        let old = UIImageView(image: image)
+        old.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        old.center = mark.center
+        ghost = old
+        let grows = mark.bounds.width >= side
+        if grows { insertSubview(old, belowSubview: mark) } else { insertSubview(old, aboveSubview: mark) }
+        mark.alpha = grows ? 0 : 1
+        Motion.animate(Motion.fade) {
+            if grows { self.mark.alpha = 1 } else { old.alpha = 0 }
+        } completion: { [weak self] in
+            old.removeFromSuperview()
+            if self?.ghost === old { self?.ghost = nil }
         }
     }
 
@@ -143,6 +181,11 @@ class MarkView: MKAnnotationView {
     }
 }
 
+private extension MKAnnotationViewZPriority {
+    /// Over the starter places and under the user's own.
+    static let friends = MKAnnotationViewZPriority(rawValue: 250)
+}
+
 final class PlacePinView: MarkView {
     static let reuse = "place"
 
@@ -153,24 +196,25 @@ final class PlacePinView: MarkView {
     override func refresh() {
         guard let place = annotation as? PlaceAnnotation else { return }
         let pin = place.pin, isChosen = place.isChosen
-        let isStarter = pin.kind == .starter
-        // The selected pin stands alone, and starter places gather among themselves.
-        let group: String? = isChosen || pin.kind == .found ? nil : isStarter ? "starter" : "own"
-        // A starter place yields to everything else.
-        let priority: MKFeatureDisplayPriority = isStarter && !isChosen
+        let isStarter = pin.kind == .starter, isFriends = pin.kind == .friend
+        // The selected pin stands alone. Starter places gather among themselves,
+        // and so do friends': a number on the map is never of both.
+        let group: String? = isChosen || pin.kind == .found ? nil : isStarter ? "starter" : isFriends ? "friends" : "own"
+        // A starter place yields to everything else, and a friend's to the user's own.
+        let priority: MKFeatureDisplayPriority = isChosen ? .required : isStarter
             ? MKFeatureDisplayPriority(rawValue: MKFeatureDisplayPriority.defaultLow.rawValue - 100 + Float(min(max(pin.fame, 0), 100)))
-            : .required
+            : isFriends ? .defaultHigh : .required
         // Each of these makes the map sort its pins again, and it loses its
         // place if that happens while it is sorting. They only ever differ on a
         // view the map hasn't taken yet: `MapCanvas` hands a pin over again
         // when its group changes.
         if clusteringIdentifier != group { clusteringIdentifier = group }
         if displayPriority != priority { displayPriority = priority }
-        let depth: MKAnnotationViewZPriority = isChosen ? .max : isStarter ? .min : .defaultUnselected
+        let depth: MKAnnotationViewZPriority = isChosen ? .max : isStarter ? .min : isFriends ? .friends : .defaultUnselected
         if zPriority != depth { zPriority = depth }
         if selectedZPriority != .max { selectedZPriority = .max }
         let look = PinLook(pin, tier: tier, isChosen: isChosen)
-        show(look, name: tier == .street || isChosen ? pin.place.name : nil, isQuiet: isStarter && !isChosen)
+        show(look, name: pin.isNamed && (tier == .street || isChosen) ? pin.place.name : nil, isQuiet: (isStarter || isFriends) && !isChosen)
         accessibilityLabel = pin.spoken
         accessibilityIdentifier = "pin"
         accessibilityValue = isChosen ? "Selected" : nil
@@ -207,7 +251,8 @@ final class ClusterPinView: MarkView {
         // The map gives a cluster the priority of its members, so a cluster of
         // starter places yields like they do. Nothing to set here.
         let isStarter = pins.allSatisfy { $0.kind == .starter }
-        let depth: MKAnnotationViewZPriority = isStarter ? .min : .defaultUnselected
+        let isFriends = pins.allSatisfy { $0.kind == .friend }
+        let depth: MKAnnotationViewZPriority = isStarter ? .min : isFriends ? .friends : .defaultUnselected
         if zPriority != depth { zPriority = depth }
         if let lead = lead?.pin {
             show(PinLook(lead, tier: tier, isChosen: false), name: lead.place.name, isQuiet: true)
@@ -220,7 +265,7 @@ final class ClusterPinView: MarkView {
         let name = newest?.pin.place.name
         accessibilityLabel = isStarter || name == nil
             ? "\(pins.count) places"
-            : "\(pins.count) places, \(name ?? "") and \(pins.count - 1) more"
+            : "\(pins.count) places\(isFriends ? " where friends have been" : ""), \(name ?? "") and \(pins.count - 1) more"
         accessibilityHint = "Zooms in"
         accessibilityIdentifier = "pin-cluster"
     }

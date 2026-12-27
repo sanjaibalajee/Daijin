@@ -6,6 +6,8 @@ struct ReportSheet: View {
     var profile: SocialProfile
     /// `nil` when it is about the person.
     var visit: SharedVisit?
+    /// Told once the sheet is gone, if a report was sent.
+    var onSent: () -> Void = {}
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var reason: Reason?
@@ -39,7 +41,11 @@ struct ReportSheet: View {
             }
         }
         .presentationDetents([.large])
-        .onDisappear { if isSent { Task { await app.social.reportClosed() } } }
+        .onDisappear {
+            guard isSent else { return }
+            onSent()
+            Task { await app.social.reportClosed() }
+        }
         .presentsProblems()
     }
 

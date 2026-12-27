@@ -25,12 +25,15 @@ extension AppModel {
         }
     }
 
-    /// Takes a place off the "Want to go" list.
+    /// Takes a place off the "Want to go" list, and tells the friends who heard
+    /// of it that it isn't so any more. Every way off the list comes through here.
     func noLongerWantToGo(_ id: Place.ID) async {
         guard let journal else { return }
         do {
+            let place = try await journal.place(id)
             try await journal.unsavePlace(id)
             journalChanged()
+            if let place { await social.withdrawWants(at: place) }
         } catch {
             problem = "The place couldn’t be removed. Unlock your iPhone and try again."
         }
@@ -48,10 +51,10 @@ extension AppModel {
     }
 
     /// "This week", "Last week", then the days.
-    func title(of week: FeedWeek) -> String {
-        if week.interval.contains(now) { return "This week" }
-        if let before = calendar.date(byAdding: .weekOfYear, value: -1, to: now), week.interval.contains(before) { return "Last week" }
-        let last = week.interval.end - 1
-        return (week.interval.start..<last).formatted(Date.IntervalFormatStyle().day().month(.wide))
+    func title(of week: DateInterval) -> String {
+        if week.contains(now) { return "This week" }
+        if let before = calendar.date(byAdding: .weekOfYear, value: -1, to: now), week.contains(before) { return "Last week" }
+        let last = week.end - 1
+        return (week.start..<last).formatted(Date.IntervalFormatStyle().day().month(.wide))
     }
 }

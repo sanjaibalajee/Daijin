@@ -96,6 +96,9 @@ struct SameTableTests {
         let weeks = FeedGroupWeek.arrange(Table.week(friends), with: mine, asOf: Fixture.now)
         #expect(weeks.map { $0.groups.map { $0.items.map(\.id.rawValue) } } == [[["solo"], ["v", "a", "me"], ["late", "early"]]])
         #expect(weeks[0].groups.map(\.isTable) == [false, true, true] && weeks[0].groups[1].id.rawValue == "v")
+        // Looked through for somebody, a table stays whole and a week without them goes.
+        #expect(weeks[0].keeping { $0.author.handle == "vikram" }?.groups.map { $0.items.count } == [3, 2])
+        #expect(weeks[0].keeping { $0.author.handle == "bala" } == nil)
         // Alone, the user's own visits are not in their feed.
         #expect(FeedGroupWeek.arrange([], with: mine, asOf: Fixture.now).isEmpty)
     }

@@ -8,6 +8,8 @@ struct Pin: Identifiable, Hashable {
         case visited
         /// On the "want to go" list and not visited yet.
         case saved
+        /// Friends have been there and the user hasn't. Quieter than the user's own.
+        case friend
         /// A starter place the user has no history with. Yields to everything else.
         case starter
         /// Just found in search, and in no list yet.
@@ -23,6 +25,10 @@ struct Pin: Identifiable, Hashable {
     /// How well known a starter place is, 0 to 100. Where two would overlap,
     /// the better known one is drawn.
     var fame: Double = 0
+    /// The friends who went, by first name, the one there last first.
+    var people: [String] = []
+    /// `false` while only Apple knows what a friend's place is called.
+    var isNamed = true
 
     var id: Place.ID { place.id }
 
@@ -40,11 +46,22 @@ struct Pin: Identifiable, Hashable {
         self.fame = fame
     }
 
+    init(_ place: Place, spot: FriendSpot, isNamed: Bool) {
+        self.place = place
+        kind = .friend
+        visitCount = spot.place.visitCount
+        lastVisitAt = spot.place.lastVisitAt
+        thumbName = spot.place.thumbPath
+        people = spot.people.map(\.firstName)
+        self.isNamed = isNamed
+    }
+
     /// What VoiceOver says: the name, how often, and where.
     var spoken: String {
         let what: String? = switch kind {
         case .visited: visitCount == 1 ? "1 visit" : "\(visitCount) visits"
         case .saved: "Want to go"
+        case .friend: "\(people.formatted(.list(type: .and))) \(people.count == 1 ? "has" : "have") been here"
         case .starter, .found: place.category == .other ? nil : place.category.name
         }
         return [place.name, what, place.neighbourhood].compactMap { $0 }.joined(separator: ", ")

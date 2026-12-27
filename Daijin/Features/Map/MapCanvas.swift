@@ -281,7 +281,7 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
     /// user's own places opens under the controls. As far as it takes and no further.
     private func uncoverOwnPins(widening: Int = 0) {
         let size = view.bounds.size, margins = view.layoutMargins, radius: CGFloat = 26
-        let points = annotations.values.filter { $0.pin.kind != .starter }.map { view.convert($0.coordinate, toPointTo: view) }
+        let points = annotations.values.filter { $0.pin.kind != .starter && $0.pin.kind != .friend }.map { view.convert($0.coordinate, toPointTo: view) }
             .filter { (-radius...size.width + radius).contains($0.x) }
         func covered(by shift: CGFloat) -> Int {
             points.count { point in
