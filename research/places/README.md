@@ -28,8 +28,9 @@ Launch cities: Chennai and Bengaluru.
 | Amounts | Stay on this iPhone. What is sent to the server has no amount field at all, and a test proves it. Beside a photo an amount is small, gray, whole rupees and last. |
 | Totals | "Spent here" and every recap figure come from `SpendingLedger`, the same query as Money. |
 | Sharing | Past visits only, never live location. A visit goes to the server soon after Keep, and the server holds it back from friends for two hours after it first had it and its photo, whatever time the phone gave. At an Apple place it carries where the photo was taken; the agreement at sign-in says so. Only cafés, restaurants, bakeries and dessert places share by default; bars, breweries and any place of no known kind are "Only me" unless changed. Each visit has an "Only me" switch. A deleted visit leaves friends once its Undo is gone. Taken back on one phone, it stays taken back on the others until the user shares it again. One limit: a phone that was signed out at the time never heard of it, and answering "Share them" there at the next sign-in shares it again. |
-| Friends | Mutual, by handle. By code: `daijin://add/<handle>` as a QR code, which opens that person and asks nobody. A link people can tap in a chat needs the public page first (below). No contacts upload, and nobody is suggested. No comments, no public feed. |
+| Friends | Mutual, by handle. By code: `daijin://add/<handle>` as a QR code, which opens that person and asks nobody. A link people can tap in a chat needs the public page first (below). No contacts upload, and nobody is suggested. No comments, no public feed. A reply is private to the two people. Muting stays on the phone and they aren't told. |
 | Reactions | Two on a friend's visit. A paw says "nice". "Want to go" puts the place on the user's own list and tells the friend. |
+| Together | Plans, notes left at a place, replies, favourites, same table, the year, the widget: `together.md`. |
 | Every day | **Today's round**, a strip above the week: friends' new visits, a photo from this day a month or a year ago, then the cat's pick, one place the user hasn't been to. The map flies from stop to stop. Over in half a minute, then gone until tomorrow. It works with no friends at all. The pick is worked out on the iPhone a week ahead (`PickPlan`), from friends' places, "Want to go" and starter places. |
 | Reminders about it | Off until turned on: the daily pick at a time the user sets, and what friends did, which the app looks for in the background when iOS lets it. Real push needs the Apple membership. |
 | First launch | Three taps: a city, a few places to tick, the map. A ticked place is "Want to go", never a made-up visit. |
@@ -190,9 +191,13 @@ Stop after each step with tests passing.
         locked for a week, a reported visit that stayed on screen
   - [x] The cat across the app: scenes for the first launch and signing in, a drawing for every empty page, the invite code
         on a card it holds, and Stamps as a page of a passport
+- [x] Together, both rounds (December 2026), in `together.md`: built and merged. Still to be tried on a real iPhone: the
+      widget, Spotlight, Siri, changing the icon, Save to Photos
+- [x] The server reads from the caller's friends and no longer from everyone's rows (migration eleven)
+- [ ] `together()` still sends every reply and note each time. Give it a cursor before anyone has thousands
 - [ ] The rest of the cat's drawings: waking, searching, eating, a better wave, small props
 - [ ] Left from the audit: a visit hidden after reports says "Not shared" to its owner and should say why
-- [ ] Later: Home and Lock Screen widget, neighbourhood scratch map, shared table, printed year book,
+- [ ] Later: printed year book,
       front-and-back photo, Google sign-in, a Live Activity for the window
 
 For the owner to decide:

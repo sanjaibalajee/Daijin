@@ -48,7 +48,7 @@ struct PersonView: View {
                     }
                     grid(page.visits)
                     if let common, !common.isEmpty { inCommon(common, page) }
-                    places(page.places)
+                    places(page.places.filter { !namedAbove.contains($0.id) }, isRest: !namedAbove.isEmpty)
                 }
             }
             .padding(.horizontal, Space.page)
@@ -157,6 +157,12 @@ struct PersonView: View {
 
     // MARK: - In common
 
+    /// Named under "You both go back to" or "New to you", so not again under the places.
+    private var namedAbove: Set<FriendPlace.ID> {
+        guard let common else { return [] }
+        return Set((common.bothGoBack.prefix(Self.fewCommon) + common.newToMe.prefix(Self.fewCommon)).map(\.id))
+    }
+
     private func inCommon(_ common: InCommon, _ page: FriendPage) -> some View {
         VStack(alignment: .leading, spacing: Space.large) {
             if !common.bothGoBack.isEmpty {
@@ -229,11 +235,11 @@ struct PersonView: View {
     }
 
     @ViewBuilder
-    private func places(_ places: [FriendPlace]) -> some View {
+    private func places(_ places: [FriendPlace], isRest: Bool) -> some View {
         if !places.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    heading("Places")
+                    heading(isRest ? "Other places" : "Places")
                     Spacer(minLength: Space.medium)
                     if !showsAllPlaces, places.count > Self.fewPlaces + 1 {
                         Button { showsAllPlaces = true } label: {

@@ -125,11 +125,13 @@ public struct YearRecap: Hashable, Sendable {
             guard let place = byID[id], let city = place.city, let name = finder.area(of: place) else { continue }
             areas[Area(name: name, city: city), default: []] += visits
         }
-        // Somewhere is only home among others.
-        if areas.count > 1, let top = areas.max(by: { Self.isLess($0.value, $1.value) }), top.value.count >= Self.often {
+        // Somewhere is only home among others, and says something new only with
+        // more to it than the place gone back to most.
+        if areas.count > 1, let top = areas.max(by: { Self.isLess($0.value, $1.value) }), top.value.count >= Self.often,
+           Set(top.value.compactMap(\.placeID)) != Set([returned?.place.id].compactMap { $0 }) {
             home = Home(
                 area: top.key.name, city: top.key.city, visitCount: top.value.count, placeCount: Set(top.value.compactMap(\.placeID)).count,
-                moment: Self.newestPhoto(top.value)
+                moment: Self.newestPhoto(top.value, besides: returned?.moment)
             )
         }
 
@@ -168,8 +170,10 @@ public struct YearRecap: Hashable, Sendable {
         return rank(one) < rank(other)
     }
 
-    private static func newestPhoto(_ visits: [Visit]) -> Moment? {
-        visits.filter { $0.moment != nil }.max { $0.startedAt < $1.startedAt }?.moment
+    /// Another picture than the page before showed, where there is one.
+    private static func newestPhoto(_ visits: [Visit], besides shown: Moment? = nil) -> Moment? {
+        let photos = visits.sorted { $0.startedAt > $1.startedAt }.compactMap(\.moment)
+        return photos.first { $0.fileName != shown?.fileName } ?? photos.first
     }
 
     /// The months take turns, each giving the photo of the place seen least so

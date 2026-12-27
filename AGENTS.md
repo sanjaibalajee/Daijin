@@ -16,7 +16,7 @@ Daijin is a privacy-first iPhone map journal and spending tracker for India (INR
 - **Single spending total**: Today, Activity, budgets, and insights must compute spending from one shared ledger query. Card repayments and own-account transfers are movements, not spending; failed and future/scheduled payments add zero.
 - **Privacy & logs**: Discard raw SMS/email bodies by default after parsing. Never log raw financial text, card numbers, account numbers, OAuth tokens, or personal statement rows.
 - **Demo isolation**: Sample/demo data must stay strictly separated from real entries; clearing demo data must never delete real records.
-- **Amounts stay on the iPhone**: Nothing sent to a server carries an amount, an account, a card number, a bank's merchant text or an email. Types that are uploaded have no field for them, and a test checks the encoded keys. The journal store never holds an amount; totals for a place come from the ledger's spending query.
+- **Amounts stay on the iPhone**: Nothing sent to a server carries an amount, an account, a card number, a bank's merchant text or an email. Types that are uploaded have no field for them, and a test checks the encoded keys. The journal store never holds an amount; totals for a place come from the ledger's spending query. The widget, Spotlight and Siri never get an amount either, and who the user was with is never uploaded.
 - **Real photos, never auto-sent**: Photos are taken in the app. A photo is kept and shared only after the user has looked at it.
 - **Past visits only**: Never share or upload live location.
 - **Minimum OS**: Target **iOS 18.0+** (Swift 6 strict concurrency). Gate iOS 26+ Liquid Glass and newer APIs behind `#available(iOS 26, *)` with clean native iOS 18 fallbacks.

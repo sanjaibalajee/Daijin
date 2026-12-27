@@ -126,6 +126,19 @@ struct PlaceMatcherTests {
         #expect(match(at: fix(Spots.mylapore), "KAAPI KIOSK", among: []) == PlaceMatch.none)
     }
 
+    // MARK: - Shut places
+
+    @Test("A place that has shut is never where somebody is now, also when it was the answer before")
+    func shut() {
+        var place = Spots.tiffin
+        place.closedAt = Date(timeIntervalSince1970: 0)
+        let candidates = [kiosk, PlaceCandidate(place, altNames: ["Mango Tree Hospitality"]), brewery, garage]
+        let answers: RememberedShops = [MerchantIdentity(name: "SRI VELAN ENTERPRISES").key: Spots.tiffin.id]
+        #expect(match("MANGO TREE TIFFIN", among: candidates) != .winner(place.id))
+        #expect(match("SRI VELAN ENTERPRISES", among: candidates, remembered: answers) != .winner(place.id))
+        #expect(match(at: fix(Spots.mylapore), among: candidates) == .winner(Spots.kiosk.id))
+    }
+
     // MARK: - Remembered answers
 
     @Test("A shop the user placed before is that place again")

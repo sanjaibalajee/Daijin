@@ -111,7 +111,10 @@ public enum PlaceMatcher {
         fix: Fix?, shopName: String?, candidates: [PlaceCandidate], remembered: RememberedShops = [:]
     ) -> PlaceMatch {
         let fix = fix.flatMap { $0.isUsable ? $0 : nil }
-        if let shopName, let answer = rememberedPlace(for: shopName, fix: fix, candidates: candidates, remembered: remembered) {
+        // Shut for good: nobody is there now. It can still be picked by hand.
+        let shut = Set(candidates.filter(\.place.isClosed).map(\.id)), candidates = candidates.filter { !shut.contains($0.id) }
+        if let shopName, let answer = rememberedPlace(for: shopName, fix: fix, candidates: candidates, remembered: remembered),
+           !shut.contains(answer) {
             return .winner(answer)
         }
 

@@ -45,6 +45,12 @@ of the first visit in that month whose place or note says so), `-journalSheet re
 `place` on a visit's page, `-journalEnd 1` (both start scrolled to their end), `-recapPage 3`, and `-profilePage stamps` or
 `saved` together with `-mapSheet profile`.
 
+Together and the second round: `-startTab friends -friendsScreen plan` (or `planNew`, `plans`, `note`, `noteNew`, `noteOpen`, `reply`,
+`favourites`, `common`). On the map: `-mapPairAt 0.4` (first and latest), `-mapCatPick 1`, `-photoTilt 1`; Adyar Brew Works has shut.
+With `-mapSheet profile`: `-profilePage guide`, `guide-picture`, `send` or `with` (and `-profilePerson Amma`). In the Journal:
+`-journalSheet search` (and `-journalSearch "filter coffee"`), `week`, `weekpicture`. With `-startTab money`: `-settingsScreen icon` or
+`privacy`. In Capture: `-captureBack "Back after 8 months"`.
+
 To run against a pretend mailbox, set the environment variables `DAIJIN_TEST_LEDGER=anything` and
 `DAIJIN_FAKE_GMAIL=alerts` (or `signed`, `cards`, `people`, `empty`, `adverts`, `expiring`, `offline`, `refused`, `slow`). Every
 alert in it is synthetic. `DAIJIN_OPEN_SAMPLE=1` opens the sample ledger and its journal, and `DAIJIN_NUDGE_SOON=1` sends

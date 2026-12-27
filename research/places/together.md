@@ -66,8 +66,8 @@ No server, no upload, and all of it works in the sample.
 
 `together()` answers `{plans, notes, replies, favourites, server_time}`, whole lists each time.
 
-- plan: `id, owner_id, starts_at, status (open|settled|cancelled), settled_option_id, updated_at, options[{id, place}], people[{profile,
-  answer (null|in|out), votes[option_id]}]`. `place` is a `SharedPlace` as `changes_since` sends it, with `place_label`, `lat`, `lng` for an
+- plan: `id, owner_id, starts_at, status (open|settled|cancelled), settled_option_id, updated_at, options[{id, place, place_label, lat, lng}],
+  people[{profile, answer (null|in|out), votes[option_id], asked_at, answered_at}]`. `place` is a `SharedPlace` as `changes_since` sends it, with `place_label`, `lat`, `lng` for an
   Apple place when the maker had them.
 - note: `id, author, reader (profiles), place, place_label, lat, lng, text (null for the reader while sealed), created_at, opened_at (reader only),
   thanked_at`
@@ -81,7 +81,7 @@ sending once.
 ## Second round, all on the phone
 
 From a feature-by-feature look at Locket, Retro, Beli, Letterboxd, Airbuds, Partiful and nine others, and a creative pass on what
-only an app that knows real visits can do. Nothing here is uploaded.
+only an app that knows real visits can do. Nothing here is uploaded. All of it is built.
 
 | | What | Where |
 | --- | --- | --- |
