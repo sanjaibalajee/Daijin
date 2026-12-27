@@ -42,7 +42,7 @@ struct FeedView: View {
             if social.weeks.isEmpty, social.me != nil {
                 VStack(spacing: Space.medium) {
                     // With nobody here yet, the page is the way to get somebody.
-                    if social.friends.isEmpty { InviteCard() } else { CatView().frame(width: 132) }
+                    if social.friends.isEmpty { InviteCard() } else { CatView(pose: .friendsEmpty).frame(width: 240) }
                     Text(waiting).foregroundStyle(Color.secondaryInk).multilineTextAlignment(.center)
                 }
                 .padding(.horizontal, Space.page)

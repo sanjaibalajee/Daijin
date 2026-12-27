@@ -81,10 +81,14 @@ struct PeopleView: View {
     }
 
     private var empty: some View {
-        VStack(spacing: Space.medium) {
-            if query.isEmpty { CatView().frame(width: 132) }
-            Text(query.isEmpty ? "No friends here yet" : isUnreachable ? "Daijin couldn’t reach the server" : "Nobody with that handle")
-                .foregroundStyle(Color.secondaryInk)
+        Group {
+            if query.isEmpty {
+                CatNote("No friends here yet", CatMotion.Clip.lookAround)
+            } else if isUnreachable {
+                CatNote("Daijin couldn’t reach the server", .unplugged, width: 120)
+            } else {
+                CatNote("Nobody with that handle", .confused, width: 120)
+            }
         }
         .accessibilityIdentifier("people-empty")
     }

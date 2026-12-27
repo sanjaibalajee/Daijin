@@ -26,10 +26,7 @@ struct OwnSharesView: View {
         .background(Color.ground)
         .overlay {
             if shares?.isEmpty == true {
-                VStack(spacing: Space.medium) {
-                    CatView(pose: .sleep).frame(width: 132)
-                    Text("Friends see nothing of yours").foregroundStyle(Color.secondaryInk)
-                }
+                CatNote("Friends see nothing of yours", .privacy, width: 200)
                 .accessibilityIdentifier("shares-empty")
             }
         }

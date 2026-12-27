@@ -73,6 +73,11 @@ struct FriendsView: View {
         return app.social.wasSignedOut ? "You were signed out. Sign in to see your friends again." : "See where your friends eat"
     }
 
+    private var signedOutCat: CatArt {
+        let social = app.social
+        return !social.isSample && social.invited != nil ? .wave : social.wasSignedOut ? .key : social.hasLeft ? .goodbye : .friendsTwo
+    }
+
     @ViewBuilder
     private var content: some View {
         let social = app.social
@@ -81,7 +86,7 @@ struct FriendsView: View {
             // Without a server there is no tab to see this on.
             Color.ground.ignoresSafeArea()
         case .signedOut:
-            CatPage(line: signedOutLine) {
+            CatPage(line: signedOutLine, pose: signedOutCat) {
                 if social.isSigningIn {
                     ProgressView().frame(height: AppleButton.height)
                 } else {
@@ -89,11 +94,11 @@ struct FriendsView: View {
                 }
             }
         case .unfinished:
-            CatPage(line: "A few questions are left") {
+            CatPage(line: "A few questions are left", pose: .ready) {
                 UnfinishedActions()
             }
         case .unreachable:
-            CatPage(line: "Daijin couldn’t reach the server", pose: .sleep) {
+            CatPage(line: "Daijin couldn’t reach the server", pose: .unplugged) {
                 WideButton("Try again") { Task { await social.refresh() } }
             }
         case .ready:
@@ -128,10 +133,10 @@ private struct UnfinishedActions: View {
 /// The cat, one line, and at most one thing to do.
 struct CatPage<Action: View>: View {
     var line: String
-    var pose = CatView.Pose.sit
+    var pose = CatArt.sit
     @ViewBuilder var action: Action
 
-    init(line: String, pose: CatView.Pose = .sit, @ViewBuilder action: () -> Action) {
+    init(line: String, pose: CatArt = .sit, @ViewBuilder action: () -> Action) {
         self.line = line
         self.pose = pose
         self.action = action()
@@ -140,7 +145,7 @@ struct CatPage<Action: View>: View {
     var body: some View {
         ScrollView {
             VStack(spacing: Space.medium) {
-                CatView(pose: pose).frame(width: 148)
+                CatView(pose: pose).frame(maxWidth: 240)
                 Text(line)
                     .foregroundStyle(Color.secondaryInk)
                     .multilineTextAlignment(.center)
@@ -164,7 +169,7 @@ struct CatPage<Action: View>: View {
 }
 
 extension CatPage where Action == EmptyView {
-    init(line: String, pose: CatView.Pose = .sit) {
+    init(line: String, pose: CatArt = .sit) {
         self.init(line: line, pose: pose) { EmptyView() }
     }
 }

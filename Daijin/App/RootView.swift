@@ -69,7 +69,8 @@ struct RootView: View {
 
     private var failure: some View {
         ContentUnavailableView {
-            Label("Your ledger didn’t open", systemImage: "lock.trianglebadge.exclamationmark")
+            CatView(pose: .key).frame(width: 156)
+            Text("Your ledger didn’t open")
         } description: {
             Text("Daijin’s data is protected while your iPhone is locked. Unlock it and try again. Nothing has been deleted.")
         } actions: {

@@ -28,10 +28,7 @@ struct WantToGoView: View {
         }
         .overlay {
             if places?.isEmpty == true {
-                VStack(spacing: Space.medium) {
-                    CatView(pose: .sit).frame(width: 132)
-                    Text("Nothing saved yet").foregroundStyle(Color.secondaryInk)
-                }
+                CatNote("Nothing saved yet", .pickPlaces, width: 220)
                 .accessibilityIdentifier("saved-empty")
             }
         }

@@ -3,9 +3,7 @@ import SwiftUI
 /// Daijin's cat. The poses are drawings; the breathing, blinking and hop are
 /// added here. It is decoration, so VoiceOver skips it.
 struct CatView: View {
-    enum Pose { case sit, peek, sleep }
-
-    var pose = Pose.sit
+    var pose = CatArt.sit
     @State private var pokes = 0
     @State private var hasArrived = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -56,22 +54,13 @@ struct CatView: View {
     }
 
     private func drawing(isBlinking: Bool) -> some View {
-        Image(image(isBlinking: isBlinking))
+        pose.image(isBlinking: isBlinking)
             .resizable()
             .scaledToFit()
     }
 
-    private func image(isBlinking: Bool) -> ImageResource {
-        switch pose {
-        case .sit: isBlinking ? .Cat.sitBlink : .Cat.sit
-        case .peek: isBlinking ? .Cat.peekBlink : .Cat.peek
-        case .sleep: .Cat.sitBlink
-        }
-    }
-
     private func breath(at time: TimeInterval) -> CGFloat {
-        // Sleeping is slower and deeper.
-        pose == .sleep ? 1 + 0.022 * sin(time * 1.3) : 1 + 0.012 * sin(time * 2)
+        1 + 0.012 * sin(time * 2)
     }
 
     /// One blink every few seconds, with a quick double now and then.

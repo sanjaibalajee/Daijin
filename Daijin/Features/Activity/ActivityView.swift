@@ -94,8 +94,7 @@ struct ActivityView: View {
                 }
             } else {
                 ContentUnavailableView {
-                    CatView(pose: .sit).frame(width: 132)
-                    Text("No entries yet").type(.body).foregroundStyle(Color.secondaryInk)
+                    CatNote("No entries yet", .receipt).type(.body)
                 }
             }
         }

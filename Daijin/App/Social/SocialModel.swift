@@ -56,6 +56,8 @@ final class SocialModel {
     private(set) var news = SocialBadge()
     /// The session ended by itself, and the page says so once.
     private(set) var wasSignedOut = false
+    /// The user signed out or deleted the account just now.
+    private(set) var hasLeft = false
     /// The account page was asked for from another tab. Friends shows it and clears this.
     var wantsAccount = false
     /// Someone whose code was opened, until their page has been shown.
@@ -315,6 +317,7 @@ final class SocialModel {
     private func signedOut(byItself: Bool = false) {
         setup = nil
         wasSignedOut = byItself
+        hasLeft = false
         // The next to sign in may be someone else: they say their own age and agree themselves.
         if line?.kind == .personal {
             for key in [Self.adultKey, Self.consentKey] { defaults.removeObject(forKey: key) }
@@ -485,6 +488,7 @@ final class SocialModel {
         guard let line, !isSigningIn else { return }
         isSigningIn = true
         wasSignedOut = false
+        hasLeft = false
         defer { isSigningIn = false }
         let turn = turn
         do {
@@ -647,7 +651,10 @@ final class SocialModel {
             await self.noteLast(on: line)
             try? await line.sync.signOut(now: self.clock)
             self.forgetAnswers(of: line)
-            if self.line?.kind == line.kind { self.signedOut() }
+            if self.line?.kind == line.kind {
+                self.signedOut()
+                self.hasLeft = true
+            }
         }
     }
 
@@ -660,7 +667,10 @@ final class SocialModel {
             try await $0.deleteAccount()
         }) else { return false }
         forgetAnswers(of: line)
-        if self.line?.kind == line.kind { signedOut() }
+        if self.line?.kind == line.kind {
+            signedOut()
+            hasLeft = true
+        }
         return true
     }
 

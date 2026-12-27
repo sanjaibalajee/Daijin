@@ -264,6 +264,7 @@ private struct Viewfinder: View {
     /// Why there is no picture, and the one thing to do about it.
     private func wayOn(_ problem: String, action: String, _ act: @escaping () -> Void) -> some View {
         VStack(spacing: Space.medium) {
+            CatView(pose: .camera).frame(width: 156)
             Text(problem).foregroundStyle(Color.secondaryInk).multilineTextAlignment(.center)
             Button(action: act) {
                 Text(action).fontWeight(.semibold).padding(.horizontal, Space.medium).frame(minHeight: Row.target)

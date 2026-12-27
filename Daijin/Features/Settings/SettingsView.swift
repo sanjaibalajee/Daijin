@@ -59,6 +59,10 @@ struct SettingsRows: View {
             .accessibilityIdentifier("acknowledgements")
         Gap()
         ledgerSection
+        CatMotion(.tail)
+            .frame(width: 104)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Space.extraLarge)
     }
 
     @ViewBuilder

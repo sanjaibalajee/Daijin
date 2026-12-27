@@ -24,10 +24,7 @@ struct FriendActivityView: View {
         }
         .overlay {
             if all.isEmpty {
-                VStack(spacing: Space.medium) {
-                    CatView(pose: .sleep).frame(width: 132)
-                    Text("Nothing yet").foregroundStyle(Color.secondaryInk)
-                }
+                CatNote("Nothing yet", .letter)
                 .accessibilityIdentifier("activity-empty")
             }
         }

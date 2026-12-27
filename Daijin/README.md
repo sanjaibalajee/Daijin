@@ -165,7 +165,7 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   entitlements file that is only used when the private settings ask for it. `App.xcconfig` pulls them together
 - `Resources/` — Asset catalog, privacy manifest, licence text, the starter places (`Places/`) and the sample journal's
   pictures (`SamplePhotos/`). Everything in here lands in one folder in the app, so every file name says what it belongs to
-- `Artwork/` — Full-size cat originals behind `Assets.xcassets/Cat`. Not shipped in the app
+- `Artwork/` — The two first cat originals, and `import-cat.py`, which cuts new drawings for `Assets.xcassets/Cat`. Not shipped in the app
 
 ## How data flows
 

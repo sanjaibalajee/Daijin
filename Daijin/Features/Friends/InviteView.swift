@@ -11,17 +11,22 @@ struct InviteCard: View {
     var body: some View {
         let handle = app.social.handle
         VStack(spacing: Space.medium) {
-            ZStack {
-                if let code {
-                    Image(uiImage: code).interpolation(.none).resizable().scaledToFit()
-                } else {
-                    Color.clear
+            // The cat holds it up. Still, so that a camera can read it.
+            CatArt.invite.image()
+                .resizable()
+                .scaledToFit()
+                .overlay {
+                    GeometryReader { box in
+                        let card = CatArt.inviteCard, side = box.size.width * card.side
+                        // Printed on the card, which is light in both modes, between the paws.
+                        Group {
+                            if let code { Image(uiImage: code).interpolation(.none).resizable().scaledToFit().blendMode(.multiply) }
+                        }
+                        .frame(width: side, height: side)
+                        .position(x: box.size.width * card.center.x, y: box.size.height * card.center.y)
+                    }
                 }
-            }
-            .frame(width: 208, height: 208)
-            // Cameras want dark on light, whatever the page is.
-            .padding(Space.medium)
-            .background(.white, in: .rect(cornerRadius: Radius.photo, style: .continuous))
+                .frame(maxWidth: 400)
             .accessibilityElement()
             .accessibilityLabel("Your code. A friend’s camera opens you in Daijin.")
             .accessibilityAddTraits(.isImage)
@@ -93,7 +98,7 @@ struct InviteLink: View {
     private static func picture(for handle: String) -> Image? {
         guard let code = InviteCard.code(for: handle) else { return nil }
         let renderer = ImageRenderer(content: VStack(spacing: 28) {
-            Image(.Cat.sit).resizable().scaledToFit().frame(width: 120)
+            CatArt.friendsTwo.image().resizable().scaledToFit().frame(width: 220)
             Image(uiImage: code).interpolation(.none).resizable().frame(width: 240, height: 240)
             Text("@\(handle)").font(TextRole.display.font)
             Text("Add me on Daijin").font(TextRole.body.font).foregroundStyle(Color(white: 0.4))

@@ -48,14 +48,19 @@ struct SignInFlow: View {
 }
 
 /// A heading, what belongs to it, and the button at the bottom.
-private struct StepPage<Content: View, Action: View>: View {
+private struct StepPage<Art: View, Content: View, Action: View>: View {
     var title: String
+    @ViewBuilder var art: Art
     @ViewBuilder var content: Content
     @ViewBuilder var action: Action
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var isTyping = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.large) {
+                // At the largest text the words need the room.
+                if !typeSize.isAccessibilitySize, !isTyping { art.frame(height: 120).transition(.opacity) }
                 Text(title)
                     .type(.display)
                     .fixedSize(horizontal: false, vertical: true)
@@ -73,6 +78,10 @@ private struct StepPage<Content: View, Action: View>: View {
         .background(Color.ground)
         .bottomAction { action.padding(.bottom, Space.small) }
         .navigationBarTitleDisplayMode(.inline)
+        // The cat makes way for the keyboard, or what is said about the handle hides behind the button.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in isTyping = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in isTyping = false }
+        .motion(Motion.move, value: isTyping)
     }
 }
 
@@ -84,6 +93,8 @@ private struct AdultStep: View {
 
     var body: some View {
         StepPage(title: "Are you 18 or older?") {
+            CatView(pose: .adult)
+        } content: {
             Text("Friends is for adults. The map, the journal and your money work without it.")
                 .foregroundStyle(Color.secondaryInk)
         } action: {
@@ -108,6 +119,8 @@ private struct AgreementStep: View {
 
     var body: some View {
         StepPage(title: "What friends see") {
+            CatView(pose: .privacy)
+        } content: {
             Agreement()
         } action: {
             WideButton("Agree") {
@@ -181,6 +194,8 @@ private struct NameStep: View {
 
     var body: some View {
         StepPage(title: "Your name") {
+            CatView(pose: .wave)
+        } content: {
             ProfileFields(form: form)
         } action: {
             WideButton("Continue") {
@@ -364,6 +379,8 @@ private struct EarlierStep: View {
 
     var body: some View {
         StepPage(title: "Your earlier visits") {
+            CatView(pose: .friendsMany)
+        } content: {
             VStack(alignment: .leading, spacing: Space.medium) {
                 Text(words).foregroundStyle(Color.secondaryInk).fixedSize(horizontal: false, vertical: true)
                 VStack(spacing: 0) {

@@ -21,7 +21,7 @@ struct GetStartedView: View {
     private var welcome: some View {
         ScrollView {
             VStack(spacing: Space.large) {
-                CatView().frame(maxWidth: 200)
+                CatView(pose: .welcome).frame(maxWidth: 320)
                 Text("A map of where you eat")
                     .type(.display)
                     .multilineTextAlignment(.center)
@@ -56,6 +56,7 @@ private struct FirstPlaces: View {
     @Environment(AppModel.self) private var model
     @State private var city = City.chennai
     @State private var chosen: [SeedPlace] = []
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isWorking = false
 
     private static let shown = 14
@@ -63,6 +64,14 @@ private struct FirstPlaces: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.medium) {
+                if !typeSize.isAccessibilitySize {
+                    CatView(pose: city == .chennai ? .chennai : .bengaluru)
+                        .id(city)
+                        .transition(.opacity)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 128)
+                        .motion(Motion.move, value: city)
+                }
                 Text("Where do you want to go?")
                     .type(.display)
                     .fixedSize(horizontal: false, vertical: true)

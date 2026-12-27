@@ -26,10 +26,7 @@ struct ReviewView: View {
         .motion(Motion.quick, value: model.reviewItems)
         .overlay {
             if model.reviewItems.isEmpty {
-                VStack(spacing: Space.medium) {
-                    CatView(pose: .sleep).frame(width: 156)
-                    Text("All sorted").foregroundStyle(Color.secondaryInk)
-                }
+                CatNote("All sorted", .sleep)
             }
         }
         .navigationTitle("Review")

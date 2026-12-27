@@ -86,7 +86,10 @@ final class FriendsFlowTests: XCTestCase {
         capture("signed-out")
         apple.tap()
 
-        tap(app.buttons["adult-yes"])
+        XCTAssertTrue(app.buttons["adult-yes"].waitForExistence(timeout: 90))
+        capture("adult")
+        app.buttons["adult-yes"].tap()
+        capture("agreement")
         for words in ["Your photo", "The place and where you took the photo", "The time", "What you had", "What you paid", "Your cards", "Bank messages", "Your live location"] {
             XCTAssertTrue(app.staticTexts[words].waitForExistence(timeout: 90), words)
         }

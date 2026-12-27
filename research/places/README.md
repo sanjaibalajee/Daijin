@@ -188,6 +188,9 @@ Stop after each step with tests passing.
   - [x] A first launch with a city and places, the rules of conduct, a page that says one was signed out
   - [x] Fixed: earlier visits taken back by the wrong date, "free" handles that were refused, a cancelled request that
         locked for a week, a reported visit that stayed on screen
+  - [x] The cat across the app: scenes for the first launch and signing in, a drawing for every empty page, the invite code
+        on a card it holds, and Stamps as a page of a passport
+- [ ] The rest of the cat's drawings: waking, searching, eating, a better wave, small props
 - [ ] Left from the audit: a visit hidden after reports says "Not shared" to its owner and should say why
 - [ ] Later: Home and Lock Screen widget, neighbourhood scratch map, shared table, printed year book,
       front-and-back photo, Google sign-in, a Live Activity for the window

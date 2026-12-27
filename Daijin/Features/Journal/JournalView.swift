@@ -60,14 +60,10 @@ struct JournalView: View {
             #endif
             .overlay {
                 if let month, month.isEmpty {
-                    VStack(spacing: Space.medium) {
-                        CatView(pose: .sit).frame(width: 132)
-                        Text(month.isJournalEmpty ? "No visits yet" : "No visits this month")
-                            .foregroundStyle(Color.secondaryInk)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
+                    Group {
+                        if month.isJournalEmpty { CatNote("No visits yet", .cameraFirst, width: 220) } else { CatNote("No visits this month", .napping) }
                     }
-                    .padding(.horizontal, Space.page)
+                    .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("journal-empty")
                 }
             }
