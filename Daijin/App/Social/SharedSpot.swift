@@ -101,6 +101,14 @@ extension SocialModel {
         return app?.catalogue.place(id: id)?.placeID
     }
 
+    /// What goes on the user's list for this spot: a place they have, a starter
+    /// place, or a new one.
+    func keepable(_ spot: SharedSpot) -> Place? {
+        if let own = own(spot) { return own }
+        if spot.reference.provider == .seed, let id = spot.reference.providerPlaceID, let seed = app?.catalogue.place(id: id) { return seed.place(now: .now) }
+        return place(for: spot)
+    }
+
     /// The spot as a place of the user's own, for when they want to keep it.
     /// `nil` while nobody knows what it's called or where it is.
     func place(for spot: SharedSpot) -> Place? {

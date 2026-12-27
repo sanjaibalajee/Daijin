@@ -39,6 +39,7 @@ struct ReportSheet: View {
             }
         }
         .presentationDetents([.large])
+        .onDisappear { if isSent { Task { await app.social.reportClosed() } } }
         .presentsProblems()
     }
 

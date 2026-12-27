@@ -25,6 +25,17 @@ extension AppModel {
         }
     }
 
+    /// Takes a place off the "Want to go" list.
+    func noLongerWantToGo(_ id: Place.ID) async {
+        guard let journal else { return }
+        do {
+            try await journal.unsavePlace(id)
+            journalChanged()
+        } catch {
+            problem = "The place couldn’t be removed. Unlock your iPhone and try again."
+        }
+    }
+
     /// "Today 9:14 AM", "Tuesday 9:14 AM" within the week on screen, the date before that.
     func friendlyTime(_ date: Date) -> String {
         let time = date.formatted(date: .omitted, time: .shortened)

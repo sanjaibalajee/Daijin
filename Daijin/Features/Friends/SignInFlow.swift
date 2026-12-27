@@ -149,6 +149,8 @@ private struct Agreement: View {
                 Text("Friends see a visit two hours after it’s sent, never sooner.")
                 Text("Cafés, restaurants, bakeries and dessert places are shared. Other places stay with you unless you choose.")
                 Text("“Only me” keeps any visit to yourself.")
+                Text("Harassment, hate, nudity and violence aren’t allowed. A person reads every report, and whoever breaks this loses their account.")
+                    .accessibilityIdentifier("conduct")
             }
             .foregroundStyle(Color.secondaryInk)
             .fixedSize(horizontal: false, vertical: true)
@@ -195,6 +197,10 @@ private struct NameStep: View {
 final class ProfileForm {
     enum Check: Equatable {
         case none, asking, free, taken
+        /// Too short for the server, or a word it doesn't take, in the handle alone.
+        case notAllowed
+        /// Changed within the last thirty days.
+        case tooSoon
         /// The server's list of words said no, to the handle or to the name.
         case refused
         case unreachable
@@ -219,7 +225,7 @@ final class ProfileForm {
     private var cleanName: String { name.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
     var canSave: Bool {
-        !cleanName.isEmpty && Self.handleLength.contains(handle.count) && check != .taken && check != .refused && !isSaving
+        !cleanName.isEmpty && Self.handleLength.contains(handle.count) && ![.taken, .refused, .notAllowed, .tooSoon].contains(check) && !isSaving
     }
 
     /// Small letters, digits and underscores are all a handle can be.
@@ -237,8 +243,15 @@ final class ProfileForm {
         do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
         let asked = handle
         do {
-            let isTaken = try await social.isTaken(asked)
-            if asked == handle, !Task.isCancelled { check = isTaken ? .taken : .free }
+            let status = try await social.status(of: asked)
+            guard asked == handle, !Task.isCancelled else { return }
+            check = switch status {
+            case .free: .free
+            case .taken: .taken
+            case .notAllowed: .notAllowed
+            case .tooSoon: .tooSoon
+            case .yours: .none
+            }
         } catch {
             if asked == handle, !Task.isCancelled { check = .unreachable }
         }
@@ -320,7 +333,8 @@ struct ProfileFields: View {
     private var symbol: String? {
         switch form.check {
         case .free: "checkmark"
-        case .taken, .refused: "xmark"
+        case .taken, .refused, .notAllowed: "xmark"
+        case .tooSoon: "clock"
         case .unreachable: "wifi.slash"
         case .none, .asking: nil
         }
@@ -330,6 +344,8 @@ struct ProfileFields: View {
         switch form.check {
         case .free: "@\(form.handle) is free"
         case .taken: "@\(form.handle) is taken"
+        case .notAllowed: "@\(form.handle) isn’t allowed"
+        case .tooSoon: "A handle can change once in 30 days"
         case .refused: "Daijin doesn’t allow a word in that name or handle"
         case .unreachable: "Daijin couldn’t reach the server. Try again."
         case .asking: "Checking"

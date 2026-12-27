@@ -196,6 +196,7 @@ final class GuidanceFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_NUDGE_SOON"] = "1"
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         tap(app.buttons["add-entry"])
         tap(app.textFields["amount"])
         app.textFields["amount"].typeText("123")

@@ -23,7 +23,7 @@ struct BothBeenHere: View {
         VStack(spacing: 0) {
             if !companions.isEmpty {
                 HStack(spacing: Space.row) {
-                    PersonMarks(names: companions.map(\.profile.displayName))
+                    PersonMarks(companions.map(\.profile))
                     Text(words).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)

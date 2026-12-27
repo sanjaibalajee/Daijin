@@ -41,15 +41,21 @@ struct FeedView: View {
         .overlay {
             if social.weeks.isEmpty, social.me != nil {
                 VStack(spacing: Space.medium) {
-                    CatView().frame(width: 132)
-                    Text(social.friends.isEmpty ? "No friends here yet" : "Nothing from friends yet").foregroundStyle(Color.secondaryInk)
+                    // With nobody here yet, the page is the way to get somebody.
+                    if social.friends.isEmpty { InviteCard() } else { CatView().frame(width: 132) }
+                    Text(waiting).foregroundStyle(Color.secondaryInk).multilineTextAlignment(.center)
                 }
+                .padding(.horizontal, Space.page)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("feed-empty")
             }
         }
         .bottomAction(floats: true) {
             if social.friends.isEmpty, social.me != nil {
-                WideButton("Find friends") { path.append(.people) }.accessibilityIdentifier("find-friends")
+                VStack(spacing: Space.small) {
+                    WideButton("Find friends") { path.append(.people) }.accessibilityIdentifier("find-friends")
+                    InviteLink(isQuiet: true)
+                }
             }
         }
         .refreshable { await social.refresh() }
@@ -57,6 +63,12 @@ struct FeedView: View {
         .scrollPosition($scroll)
         #endif
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                // A bar button drops its accessibility value, so the name says it.
+                let new = social.news.newActivityCount
+                Button(new > 0 ? "Activity, \(new) new" : "Activity", systemImage: new > 0 ? "bell.badge" : "bell") { path.append(.activity) }
+                    .accessibilityIdentifier("friends-activity")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("People", systemImage: "person.badge.plus") { path.append(.people) }
                     .accessibilityIdentifier("friends-people")
@@ -73,6 +85,13 @@ struct FeedView: View {
         .sheet(item: $reported) { ReportSheet(profile: $0.author, visit: $0.visit) }
         .sheet(item: $spotShown) { SpotSheet(spot: $0) }
         #endif
+    }
+
+    private var waiting: String {
+        let social = app.social
+        if !social.friends.isEmpty { return "Nothing from friends yet" }
+        let asked = social.outgoing.map(\.profile.firstName)
+        return asked.isEmpty ? "Friends scan this to find you" : "Waiting for \(asked.formatted(.list(type: .and)))"
     }
 
     private var allItems: [FeedItem] { app.social.weeks.flatMap(\.items) }
@@ -125,7 +144,7 @@ private struct RequestLine: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: Space.row) {
-                PersonMark(first.displayName)
+                PersonMark(first.displayName, picture: first.avatarPath)
                 Text(count == 1 ? "\(first.displayName) wants to be friends" : "\(count) people want to be friends")
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)

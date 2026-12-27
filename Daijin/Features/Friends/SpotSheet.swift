@@ -44,7 +44,7 @@ struct SpotSheet: View {
                         .disabled(isSaved || !facts.isNamed)
                         .accessibilityValue(isSaved ? "Saved" : "Not saved")
                         .accessibilityIdentifier("spot-save")
-                        Button { directions(to: coordinate, name: facts.name) } label: {
+                        Button { MapDirections.open(coordinate, name: facts.name) } label: {
                             Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond")
                                 .frame(maxWidth: .infinity, minHeight: Row.target - 14)
                         }
@@ -73,17 +73,6 @@ struct SpotSheet: View {
         // Solid: glass over a photo takes on its colors.
         .presentationBackground(Color.ground)
         .presentsProblems()
-    }
-
-    private func directions(to coordinate: Coordinate, name: String) {
-        let item: MKMapItem
-        if #available(iOS 26, *) {
-            item = MKMapItem(location: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude), address: nil)
-        } else {
-            item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate.location))
-        }
-        item.name = name
-        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDefault])
     }
 }
 

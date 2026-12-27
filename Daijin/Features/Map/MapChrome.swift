@@ -17,7 +17,7 @@ struct MapChrome: View {
             top
             Spacer(minLength: Space.medium)
             // A place's sheet takes the bottom of the screen.
-            if map.sheet != .place {
+            if map.sheet != .place, map.sheet != .round {
                 bottom.fades()
             }
         }
@@ -26,7 +26,7 @@ struct MapChrome: View {
         // Controls on a map stay the size of a bar's: beyond this they would
         // cover it. Held down, each shows itself large.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .motion(Motion.fade, value: map.sheet == .place)
+        .motion(Motion.fade, value: map.sheet == .place || map.sheet == .round)
     }
 
     // MARK: - Top
@@ -77,17 +77,19 @@ struct MapChrome: View {
 
     private var bottom: some View {
         HStack(alignment: .bottom, spacing: Space.medium) {
-            if let window = app.capture.strip {
-                // A payment's half hour takes the week's place while it runs.
-                CaptureStrip(window: window)
-                    .padding(.bottom, (Self.captureSide - Row.target) / 2)
-                    .fades()
-            } else if let week = map.week {
-                WeekStrip(week: week) { app.tab = .journal }
-                    // In line with the middle of the capture button.
-                    .padding(.bottom, (Self.captureSide - Row.target) / 2)
-                    .fades()
+            VStack(alignment: .leading, spacing: Space.small) {
+                if !app.round.stops.isEmpty {
+                    RoundStrip(stops: app.round.stops) { map.beginRound() }.fades()
+                }
+                if let window = app.capture.strip {
+                    // A payment's half hour takes the week's place while it runs.
+                    CaptureStrip(window: window).fades()
+                } else if let week = map.week {
+                    WeekStrip(week: week) { app.tab = .journal }.fades()
+                }
             }
+            // In line with the middle of the capture button.
+            .padding(.bottom, (Self.captureSide - Row.target) / 2)
             Spacer(minLength: 0)
             VStack(spacing: Space.row) {
                 GlassCircle("Show where I am", symbol: map.isOnUser ? "location.fill" : "location", action: locate)
@@ -107,6 +109,7 @@ struct MapChrome: View {
             }
         }
         .motion(Motion.fade, value: map.week)
+        .motion(Motion.fade, value: app.round.stops)
         .motion(Motion.fade, value: app.capture.strip?.sourceItemID)
     }
 }

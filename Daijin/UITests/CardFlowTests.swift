@@ -199,6 +199,7 @@ final class CardFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_FAKE_GMAIL"] = name
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         tap(app.buttons["settings"])
         tap(app.buttons["sources"])
         tap(app.buttons["gmail"])

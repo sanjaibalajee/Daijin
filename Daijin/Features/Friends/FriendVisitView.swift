@@ -10,6 +10,7 @@ struct FriendVisitView: View {
     /// Opens the photo.
     var open: () -> Void
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var spotShown: SharedSpot?
 
     var body: some View {
@@ -19,7 +20,7 @@ struct FriendVisitView: View {
             HStack(spacing: Space.small) {
                 Button(action: openAuthor) {
                     HStack(spacing: Space.row) {
-                        PersonMark(item.author.displayName)
+                        PersonMark(item.author.displayName, picture: item.author.avatarPath)
                         Text(item.author.displayName).fontWeight(.semibold).multilineTextAlignment(.leading)
                     }
                     .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
@@ -36,18 +37,18 @@ struct FriendVisitView: View {
                     .accessibilityHint("Opens the photo")
                     .accessibilityIdentifier("friend-photo")
             }
-            HStack(alignment: .top, spacing: Space.small) {
+            let line = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small)) : AnyLayout(HStackLayout(alignment: .top, spacing: Space.small))
+            line {
                 Button { if !app.showOnMap(spot) { spotShown = spot } } label: {
                     VisitLines(name: facts.name, time: app.friendlyTime(item.visit.visitedAt), detail: [item.visit.note, facts.area])
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityHint("Shows the place on the map")
                 .accessibilityIdentifier("friend-visit")
-                PawButton(isOn: item.isPawedByMe, name: "\(item.author.firstName)’s visit to \(facts.name)") { isOn in
-                    Task { await app.social.setPaw(isOn, on: item.id) }
-                }
+                VisitActions(item: item, place: facts.name)
                 // The drawing ends where the photo does, and stands beside the first line.
-                .padding(.trailing, -9)
+                .padding(typeSize.isAccessibilitySize ? .leading : .trailing, -9)
                 .padding(.top, -3)
             }
         }

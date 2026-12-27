@@ -28,7 +28,12 @@ Launch cities: Chennai and Bengaluru.
 | Amounts | Stay on this iPhone. What is sent to the server has no amount field at all, and a test proves it. Beside a photo an amount is small, gray, whole rupees and last. |
 | Totals | "Spent here" and every recap figure come from `SpendingLedger`, the same query as Money. |
 | Sharing | Past visits only, never live location. A visit goes to the server soon after Keep, and the server holds it back from friends for two hours after it first had it and its photo, whatever time the phone gave. At an Apple place it carries where the photo was taken; the agreement at sign-in says so. Only cafés, restaurants, bakeries and dessert places share by default; bars, breweries and any place of no known kind are "Only me" unless changed. Each visit has an "Only me" switch. A deleted visit leaves friends once its Undo is gone. Taken back on one phone, it stays taken back on the others until the user shares it again. One limit: a phone that was signed out at the time never heard of it, and answering "Share them" there at the next sign-in shares it again. |
-| Friends | Mutual, by handle. An invite link needs the public page first (below). No contacts upload. Paw reaction only, no comments, no public feed. |
+| Friends | Mutual, by handle. By code: `daijin://add/<handle>` as a QR code, which opens that person and asks nobody. A link people can tap in a chat needs the public page first (below). No contacts upload, and nobody is suggested. No comments, no public feed. |
+| Reactions | Two on a friend's visit. A paw says "nice". "Want to go" puts the place on the user's own list and tells the friend. |
+| Every day | **Today's round**, a strip above the week: friends' new visits, a photo from this day a month or a year ago, then the cat's pick, one place the user hasn't been to. The map flies from stop to stop. Over in half a minute, then gone until tomorrow. It works with no friends at all. The pick is worked out on the iPhone a week ahead (`PickPlan`), from friends' places, "Want to go" and starter places. |
+| Reminders about it | Off until turned on: the daily pick at a time the user sets, and what friends did, which the app looks for in the background when iOS lets it. Real push needs the Apple membership. |
+| First launch | Three taps: a city, a few places to tick, the map. A ticked place is "Want to go", never a made-up visit. |
+| Handles | One change is free, then one in 30 days. A handle given up is held for 90 days for the one who had it. |
 | Sign-in | Sign in with Apple, asked for when the user opens Friends, never at first launch. The map, journal and money work signed out. 18+ and a plain list of what is uploaded. |
 | Backend | Supabase in Mumbai: Postgres with row rules, Auth, Storage, a few functions. No Realtime. The phone stays local-first. |
 | Rewards | A stamp for a first visit and one for the fifth. No streaks, no daily alarm, no "you missed it". |
@@ -91,7 +96,9 @@ while scrolling, tab changes, the map while a finger is on it, anything looping 
   A switch between feed and a three-column grid. A photo opens full screen on black. The month's recap opens from the heading.
 - **Money.** Home as it is, with Review as a row and Activity behind "Latest".
 - **Profile.** From the map: the name friends know (once signed in), city, counts, then Settings as it is, plus "Amounts: only you".
-- **Friends** (with sign-in). Friends' visits grouped by week, a photo with name above and no amount. "You've both been here"
+- **Round.** A low sheet over the map: photo, friend, place and time, the two reactions, "Next". The last stop is the pick, with
+  the cat, "Want to go", directions, and the switch for its reminder.
+- **Friends** (with sign-in). The bell opens what friends did, new things first. With no friends yet the page is the user's code. Friends' visits grouped by week, a photo with name above and no amount. "You've both been here"
   on a place. Requests, handle search, block and report.
 
 ## Data
@@ -175,7 +182,14 @@ Stop after each step with tests passing.
   - [x] "Keep them to myself" takes back earlier shares when someone signs in again
   - [x] Shares still to be taken back are forgotten when everything is erased offline
   - [x] A second phone tells the server today's date for the agreement, not the day it was given
-- [ ] Later: Home and Lock Screen widget, "a year ago today", neighbourhood scratch map, shared table, printed year book,
+- [x] Friends, made better (December 2026):
+  - [x] The daily round, its reminder, and notices of what friends did
+  - [x] "Want to go" as a second reaction, the activity list, profile pictures, the invite code
+  - [x] A first launch with a city and places, the rules of conduct, a page that says one was signed out
+  - [x] Fixed: earlier visits taken back by the wrong date, "free" handles that were refused, a cancelled request that
+        locked for a week, a reported visit that stayed on screen
+- [ ] Left from the audit: a visit hidden after reports says "Not shared" to its owner and should say why
+- [ ] Later: Home and Lock Screen widget, neighbourhood scratch map, shared table, printed year book,
       front-and-back photo, Google sign-in, a Live Activity for the window
 
 For the owner to decide:

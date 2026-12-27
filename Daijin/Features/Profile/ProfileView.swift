@@ -26,6 +26,19 @@ struct ProfileView: View {
         NavigationStack {
             Page {
                 header
+                // The way to the account on the Friends tab, for whoever has one.
+                if !app.social.handle.isEmpty {
+                    Button {
+                        dismiss()
+                        app.social.wantsAccount = true
+                        app.tab = .friends
+                    } label: {
+                        FigureRow(name: "Friends", figure: "@\(app.social.handle)", icon: "person.2")
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("profile-friends")
+                }
                 NavigationLink {
                     StampsView { dismiss() }
                 } label: {
@@ -82,7 +95,7 @@ struct ProfileView: View {
                     .background(Color.surfaceRaised, in: .circle)
                     .accessibilityHidden(true)
             } else {
-                PersonMark(name, side: 64)
+                PersonMark(name, picture: app.social.picture, side: 64)
             }
             VStack(alignment: .leading, spacing: 2) {
                 let home = (counts?.city ?? city).name

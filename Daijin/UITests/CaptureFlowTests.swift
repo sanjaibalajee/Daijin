@@ -459,6 +459,7 @@ final class CaptureFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_FAKE_LOCATION"] = location
         app.launch()
         tap(app.buttons["start-personal"], line: line)
+        tap(app.buttons["start-open"], line: line)
     }
 
     private func turnOnApplePay() {

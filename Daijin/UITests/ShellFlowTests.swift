@@ -42,6 +42,7 @@ final class ShellFlowTests: XCTestCase {
     func testAFirstStartOpensOnTheMapAndTheArgumentPicksATab() {
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         XCTAssertTrue(app.mapTab.waitForExistence(timeout: 90))
         XCTAssertTrue(app.hasInFront("Map"))
 
@@ -82,6 +83,7 @@ final class ShellFlowTests: XCTestCase {
     func testJournalIsEmptyInAFreshLedger() {
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         tap(app.journalTab)
         XCTAssertTrue(app.staticTexts["No visits yet"].waitForExistence(timeout: 90))
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "visit").firstMatch.exists)
@@ -123,6 +125,7 @@ final class ShellFlowTests: XCTestCase {
         app.opensOnMoney()
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         tap(app.buttons["add-entry"])
         let amount = app.textFields["amount"]
         XCTAssertTrue(amount.waitForExistence(timeout: 90))

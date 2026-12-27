@@ -6,6 +6,10 @@ enum FriendsRoute: Hashable {
     case people
     case person(SocialProfile)
     case account
+    /// What friends did.
+    case activity
+    /// The user's own code.
+    case invite
     /// The user's own visits as friends see them.
     case shares
     case blocked
@@ -18,6 +22,13 @@ enum FriendsRoute: Hashable {
 struct FriendsView: View {
     @Environment(AppModel.self) private var app
     @State private var path: [FriendsRoute] = []
+
+    /// What another part of the app wants shown here.
+    private struct Asked: Equatable {
+        var isReady: Bool
+        var invited: String?
+        var wantsAccount: Bool
+    }
 
     var body: some View {
         let social = app.social
@@ -34,6 +45,8 @@ struct FriendsView: View {
                     case .people: PeopleView()
                     case .person(let profile): PersonView(profile: profile)
                     case .account: FriendsAccountView()
+                    case .activity: FriendActivityView()
+                    case .invite: InvitePage()
                     case .shares: OwnSharesView()
                     case .blocked: BlockedView()
                     case .agreement: AgreementPage()
@@ -42,9 +55,22 @@ struct FriendsView: View {
         }
         .onChange(of: social.phase) { _, phase in if phase != .ready { path = [] } }
         .fullScreenCover(isPresented: Binding { social.setup != nil } set: { _ in }) { SignInFlow() }
+        .task(id: Asked(isReady: social.phase == .ready && social.setup == nil, invited: social.invited, wantsAccount: social.wantsAccount)) {
+            guard social.phase == .ready, social.setup == nil else { return }
+            if social.wantsAccount {
+                social.wantsAccount = false
+                path = [.account]
+            }
+            if let person = await social.openInvited() { path = [.people, .person(person)] }
+        }
         #if DEBUG
         .task(id: social.phase) { path = await FriendsDebug.path(app) ?? path }
         #endif
+    }
+
+    private var signedOutLine: String {
+        if !app.social.isSample, let invited = app.social.invited { return "Sign in to add @\(invited)" }
+        return app.social.wasSignedOut ? "You were signed out. Sign in to see your friends again." : "See where your friends eat"
     }
 
     @ViewBuilder
@@ -55,7 +81,7 @@ struct FriendsView: View {
             // Without a server there is no tab to see this on.
             Color.ground.ignoresSafeArea()
         case .signedOut:
-            CatPage(line: "See where your friends eat") {
+            CatPage(line: signedOutLine) {
                 if social.isSigningIn {
                     ProgressView().frame(height: AppleButton.height)
                 } else {
@@ -64,8 +90,7 @@ struct FriendsView: View {
             }
         case .unfinished:
             CatPage(line: "A few questions are left") {
-                WideButton("Continue") { Task { await social.continueSetup() } }
-                    .accessibilityIdentifier("setup-continue")
+                UnfinishedActions()
             }
         case .unreachable:
             CatPage(line: "Daijin couldn’t reach the server", pose: .sleep) {
@@ -73,6 +98,29 @@ struct FriendsView: View {
             }
         case .ready:
             FeedView(path: $path)
+        }
+    }
+}
+
+/// Going on with a sign-in that stopped halfway, and the ways out of it.
+private struct UnfinishedActions: View {
+    @Environment(AppModel.self) private var app
+    @State private var isDeleting = false
+
+    var body: some View {
+        VStack(spacing: Space.small) {
+            WideButton("Continue") { Task { await app.social.continueSetup() } }
+                .accessibilityIdentifier("setup-continue")
+            HStack {
+                QuietButton("Sign out") { Task { await app.social.signOut() } }
+                QuietButton("Delete account") { isDeleting = true }
+                    .foregroundStyle(.red)
+                    .confirmationDialog("Delete your account?", isPresented: $isDeleting, titleVisibility: .visible) {
+                        Button("Delete account", role: .destructive) { Task { await app.social.deleteAccount() } }
+                    } message: {
+                        Text("Removes everything of yours on the server. Your journal and your money stay on this iPhone. This can’t be undone.")
+                    }
+            }
         }
     }
 }

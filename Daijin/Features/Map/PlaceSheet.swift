@@ -241,7 +241,7 @@ private struct PlaceCard: View {
             .accessibilityValue(isSaved ? "Saved" : "Not saved")
             .accessibilityAddTraits(isSaved ? .isSelected : [])
             .accessibilityIdentifier("place-save")
-            Button { directions() } label: {
+            Button { MapDirections.open(place.coordinate, name: place.name) } label: {
                 Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond")
                     .frame(maxWidth: .infinity, minHeight: Row.target - 14)
             }
@@ -367,17 +367,6 @@ private struct PlaceCard: View {
         } catch {
             app.problem = "The place couldn’t be saved. Unlock your iPhone and try again."
         }
-    }
-
-    private func directions() {
-        let item: MKMapItem
-        if #available(iOS 26, *) {
-            item = MKMapItem(location: CLLocation(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude), address: nil)
-        } else {
-            item = MKMapItem(placemark: MKPlacemark(coordinate: place.coordinate.location))
-        }
-        item.name = place.name
-        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDefault])
     }
 
     #if DEBUG

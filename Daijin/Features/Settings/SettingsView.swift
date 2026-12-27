@@ -43,6 +43,8 @@ struct SettingsRows: View {
         .accessibilityIdentifier("sources")
         // It is about the user's own week, never the sample's.
         if !model.isDemo {
+            NavigationLink("Daily pick") { PickReminderView() }
+                .accessibilityIdentifier("pick-reminder")
             NavigationLink("Weekly reminder") { NudgeView() }
                 .accessibilityIdentifier("weekly-reminder")
             NavigationLink("Bill reminder") { DueReminderView() }

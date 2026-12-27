@@ -49,6 +49,7 @@ final class MapFlowTests: XCTestCase {
     func testAFreshMapShowsStarterPlacesOnly() {
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         XCTAssertTrue(map.waitForExistence(timeout: 90))
         XCTAssertEqual(map.label, "Map of Chennai")
         XCTAssertTrue(pins.firstMatch.waitForExistence(timeout: 90))
@@ -126,6 +127,7 @@ final class MapFlowTests: XCTestCase {
     func testSavingAStarterPlaceKeepsIt() {
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         tap(app.buttons["map-search"])
         type("pumpkin")
         XCTAssertTrue(result("Pumpkin Tales").waitForExistence(timeout: 90))
@@ -193,6 +195,7 @@ final class MapFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_FAKE_LOCATION"] = "12.9716,77.5946"
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         XCTAssertTrue(map.waitForExistence(timeout: 90))
         XCTAssertEqual(map.label, "Map of Bengaluru")
         XCTAssertEqual(app.buttons["map-city"].label, "City, Bengaluru")
@@ -202,6 +205,51 @@ final class MapFlowTests: XCTestCase {
         XCTAssertEqual(map.label, "Map of Bengaluru")
         XCTAssertTrue(pins.firstMatch.waitForExistence(timeout: 90))
         capture("located")
+    }
+
+    /// Friends' new visits, then the cat's pick. Looked at once, the strip is gone for the day.
+    func testTodaysRoundGoesFromStopToStopAndIsOver() {
+        opensSample()
+        let strip = app.buttons["round-strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 90))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '6 new from friends'"), object: strip)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 60), .completed, strip.label)
+        strip.tap()
+        let place = app.staticTexts["round-place"], next = app.buttons["round-next"]
+        XCTAssertTrue(place.waitForExistence(timeout: 90))
+        var seen: [String] = []
+        while next.label == "Next", seen.count < 12 {
+            seen.append(place.label)
+            next.tap()
+        }
+        XCTAssertGreaterThanOrEqual(seen.count, 6)
+        XCTAssertTrue(app.staticTexts["Today’s pick"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["round-save"].exists)
+        capture("round-pick")
+        next.tap()
+        XCTAssertTrue(place.waitForNonExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["week-strip"].waitForExistence(timeout: 90))
+        XCTAssertFalse(strip.exists)
+    }
+
+    /// Ticked on the first launch, a place is on the user's map and never a visit.
+    func testTheFirstPlacesAreOnTheMap() {
+        app.launch()
+        tap(app.buttons["start-personal"])
+        let places = app.buttons.matching(identifier: "start-place")
+        XCTAssertTrue(places.firstMatch.waitForExistence(timeout: 90))
+        places.element(boundBy: 0).tap()
+        places.element(boundBy: 1).tap()
+        XCTAssertEqual(app.buttons["start-open"].label, "Add 2 to my map")
+        capture("first-places")
+        tap(app.buttons["start-open"])
+        XCTAssertTrue(app.buttons["round-strip"].waitForExistence(timeout: 90))
+        capture("first-map")
+        tap(app.buttons["map-profile"])
+        let saved = app.descendants(matching: .any)["profile-saved"].firstMatch
+        let two = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Want to go, 2'"), object: saved)
+        XCTAssertEqual(XCTWaiter.wait(for: [two], timeout: 60), .completed, saved.label)
+        XCTAssertTrue(app.descendants(matching: .any)["profile-header"].label.contains("No visits yet"))
     }
 
     /// The journal's count and the ledger's money for the week, and the way to Journal.

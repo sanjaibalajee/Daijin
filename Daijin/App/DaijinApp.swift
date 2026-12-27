@@ -1,4 +1,5 @@
 import AppIntents
+import DaijinCore
 import GoogleSignIn
 import SwiftUI
 
@@ -41,7 +42,14 @@ struct DaijinApp: App {
             RootView()
                 .environment(model)
                 .tint(.primary)
-                .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
+                .onOpenURL { url in
+                    if let invite = FriendInvite(url) { model.social.take(invite) } else { GIDSignIn.sharedInstance.handle(url) }
+                }
+        }
+        .backgroundTask(.appRefresh(FriendNotices.task)) {
+            // Asked for again first: each request is good for one look.
+            await model.social.notices.schedule()
+            await model.social.refreshInBackground()
         }
     }
 }

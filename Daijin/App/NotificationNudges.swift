@@ -151,6 +151,11 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
             } else if NotificationDues.isDue(identifier) {
                 app?.tab = .money
                 app?.wantsBills = true
+            } else if PickReminder.isPick(identifier) {
+                app?.tab = .map
+                app?.wantsRound = true
+            } else if FriendNotices.isFriends(identifier) {
+                app?.tab = .friends
             }
         }
         completionHandler()

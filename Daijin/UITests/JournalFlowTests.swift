@@ -99,6 +99,7 @@ final class JournalFlowTests: XCTestCase {
     func testAFreshJournalShowsTheCatAndOneLine() {
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         tap(app.journalTab)
         XCTAssertTrue(app.staticTexts["No visits yet"].waitForExistence(timeout: 90))
         XCTAssertTrue(app.staticTexts["journal-month"].exists)

@@ -1,0 +1,97 @@
+import BackgroundTasks
+import DaijinCore
+import Observation
+import UIKit
+@preconcurrency import UserNotifications
+
+/// Says on the lock screen what friends did while Daijin was closed: who asks,
+/// who left a paw or wants to go, and who was somewhere new. Off until the
+/// user turns it on.
+///
+/// Nothing is pushed: iOS lets the app look now and then, and it looks. No
+/// notice ever has an amount, because nothing about friends has one.
+@Observable
+final class FriendNotices: ReminderDelivery {
+    static let task = "com.sanjaibalajee.daijin.friends"
+    private nonisolated static let prefix = "friends-"
+    private static let onKey = "social.notices"
+    private static let toldKey = "social.told"
+
+    private(set) var isOn: Bool
+    /// iOS doesn't let Daijin notify, although the user wants it to.
+    private(set) var isBlocked = false
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        isOn = defaults.bool(forKey: Self.onKey)
+    }
+
+    func set(_ wanted: Bool) async {
+        if wanted {
+            isBlocked = await !requestPermission()
+            guard !isBlocked else { return }
+        }
+        isOn = wanted
+        defaults.set(wanted, forKey: Self.onKey)
+        if !wanted { forgetScheduled() }
+    }
+
+    /// Signed out: the next person decides for themselves.
+    func forget() {
+        isOn = false
+        for key in [Self.onKey, Self.toldKey] { defaults.removeObject(forKey: key) }
+        forgetScheduled()
+        clearDelivered()
+    }
+
+    private func forgetScheduled() {
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.task)
+    }
+
+    /// Asks iOS for a moment later on. It decides when, and whether.
+    func schedule() {
+        guard isOn else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.task)
+        request.earliestBeginDate = .now + 45 * 60
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    /// Looks at what is new. With the app in front it is only noted as known;
+    /// behind, it is said once.
+    func follow(requests: [FriendRequest], activity: [SocialActivity], visits: [FeedItem]) async {
+        var news: [(id: String, words: String)] = requests.map { ("ask.\($0.id.rawValue)", "\($0.profile.firstName) wants to be friends") }
+        news += activity.filter(\.isNew).map { ($0.id, $0.sentence) }
+        news += visits.map { ("visit.\($0.id.rawValue)", "\($0.author.firstName) was somewhere to eat") }
+        let told = Set(defaults.stringArray(forKey: Self.toldKey) ?? [])
+        // Only what still counts as new is remembered, so the list stays short.
+        defaults.set(news.map(\.id), forKey: Self.toldKey)
+        let untold = news.filter { !told.contains($0.id) }
+        guard isOn, !untold.isEmpty, UIApplication.shared.applicationState == .background else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Daijin"
+        // One notice for all of it, however much there was.
+        content.body = untold.count == 1 ? untold[0].words : "\(untold.count) new things from friends"
+        content.sound = .default
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: Self.prefix + "news", content: content, trigger: nil))
+    }
+
+    func clearDelivered() {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.prefix + "news"])
+    }
+
+    nonisolated static func isFriends(_ identifier: String) -> Bool { identifier.hasPrefix(prefix) }
+}
+
+extension SocialActivity {
+    /// "Asha wants to go to Kaapi Kadai", with the place where it is known.
+    func sentence(at place: String?) -> String {
+        switch kind {
+        case .paw: "\(profile.firstName) left a paw" + (place.map { " at \($0)" } ?? "")
+        case .want: place.map { "\(profile.firstName) wants to go to \($0)" } ?? "\(profile.firstName) wants to go where you went"
+        case .friend: "You and \(profile.firstName) are friends"
+        }
+    }
+
+    var sentence: String { sentence(at: nil) }
+}

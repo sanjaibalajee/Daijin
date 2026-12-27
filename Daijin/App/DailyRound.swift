@@ -1,0 +1,183 @@
+import DaijinCore
+import Foundation
+import Observation
+
+/// What the map has to show today, one stop after another: friends' new
+/// visits, a photo from this day in an earlier month, and one place the user
+/// hasn't been to, picked by the cat.
+///
+/// It is over in half a minute and then leaves the map alone until tomorrow.
+/// A day nobody looked at is never mentioned.
+@Observable
+final class DailyRound {
+    enum Stop: Identifiable, Equatable {
+        case visit(FeedItem)
+        case memory(Visit, Place, ago: String)
+        case pick(Place)
+
+        var id: String {
+            switch self {
+            case .visit(let item): "visit.\(item.id.rawValue)"
+            case .memory(let visit, _, _): "memory.\(visit.id.rawValue)"
+            case .pick(let place): "pick.\(place.id.rawValue)"
+            }
+        }
+    }
+
+    /// What is left of today.
+    private(set) var stops: [Stop] = []
+    /// The round on screen, which news arriving meanwhile doesn't change.
+    private(set) var running: [Stop] = []
+    private(set) var index = 0
+
+    @ObservationIgnored private weak var app: AppModel?
+    @ObservationIgnored private let defaults: UserDefaults
+    let reminder: PickReminder
+    /// The sample's day, kept only while the app runs.
+    @ObservationIgnored private var sample = Saved()
+
+    /// The ledger whose day was read. Until then nobody knows what there is.
+    private(set) var loaded: LedgerKind?
+
+    private static let key = "dailyRound"
+    /// More than this is a feed, and there is one.
+    private static let mostVisits = 6
+
+    private struct Saved: Codable {
+        var plan = PickPlan()
+        var city: City?
+        /// The day whose memory and pick were looked at.
+        var doneOn: Date?
+    }
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        reminder = PickReminder(defaults: defaults)
+    }
+
+    func attach(to app: AppModel) { self.app = app }
+
+    var current: Stop? { running.indices.contains(index) ? running[index] : nil }
+    var isLast: Bool { index >= running.count - 1 }
+
+    // MARK: - What there is
+
+    func load() async {
+        guard let app, let journal = app.journal, !app.catalogue.places.isEmpty else { return }
+        // Without friends' places the week would lose the days they gave it.
+        guard !(app.social.isOffered && app.social.phase == .opening) else { return }
+        let now = app.now, calendar = app.calendar
+        do {
+            let pins = try await journal.mapPins(), visits = try await journal.visits()
+            let last = try await journal.lastVisit(asOf: now)
+            guard !Task.isCancelled, journal.kind == app.ledger else { return }
+            let city = last?.place.city ?? app.chosenCity ?? app.locator.lastKnown.flatMap { City.nearest(to: $0) } ?? .chennai
+
+            // Where the user hasn't been, in the city they are at home in.
+            var known: [Place.ID: Place] = [:]
+            var candidates: [PickCandidate] = []
+            let been = Set(pins.filter { $0.visitCount > 0 }.map(\.id))
+            func add(_ place: Place, _ reason: PickCandidate.Reason) {
+                guard known[place.id] == nil, City.containing(place.coordinate) == city else { return }
+                known[place.id] = place
+                if !been.contains(place.id) { candidates.append(PickCandidate(place.id, reason)) }
+            }
+            for item in app.social.weeks.flatMap(\.items) {
+                let spot = SharedSpot(item)
+                // What Apple calls a place is never written down, and a reminder would be.
+                guard spot.appleID == nil || app.social.own(spot) != nil else { continue }
+                if let place = app.social.keepable(spot) { add(place, .friend) }
+            }
+            for pin in pins { add(pin.place, .saved) }
+            for seed in app.catalogue.places where seed.city == city && !seed.isChain && seed.score >= 40 { add(seed.place(now: now), .starter) }
+
+            var saved = saved(app)
+            if saved.city != city {
+                saved.plan.startOver()
+                saved.city = city
+            }
+            saved.plan.extend(from: candidates, now: now, calendar: calendar)
+            save(saved, app)
+
+            var stops = app.social.newVisits.prefix(Self.mostVisits).map(Stop.visit)
+            let isDone = saved.doneOn.map { calendar.isDate($0, inSameDayAs: now) } ?? false
+            if !isDone {
+                let places = Dictionary(pins.map { ($0.id, $0.place) }, uniquingKeysWith: { first, _ in first })
+                if let memory = Self.memory(in: visits, places: places, now: now, calendar: calendar) { stops.append(memory) }
+                if let pick = saved.plan.pick(on: now, calendar: calendar).flatMap({ known[$0] }) { stops.append(.pick(pick)) }
+            }
+            self.stops = stops
+            loaded = journal.kind
+            if !app.isDemo {
+                let coming = saved.plan.days.filter { !isDone || !calendar.isDate($0.date, inSameDayAs: now) }.compactMap { day in known[day.place].map { (day.date, $0.name) } }
+                await reminder.follow(coming, calendar: calendar)
+            }
+        } catch {
+            // The map says what is wrong with the journal. The round waits.
+        }
+    }
+
+    /// A photo from this day a month, a quarter, half a year or a year ago: the oldest there is.
+    static func memory(in visits: [Visit], places: [Place.ID: Place], now: Date, calendar: Calendar) -> Stop? {
+        for (months, words) in [(12, "A year ago"), (6, "6 months ago"), (3, "3 months ago"), (1, "A month ago")] {
+            guard let day = calendar.date(byAdding: .month, value: -months, to: now) else { continue }
+            let there = visits.filter { $0.moment != nil && calendar.isDate($0.startedAt, inSameDayAs: day) }
+            if let visit = there.max(by: { $0.startedAt < $1.startedAt }), let place = visit.placeID.flatMap({ places[$0] }) {
+                return .memory(visit, place, ago: words)
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Going round
+
+    func begin() {
+        running = stops
+        index = 0
+    }
+
+    /// Goes on to the next stop. `false` when that was the last one.
+    func next() -> Bool {
+        guard index + 1 < running.count else { return false }
+        index += 1
+        return true
+    }
+
+    /// The sheet went, at the end or before it. What was seen is seen.
+    func end() async {
+        guard let app, !running.isEmpty else { return }
+        let seen = running.prefix(index + 1), reachedEnd = isLast
+        running = []
+        index = 0
+        let left = stops.filter { stop in !seen.contains { $0.id == stop.id } }
+        if reachedEnd {
+            var saved = saved(app)
+            saved.doneOn = app.now
+            save(saved, app)
+        }
+        stops = left
+        // Oldest first, so what was seen is everything up to the last one shown.
+        let last = seen.compactMap { if case .visit(let item) = $0 { item.visit.visibleAt } else { nil } }.max()
+        if let last { await app.social.markSeen(upTo: last) }
+        await load()
+    }
+
+    /// Everything was erased.
+    func forget() {
+        stops = []
+        running = []
+        loaded = nil
+        sample = Saved()
+        defaults.removeObject(forKey: Self.key)
+        reminder.forget()
+    }
+
+    private func saved(_ app: AppModel) -> Saved {
+        app.isDemo ? sample : defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
+    }
+
+    private func save(_ saved: Saved, _ app: AppModel) {
+        if app.isDemo { return sample = saved }
+        if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: Self.key) }
+    }
+}

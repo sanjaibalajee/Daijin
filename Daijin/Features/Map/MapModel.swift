@@ -10,6 +10,8 @@ final class MapModel {
         case place
         case search
         case profile
+        /// Today's round.
+        case round
 
         var id: Self { self }
     }
@@ -161,7 +163,7 @@ final class MapModel {
             selections += 1
         } else {
             if next == .place { next = nil }
-            if sheet == .place { sheet = nil }
+            if sheet == .place || sheet == .round { sheet = nil }
         }
     }
 
@@ -225,9 +227,35 @@ final class MapModel {
 
     /// The sheet went, by a tap or a swipe: the pin lets go.
     func sheetChanged() {
-        guard sheet != .place, next != .place else { return }
+        if sheet != .round, next != .round, let app, !app.round.running.isEmpty { Task { await app.round.end() } }
+        guard sheet != .place, sheet != .round, next != .place, next != .round else { return }
         canvas.choose(nil)
         canvas.cover(0)
+    }
+
+    // MARK: - Today's round
+
+    func beginRound() {
+        guard let app, !app.round.stops.isEmpty else { return }
+        app.round.begin()
+        open(.round)
+        flyToStop()
+    }
+
+    func nextStop() {
+        guard let app else { return }
+        if app.round.next() { flyToStop() } else { close() }
+    }
+
+    /// The map goes to the stop. One without a known spot leaves it where it is.
+    private func flyToStop() {
+        guard let app, let stop = app.round.current else { return }
+        let place: Place? = switch stop {
+        case .visit(let item): app.social.keepable(SharedSpot(item))
+        case .memory(_, let place, _), .pick(let place): place
+        }
+        guard let place else { return canvas.choose(nil) }
+        canvas.choose(pins[place.id] ?? Pin(place, kind: .found), flying: true)
     }
 
     // MARK: - Where the user is

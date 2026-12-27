@@ -208,6 +208,7 @@ final class StatementFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_FAKE_STATEMENTS"] = files.joined(separator: ",")
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         openSources()
         tap(app.buttons["statements"])
     }

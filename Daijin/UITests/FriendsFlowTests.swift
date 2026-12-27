@@ -80,6 +80,7 @@ final class FriendsFlowTests: XCTestCase {
         app.launchArguments += ["-startTab", "friends"]
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         let apple = app.buttons["apple-sign-in"]
         XCTAssertTrue(apple.waitForExistence(timeout: 90))
         capture("signed-out")
@@ -89,6 +90,8 @@ final class FriendsFlowTests: XCTestCase {
         for words in ["Your photo", "The place and where you took the photo", "The time", "What you had", "What you paid", "Your cards", "Bank messages", "Your live location"] {
             XCTAssertTrue(app.staticTexts[words].waitForExistence(timeout: 90), words)
         }
+        for _ in 0..<3 where !any("conduct").firstMatch.isHittable { app.swipeUp() }
+        XCTAssertTrue(any("conduct").firstMatch.label.contains("Harassment"))
         tap(app.buttons["agree"])
 
         let next = app.buttons["name-continue"], check = any("handle-check").firstMatch
@@ -101,10 +104,9 @@ final class FriendsFlowTests: XCTestCase {
         expect(check, "label CONTAINS 'is taken'")
         XCTAssertFalse(next.isEnabled)
         handle.typeText(delete(4) + "daijin_fan")
-        expect(check, "label CONTAINS 'is free'")
-        next.tap()
-        expect(check, "label CONTAINS 'doesn’t allow'")
-        handle.tap()
+        // Said while typing, and not only after Continue.
+        expect(check, "label CONTAINS 'isn’t allowed'")
+        XCTAssertFalse(next.isEnabled)
         handle.typeText(delete(10) + "ilango")
         expect(check, "label CONTAINS 'is free'")
         capture("handle")
@@ -270,11 +272,110 @@ final class FriendsFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["apple-sign-in"].waitForExistence(timeout: 90))
     }
 
+    /// "Want to go" on a friend's visit: the place is on the user's own list,
+    /// and taken back it is gone from there.
+    func testWantingToGoWhereAFriendWent() {
+        opensSample()
+        let want = app.buttons.matching(identifier: "want").element(boundBy: 1)
+        XCTAssertTrue(want.waitForExistence(timeout: 90))
+        reach(want)
+        XCTAssertEqual(want.value as? String, "Not saved")
+        let place = want.label.replacingOccurrences(of: "Want to go to ", with: "")
+        want.tap()
+        expect(want, "value == 'Saved'")
+        capture("want")
+        expectSaved(place, true)
+        app.tabBars.buttons["Friends"].firstMatch.tap()
+        reach(want)
+        want.tap()
+        expect(want, "value == 'Not saved'")
+        expectSaved(place, false)
+    }
+
+    /// What friends did is a list with new things first, and opening it clears its part of the number.
+    func testActivityOpensTheVisitItIsAbout() {
+        opensSample()
+        let bell = app.buttons["friends-activity"]
+        XCTAssertTrue(bell.waitForExistence(timeout: 90))
+        expect(bell, "label == 'Activity, 5 new'")
+        bell.tap()
+        let want = any("activity").matching(NSPredicate(format: "label BEGINSWITH 'Kabir wants to go to'")).firstMatch
+        XCTAssertTrue(want.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["New"].exists)
+        capture("activity")
+        want.tap()
+        tap(app.buttons["visit-done"])
+        back()
+        expect(bell, "label == 'Activity'")
+    }
+
+    /// Someone's code opens their page and asks nobody. Signed out, it waits.
+    func testACodeOpensThePerson() {
+        // The sample's friends are made up: the invite waits for the own account.
+        opensSample()
+        XCTAssertTrue(app.buttons["friends-people"].waitForExistence(timeout: 90))
+        app.open(URL(string: "daijin://add/nikhil")!)
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 90))
+        XCTAssertFalse(app.staticTexts["person-name"].exists)
+        app.terminate()
+
+        app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = nil
+        app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "1"
+        app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
+        app.launch()
+        tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
+        XCTAssertTrue(app.buttons["apple-sign-in"].waitForExistence(timeout: 90))
+        app.open(URL(string: "daijin://add/asha")!)
+        XCTAssertTrue(app.staticTexts["Sign in to add @asha"].waitForExistence(timeout: 90))
+        app.open(URL(string: "daijin://add/nikhil")!)
+        XCTAssertTrue(app.staticTexts["Sign in to add @nikhil"].waitForExistence(timeout: 90))
+
+        app.buttons["apple-sign-in"].tap()
+        tap(app.buttons["adult-yes"])
+        for _ in 0..<4 where !app.buttons["agree"].isHittable { app.swipeUp() }
+        tap(app.buttons["agree"])
+        tap(app.textFields["profile-name"])
+        app.textFields["profile-name"].typeText("Ilango")
+        app.textFields["profile-handle"].tap()
+        app.textFields["profile-handle"].typeText("ilango")
+        expect(any("handle-check").firstMatch, "label CONTAINS 'is free'")
+        app.buttons["name-continue"].tap()
+        if app.buttons["setup-done"].waitForExistence(timeout: 10) { app.buttons["setup-done"].tap() }
+
+        XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 90))
+        XCTAssertEqual(app.staticTexts["person-name"].label, "Nikhil Das")
+        XCTAssertTrue(app.buttons["add-friend"].exists)
+        capture("invited")
+        back()
+        // Into the running app: `app.open` starts it anew, and the pretend server with it.
+        XCUIDevice.shared.system.open(URL(string: "daijin://add/nobody_here")!)
+        let ask = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Open"]
+        if ask.waitForExistence(timeout: 3) { ask.tap() }
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Nobody is called @nobody_here'")).firstMatch.waitForExistence(timeout: 90))
+    }
+
+    /// Turning earlier visits off says how many friends lose, and does nothing until that is confirmed.
+    func testTakingEarlierVisitsBackIsAskedFirst() {
+        opensSample()
+        tap(app.buttons["friends-account"])
+        let toggle = app.switches["account-earlier"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 90))
+        XCTAssertEqual(toggle.value as? String, "1")
+        toggle.switches.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Take back"].waitForExistence(timeout: 90))
+        capture("take-back")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Take back '")).firstMatch.exists)
+        confirm("Take back")
+        expect(toggle, "value == '0'")
+    }
+
     /// A build without a server has no Friends tab, even when that was the one asked for.
     func testWithoutAServerThereIsNoFriendsTab() {
         app.launchArguments += ["-startTab", "friends"]
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         XCTAssertTrue(app.mapTab.waitForExistence(timeout: 90))
         XCTAssertTrue(app.hasInFront("Map"))
         XCTAssertFalse(app.tabBars.buttons["Friends"].exists)
@@ -310,6 +411,19 @@ final class FriendsFlowTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private func expectSaved(_ place: String, _ isSaved: Bool, line: UInt = #line) {
+        // The tab bar folds away while the page is scrolled down.
+        for _ in 0..<4 where !app.mapTab.exists { app.swipeDown() }
+        app.mapTab.tap()
+        tap(app.buttons["map-profile"], line: line)
+        tap(any("profile-saved").firstMatch, line: line)
+        let row = any("saved-place").matching(NSPredicate(format: "label BEGINSWITH %@", place)).firstMatch
+        XCTAssertTrue(any("saved-place").firstMatch.waitForExistence(timeout: 90), line: line)
+        XCTAssertEqual(row.waitForExistence(timeout: 5), isSaved, place, line: line)
+        back()
+        tap(app.buttons["Done"], line: line)
+    }
 
     private func opensSample(screen: String? = nil) {
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"

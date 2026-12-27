@@ -70,6 +70,8 @@ final class AppModel {
     var tab = MainTabs.Destination.map
     /// What Money has pushed, deepest last. Empty at its first page.
     var moneyPath: [LedgerRoute] = []
+    /// The daily pick's reminder was tapped. The map starts the round and clears this.
+    var wantsRound = false
     /// The weekly reminder was tapped. Money shows the week and clears this.
     var wantsWeek = false
     /// The same for the reminder of a bill, which shows on this month's Money.
@@ -95,6 +97,8 @@ final class AppModel {
     let locator: Locator
     /// The camera, the half hour after a payment, and the reminder for it.
     let capture: CaptureModel
+    /// Today's few stops on the map.
+    let round: DailyRound
     /// "Visit deleted", and the way back.
     let visitOffer = VisitOffer()
 
@@ -130,6 +134,7 @@ final class AppModel {
             // A test never reaches Apple's servers, whatever it photographs.
             nearby: configuration.location == nil ? AppleNearbyPlaces() : NoNearbyPlaces()
         )
+        round = DailyRound(defaults: configuration.defaults)
         tab = configuration.startTab
         moneyPath = configuration.startPath
         gmail.app = self
@@ -138,6 +143,7 @@ final class AppModel {
         statements.app = self
         capture.app = self
         social.attach(to: self)
+        round.attach(to: self)
     }
 
     var isDemo: Bool { ledger == .demo }
@@ -278,6 +284,7 @@ final class AppModel {
     /// visit: what friends see must not wait for the next time it is opened.
     func leave() {
         endVisitOffer()
+        if ledger == .personal { social.notices.schedule() }
         let moment = BorrowedMoment()
         Task {
             await social.finishBeforeLeaving()
@@ -369,11 +376,24 @@ final class AppModel {
         // A reminder tapped before this must not lead away from the sample again.
         wantsWeek = false
         wantsBills = false
+        wantsRound = false
         await attemptAlone {
             guard let vault else { return }
             try await loadDemo(vault)
             try await show(.demo)
         }
+    }
+
+    /// The first launch: the user's city, and the places they said they want to go to.
+    func startPersonal(in city: City, saving places: [Place]) async {
+        chosenCity = city
+        if let journal = personalJournal {
+            for place in places {
+                guard let kept = try? await journal.upsertPlace(place) else { continue }
+                try? await journal.savePlace(kept.id)
+            }
+        }
+        await startPersonal()
     }
 
     func startPersonal() async {
@@ -420,6 +440,7 @@ final class AppModel {
     func refresh() async {
         guard phase == .ready else { return }
         social.comeForward()
+        social.notices.clearDelivered()
         await nudge.extend(calendar: calendar)
         await takeInWaiting()
         await capture.refresh()
@@ -693,6 +714,7 @@ final class AppModel {
             statements.forget()
             capture.forget()
             visitOffer.withdraw()
+            round.forget()
             await nudge.forget(calendar: calendar)
             await dueReminder.forget(calendar: calendar)
             try await vault.updateBackupPolicy()

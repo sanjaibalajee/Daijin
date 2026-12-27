@@ -32,6 +32,13 @@ private struct MapScreen: View {
         var ledger: Int
     }
 
+    private struct RoundKey: Equatable {
+        var journal: Int
+        var friends: Int
+        var day: Date
+        var isOpening: Bool
+    }
+
     var body: some View {
         // The map runs under the status bar and the tab bar, and is told where
         // they and the controls are, so Apple's credit stays readable.
@@ -43,6 +50,7 @@ private struct MapScreen: View {
         .sheet(item: $map.sheet, onDismiss: map.sheetGone) { sheet in
             switch sheet {
             case .place: PlaceSheet(map: map)
+            case .round: RoundSheet(map: map)
             case .search:
                 PlacePicker(title: "Search", purpose: .look, city: map.city, known: map.known) { map.show($0) }.grows(from: .search)
             case .profile: ProfileView(city: map.city).grows(from: .profile)
@@ -52,7 +60,13 @@ private struct MapScreen: View {
         .task(id: LoadKey(journal: app.journalRevision, ledger: app.revision)) {
             await map.load()
             showAsked()
+            startAskedRound()
         }
+        .task(id: RoundKey(journal: app.journalRevision, friends: app.social.revision, day: app.calendar.startOfDay(for: app.now), isOpening: app.social.phase == .opening)) {
+            await app.round.load()
+            startAskedRound()
+        }
+        .onChange(of: app.wantsRound) { startAskedRound() }
         .onChange(of: app.placeToShow) { showAsked() }
         .onChange(of: app.locator.access, initial: true) { _, access in
             guard access == .allowed, !app.locator.isPretending else { return }
@@ -93,6 +107,14 @@ private struct MapScreen: View {
         }
     }
 
+    /// The reminder was tapped. Before the round is known, this comes round again.
+    private func startAskedRound() {
+        guard app.wantsRound, map.hasOpened, app.round.loaded == app.ledger else { return }
+        app.wantsRound = false
+        // It is about the user's own day. With nothing left of it there is only the map.
+        if !app.isDemo { map.beginRound() }
+    }
+
     /// Another tab asked for a place, or a debug launch did.
     private func showAsked() {
         // Before the map has opened, this comes round again.
@@ -107,6 +129,13 @@ private struct MapScreen: View {
         switch UserDefaults.standard.string(forKey: "mapSheet") {
         case "search": map.open(.search)
         case "profile": map.open(.profile)
+        case "round":
+            // With friends' visits in it, `-roundStop 2` stops along.
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                map.beginRound()
+                for _ in 0..<UserDefaults.standard.integer(forKey: "roundStop") { map.nextStop() }
+            }
         default: break
         }
         #endif
@@ -116,7 +145,7 @@ private struct MapScreen: View {
 #if DEBUG
 /// Debug launch arguments for looking at a screen without tapping there:
 /// `-mapCity bengaluru`, `-mapSpan 1500` (metres across), `-mapPlace "Kaapi Kadai"`,
-/// `-mapDetent medium|large`, `-mapPhoto 1`, `-mapSheet search|profile`, `-mapQuery text`.
+/// `-mapDetent medium|large`, `-mapPhoto 1`, `-mapSheet search|profile|round`, `-mapQuery text`.
 enum MapDebug {
     /// They apply to the first map of a launch only.
     static var isSpent = false

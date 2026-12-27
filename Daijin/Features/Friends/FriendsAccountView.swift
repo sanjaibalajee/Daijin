@@ -1,4 +1,5 @@
 import DaijinCore
+import PhotosUI
 import SwiftUI
 
 /// The user as friends know them, what friends see, and the ways out.
@@ -8,6 +9,8 @@ struct FriendsAccountView: View {
     @State private var isSigningOut = false
     @State private var isDeleting = false
     @State private var isWorking = false
+    /// Friends see this many earlier visits, and would lose them.
+    @State private var taking: Int?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -15,7 +18,7 @@ struct FriendsAccountView: View {
         Page {
             Button { isEditing = true } label: { header }
                 .buttonStyle(PressableStyle())
-                .accessibilityHint("Changes your name and handle")
+                .accessibilityHint("Changes your picture, name and handle")
                 .accessibilityIdentifier("account-edit")
             NavigationLink(value: FriendsRoute.shares) {
                 count("What friends see", social.me?.sharedVisitCount ?? 0)
@@ -26,15 +29,33 @@ struct FriendsAccountView: View {
             } set: { shares in
                 isWorking = true
                 Task {
-                    await social.setSharesEarlier(shares)
+                    // Taking visits back from friends is asked about first.
+                    let count = shares ? 0 : await social.earlierShared()
+                    if count > 0 { taking = count } else { await social.setSharesEarlier(shares) }
                     isWorking = false
                 }
             })
+            .confirmationDialog(
+                taking == 1 ? "Take back 1 earlier visit?" : "Take back \(taking ?? 0) earlier visits?",
+                isPresented: Binding { taking != nil } set: { if !$0 { taking = nil } }, titleVisibility: .visible
+            ) {
+                Button("Take back", role: .destructive) { Task { await social.setSharesEarlier(false) } }
+            } message: {
+                Text("Friends no longer see visits from before you joined, and their paws on them go.")
+            }
             // White on white in the dark otherwise.
             .tint(Color.secondaryInk)
             .disabled(isWorking)
             .airy()
             .accessibilityIdentifier("account-earlier")
+            // The sample's friends do nothing while it is closed.
+            if !app.isDemo {
+                Toggle("Notifications", isOn: Binding { social.notices.isOn } set: { isOn in Task { await social.notices.set(isOn) } })
+                    .tint(Color.secondaryInk)
+                    .airy()
+                    .accessibilityIdentifier("account-notices")
+                if social.notices.isBlocked { NotificationsOff() }
+            }
             NavigationLink(value: FriendsRoute.agreement) { Text("What Daijin shares").airy() }
                 .accessibilityIdentifier("account-agreement")
             NavigationLink(value: FriendsRoute.blocked) { count("Blocked", social.blocked.count) }
@@ -74,7 +95,7 @@ struct FriendsAccountView: View {
 
     private var header: some View {
         HStack(spacing: Space.medium) {
-            PersonMark(app.social.displayName, side: 64)
+            PersonMark(app.social.displayName, picture: app.social.picture, side: 64)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.social.displayName).type(.title)
                 Text("@\(app.social.handle)").type(.sub)
@@ -112,6 +133,11 @@ private struct Airy: ViewModifier {
 /// Another name or handle.
 private struct ProfileEditor: View {
     @State private var form: ProfileForm
+    @State private var picked: PhotosPickerItem?
+    /// Chosen and looked at here. It goes to friends with Save and not before.
+    @State private var picture: UIImage?
+    @State private var removesPicture = false
+    @State private var isSaving = false
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
 
@@ -122,23 +148,79 @@ private struct ProfileEditor: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                ProfileFields(form: form)
+                VStack(alignment: .leading, spacing: Space.medium) {
+                    pictureRow
+                    ProfileFields(form: form)
+                }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Space.page)
                     .padding(.vertical, Space.medium)
             }
             .background(Color.ground)
-            .navigationTitle("Name and handle")
+            .navigationTitle("Edit profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { if await form.save(with: app.social) { dismiss() } } }
-                        .disabled(!form.canSave)
+                    Button("Save") { Task { await save() } }
+                        .disabled(!form.canSave || isSaving)
                         .accessibilityIdentifier("profile-save")
                 }
             }
         }
+        .onChange(of: picked) { _, item in
+            guard let item else { return }
+            Task {
+                guard let data = try? await item.loadTransferable(type: Data.self), let square = await Self.square(from: data) else {
+                    app.problem = "Daijin couldn’t read that picture. Try another one."
+                    return
+                }
+                picture = square
+                removesPicture = false
+            }
+        }
+        .interactiveDismissDisabled(isSaving)
         .presentsProblems()
+    }
+
+    private var hasPicture: Bool { picture != nil || app.social.picture != nil && !removesPicture }
+
+    private var pictureRow: some View {
+        let words = hasPicture ? "Change" : "Add a picture", height = Row.target - 14
+        return HStack(spacing: Space.medium) {
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFill().frame(width: 72, height: 72).clipShape(.circle)
+                    .accessibilityLabel("Your new picture")
+            } else {
+                PersonMark(form.name, picture: removesPicture ? nil : app.social.picture, side: 72)
+            }
+            PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .compatible) {
+                Text(words).frame(minHeight: height)
+            }
+            .buttonStyle(.quietCapsule)
+            .accessibilityIdentifier("profile-picture")
+            if hasPicture {
+                Button("Remove") {
+                    picture = nil
+                    picked = nil
+                    removesPicture = true
+                }
+                .buttonStyle(.quietCapsule)
+                .accessibilityIdentifier("profile-picture-remove")
+            }
+        }
+    }
+
+    @concurrent
+    private nonisolated static func square(from data: Data) async -> UIImage? { ProfilePicture.square(from: data) }
+
+    private func save() async {
+        isSaving = true
+        defer { isSaving = false }
+        guard await form.save(with: app.social) else { return }
+        if picture != nil || removesPicture && app.social.picture != nil {
+            guard await app.social.setPicture(picture) else { return }
+        }
+        dismiss()
     }
 }

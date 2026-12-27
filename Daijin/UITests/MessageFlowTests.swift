@@ -208,6 +208,7 @@ final class MessageFlowTests: XCTestCase {
     func testPastingAMessageShowsItBeforeAdding() {
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         paste("123456 is your OTP for INR 425.00 at CAFE. Axis Bank")
         XCTAssertTrue(app.staticTexts["paste-problem"].waitForExistence(timeout: 90))
         capture("paste-code")
@@ -263,6 +264,7 @@ final class MessageFlowTests: XCTestCase {
     private func openSource(_ id: String) {
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         tap(app.buttons["settings"])
         tap(app.buttons["sources"])
         tap(app.buttons[id])

@@ -24,7 +24,10 @@ struct PeopleView: View {
         .refreshable { await social.refresh() }
         .task(id: query) { await search() }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { InviteLink() }
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink(value: FriendsRoute.invite) { Label("Invite", systemImage: "qrcode") }
+                    .accessibilityIdentifier("invite")
+            }
         }
         // An answered request goes down to the friends, and one just sent to the asked.
         .motion(Motion.move, value: [social.incoming.map(\.id), social.friends.map(\.id), social.outgoing.map(\.id)])
@@ -151,7 +154,7 @@ struct PersonRow: View {
             // The list would add an arrow to every row.
             NavigationLink(value: FriendsRoute.person(profile)) {
                 HStack(spacing: Space.row) {
-                    PersonMark(profile.displayName, side: 40)
+                    PersonMark(profile.displayName, picture: profile.avatarPath, side: 40)
                     let line = typeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
                         : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
@@ -236,20 +239,6 @@ struct RequestAnswers: View {
             _ = await work()
             isBusy = false
         }
-    }
-}
-
-/// Hands a plain line with the user's handle to the system's share sheet.
-struct InviteLink: View {
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        ShareLink(item: Self.words(handle: app.social.handle)) { Label("Invite", systemImage: "square.and.arrow.up") }
-            .accessibilityIdentifier("invite")
-    }
-
-    static func words(handle: String) -> String {
-        "I’m @\(handle) on Daijin. Add me and we’ll see where each other eats."
     }
 }
 

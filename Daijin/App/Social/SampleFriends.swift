@@ -31,10 +31,11 @@ enum SampleFriends {
         await server.setNow(now - newestAge)
         if let newest = shares.first { try? await server.push(.visit(newest)) }
         await server.setNow(now)
-        for (handle, index) in [("asha", 1), ("kabir", 1), ("meera_eats", 2), ("asha", 4)] where shares.indices.contains(index) {
+        let reactions: [(String, Int, Reaction.Kind)] = [("asha", 1, .paw), ("kabir", 1, .paw), ("meera_eats", 2, .paw), ("asha", 4, .paw), ("kabir", 2, .want)]
+        for (handle, index, kind) in reactions where shares.indices.contains(index) {
             let friend = server.phone(handle)
             _ = try? await friend.signIn(with: .scripted(handle))
-            try? await friend.push(.reaction(ReactionChange(visitID: shares[index].id)))
+            try? await friend.push(.reaction(ReactionChange(visitID: shares[index].id, kind: kind)))
         }
     }
 

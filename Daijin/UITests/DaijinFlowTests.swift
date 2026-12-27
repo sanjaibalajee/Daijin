@@ -16,6 +16,7 @@ final class DaijinFlowTests: XCTestCase {
     func testPersonalEntrySurvivesRelaunchAndClearingTheDemo() {
         app.launch()
         tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
         capture("personal-empty")
         // Remembered, also by the next launch.
         tap(app.buttons["Week"])

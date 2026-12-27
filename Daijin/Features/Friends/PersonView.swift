@@ -48,7 +48,7 @@ struct PersonView: View {
 
     private var header: some View {
         HStack(spacing: Space.medium) {
-            PersonMark(profile.displayName, side: 72)
+            PersonMark(profile.displayName, picture: page?.profile.avatarPath ?? profile.avatarPath, side: 72)
             VStack(alignment: .leading, spacing: 2) {
                 Text(profile.displayName)
                     .type(.display)
@@ -73,8 +73,10 @@ struct PersonView: View {
         case .askedMe:
             RequestAnswers(profile: profile)
         case .stranger:
-            // Someone blocked is no longer anybody to add.
-            if !app.social.blocked.contains(where: { $0.id == profile.id }) {
+            if app.social.blocked.contains(where: { $0.id == profile.id }) {
+                WideButton("Unblock") { Task { await app.social.unblock(profile.id) } }
+                    .accessibilityIdentifier("person-unblock")
+            } else {
                 WideButton("Add friend") { Task { await app.social.ask(profile.id) } }
                     .accessibilityIdentifier("add-friend")
             }
