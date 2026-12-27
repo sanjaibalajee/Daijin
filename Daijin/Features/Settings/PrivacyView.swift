@@ -48,7 +48,7 @@ struct PrivacyView: View {
                 group("Our server also keeps", [
                     ("heart", "Who your close friends are"),
                     ("bell", "Where Apple delivers this iPhone’s notifications, while they are on"),
-                    ("bell.slash", "Whom you muted, so they don’t notify you"),
+                    ("bell.slash", "Whom you muted or hid, so they don’t notify you"),
                 ])
                 group("Friends never get", [
                     ("location.slash", "Where you are right now"),

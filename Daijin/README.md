@@ -35,15 +35,17 @@ camera starts with. `-captureCamera refused` or `unavailable` shows the camera s
 camera, so it always gets the pretend one, as every test ledger does.
 
 Friends screens open with `-startTab friends` and `-friendsScreen people` (or `search` with `-friendsQuery text`, `person`,
-`stranger`, `personCities`, `personMap`, `personTrip`, `personTown`, `own`, `friendSearch`, `muted`, `account`, `edit`, `shares`, `close`, `suspended`, `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`). The sample ledger is signed in to
+`stranger`, `personCities`, `personMap`, `personTrip`, `personTown`, `own`, `friendSearch`, `muted`, `account`, `edit`, `shares`, `close`, `suspended`, `hidden`, `hiddenPerson`, `signInLinks`, `scan` (with `-scanShows refused`), `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`). The sample ledger is signed in to
 a pretend server. `DAIJIN_FAKE_FRIENDS=1` gives a test ledger of the user's own one too, signed out, and
-`DAIJIN_FAKE_FRIENDS=visits` also puts four made-up visits in its journal. There `-friendsStep adult` (or `agreement`, `name`,
+`DAIJIN_FAKE_FRIENDS=visits` also puts four made-up visits in its journal (`refused`: the first with a word no server takes). There `-friendsStep adult` (or `agreement`, `name`,
 `earlier`) signs in and stops at that step. No Apple sheet appears and nothing leaves the Mac.
 
 The Journal has its own: `-journalLayout grid`, `-journalBack 2` (months before now), `-journalVisit "Pasta"` (opens the page
 of the first visit in that month whose place or note says so), `-journalSheet recap`, `photo`, `unplaced`, or `payment` and
 `place` on a visit's page, `-journalEnd 1` (both start scrolled to their end), `-recapPage 3`, and `-profilePage stamps` or
-`saved` together with `-mapSheet profile`.
+`saved` together with `-mapSheet profile`. `-mapPlace "…" -mapWasHere 1` is "I was here", `-journalSheet removephoto` asks about a visit's
+photo, `-startScreen places` or `town` (with `-startTown Pune`) is the first start, and `-widgetShows memories` or `friend` is what the widget in
+Settings is about.
 
 Together and the second round: `-startTab friends -friendsScreen plan` (or `planNew`, `plans`, `note`, `noteNew`, `noteOpen`, `reply`,
 `favourites`, `common`). On the map: `-mapPairAt 0.4` (first and latest), `-mapCatPick 1`, `-photoTilt 1`; Adyar Brew Works has shut.
