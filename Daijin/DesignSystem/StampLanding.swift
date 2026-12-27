@@ -17,9 +17,8 @@ struct StampLanding: View {
         var opacity: Double = 1
     }
 
-    /// How long the press takes, as the motion notes have it.
-    private static let duration = 0.35
-    private static let spring = Spring(duration: duration, bounce: 0.25)
+    /// A stamp lands like everything else that does.
+    private static let spring = Motion.landing
 
     var body: some View {
         StampMark(kind: kind)
@@ -31,11 +30,11 @@ struct StampLanding: View {
             } keyframes: { _ in
                 KeyframeTrack(\.scale) {
                     MoveKeyframe(1.4)
-                    SpringKeyframe(1, duration: Self.duration, spring: Self.spring)
+                    SpringKeyframe(1, duration: Self.spring.duration, spring: Self.spring)
                 }
                 KeyframeTrack(\.turn) {
                     MoveKeyframe(-8)
-                    SpringKeyframe(0, duration: Self.duration, spring: Self.spring)
+                    SpringKeyframe(0, duration: Self.spring.duration, spring: Self.spring)
                 }
                 KeyframeTrack(\.opacity) {
                     MoveKeyframe(0)
@@ -53,7 +52,7 @@ struct StampLanding: View {
                     isThere = true
                     lands += 1
                     // The moment it touches the page.
-                    try? await Task.sleep(for: .milliseconds(140))
+                    try? await Task.sleep(for: .seconds(Self.spring.duration * 0.4))
                 }
                 contacts += 1
             }

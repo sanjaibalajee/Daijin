@@ -51,6 +51,7 @@ struct CardView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .fadesIn(once: report != nil)
         .background(Color.ground)
         .navigationTitle(report?.standing.account.name ?? "")
         .navigationBarTitleDisplayMode(.inline)

@@ -15,7 +15,7 @@ enum Motion {
     /// Things that land: a pin, a stamp, the cat.
     static let arrive = Animation.spring(duration: 0.5, bounce: 0.25)
     /// Opacity, and everything under Reduce Motion.
-    static let fade = Animation.easeOut(duration: 0.2)
+    static let fade = Animation.easeOut(duration: fadeSeconds)
 
     /// `arrive` for a keyframe track.
     static let landing = Spring(duration: 0.5, bounce: 0.25)
@@ -32,7 +32,8 @@ enum Motion {
     }
 
     /// How long `fade` takes, for a step that has to wait for one.
-    static let fadeDuration: Duration = .milliseconds(200)
+    static let fadeDuration: Duration = .seconds(fadeSeconds)
+    fileprivate static let fadeSeconds = 0.2
 }
 
 /// What the hand feels. Always through `sensoryFeedback`.
@@ -54,6 +55,24 @@ extension View {
     /// Animates changes of `value` with a token, or with `fade` under Reduce Motion.
     func motion(_ token: Animation, value: some Equatable) -> some View {
         modifier(TokenMotion(token: token, value: value))
+    }
+
+    /// Animates changes of `value` along with whatever movement brings them,
+    /// such as another month coming in, and with the token when nothing does.
+    func joinsMotion(_ token: Animation, value: some Equatable) -> some View {
+        modifier(JoinedMotion(token: token, value: value))
+    }
+
+    /// One symbol turns into another when `value` changes, such as a bookmark
+    /// that fills. Under Reduce Motion they cross-fade.
+    func swapsSymbol(_ value: some Equatable) -> some View {
+        modifier(SymbolSwap(value: value))
+    }
+
+    /// For a page that is blank until it has read its rows: they come in
+    /// softly and all together. Only the opacity moves, never a row or a figure.
+    func fadesIn(once isLoaded: Bool) -> some View {
+        animation(Motion.fade) { $0.opacity(isLoaded ? 1 : 0) }
     }
 
     /// Digits roll when `value` changes, and cross-fade under Reduce Motion. A
@@ -87,6 +106,29 @@ private struct TokenMotion<Value: Equatable>: ViewModifier {
     }
 }
 
+private struct JoinedMotion<Value: Equatable>: ViewModifier {
+    var token: Animation
+    var value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.transaction(value: value) { change in
+            if change.animation == nil, !change.disablesAnimations { change.animation = Motion.gentle(token, reduceMotion: reduceMotion) }
+        }
+    }
+}
+
+private struct SymbolSwap<Value: Equatable>: ViewModifier {
+    var value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+            .motion(Motion.quick, value: value)
+    }
+}
+
 private struct RollingDigits<Value: Equatable>: ViewModifier {
     var value: Value
     var direction: Double?
@@ -95,7 +137,7 @@ private struct RollingDigits<Value: Equatable>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contentTransition(transition)
-            .animation(Motion.gentle(Motion.quick, reduceMotion: reduceMotion), value: value)
+            .joinsMotion(Motion.quick, value: value)
     }
 
     private var transition: ContentTransition {
@@ -112,7 +154,7 @@ private struct FadesIn<Value: Equatable & SendableMetatype>: ViewModifier {
             content.opacity(opacity)
         } keyframes: { _ in
             MoveKeyframe(0)
-            LinearKeyframe(1, duration: 0.25, timingCurve: .easeOut)
+            LinearKeyframe(1, duration: Motion.fadeSeconds, timingCurve: .easeOut)
         }
     }
 }

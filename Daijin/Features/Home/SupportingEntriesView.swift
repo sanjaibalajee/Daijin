@@ -68,6 +68,7 @@ struct SupportingEntriesView: View {
                 }
             }
         }
+        .fadesIn(once: groups != nil)
         .overlay {
             if let groups, groups.allSatisfy(\.isEmpty) {
                 Text(emptyText)
