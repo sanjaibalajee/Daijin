@@ -101,7 +101,8 @@ struct CloseFriendsTests {
 
         try await me.sync.removeFriend(asha.me, now: t)
         try await read(me, second)
-        #expect(try await me.store.closeFriends().isEmpty && second.store.closeFriends().isEmpty)
+        #expect(try await me.store.closeFriends().isEmpty)
+        #expect(try await second.store.closeFriends().isEmpty)
         // Friends again, she starts off it.
         try await server.befriend(me, asha)
         try await read(me)
