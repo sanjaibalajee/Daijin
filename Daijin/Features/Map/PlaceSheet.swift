@@ -59,7 +59,8 @@ private struct PlaceCard: View {
         self.isFriends = isFriends
         self.map = map
         _friendsWent = State(initialValue: isFriends)
-        _detent = State(initialValue: isFriends ? .medium : Self.low(isVisited: wasVisited))
+        let isPicked = map.catPick?.place == place.id
+        _detent = State(initialValue: isFriends || isPicked ? .medium : Self.low(hasFigures: wasVisited || place.isClosed))
     }
 
     /// What one read of the two files found. Replaced as a whole.
@@ -78,12 +79,12 @@ private struct PlaceCard: View {
 
     /// The lowest height: the header and nothing more. Its size follows from
     /// the text size alone, so the sheet opens at it and never has to adjust.
-    private var low: PresentationDetent { Self.low(isVisited: isVisited, friendsWent: friendsWent) }
+    private var low: PresentationDetent { Self.low(hasFigures: hasFigures, friendsWent: friendsWent) }
 
-    private static func low(isVisited: Bool, friendsWent: Bool = false) -> PresentationDetent {
-        isVisited ? .custom(VisitedHeader.self) : friendsWent ? .custom(FriendsWentHeader.self) : .custom(UnvisitedHeader.self)
+    private static func low(hasFigures: Bool, friendsWent: Bool = false) -> PresentationDetent {
+        hasFigures ? .custom(VisitedHeader.self) : friendsWent ? .custom(FriendsWentHeader.self) : .custom(UnvisitedHeader.self)
     }
-    private var lowHeight: CGFloat { PlaceHeader.height(isVisited: isVisited, friendsWent: friendsWent, typeSize) }
+    private var lowHeight: CGFloat { PlaceHeader.height(isVisited: hasFigures, friendsWent: friendsWent, typeSize) }
 
     /// How much of what follows the header shows: none at the lowest height,
     /// all of it a little above.
@@ -91,7 +92,18 @@ private struct PlaceCard: View {
         guard sheetHeight > 0 else { return detent == low ? 0 : 1 }
         return min(1, max(0, (sheetHeight - lowHeight - 4) / 48))
     }
+    /// As tall as there is something to show: the cat's pick needs half, friends and visits the whole.
+    private var detents: Set<PresentationDetent> {
+        if isVisited || isFriends || !friendVisits.isEmpty || !app.social.friends.isEmpty { return [low, .medium, .large] }
+        return pick == nil ? [low] : [low, .medium]
+    }
     private var isVisited: Bool { loaded.map { !$0.visits.isEmpty } ?? wasVisited }
+    /// Shut for good: nothing to go to any more, and all of it still there to look back on.
+    private var isClosed: Bool { (loaded?.page?.place ?? place).isClosed }
+    /// The header ends with a line of figures, and not with the two buttons.
+    private var hasFigures: Bool { isVisited || isClosed }
+    /// The cat picked this place just now.
+    private var pick: CatPick? { map.catPick.flatMap { $0.place == place.id ? $0 : nil } }
     private var isFull: Bool { detent == .large }
 
     var body: some View {
@@ -100,7 +112,7 @@ private struct PlaceCard: View {
                 VStack(alignment: .leading, spacing: Space.medium) {
                     header
                     // Never been: saving it and getting there is all there is to do.
-                    if !isVisited {
+                    if !hasFigures {
                         VStack(spacing: 0) {
                             actions
                             if friendsWent { BothBeenHere(place: place, isVisited: false) }
@@ -110,7 +122,14 @@ private struct PlaceCard: View {
                 .padding(.top, PlaceHeader.top)
                 .padding(.bottom, PlaceHeader.bottom)
                 .frame(minHeight: lowHeight, alignment: .top)
-                if !isVisited { PlaceTogether(place: place).opacity(reveal).accessibilityHidden(reveal == 0) }
+                if let pick {
+                    CatPickLine(pick: pick) { map.pickAnother() }
+                        .padding(.top, Space.small)
+                        .padding(.bottom, Space.medium)
+                        .opacity(reveal)
+                        .accessibilityHidden(reveal == 0)
+                }
+                if !isVisited { PlaceTogether(place: place, isClosed: isClosed).opacity(reveal).accessibilityHidden(reveal == 0) }
                 if !isVisited, !friendVisits.isEmpty {
                     FriendPhotos(items: friendVisits)
                         .padding(.top, Space.small)
@@ -121,11 +140,11 @@ private struct PlaceCard: View {
                 if let loaded, isVisited {
                     VStack(alignment: .leading, spacing: Space.large) {
                         VStack(spacing: 0) {
-                            actions
+                            if !isClosed { actions }
                             BothBeenHere(place: place)
-                            PlaceTogether(place: place)
+                            PlaceTogether(place: place, isClosed: isClosed)
                         }
-                        grid(loaded)
+                        pictures(loaded)
                         visits(loaded)
                     }
                     .motion(Motion.move, value: isFull)
@@ -144,7 +163,7 @@ private struct PlaceCard: View {
         .scrollBounceBehavior(.basedOnSize)
         .followsPhotoViewer(viewing)
         .groundedSheet()
-        .presentationDetents(isVisited || isFriends || !app.social.friends.isEmpty ? [low, .medium, .large] : [low], selection: $detent)
+        .presentationDetents(detents, selection: $detent)
         .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.height, height: $0.safeAreaInsets.bottom) } action: { size in
             sheetHeight = size.width
             map.canvas.cover(size.width + size.height)
@@ -191,23 +210,18 @@ private struct PlaceCard: View {
                         .accessibilityHidden(whereLine.isEmpty)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Button { map.close() } label: {
-                    Image(systemName: "xmark")
-                        .type(.stamp)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .foregroundStyle(Color.secondaryInk)
-                        .frame(width: 30, height: 30)
-                        .background(Color.surfaceRaised, in: .circle)
-                        .frame(width: Row.target, height: Row.target)
-                        .contentShape(.rect)
+                HStack(spacing: 0) {
+                    // Not before the journal has answered: what it offers depends on that.
+                    if let loaded { PlaceMenu(place: place, page: loaded.page) }
+                    Button { map.close() } label: { PlaceHeaderCircle(symbol: "xmark") }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Close")
+                        .accessibilityIdentifier("place-close")
                 }
-                .buttonStyle(.plain)
                 .padding(.trailing, -Space.small)
                 .padding(.top, -Space.half)
-                .accessibilityLabel("Close")
-                .accessibilityIdentifier("place-close")
             }
-            if isVisited { figures(loaded ?? Loaded()) }
+            if isClosed { closedLine } else if isVisited { figures(loaded ?? Loaded()) }
         }
     }
 
@@ -216,6 +230,15 @@ private struct PlaceCard: View {
         let area = place.neighbourhood ?? details?.area
         let category = place.category == .other ? details?.category : place.category
         return [area, category.flatMap { $0 == .other ? nil : $0.name }].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// "Closed · 14 visits · 2024–2026"
+    private var closedLine: some View {
+        Text(loaded?.page?.closedFacts(calendar: app.calendar).joined(separator: " · ") ?? "Closed")
+            .monospacedDigit()
+            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+            .minimumScaleFactor(0.7)
+            .accessibilityIdentifier("place-closed")
     }
 
     /// "7 visits · Spent here ₹1,240"
@@ -273,6 +296,17 @@ private struct PlaceCard: View {
         .fontWeight(.medium)
         .lineLimit(1)
         .minimumScaleFactor(0.8)
+    }
+
+    /// The first photo and the newest, where they are weeks apart. At full
+    /// height, and for any other place, all of them.
+    @ViewBuilder
+    private func pictures(_ loaded: Loaded) -> some View {
+        if !isFull, let pair = FirstAndLatest(loaded.visits) {
+            ThenAndNow(pair: pair, photos: viewed(loaded), viewing: $viewing, namespace: photos).fades()
+        } else {
+            grid(loaded)
+        }
     }
 
     /// Three upright photos to a row: one row until the sheet is at full height.
@@ -371,7 +405,12 @@ private struct PlaceCard: View {
                 next.spent = try await ledger.visitSpending(for: ids)
             }
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
+            // Removed from the journal, it is no place any more.
+            if loaded?.page != nil, next.page == nil, place.isAddedByUser { return map.close() }
+            // Shut or open again, the header is another height, and the sheet goes along.
+            let wasLow = detent == low
             loaded = next
+            if wasLow { detent = low }
         } catch is CancellationError {
             return
         } catch {

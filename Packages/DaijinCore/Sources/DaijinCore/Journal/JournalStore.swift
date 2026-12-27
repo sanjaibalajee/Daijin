@@ -56,14 +56,22 @@ public final class JournalStore: Sendable {
     /// the name the user knows it by.
     @discardableResult
     public func upsertPlace(_ place: Place) async throws -> Place {
-        try await writer.write { db in
-            if try !Place.exists(db, key: place.id) {
-                if let seedID = place.origin.seedID, let known = try Place.filter(Column("seedID") == seedID).fetchOne(db) { return known }
-                if let appleID = place.appleID, let known = try Place.filter(Column("appleID") == appleID).fetchOne(db) { return known }
-            }
-            try place.save(db)
+        try await writer.write { db in try Self.take(place, db) }
+    }
+
+    /// `upsertPlace` inside a write that does more.
+    static func take(_ place: Place, _ db: Database) throws -> Place {
+        guard let known = try Place.fetchOne(db, key: place.id) else {
+            if let seedID = place.origin.seedID, let known = try Place.filter(Column("seedID") == seedID).fetchOne(db) { return known }
+            if let appleID = place.appleID, let known = try Place.filter(Column("appleID") == appleID).fetchOne(db) { return known }
+            try place.insert(db)
             return place
         }
+        var changed = place
+        // A starter place comes from the catalogue, which doesn't know that it shut.
+        changed.closedAt = known.closedAt
+        try changed.update(db)
+        return changed
     }
 
     public func place(_ id: Place.ID) async throws -> Place? {
@@ -317,11 +325,12 @@ public final class JournalStore: Sendable {
         _ = try await writer.write { db in try SavedPlace.deleteOne(db, key: id) }
     }
 
-    /// Saved last, shown first.
+    /// Saved last, shown first. One that has shut is nowhere to go, and is back
+    /// here if it opens again.
     public func savedPlaces() async throws -> [Place] {
         try await writer.read { db in
             try Place.fetchAll(db, sql: """
-                SELECT p.* FROM place p JOIN savedPlace s ON s.placeID = p.id ORDER BY s.savedAt DESC, p.id
+                SELECT p.* FROM place p JOIN savedPlace s ON s.placeID = p.id WHERE p.closedAt IS NULL ORDER BY s.savedAt DESC, p.id
                 """)
         }
     }

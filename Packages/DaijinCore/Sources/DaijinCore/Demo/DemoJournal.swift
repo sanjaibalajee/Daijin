@@ -19,7 +19,8 @@ enum DemoJournal {
             for spot in spots {
                 let place = Place(
                     id: placeID(spot.key), name: spot.name, coordinate: Coordinate(latitude: spot.latitude, longitude: spot.longitude),
-                    neighbourhood: spot.neighbourhood, category: spot.category, origin: .manual, createdAt: reference
+                    neighbourhood: spot.neighbourhood, category: spot.category, origin: .manual, createdAt: reference,
+                    closedAt: spot.isClosed ? reference : nil
                 )
                 try place.insert(db)
                 if spot.isSaved { try SavedPlace(placeID: place.id, savedAt: reference).insert(db) }
@@ -83,6 +84,8 @@ enum DemoJournal {
         var longitude: Double
         /// On the "want to go" list, and not been to yet.
         var isSaved = false
+        /// Shut since, and remembered.
+        var isClosed = false
     }
 
     struct Stay: Sendable {
@@ -106,7 +109,7 @@ enum DemoJournal {
         .init(key: "kaapi", name: "Kaapi Kadai", category: .cafe, neighbourhood: "Mylapore", latitude: 13.0339, longitude: 80.2676),
         .init(key: "bakehouse", name: "Marina Bakehouse", category: .bakery, neighbourhood: "Besant Nagar", latitude: 13.0002, longitude: 80.2668),
         .init(key: "thinnai", name: "Thinnai Tiffin Room", category: .restaurant, neighbourhood: "T. Nagar", latitude: 13.0418, longitude: 80.2341),
-        .init(key: "brew", name: "Adyar Brew Works", category: .brewery, neighbourhood: "Adyar", latitude: 13.0067, longitude: 80.2573),
+        .init(key: "brew", name: "Adyar Brew Works", category: .brewery, neighbourhood: "Adyar", latitude: 13.0067, longitude: 80.2573, isClosed: true),
         .init(key: "neithal", name: "Neithal Seafood Kitchen", category: .restaurant, neighbourhood: "Thiruvanmiyur", latitude: 12.9830, longitude: 80.2594),
         .init(key: "poonga", name: "Poonga Café", category: .cafe, neighbourhood: "Nungambakkam", latitude: 13.0604, longitude: 80.2420),
         .init(key: "sakkarai", name: "Sakkarai Ice Cream", category: .dessert, neighbourhood: "Alwarpet", latitude: 13.0339, longitude: 80.2520),

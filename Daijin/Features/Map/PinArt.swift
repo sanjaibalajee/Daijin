@@ -10,6 +10,8 @@ struct PinLook: Hashable {
         case hollow(large: Bool)
         /// Saved, seen from far: a thin ring.
         case ring
+        /// Shut for good: a thin gray circle around nothing.
+        case closed(large: Bool)
         /// A starter place: a small gray dot.
         case quiet(large: Bool)
         /// Where only friends have been, seen from far: a small gray diamond.
@@ -59,6 +61,7 @@ extension PinLook {
             if isFar { .diamond } else if let thumb = pin.thumbName { .photo(thumb, side: Self.friendSide(tier)) } else { .glyph("person.2", isQuiet: true) }
         case .starter: tier == .street ? .glyph(pin.place.category.symbol, isQuiet: true) : .quiet(large: false)
         case .found: .glyph(pin.place.category.symbol, isQuiet: false)
+        case .closed: .closed(large: !isFar)
         }
         isFriends = pin.kind == .friend
     }
@@ -68,16 +71,18 @@ extension PinLook {
         let isQuiet = pins.allSatisfy { $0.kind == .starter }
         // Friends' places gather among themselves, so one speaks for all.
         isFriends = pins.allSatisfy { $0.kind == .friend }
+        // A place that shut speaks for none that is open.
+        let open = pins.filter { $0.kind != .closed }
         if isQuiet {
             mark = .quiet(large: true)
         } else if isFriends, tier == .city {
             // How many there are says little from this far, and would be louder than the user's own dots.
             mark = .diamond
-        } else if let thumb = pins.sorted(by: { ($0.lastVisitAt ?? .distantPast) > ($1.lastVisitAt ?? .distantPast) }).lazy.compactMap(\.thumbName).first {
+        } else if let thumb = open.sorted(by: { ($0.lastVisitAt ?? .distantPast) > ($1.lastVisitAt ?? .distantPast) }).lazy.compactMap(\.thumbName).first {
             mark = .photo(thumb, side: isFriends ? Self.friendSide(tier) : tier == .street ? 44 : 36)
             badge = pins.count
         } else {
-            mark = .count(pins.count, isQuiet: isFriends)
+            mark = .count(pins.count, isQuiet: isFriends || open.isEmpty)
         }
     }
 
@@ -243,6 +248,7 @@ final class PinArt {
         case .dot: 10
         case .hollow(let large): large ? 14 : 10
         case .ring: 10
+        case .closed(let large): large ? 16 : 11
         case .diamond: 9
         case .quiet(let large): large ? 7.5 : 6
         case .glyph(_, let isQuiet): isQuiet ? 22 : 26
@@ -251,7 +257,7 @@ final class PinArt {
         case .chosenGlyph: 44
         }
         let halo: CGFloat = switch look.mark {
-        case .dot, .hollow, .ring: 1.5
+        case .dot, .hollow, .ring, .closed: 1.5
         case .quiet: 1
         case .diamond: 1.5
         case .glyph, .count: 0
@@ -316,6 +322,11 @@ final class PinArt {
                 circle(core).fill()
                 colors.ground.setFill()
                 circle(core - 3.5).fill()
+            case .closed:
+                colors.gray.setFill()
+                circle(core).fill()
+                colors.ground.setFill()
+                circle(core - 2.5).fill()
             case .diamond:
                 colors.gray.setFill()
                 diamond(core).fill()

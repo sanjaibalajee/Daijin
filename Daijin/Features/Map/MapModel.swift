@@ -51,9 +51,22 @@ final class MapModel {
     private(set) var catLandings = 0
 
     @ObservationIgnored let canvas: MapCanvas
+    /// What the cat picked, while its place is open.
+    var catPick: CatPick?
+    /// The cat is out on the map, looking for a place.
+    var isCatLooking = false
+    /// Its choice under way.
+    @ObservationIgnored var picking: Task<Void, Never>?
+    @ObservationIgnored var catPicks = CatPicks(seed: .random(in: .min ... .max))
+    /// Where the user is, once they tapped locate. Never from anything else.
+    @ObservationIgnored private(set) var here: Coordinate?
+    @ObservationIgnored private var hasAskedWhere = false
+
     /// The user's own places, for the search to open with.
     @ObservationIgnored private(set) var known: [DaijinCore.MapPin] = []
     @ObservationIgnored private var pins: [Place.ID: Pin] = [:]
+    /// Places that shut before the user ever went.
+    @ObservationIgnored private var closed: [DaijinCore.MapPin] = []
     /// Where only friends have been, whether or not it shows.
     @ObservationIgnored private var friendPins: [Pin] = []
     /// Counts the reads of friends' places, so an older answer never lands on a newer one.
@@ -63,7 +76,7 @@ final class MapModel {
     @ObservationIgnored private(set) var hasOpened = false
     @ObservationIgnored private var landed = 0
     @ObservationIgnored private var hasLastVisit = false
-    @ObservationIgnored private weak var app: AppModel?
+    @ObservationIgnored private(set) weak var app: AppModel?
 
     init(app: AppModel) {
         self.app = app
@@ -72,7 +85,10 @@ final class MapModel {
         canvas.onSelect = { [weak self] pin in self?.picked(pin) }
         canvas.onSettle = { [weak self] centre in self?.settled(at: centre) }
         canvas.onFollow = { [weak self] in self?.isOnUser = $0 }
-        canvas.onLocate = { [weak app] in app?.locator.found(Coordinate($0)) }
+        canvas.onLocate = { [weak self, weak app] in
+            app?.locator.found(Coordinate($0))
+            if let self, hasAskedWhere { here = Coordinate($0) }
+        }
         canvas.onCatLanded = { [weak self] in self?.catLandings += 1 }
         canvas.view.accessibilityLabel = "Map of \(city.name)"
     }
@@ -86,7 +102,7 @@ final class MapModel {
         do {
             // The sample lives in its own time, so "this week" is the ledger's.
             let now = app.now
-            let mine = try await journal.mapPins()
+            let mine = try await journal.mapPins(), shut = try await journal.closedPins()
             let last = try await journal.lastVisit(asOf: now)
             let summary = try await journal.weekSummary(containing: now, calendar: app.calendar)
             let spent = try await ledger.visitSpending(for: summary.visitIDs)
@@ -94,6 +110,7 @@ final class MapModel {
             let friends = await readFriends(beyond: mine)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             known = mine
+            closed = shut
             if let friends { friendPins = friends }
             // A visit added just now lands, once.
             var landing: Place.ID?
@@ -124,7 +141,7 @@ final class MapModel {
     private func compose(landing: Place.ID? = nil) {
         guard let app else { return }
         let now = app.now
-        var all = known.map(Pin.init), taken = Set(all.map(\.id))
+        var all = (known + closed).map(Pin.init), taken = Set(all.map(\.id))
         if showsFriends {
             let friends = friendPins.filter { !taken.contains($0.id) }
             all += friends
@@ -269,8 +286,10 @@ final class MapModel {
 
     private func picked(_ pin: Pin?) {
         if let pin {
+            // The map also says so when the pin the cat picked comes into view.
+            if catPick?.place != pin.id { dropPick() }
             place = pin.place
-            placeIsVisited = pin.kind == .visited
+            placeIsVisited = pin.isVisited
             placeIsFriends = pin.kind == .friend
             open(.place)
             selections += 1
@@ -287,8 +306,9 @@ final class MapModel {
     }
 
     private func show(_ pin: Pin) {
+        dropPick()
         self.place = pin.place
-        placeIsVisited = pin.kind == .visited
+        placeIsVisited = pin.isVisited
         placeIsFriends = pin.kind == .friend
         open(.place)
         if !pin.isNamed { Task { _ = await nameChosen() } }
@@ -318,6 +338,7 @@ final class MapModel {
 
     /// Opens a sheet, after the one before it has gone.
     func open(_ wanted: Sheet) {
+        if wanted != .place { dropPick() }
         guard sheet != wanted else { return }
         guard isCovered else { return sheet = wanted }
         next = wanted
@@ -347,6 +368,7 @@ final class MapModel {
     func sheetChanged() {
         if sheet != .round, next != .round, let app, !app.round.running.isEmpty { Task { await app.round.end() } }
         guard sheet != .place, sheet != .round, next != .place, next != .round else { return }
+        catPick = nil
         canvas.choose(nil)
         canvas.cover(0)
     }
@@ -380,9 +402,12 @@ final class MapModel {
 
     func locate() {
         guard let app else { return }
+        hasAskedWhere = true
         if app.locator.isPretending, let here = app.locator.lastKnown {
+            self.here = here
             canvas.look(at: here.location, width: 1_800)
         } else {
+            if let known = canvas.view.userLocation.location { here = Coordinate(known.coordinate) }
             canvas.lookAtUser()
         }
     }

@@ -165,6 +165,13 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
         }
     }
 
+    /// The cat gets up from its place to look for one, and sits down there again.
+    func letCatOut(_ isOut: Bool) {
+        guard cat != nil, seat.isDown != isOut else { return }
+        if !isOut { seat.arrivals += 1 }
+        seat.isDown = isOut
+    }
+
     // MARK: - Selection
 
     /// Selects a pin from outside the map, such as a search result, and brings

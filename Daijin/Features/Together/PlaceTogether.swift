@@ -5,6 +5,8 @@ import SwiftUI
 /// plan to go, and the two things to begin. Nothing without friends.
 struct PlaceTogether: View {
     var place: Place
+    /// Shut for good: what is there stays, and nothing new begins.
+    var isClosed = false
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var page: TogetherRoute?
@@ -26,7 +28,7 @@ struct PlaceTogether: View {
                 }
                 .fades()
             }
-            if social.phase == .ready, !social.friends.isEmpty {
+            if !isClosed, social.phase == .ready, !social.friends.isEmpty {
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Space.large))
                 layout {

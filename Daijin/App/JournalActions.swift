@@ -73,6 +73,16 @@ extension AppModel {
         await changeJournal { journal, _ in try await journal.removePlace(id) }
     }
 
+    /// The place has shut for good, or is open after all. A starter place enters
+    /// the journal here, and its visits stay as they are either way.
+    @discardableResult
+    func setClosed(_ isClosed: Bool, _ place: Place) async -> Bool {
+        let now = now
+        return await changeJournal { journal, _ in
+            if isClosed { try await journal.closePlace(place, now: now) } else { try await journal.reopenPlace(place.id) }
+        }
+    }
+
     // MARK: - A payment that has no place yet
 
     /// The user says where an eating-out payment was. It becomes a visit there,

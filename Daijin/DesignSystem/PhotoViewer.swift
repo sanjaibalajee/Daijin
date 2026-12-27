@@ -132,6 +132,8 @@ struct PhotoViewer: View {
         // Black whatever the iPhone is set to.
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
+        // Larger, a finger moves the photo. Back at its own size, it closes the viewer again.
+        .interactiveDismissDisabled(isZoomed)
         // It returns to the cell of the photo in front, not the one it came from.
         .navigationTransition(.zoom(sourceID: current ?? viewing.first, in: namespace))
         .onChange(of: current) { _, front in
@@ -207,16 +209,19 @@ private struct PhotoPage: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Given or taken back here, before the photo's own facts say so.
     @State private var hasPaw: Bool?
+    /// Counts the times the photo swung back to rest.
+    @State private var settles = 0
     /// The journal's place of the user's own photo.
     @State private var ownPlace: Place.ID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Zooming(isZoomed: isInFront ? $isZoomed : .constant(false), isInFront: isInFront) {
+            Zooming(isZoomed: isInFront ? $isZoomed : .constant(false), isInFront: isInFront, settled: { settles += 1 }) {
                 MomentPhoto(moment: photo.moment, place: photo.place).environment(app)
             }
             .aspectRatio(3 / 4, contentMode: .fit)
             .frame(maxWidth: .infinity)
+            .sensoryFeedback(Haptic.settled, trigger: settles)
             // Larger, it covers what stands around it.
             .zIndex(isZoomed ? 1 : 0)
             HStack(spacing: Space.small) {

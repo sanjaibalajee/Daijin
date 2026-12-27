@@ -128,6 +128,10 @@ enum JournalSchema {
                 ALTER TABLE shopBranch RENAME TO shopPlace;
                 """)
         }
+        migrator.registerMigration("v3.closed") { db in
+            // When the user said the place has shut for good.
+            try db.execute(sql: "ALTER TABLE place ADD COLUMN closedAt TEXT")
+        }
         return migrator
     }
 

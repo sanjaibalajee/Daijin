@@ -80,6 +80,8 @@ final class AppModel {
     var moneyPath: [LedgerRoute] = []
     /// The daily pick's reminder was tapped. The map starts the round and clears this.
     var wantsRound = false
+    /// The cat was asked for a place from "Want to go". The map shows it and clears this.
+    var wantsCatPick = false
     /// The weekly reminder was tapped. Money shows the week and clears this.
     var wantsWeek = false
     /// The same for the reminder of a bill, which shows on this month's Money.

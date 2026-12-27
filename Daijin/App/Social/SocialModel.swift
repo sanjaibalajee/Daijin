@@ -118,7 +118,9 @@ final class SocialModel {
     /// The sample's answers and saved places, which never mix with the user's own.
     @ObservationIgnored private var sampleAnswers: [String: Date] = [:]
     @ObservationIgnored private var sampleWants: Set<String> = []
+    @ObservationIgnored private var samplePaws = PawLog()
     private static let wantsKey = "social.wantedPlaces"
+    private static let pawsKey = "social.pawsSeen"
     private static let invitedKey = "social.invited"
     private static let feedLimit = 300
 
@@ -732,7 +734,7 @@ final class SocialModel {
 
     private func forgetAnswers(of line: Line) {
         guard line.kind == .personal else { return }
-        for key in [Self.askEarlierKey, Self.joinedKey, Self.adultKey, Self.consentKey, Self.invitedKey, Self.wantsKey] { defaults.removeObject(forKey: key) }
+        for key in [Self.askEarlierKey, Self.joinedKey, Self.adultKey, Self.consentKey, Self.invitedKey, Self.wantsKey, Self.pawsKey] { defaults.removeObject(forKey: key) }
         invited = nil
         notices.forget()
         keeper.forget()
@@ -772,6 +774,7 @@ final class SocialModel {
     /// The sample was cleared, and its pretend friends go with it.
     func clearSample() async throws {
         if line?.kind == .demo { close() }
+        samplePaws = PawLog()
         try await openVault().clearDemo()
         photos(for: .demo).removeAll()
     }
@@ -893,6 +896,16 @@ final class SocialModel {
         }
         await reload()
         await inTurn { _ = try? await line.sync.push(now: self.clock) }
+    }
+
+    /// The user looks at one of their own visits. Returns those whose paw on it
+    /// they hadn't seen, and remembers that now they have.
+    func look(at paws: [SocialProfile], on visit: Visit.ID) -> [SocialProfile] {
+        var log = isSample ? samplePaws : defaults.data(forKey: Self.pawsKey).flatMap { try? JSONDecoder().decode(PawLog.self, from: $0) } ?? PawLog()
+        let new = Set(log.look(at: paws.map(\.id), on: visit))
+        guard !new.isEmpty else { return [] }
+        if isSample { samplePaws = log } else if let data = try? JSONEncoder().encode(log) { defaults.set(data, forKey: Self.pawsKey) }
+        return paws.filter { new.contains($0.id) }
     }
 
     /// Places that are on the "Want to go" list because of a friend's visit.

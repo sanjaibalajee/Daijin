@@ -51,12 +51,13 @@ public struct PickPlan: Codable, Hashable, Sendable {
 
     /// Fills the week from `candidates`. Today stays as it is, also after the
     /// user saved the place or went there. A later day gives its place up when
-    /// that is no candidate any more.
-    public mutating func extend(from candidates: [PickCandidate], now: Date, calendar: Calendar) {
+    /// that is no candidate any more, and any day one that has shut.
+    public mutating func extend(from candidates: [PickCandidate], closed: Set<Place.ID> = [], now: Date, calendar: Calendar) {
+        let candidates = candidates.filter { !closed.contains($0.place) }
         let today = calendar.startOfDay(for: now)
         let open = Set(candidates.map(\.place))
         past = (past + days.filter { $0.date < today }.map(\.place)).suffix(Self.memory)
-        days = days.filter { $0.date == today || $0.date > today && open.contains($0.place) }
+        days = days.filter { !closed.contains($0.place) && ($0.date == today || $0.date > today && open.contains($0.place)) }
         for offset in 0..<Self.length {
             guard let date = calendar.date(byAdding: .day, value: offset, to: today), !days.contains(where: { $0.date == date }) else { continue }
             let planned = Set(days.map(\.place))
