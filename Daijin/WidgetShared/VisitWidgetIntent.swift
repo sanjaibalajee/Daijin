@@ -6,7 +6,7 @@ import DaijinCore
 ///
 /// The app has this type too: it asks which friends widgets are about, to keep
 /// their pictures ready.
-nonisolated struct VisitWidgetIntent: WidgetConfigurationIntent {
+struct VisitWidgetIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "What it shows"
     static let description = IntentDescription("The newest, your memories or one friend.")
     static let isDiscoverable = false
