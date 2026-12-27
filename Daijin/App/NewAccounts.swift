@@ -15,6 +15,11 @@ enum NewAccount: Equatable {
     init(_ hint: AccountHint, among accounts: [Account]) {
         guard hint.issuer != .other else { self = .unclear; return }
         let kind: Account.Kind = hint.instrument == .card ? .creditCard : .bank
+        // One that was put away and could be it. Making it again would double it.
+        let isArchived = accounts.contains {
+            $0.isArchived && $0.kind == kind && $0.issuer == hint.issuer
+                && (hint.instrument == .debitCard || hint.digits.count < 4 || $0.lastFour == nil || $0.lastFour == hint.digits)
+        }
         let same = accounts.filter { !$0.isArchived && $0.kind == kind && ($0.issuer == hint.issuer || $0.issuer == nil || $0.issuer == .other) }
         if hint.instrument != .debitCard, !hint.digits.isEmpty,
            let own = same.first(where: { $0.issuer == hint.issuer && $0.lastFour == hint.digits }) {
@@ -22,7 +27,7 @@ enum NewAccount: Equatable {
         } else if hint.instrument == .debitCard, same.count == 1, same[0].issuer == hint.issuer {
             // A debit card draws on the account there, whatever its own number is.
             self = .known(same[0].id)
-        } else if same.contains(where: { $0.issuer != hint.issuer || $0.lastFour == nil || hint.instrument == .debitCard || hint.digits.count < 4 }) {
+        } else if isArchived || same.contains(where: { $0.issuer != hint.issuer || $0.lastFour == nil || hint.instrument == .debitCard || hint.digits.count < 4 }) {
             // Some banks print two digits, and some accounts were typed without any.
             self = .unclear
         } else {
@@ -55,12 +60,15 @@ extension AppModel {
         Task { [added, filed] in
             // The first reading comes a moment before the app is ready.
             for _ in 0..<200 where phase != .ready { try? await Task.sleep(for: .milliseconds(50)) }
-            await perform(message) { store in
-                for account in added { try await store.saveAccount(account) }
-                for item in filed {
-                    try await store.bind(item.group.hint, in: item.group.sourceScope, of: item.group.source, to: item.account)
+            // The sample may have been opened meanwhile, and these aren't its own.
+            if ledger == .personal {
+                await perform(message) { store in
+                    for account in added { try await store.saveAccount(account) }
+                    for item in filed {
+                        try await store.bind(item.group.hint, in: item.group.sourceScope, of: item.group.source, to: item.account)
+                    }
+                    return nil
                 }
-                return nil
             }
             Self.isNamingAccounts = false
         }

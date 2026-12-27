@@ -28,6 +28,12 @@ struct VisitClockTests {
         #expect(home.timeZone == nil && home.calendar(calendar) == calendar)
     }
 
+    @Test("An offset no clock has, from a damaged backup, counts as none", arguments: [Int.min, Int.max, 19 * 3_600])
+    func impossibleOffset(_ offset: Int) {
+        let odd = visit("odd", supper, offset: offset)
+        #expect(odd.timeZone == nil && odd.localStart(in: calendar) == supper)
+    }
+
     @Test("The offset is kept, taken from the iPhone only where it was told to, and an older journal has none")
     func kept() async throws {
         let store = try await JournalStore.fixture()

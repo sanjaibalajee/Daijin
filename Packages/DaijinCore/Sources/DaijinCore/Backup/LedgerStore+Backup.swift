@@ -150,6 +150,10 @@ extension LedgerStore {
             "paymentDraft", "merchantRule", "categoryTarget", "sourceItem", "cardSnapshot", "accountBinding", "refusedLimit", "monthlyBudget",
             "creditLimit", "creditLimitCard", "cardBill", "cardBillSource", "visitLink", "sourceConnection",
         ], db) { atHome($0).pointing("entryID", by: entries) }
+        // One phone deleted it and the other still has it, so it is here.
+        try forgetDeletion(of: LedgerEntry.ID.fetchAll(db, sql: """
+            SELECT DISTINCT entryID FROM deletedPayment WHERE entryID IN (SELECT id FROM ledgerEntry)
+            """), db)
         return new.count
     }
 

@@ -71,8 +71,10 @@ final class Locator: NSObject, CLLocationManagerDelegate {
     }
 
     /// The map found the user, which is fresher than what the system remembered.
+    /// It says so every second, and a few steps change no list of places.
     func found(_ coordinate: Coordinate) {
-        if !isPretending { lastKnown = coordinate }
+        guard !isPretending, lastKnown.map({ $0.distance(to: coordinate) >= 10 }) ?? true else { return }
+        lastKnown = coordinate
     }
 
     /// About where the iPhone is, to know the town. Asks if nobody has yet, and

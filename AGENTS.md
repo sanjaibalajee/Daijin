@@ -7,6 +7,7 @@ Daijin is a privacy-first iPhone map journal and spending tracker for India (INR
 One script does the heavy jobs, one at a time on this Mac whichever checkout asks, and prints only what matters:
 
 - `scripts/daijin core [filter]`: DaijinCore's tests, all or one suite (`scripts/daijin core MoneyTests`)
+- `scripts/daijin check`: type-checks the app in half a minute, once it was built
 - `scripts/daijin app`: compiles the app
 - `scripts/daijin ui MapFlowTests[/testName] ...`: screen tests in the simulator
 - `scripts/daijin shot name -startTab money`: a picture of the sample at a screen (launch arguments: `Daijin/README.md`)

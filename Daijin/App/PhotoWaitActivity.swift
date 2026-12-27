@@ -10,12 +10,14 @@ import Foundation
 /// up unless Daijin happens to run then, so by itself it goes over to a page
 /// that counts nothing down.
 nonisolated enum PhotoWaitActivity {
-    static func begin(for window: CaptureWindow, at name: String?) async {
+    /// Whether it stands there now.
+    static func begin(for window: CaptureWindow, at name: String?) async -> Bool {
         await end(keeping: window.sourceItemID)
-        guard ActivityAuthorizationInfo().areActivitiesEnabled, window.isOpen(at: .now) else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled, window.isOpen(at: .now) else { return false }
         let wait = PhotoWait(window: window.sourceItemID, name: name, opensAt: window.openedAt, closesAt: window.closesAt)
         // Said no to, or too many already: the strip and the reminder are still there.
-        _ = try? Activity.request(attributes: wait, content: ActivityContent(state: PhotoWait.ContentState(), staleDate: window.closesAt))
+        let content = ActivityContent(state: PhotoWait.ContentState(), staleDate: window.closesAt)
+        return (try? Activity.request(attributes: wait, content: content)) != nil
     }
 
     /// Takes down every one but this window's.

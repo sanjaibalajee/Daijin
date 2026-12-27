@@ -146,7 +146,7 @@ struct WidgetFace: View {
         case .friend(let visit): visit.place
         case .memory(let memory): memory.place
         case .own(let own): own.startedAt.formatted(.dateTime.day().month(.wide))
-        // The cat beside it is what says "today’s pick".
+        // The cat beside it is what says "the cat’s pick".
         case .pick(let pick): pick.area
         case .cat: nil
         }
@@ -157,7 +157,7 @@ struct WidgetFace: View {
         case .friend(let visit): "\(visit.firstName)’s photo" + (visit.place.map { ", \($0)" } ?? "")
         case .memory(let memory): "Your photo, \(PhotoMemory.words(monthsAgo: memory.monthsAgo).lowercased())" + (memory.place.map { ", \($0)" } ?? "")
         case .own(let own): "Your photo" + (own.place.map { ", \($0)" } ?? "") + ", \(own.startedAt.formatted(.dateTime.day().month(.wide)))"
-        case .pick(let pick): "Today’s pick, \(pick.name)" + (pick.area.map { ", \($0)" } ?? "")
+        case .pick(let pick): "The cat’s pick, \(pick.name)" + (pick.area.map { ", \($0)" } ?? "")
         case .cat: "Daijin"
         }
     }

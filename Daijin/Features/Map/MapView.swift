@@ -126,7 +126,11 @@ private struct MapScreen: View {
         case .allowed: map.locate()
         case .unknown:
             wantsLocation = true
-            Task { await app.locator.askToBeFound() }
+            Task {
+                await app.locator.askToBeFound()
+                // Allowed some other day, the map stays where it is then.
+                if app.locator.access != .allowed { wantsLocation = false }
+            }
         case .refused: isLocationOff = true
         }
     }

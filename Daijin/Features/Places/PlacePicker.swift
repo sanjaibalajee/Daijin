@@ -87,21 +87,23 @@ struct PlacePicker: View {
     }
 
     var body: some View {
+        // Looked up once for the whole page: each goes through every place there is.
+        let found = typed.isEmpty ? Found() : look()
         NavigationStack {
             Page {
                 if typed.isEmpty {
                     untouched
                 } else {
-                    group("Your places", matching)
-                    friendGroup
-                    starterGroup("Places", starters)
-                    townGroup
-                    appleGroup
+                    group("Your places", found.own)
+                    friendGroup(found.friends)
+                    starterGroup("Places", found.starters)
+                    townGroup(found.towns)
+                    appleGroup(found.apple)
                     addRow
                 }
             }
             .overlay {
-                if isEmpty {
+                if isEmpty(found) {
                     Text(!typed.isEmpty ? "No places found" : purpose == .look ? "No places yet" : "Type a name")
                         .foregroundStyle(Color.secondaryInk)
                         .accessibilityIdentifier("picker-empty")
@@ -153,8 +155,9 @@ struct PlacePicker: View {
                 .accessibilityIdentifier("picker-cat")
             }
             group("Visited", all.filter { $0.visitCount > 0 && !$0.isSaved })
-            starterGroup(position == nil ? "Well known in \(searchCity.name)" : "Near you", nearby)
-            if nearby.isEmpty, !unlisted.isEmpty {
+            let starters = nearby
+            starterGroup(position == nil ? "Well known in \(searchCity.name)" : "Near you", starters)
+            if starters.isEmpty, !unlisted.isEmpty {
                 heading("Around here")
                 ForEach(unlisted) { place in row(place, symbol: place.category.symbol, tint: place.category.tint) }
             }
@@ -197,6 +200,26 @@ struct PlacePicker: View {
     /// From where near and far are told apart.
     private var origin: Coordinate { position ?? spot ?? near ?? searchTown?.centre ?? Coordinate(searchCity.heart) }
 
+    /// What was found for the words typed.
+    private struct Found {
+        var own: [DaijinCore.MapPin] = []
+        var friends: [Place] = []
+        var starters: [SeedPlace] = []
+        var towns: [Town] = []
+        var apple: [AppleSearch.Suggestion] = []
+
+        var isEmpty: Bool { own.isEmpty && friends.isEmpty && starters.isEmpty && towns.isEmpty && apple.isEmpty }
+    }
+
+    private func look() -> Found {
+        var found = Found(own: matching, friends: matchingFriends, towns: towns)
+        found.starters = starters(besides: found.friends)
+        // Apple's suggestions, without the places already listed above them.
+        let listed = Set((found.own.map(\.place.name) + found.starters.map(\.name) + found.friends.map(\.name)).map { $0.lowercased() })
+        found.apple = apple.suggestions.filter { !listed.contains($0.title.lowercased()) }
+        return found
+    }
+
     /// Everything Daijin knows goes by its other names, its area and its kind too: "A2B", "ice cream".
     private var matching: [DaijinCore.MapPin] {
         let pins = Dictionary((own ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -211,10 +234,10 @@ struct PlacePicker: View {
         return PlaceSearch.places(friends.filter { !known.contains($0.id) }, matching: typed, near: origin, catalogue: app.catalogue)
     }
 
-    /// Starter places without the user's own.
-    private var starters: [SeedPlace] {
+    /// Starter places without the user's own and those of friends.
+    private func starters(besides friends: [Place]) -> [SeedPlace] {
         guard typed.count >= 2 else { return [] }
-        let known = ownIDs.union(matchingFriends.map(\.id))
+        let known = ownIDs.union(friends.map(\.id))
         return app.catalogue.search(typed, near: origin, limit: 40).filter { !known.contains($0.placeID) }.prefix(30).map(\.self)
     }
 
@@ -242,19 +265,13 @@ struct PlacePicker: View {
         return around.filter { !known.contains($0.id) }.prefix(Self.suggested).map(\.self)
     }
 
-    /// Apple's suggestions, without the places already listed above them.
-    private var suggestions: [AppleSearch.Suggestion] {
-        let listed = Set(matching.map { $0.place.name.lowercased() } + starters.map { $0.name.lowercased() } + matchingFriends.map { $0.name.lowercased() })
-        return apple.suggestions.filter { !listed.contains($0.title.lowercased()) }
-    }
-
     /// Any name can be added, once there is enough of it to be one.
     private var canAdd: Bool { typed.count >= 2 }
 
-    private var isEmpty: Bool {
+    private func isEmpty(_ found: Found) -> Bool {
         guard let own else { return false }
         if typed.isEmpty { return own.isEmpty && (purpose == .look ? nearby.isEmpty && unlisted.isEmpty : hintedStarters.isEmpty) }
-        return matching.isEmpty && matchingFriends.isEmpty && starters.isEmpty && towns.isEmpty && suggestions.isEmpty && !apple.isAsking && !canAdd
+        return found.isEmpty && !apple.isAsking && !canAdd
     }
 
     // MARK: - Rows
@@ -282,8 +299,7 @@ struct PlacePicker: View {
     }
 
     @ViewBuilder
-    private var friendGroup: some View {
-        let found = matchingFriends
+    private func friendGroup(_ found: [Place]) -> some View {
         if !found.isEmpty {
             heading("Friends")
             ForEach(found) { row($0, symbol: "person.2", tint: .honey) }
@@ -291,8 +307,7 @@ struct PlacePicker: View {
     }
 
     @ViewBuilder
-    private var townGroup: some View {
-        let found = towns
+    private func townGroup(_ found: [Town]) -> some View {
         if !found.isEmpty, let onTown {
             heading("Towns")
             ForEach(found) { town in
@@ -333,7 +348,7 @@ struct PlacePicker: View {
     }
 
     @ViewBuilder
-    private var appleGroup: some View {
+    private func appleGroup(_ suggestions: [AppleSearch.Suggestion]) -> some View {
         if !suggestions.isEmpty {
             heading("Apple Maps")
             ForEach(suggestions) { suggestion in

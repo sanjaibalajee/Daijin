@@ -69,7 +69,9 @@ extension LedgerStore {
             }
             guard numbered.isEmpty else { return nil }
         }
-        guard candidate.isTimely, !reports.contains(where: {
+        // What was paid after the deletion is another payment. A report without a
+        // time of its own only says when it arrived.
+        guard candidate.isTimely, !(candidate.isEventTimeExact && candidate.eventAt > reports[0].deletedAt + printedTolerance), !reports.contains(where: {
             candidate.hasPrintedTime && $0.hasPrintedTime && abs($0.eventAt.timeIntervalSince(candidate.eventAt)) > printedTolerance
         }), let nearest = reports.min(by: {
             abs($0.eventAt.timeIntervalSince(candidate.eventAt)) < abs($1.eventAt.timeIntervalSince(candidate.eventAt))

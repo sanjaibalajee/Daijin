@@ -66,7 +66,11 @@ struct ReviewRun: View {
         .ledgerBottomBar()
         .environment(\.reviewFlow, ReviewFlow(answered: { move(isAnswer: true) }, later: { move(isAnswer: false) }))
         .lockedByMoney()
-        .onChange(of: model.reviewItems) { goBackIfUndone() }
+        .onChange(of: model.reviewItems) {
+            // The question in front keeps up: some of its payments may be settled by now.
+            if steps.indices.contains(index) { _ = isWaiting(&steps[index]) }
+            goBackIfUndone()
+        }
         .sensoryFeedback(Haptic.cat, trigger: isFinished) { $1 }
     }
 

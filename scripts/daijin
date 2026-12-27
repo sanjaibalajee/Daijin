@@ -3,6 +3,7 @@
 # One heavy job at a time on this Mac, whichever checkout asks.
 #
 #   scripts/daijin core [filter]       DaijinCore's tests, all or those matching
+#   scripts/daijin check               type-checks the app in half a minute, after one build
 #   scripts/daijin app                 compiles the app, prints errors and warnings
 #   scripts/daijin ui Class[/test] ... builds what changed, then runs these screen tests
 #   scripts/daijin shot name [args]    opens the sample with launch arguments, saves a picture
@@ -74,6 +75,10 @@ core)
   }
   tail -1 "$out/core.log"
   if [ $# -eq 0 ]; then echo "$now" >"$passed"; fi
+  ;;
+check)
+  lock check
+  python3 "$root/scripts/typecheck.py" "$root" "$out/build.log" "$derived"
   ;;
 app)
   lock app
@@ -147,6 +152,6 @@ space)
   done
   ;;
 *)
-  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
   ;;
 esac

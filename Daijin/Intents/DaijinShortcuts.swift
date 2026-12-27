@@ -45,7 +45,7 @@ struct DaijinShortcuts: AppShortcutsProvider {
         )
         AppShortcut(
             intent: OpenPickIntent(), phrases: ["Open today’s pick in \(.applicationName)", "Show today’s pick in \(.applicationName)"],
-            shortTitle: "Today’s pick", systemImageName: "mappin"
+            shortTitle: "The cat’s pick", systemImageName: "mappin"
         )
         AppShortcut(
             intent: OpenPlaceIntent(), phrases: ["Show \(\.$target) in \(.applicationName)", "Open \(\.$target) in \(.applicationName)"],

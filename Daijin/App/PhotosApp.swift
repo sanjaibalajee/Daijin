@@ -15,8 +15,13 @@ nonisolated enum PhotosApp {
         try await add(takenAt: takenAt) { $0.addResource(with: .photo, data: photo, options: nil) }
     }
 
+    @MainActor
+    private static func isAllowed() async -> Bool {
+        await SystemQuestion.during { await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized }
+    }
+
     private static func add(takenAt: Date?, _ fill: @escaping @Sendable (PHAssetCreationRequest) -> Void) async throws {
-        guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else { throw Problem.refused }
+        guard await isAllowed() else { throw Problem.refused }
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
             fill(request)

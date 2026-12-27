@@ -76,7 +76,7 @@ struct LookStage: View {
             case .other: Text("It is still here. You can also save it to Photos.")
             }
         }
-        .accessibilityAction(.escape) { session.close() }
+        .accessibilityAction(.escape) { if !session.isKeeping { session.close() } }
     }
 
     private var problemTitle: Text {

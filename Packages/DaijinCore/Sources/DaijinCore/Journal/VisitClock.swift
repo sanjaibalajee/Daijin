@@ -4,7 +4,11 @@ import Foundation
 /// Singapore stays a dinner of that evening once the iPhone is home again.
 extension Visit {
     /// The clock where the visit was, if that is known.
-    public var timeZone: TimeZone? { utcOffset.flatMap(TimeZone.init(secondsFromGMT:)) }
+    public var timeZone: TimeZone? { offset.flatMap(TimeZone.init(secondsFromGMT:)) }
+
+    /// Seconds from GMT. A restored file can hold any number, and no clock is
+    /// further off than 18 hours.
+    private var offset: Int? { utcOffset.flatMap { (-18 * 3_600...18 * 3_600).contains($0) ? $0 : nil } }
 
     /// `calendar` by the visit's own clock: for printing its day and hour, and
     /// for picking another.
@@ -24,10 +28,10 @@ extension Visit {
     /// for grouping by day, week, month or year. For anything else, such as how
     /// long ago it was, there is `startedAt`.
     public func localStart(in calendar: Calendar) -> Date {
-        guard let utcOffset else { return startedAt }
-        let near = startedAt + Double(utcOffset - calendar.timeZone.secondsFromGMT(for: startedAt))
+        guard let offset else { return startedAt }
+        let near = startedAt + Double(offset - calendar.timeZone.secondsFromGMT(for: startedAt))
         // Once more, for clocks that change between the two.
-        return startedAt + Double(utcOffset - calendar.timeZone.secondsFromGMT(for: near))
+        return startedAt + Double(offset - calendar.timeZone.secondsFromGMT(for: near))
     }
 
     /// Whether the day it was there is in `interval`, which is of `calendar`. Half-open, like every period in Daijin.

@@ -55,13 +55,21 @@ private struct Sheen<S: InsettableShape>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var isWatching = false
+    /// Not under another page or behind another tab, where nobody sees it shine.
+    @State private var isShown = false
 
     func body(content: Content) -> some View {
         content
             .overlay { Light(shape: shape, strength: strength, moves: isWatching).allowsHitTesting(false).accessibilityHidden(true) }
-            .onAppear { watch(true) }
-            .onDisappear { watch(false) }
-            .onChange(of: scenePhase) { _, phase in watch(phase == .active) }
+            .onAppear {
+                isShown = true
+                watch(scenePhase == .active)
+            }
+            .onDisappear {
+                isShown = false
+                watch(false)
+            }
+            .onChange(of: scenePhase) { _, phase in watch(isShown && phase == .active) }
     }
 
     private func watch(_ wanted: Bool) {

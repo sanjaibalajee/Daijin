@@ -54,6 +54,8 @@ struct CategoryDecisionSheet: View {
                     .accessibilityIdentifier("apply-category")
             }
             .onAppear(perform: prepare)
+            // The one that was marked is filed, or gone.
+            .onChange(of: rows.map(\.id)) { _, ids in if !ids.contains(where: { $0 == selectedID }) { selectedID = ids.first } }
             .task(id: PreviewKey(categoryID: categoryID, entryID: selectedID)) { await loadPreview() }
         }
         .lockedByMoney()
@@ -159,6 +161,8 @@ struct CategoryDecisionSheet: View {
     private func save() {
         guard let categoryID, let selectedID, !isSaving else { return }
         let scope = scope
+        // With only one of several answered, the question stays for the others.
+        let asksOn = flow != nil && isQuestion && scope == .justThisOne && rows.count > 1
         let categoryName = model.categories.first { $0.id == categoryID }?.name ?? ""
         let message = scope == .rememberForMerchant ? "Always \(categoryName) for \(name) now" : "\(name) is \(categoryName)"
         isSaving = true
@@ -167,7 +171,8 @@ struct CategoryDecisionSheet: View {
                 try await store.categorize(selectedID, as: categoryID, scope: scope).undo
             }
             isSaving = false
-            if saved { flow.answered(or: dismiss) }
+            guard saved else { return }
+            if asksOn { self.categoryID = suggestion } else { flow.answered(or: dismiss) }
         }
     }
 }

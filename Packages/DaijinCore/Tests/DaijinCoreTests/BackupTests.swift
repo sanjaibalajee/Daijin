@@ -520,6 +520,20 @@ struct BackupTests {
         }
     }
 
+    @Test("A payment deleted here that a backup brings back is heard of again")
+    func deletedPaymentIsBack() async throws {
+        try await withPhones { phone, _, file in
+            try await phone.ledger.saveAccount(Fixture.card)
+            guard case .created(let id) = try await phone.ledger.ingest(MatchingTests.candidate("e", reference: "612345678901")) else { Issue.record(); return }
+            try await phone.write(file, money: true)
+            _ = try await phone.ledger.delete(id, now: Fixture.now)
+            #expect(try await phone.take(file, money: true).paymentCount == 1)
+            #expect(try await phone.ledger.export().deletedPayments.isEmpty)
+            let message = MatchingTests.candidate("s", source: .sms, reference: "612345678901", at: Fixture.date(15, 13, 1))
+            #expect(try await phone.ledger.ingest(message) == .attached(id))
+        }
+    }
+
     @Test("Connections stay behind: they name a mailbox")
     func connections() async throws {
         try await withPhones { old, new, file in

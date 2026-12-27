@@ -278,12 +278,14 @@ actor CaptureService {
     /// - Parameter onBreak: The camera stopped by itself and didn't come back.
     func start(onBreak: @escaping @Sendable () -> Void) throws -> CameraStatus {
         self.onBreak = onBreak
+        let isOpening = !isWanted || !isConfigured
         isWanted = true
         if !isConfigured {
             try configure()
-            // Only now: taking up a format puts the zoom back.
-            showNormalLens()
         }
+        // Only now: taking up a format puts the zoom back. The last photo's zoom
+        // isn't the next one's, but a photo taken again keeps it.
+        if isOpening { showNormalLens() }
         if !session.isRunning { session.startRunning() }
         guard session.isRunning else { throw CameraProblem.unavailable }
         return status

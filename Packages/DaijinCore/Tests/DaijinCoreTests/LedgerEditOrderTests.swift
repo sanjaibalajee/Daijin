@@ -65,6 +65,29 @@ struct LedgerEditOrderTests {
         #expect(try await total(store) == 0)
     }
 
+    @Test("Undoing a move to another account gives back the kind of the money that came in there")
+    func undoneMoveOfShare() async throws {
+        let store = try await MessageLedgerTests.store(.sms)
+        let paid = try #require(try await store.ingest(MatchingTests.candidate(
+            "p", paise: -340_50, merchant: "Lakshmi Stores", account: MessageLedgerTests.hsbcBank.id, at: Fixture.date(15, 9)
+        )).entryID)
+        try await edit(paid, in: store, paise: 100_00)
+        let text = "INR 340.50 credited to your Axis Bank A/c no. XX0043 on 15-12-26 as reversal of failed UPI payment."
+        let back = try #require(try await store.ingest(MessageLedgerTests.sms(text, at: Fixture.date(15, 18)), now: Fixture.now).entryID)
+        _ = try await store.acceptAlerts([back], now: Fixture.now)
+        #expect(try await store.entry(back).kind == .income)
+
+        let entry = try await store.entry(paid)
+        let moved = try await store.update(paid, with: EntryDraft(
+            amount: entry.amount.magnitude, merchantName: entry.merchantName, categoryID: entry.categoryID,
+            accountID: MessageLedgerTests.axisBank.id, paymentMethod: entry.paymentMethod, occurredAt: entry.occurredAt
+        ), now: Fixture.now)
+        #expect(try await store.entry(back).kind == .ownTransfer)
+        try await store.undo(moved.undo)
+        #expect(try await store.entry(back).kind == .income)
+        #expect(try await total(store) == 100_00)
+    }
+
     // MARK: - A time
 
     @Test("An alert still finds the purchase whose time the user changed", arguments: [Fixture.date(15, 10), Fixture.date(13, 13)])
@@ -120,6 +143,19 @@ struct LedgerEditOrderTests {
         _ = try await other.delete(tapped, now: Fixture.now)
         try await other.importStatement(try StatementImportTests.card([("15/12/2026", "CAFE MOCHA", -425_00)]), into: Fixture.card.id, now: Fixture.now)
         #expect(try await total(other) == 425_00)
+    }
+
+    @Test("What was paid again after the deletion is another purchase")
+    func paidAfterDeletion() async throws {
+        let store = try await WalletLedgerTests.store()
+        guard case .created(let id) = try await store.record(WalletLedgerTests.tap("t")) else { Issue.record(); return }
+        _ = try await store.delete(id, now: Fixture.date(15, 13, 5))
+        // It only says when it arrived, which banks do late.
+        var late = MatchingTests.candidate("s", source: .sms, at: Fixture.date(15, 13, 8), exact: false)
+        late.receivedAt = late.eventAt
+        #expect(try await store.ingest(late) == .replay)
+        try await store.ingest(MatchingTests.candidate("e", at: Fixture.date(15, 13, 8)))
+        #expect(try await total(store) == 425_00)
     }
 
     @Test("Undoing a deletion lets the other sources speak of the purchase again")

@@ -48,6 +48,8 @@ struct ReportSheet: View {
             }
         }
         .presentationDetents([.large])
+        // On its way it can't be left: only here is said that it arrived.
+        .interactiveDismissDisabled(isSending)
         .onDisappear {
             guard isSent else { return }
             onSent()

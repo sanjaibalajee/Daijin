@@ -49,6 +49,8 @@ struct HomeView: View {
         .onChange(of: model.statements.step == nil) { _, isClosed in
             if isClosed, sheet == .statement { sheet = nil }
         }
+        // Swiped away, what was read from the file goes as well.
+        .onChange(of: sheet) { old, new in if old == .statement, new == nil { model.statements.close() } }
         .onChange(of: model.wantsEntry, initial: true) { openEntry() }
         #if DEBUG
         .modifier(MoneyDebugPages())

@@ -125,7 +125,7 @@ struct EntryEditor: View {
     private var categorySection: some View {
         Section {
             if showsAllCategories {
-                CategoryGrid(selection: chosenCategory).padding(.vertical, Space.half)
+                CategoryGrid(selection: Binding { shownCategoryID } set: { chosenCategory.wrappedValue = $0 }).padding(.vertical, Space.half)
             } else {
                 LazyVGrid(columns: typeSize.isAccessibilitySize ? [GridItem(.adaptive(minimum: 132), alignment: .top)] : Array(repeating: GridItem(.flexible(), spacing: Space.half, alignment: .top), count: 5)) {
                     ForEach(quickCategories) { category in
@@ -310,7 +310,8 @@ struct EntryEditor: View {
     private static func likely(in model: AppModel) -> [SpendingCategory.ID] {
         let often = model.report?.categories.compactMap(\.category?.id) ?? []
         var ids: [SpendingCategory.ID] = []
-        for id in often + [.cafes, .groceries, .transport, .foodDelivery] where !ids.contains(id) { ids.append(id) }
+        let usual = [SpendingCategory.cafes, SpendingCategory.groceries, SpendingCategory.transport, SpendingCategory.foodDelivery]
+        for id in often + usual where !ids.contains(id) { ids.append(id) }
         return Array(ids.prefix(4))
     }
 

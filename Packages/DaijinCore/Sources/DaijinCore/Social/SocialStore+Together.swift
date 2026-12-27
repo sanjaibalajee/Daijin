@@ -135,8 +135,9 @@ extension SocialStore {
             let waiting = try TogetherRow.order(Column("number")).fetchAll(db)
             let about = waiting.filter { $0.change.subject == change.subject }
             if change.isRemoval {
-                // A refused one isn't there either.
-                for row in about where row.touchedAt == nil || row.refusedAt != nil { try row.delete(db) }
+                // Nothing said of it before goes up any more, also what a day's
+                // limit holds back.
+                for row in about { try row.delete(db) }
                 // The maker takes back what never left the phone.
                 let wasSent = about.contains { $0.touchedAt != nil && $0.refusedAt == nil }
                 let isKnown = try Self.answer(db)?.has(change.subject) ?? false

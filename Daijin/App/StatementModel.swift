@@ -71,6 +71,10 @@ final class StatementModel {
             // The sheet may have been closed meanwhile.
             guard self.file != nil else { return }
             self.file = nil
+            // Another statement may have been on screen, and its account isn't this one's.
+            accountID = nil
+            newAccount = nil
+            plan = nil
             step = .preview(readout)
             if let suggested { return try await choose(suggested, for: readout) }
             switch NewAccount(readout.namedBy, among: try await store.accounts(includingArchived: true)) {

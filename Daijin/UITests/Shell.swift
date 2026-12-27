@@ -104,7 +104,9 @@ extension XCUIApplication {
     /// where it isn't on the first. A switch on that page is then in sight.
     func openSetting(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
         // From Money it opens at Money's own settings, with the first page one step back.
-        if !searchFields.firstMatch.waitForExistence(timeout: 10), navigationBars.buttons["Settings"].exists { navigationBars.buttons["Settings"].tap() }
+        if !searchFields.firstMatch.waitForExistence(timeout: 10), navigationBars.buttons["Settings"].firstMatch.exists {
+            navigationBars.buttons["Settings"].firstMatch.tap()
+        }
         XCTAssertTrue(searchFields.firstMatch.waitForExistence(timeout: 90), "Settings isn't open", file: file, line: line)
         // Only a switch, no page of its own.
         let switches = ["photo-reminder", "pick-reminder", "weekly-reminder", "bill-reminder", "quiet-hours"]

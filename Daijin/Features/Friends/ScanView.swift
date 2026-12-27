@@ -66,8 +66,9 @@ struct ScanPane: View {
         .frame(maxWidth: .infinity)
         .motion(Motion.fade, value: words)
         .bottomAction {
+            let target = Row.target
             PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .compatible) {
-                Text("Choose a photo").frame(maxWidth: .infinity, minHeight: Row.target).contentShape(.rect)
+                Text("Choose a photo").frame(maxWidth: .infinity, minHeight: target).contentShape(.rect)
             }
             .accessibilityHint("Reads a code from a picture you were sent")
             .accessibilityIdentifier("scan-photo")

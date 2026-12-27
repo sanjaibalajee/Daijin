@@ -442,7 +442,8 @@ final class AppModel {
     func openCamera() {
         let stored = configuration.defaults.string(forKey: Self.ledgerKey).flatMap(LedgerKind.init)
         guard let kind = phase == .ready ? ledger : stored else { return }
-        capture.openFromOutside(in: kind)
+        // A real payment that waits for its photo goes before looking around the sample.
+        capture.openFromOutside(in: capture.window == nil ? kind : .personal)
     }
 
     /// The app leaves the screen, and with it goes the way back from deleting a

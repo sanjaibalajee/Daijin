@@ -13,6 +13,8 @@ struct BillEditor: View {
     }
 
     var subject: Subject
+    /// Called once the bill is saved.
+    var onSave: () -> Void = {}
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.reviewFlow) private var flow
@@ -240,6 +242,7 @@ struct BillEditor: View {
     private func finish(_ message: String, isSaving: Bool = false, _ change: @escaping @Sendable (LedgerStore) async throws -> LedgerUndo) {
         Task {
             guard await model.perform(message, { try await change($0) }) else { return }
+            if isSaving { onSave() }
             if isSaving, mayOfferReminder {
                 UserDefaults.standard.set(true, forKey: Self.offeredKey)
                 offersReminder = true

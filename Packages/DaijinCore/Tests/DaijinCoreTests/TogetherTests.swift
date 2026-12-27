@@ -440,6 +440,28 @@ struct TogetherTests {
         #expect(try await all.asha.store.replyThreads(on: visit).flatMap(\.lines).count == 2)
     }
 
+    @Test("A reply deleted while it waits for the next day's limit never goes up")
+    func deletedOverTheLimit() async throws {
+        let all = try await three()
+        let visit = try await ashasVisit(all)
+        var limits = ScriptedSocial.Limits()
+        limits.repliesPerDay = 1
+        await all.server.setLimits(limits)
+        try await all.me.sync.send(.sendReply(ReplyDraft(visitID: visit, guestID: all.me.me, text: "One")), now: t)
+        let second = ReplyDraft(visitID: visit, guestID: all.me.me, text: "Two")
+        await all.server.setOffline(true)
+        try await all.me.sync.send(.sendReply(second), now: t)
+        await all.server.setOffline(false)
+        #expect(try await all.me.sync.push(now: t) == SocialSync.PushOutcome(waiting: 1))
+
+        #expect(await all.me.sync.deliver(.removeReply(second.id), now: t) == .sent)
+        #expect(try await all.me.store.waitingChanges().isEmpty)
+        await all.server.advance(by: 86_400)
+        #expect(try await all.me.sync.push(now: t + 86_400) == SocialSync.PushOutcome())
+        try await all.asha.sync.pull(now: t)
+        #expect(try await all.asha.store.replyThreads(on: visit).flatMap(\.lines).map(\.text) == ["One"])
+    }
+
     @Test("A reply the server refuses is kept as not sent, until it goes or is deleted")
     func refusedReply() async throws {
         let all = try await three()

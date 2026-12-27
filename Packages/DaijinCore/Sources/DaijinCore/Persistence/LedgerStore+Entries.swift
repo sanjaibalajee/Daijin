@@ -151,8 +151,11 @@ extension LedgerStore {
         try Self.validate(amount: draft.amount)
         let undo = try await mutate(scope: { db in
             let ids = try Self.withCounterparts(db, id)
-            return UndoScope(entryIDs: try Self.reversalPartners(of: Array(ids), db)
-                .union(Self.reversalPartners(ofAmount: draft.amount, on: draft.accountID, db)).union(ids))
+            // On another account the whole of what was paid is looked up as well.
+            let amounts = try Set([draft.amount.magnitude] + Self.evidence(db, for: id).map(\.amount.magnitude))
+            return UndoScope(entryIDs: try amounts.reduce(into: Self.reversalPartners(of: Array(ids), db).union(ids)) {
+                try $0.formUnion(Self.reversalPartners(ofAmount: $1, on: draft.accountID, db))
+            })
         }) { db in
             guard let existing = try LedgerEntry.fetchOne(db, key: id) else { throw LedgerError.entryNotFound }
             if existing.kind.isMovement {

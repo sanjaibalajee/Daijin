@@ -46,7 +46,7 @@ struct WhereStage: View {
                 .accessibilityIdentifier("place-later")
         }
         .findsPlace(for: session)
-        .accessibilityAction(.escape) { session.close() }
+        .accessibilityAction(.escape) { if !session.isKeeping { session.close() } }
     }
 }
 

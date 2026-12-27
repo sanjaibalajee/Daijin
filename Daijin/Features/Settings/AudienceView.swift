@@ -14,7 +14,7 @@ struct AudienceView: View {
             CatView(pose: .privacy).frame(width: 180).frame(maxWidth: .infinity).padding(.vertical, Space.medium)
             ForEach(Visit.Audience.allCases, id: \.self) { audience in
                 Button {
-                    var defaults = AudienceDefaults()
+                    var defaults = model.audienceDefaults
                     for category in AudienceDefaults.usual { defaults.set(audience, at: category) }
                     model.setAudience(defaults)
                 } label: {
@@ -43,7 +43,7 @@ struct AudienceView: View {
         .sensoryFeedback(Haptic.selection, trigger: model.audienceDefaults)
         .navigationTitle(Setting.audience.name)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { showsKinds = showsKinds || shared == nil }
+        .onAppear { showsKinds = showsKinds || shared == nil || !model.audienceDefaults.keepsNightsPrivate }
     }
 
     private func kind(_ category: PlaceCategory) -> some View {
@@ -64,10 +64,9 @@ extension AudienceDefaults {
     /// The kinds of place whose photos friends get unless the user says otherwise.
     static let usual: [PlaceCategory] = PlaceCategory.allCases.filter { Visit.defaultAudience(at: $0) == .friends }
 
-    /// The one answer for all the usual places, with the rest left to Daijin.
-    /// `nil` once the user chose by the kind of place.
+    /// The one answer for all the usual places. `nil` once they differ.
     var shared: Visit.Audience? {
-        guard let first = Self.usual.first.map({ audience(at: $0) }), Self.usual.allSatisfy({ audience(at: $0) == first }), keepsNightsPrivate else { return nil }
+        guard let first = Self.usual.first.map({ audience(at: $0) }), Self.usual.allSatisfy({ audience(at: $0) == first }) else { return nil }
         return first
     }
 

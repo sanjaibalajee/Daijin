@@ -50,6 +50,7 @@ struct PaymentPicker: View {
             }
             .task { await load() }
         }
+        .lockedByMoney()
         // Half a screen of large words is one payment.
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .presentsProblems()

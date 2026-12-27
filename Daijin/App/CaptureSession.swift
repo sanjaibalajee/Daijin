@@ -795,7 +795,8 @@ final class CaptureSession: Identifiable {
         guard let kept, let placeID = kept.placeID else { return }
         // Where the visit was before the photo, its stamp was earned without it.
         if visit?.placeID == nil { stamps = ((try? await journal.stampsEarned(by: kept.id)) ?? []).map(\.kind) }
-        if kind == .personal { isFirstEver = ((try? await journal.visits()) ?? []).count(where: { $0.moment != nil }) == 1 }
+        // Taken again it is still the first, and that was celebrated.
+        if kind == .personal, visit?.moment == nil { isFirstEver = ((try? await journal.visits()) ?? []).count(where: { $0.moment != nil }) == 1 }
         if !stamps.isEmpty {
             if let wishedBy {
                 fact = "You went where \(wishedBy) did"
@@ -807,6 +808,8 @@ final class CaptureSession: Identifiable {
             }
         }
         if stage != .place { await app.captured(in: kind) }
+        // Closed meanwhile: there is nothing to show it on, and maybe another camera by now.
+        guard !isClosed else { return app.journalChanged() }
         guard !stamps.isEmpty || isFirstEver else { return close() }
         art = await stampArt(for: kept, in: journal, of: app)
         offer = kind == .personal ? await model?.offer() : nil

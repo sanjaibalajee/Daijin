@@ -156,7 +156,10 @@ final class CaptureModel {
         // By the name the user knows it under, where the shop is one place.
         if let shop = window.merchantKey, let places = try? await journal.rememberedShops().places(for: shop), places.count == 1,
            let place = try? await journal.place(places[0]) { name = place.name }
-        await PhotoWaitActivity.begin(for: window, at: name)
+        // iOS may refuse while the app is away. Then it is tried again once it is in front.
+        if await !PhotoWaitActivity.begin(for: window, at: name), defaults.string(forKey: Self.onLockScreenKey) == window.sourceItemID {
+            defaults.removeObject(forKey: Self.onLockScreenKey)
+        }
     }
 
     /// A tap or a bank's message reported a payment. Opens its window, and

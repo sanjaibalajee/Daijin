@@ -41,7 +41,7 @@ struct CategoriesView: View {
             .presentsProblems()
         }
         .ledgerBottomBar()
-        .task(id: model.revision) { report = await model.loadReport(for: period) }
+        .task(id: model.revision) { report = await model.loadReport(for: period) ?? report }
     }
 }
 
@@ -323,7 +323,7 @@ struct MerchantsView: View {
         .navigationTitle("Shops, \(period.title)")
         .navigationBarTitleDisplayMode(.inline)
         .ledgerBottomBar()
-        .task(id: model.revision) { report = await model.loadReport(for: period) }
+        .task(id: model.revision) { report = await model.loadReport(for: period) ?? report }
     }
 
     private func title(_ kind: MerchantSpending.Kind) -> String {

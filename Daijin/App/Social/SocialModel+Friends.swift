@@ -135,7 +135,7 @@ extension SocialModel {
     func withdrawWants(at place: Place) async {
         var kept = wants
         if kept.remove(place.id.rawValue) != nil { wants = kept }
-        guard let line else { return }
+        guard line != nil else { return }
         let wanted = await wantedVisits(at: place)
         guard !wanted.isEmpty else { return }
         for item in wanted {

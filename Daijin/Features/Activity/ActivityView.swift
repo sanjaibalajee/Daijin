@@ -10,9 +10,13 @@ struct ActivityView: View {
     @State private var categorizing: EntryRow?
     /// How many stretches of time are on screen. A change reads as many again.
     @State private var pages = 1
-    @State private var isLoadingMore = false
     /// The filter `summary` was read with.
     @State private var shown: LedgerFilter?
+
+    private struct MoreKey: Hashable {
+        var end: Date
+        var revision: Int
+    }
 
     private struct LoadKey: Equatable {
         var filter: LedgerFilter
@@ -34,7 +38,7 @@ struct ActivityView: View {
                     ProgressView()
                         .id(end)
                         .frame(maxWidth: .infinity, minHeight: Row.height)
-                        .onAppear { loadMore() }
+                        .task(id: MoreKey(end: end, revision: model.revision)) { await loadMore() }
                 }
             }
         }
@@ -156,22 +160,20 @@ struct ActivityView: View {
         return all
     }
 
-    private func loadMore() {
-        guard !isLoadingMore, let end = summary?.continuesBefore, let store = model.store else { return }
-        isLoadingMore = true
+    private func loadMore() async {
+        guard let end = summary?.continuesBefore, let store = model.store else { return }
         let filter = filter, revision = model.revision
-        Task {
-            defer { isLoadingMore = false }
-            do {
-                let next = try await store.activityPage(matching: filter, before: end, calendar: model.calendar)
-                // Something changed meanwhile, and all of it is being read again.
-                guard self.filter == filter, model.revision == revision, summary?.continuesBefore == end else { return }
-                pages += 1
-                summary?.days += next.days
-                summary?.continuesBefore = next.continuesBefore
-            } catch {
-                model.report(error)
-            }
+        do {
+            let next = try await store.activityPage(matching: filter, before: end, calendar: model.calendar)
+            // Something changed meanwhile, and all of it is being read again.
+            guard !Task.isCancelled, self.filter == filter, model.revision == revision, summary?.continuesBefore == end else { return }
+            pages += 1
+            summary?.days += next.days
+            summary?.continuesBefore = next.continuesBefore
+        } catch is CancellationError {
+            return
+        } catch {
+            model.report(error)
         }
     }
 

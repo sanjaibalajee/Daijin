@@ -18,6 +18,7 @@ struct PasteSheet: View {
     /// Made when the payment is added: the message names a card that is new here.
     @State private var newAccount: Account?
     @State private var bill: Bill?
+    @State private var isBillSaved = false
 
     private struct Bill: Identifiable {
         let id = UUID()
@@ -97,7 +98,13 @@ struct PasteSheet: View {
                 AccountEditor(account: account, isNew: true) { accountID = $0 }
             }
             // It has a page of its own, already filled in.
-            .sheet(item: $bill, onDismiss: { dismiss(); onAdded() }) { BillEditor(subject: .read($0.notice)) }
+            .sheet(item: $bill) {
+                guard isBillSaved else { return }
+                dismiss()
+                onAdded()
+            } content: { bill in
+                BillEditor(subject: .read(bill.notice)) { isBillSaved = true }
+            }
         }
         .lockedByMoney()
         .presentsProblems()

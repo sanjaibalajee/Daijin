@@ -94,7 +94,7 @@ struct PeopleView: View {
     private static let fewestLetters = 3
 
     private var isTooShort: Bool { !query.isEmpty && query.count < Self.fewestLetters }
-    private var hasNoResult: Bool { query.count >= Self.fewestLetters && answered == query && found.isEmpty }
+    private var hasNoResult: Bool { query.count >= Self.fewestLetters && answered == query && found.allSatisfy { app.social.isHidden($0.id) } }
 
     @ViewBuilder
     private var results: some View {

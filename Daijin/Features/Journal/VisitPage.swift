@@ -487,7 +487,8 @@ struct VisitPage: View {
         guard !isLeaving, let picked = time else { return }
         guard let loaded, picked != loaded.visit.startedAt else { return time = nil }
         Task {
-            await app.setStart(picked, for: visitID)
+            // Until it is read again: the old time must not come back in between.
+            if await app.setStart(picked, for: visitID) { self.loaded?.visit.startedAt = picked }
             // Set again meanwhile: that one is still to come.
             if time == picked { time = nil }
         }

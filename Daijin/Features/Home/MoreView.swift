@@ -45,7 +45,7 @@ struct MoreView: View {
         .navigationTitle(period.unit == .week && period.contains(model.now) ? "This week" : period.title)
         .navigationBarTitleDisplayMode(.inline)
         .ledgerBottomBar()
-        .task(id: model.revision) { report = await model.loadReport(for: period) }
+        .task(id: model.revision) { report = await model.loadReport(for: period) ?? report }
     }
 
     /// Beside the same days before, and the one category that moved most.
