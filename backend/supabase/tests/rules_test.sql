@@ -291,9 +291,9 @@ select t.is(
   (select string_agg(p.proname, ', ' order by p.proname)
    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')),
-  'accept_friend, block_user, blocked_profiles, changes_since, find_profiles, '
+  'accept_friend, block_user, blocked_profiles, changes_since, find_profiles, handle_status, '
     || 'remove_friend, report, request_friend, unblock_user, upsert_place',
-  'a signed-in user can call exactly the ten app functions'
+  'a signed-in user can call exactly the eleven app functions'
 );
 
 select t.is(
@@ -821,13 +821,13 @@ select t.is(t.err('farid', $$insert into public.reactions (visit_id, user_id) va
 -- delete by both ids.
 select t.is(
   t.err('bala', $$insert into public.reactions (visit_id, user_id, kind) values (t.id('v_old'), t.id('bala'), 'paw')
-                  on conflict (visit_id, user_id) do nothing$$),
+                  on conflict (visit_id, user_id, kind) do nothing$$),
   null, 'the phone gives the same paw again without an error');
 select t.is(t.rows('bala', $$select 1 from public.reactions where visit_id = t.id('v_old') and user_id = t.id('bala')$$), 1::bigint,
   'and it is still one paw');
 select t.is(
   t.err('esha', $$insert into public.reactions (visit_id, user_id, kind) values (t.id('v_old'), t.id('esha'), 'paw')
-                  on conflict (visit_id, user_id) do nothing$$),
+                  on conflict (visit_id, user_id, kind) do nothing$$),
   '42501', 'the same statement from a stranger is refused, which the phone reads as a visit that is not there');
 select t.is(
   t.changed('chitra', $$delete from public.reactions where visit_id = t.id('v_old') and user_id = t.id('chitra')$$),
@@ -1638,6 +1638,58 @@ select t.is(t.value('service', $$select public.purge_expired() ->> 'places'$$), 
   'housekeeping removes the Apple rows no visit or saved place points at');
 select t.is((select string_agg(provider_place_id, ',') from public.places where provider = 'apple'), 'I7C250D2CDCB364A',
   'and keeps the one somebody has a visit at');
+
+-- ===========================================================================
+-- Part 9: two reactions, handles, taking back a request
+-- ===========================================================================
+insert into auth.users (id) values ('00000000-0000-4000-8000-0000000000a1'), ('00000000-0000-4000-8000-0000000000a2');
+insert into public.profiles (id, handle, display_name, adult_confirmed_at, consent_at) values
+  ('00000000-0000-4000-8000-0000000000a1', 'zoya_test', 'Zoya', now(), now()),
+  ('00000000-0000-4000-8000-0000000000a2', 'yash_test', 'Yash', now(), now());
+create function t.as_uuid(who uuid, q text) returns text language plpgsql as $$
+declare answer text;
+begin
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', who, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claim.sub', who::text, true);
+  set local role authenticated;
+  begin
+    execute q into answer;
+  exception when others then
+    answer := 'error ' || sqlstate;
+  end;
+  perform t.back();
+  return coalesce(answer, '');
+end $$;
+grant execute on function t.back() to authenticated;
+grant usage on schema t to authenticated;
+create function t.zoya(q text) returns text language sql as $$ select t.as_uuid('00000000-0000-4000-8000-0000000000a1', q) $$;
+create function t.yash(q text) returns text language sql as $$ select t.as_uuid('00000000-0000-4000-8000-0000000000a2', q) $$;
+
+select t.is(t.zoya($$select public.handle_status('nobody_here')$$), 'free', 'a handle nobody has is free');
+select t.is(t.zoya($$select public.handle_status('Yash_Test')$$), 'taken', 'someone else''s is taken, whatever the capitals');
+select t.is(t.zoya($$select public.handle_status('zoya_test')$$), 'yours', 'my own is mine');
+select t.is(t.zoya($$select public.handle_status('daijin_admin')$$), 'not_allowed', 'a reserved word is refused before trying');
+select t.is(t.zoya($$select public.handle_status('ab')$$), 'not_allowed', 'and so is one that is too short');
+select t.is(t.err('anon', $$select public.handle_status('nobody_here')$$), '42501', 'only signed-in people can ask');
+
+select t.is(t.zoya($$with x as (update public.profiles set handle = 'zoya_new' where id = auth.uid() returning handle) select handle::text from x$$), 'zoya_new', 'the first change goes through');
+select t.is(t.yash($$select public.handle_status('zoya_test')$$), 'taken', 'the handle she gave up is held');
+select t.is(t.yash($$with x as (update public.profiles set handle = 'zoya_test' where id = auth.uid() returning handle) select handle::text from x$$), 'error 23505', 'and nobody can take it');
+select t.is(t.zoya($$select public.handle_status('zoya_three')$$), 'too_soon', 'a second change has to wait');
+select t.is(t.zoya($$with x as (update public.profiles set handle = 'zoya_three' where id = auth.uid() returning handle) select handle::text from x$$), 'error 54000', 'and is refused');
+select t.is(t.zoya($$with x as (update public.profiles set display_name = 'Zoya K' where id = auth.uid() returning display_name) select display_name from x$$), 'Zoya K', 'her name can still change');
+update private.old_handles set released_at = now() - interval '91 days';
+select t.is(t.yash($$select public.handle_status('zoya_test')$$), 'free', 'after ninety days the old handle is free');
+
+select t.is(t.zoya($$select public.request_friend('00000000-0000-4000-8000-0000000000a2')$$), 'pending', 'zoya asks yash');
+select t.is(t.zoya($$select public.remove_friend('00000000-0000-4000-8000-0000000000a2')$$), 'true', 'takes it back');
+select t.is(t.zoya($$select public.request_friend('00000000-0000-4000-8000-0000000000a2')$$), 'pending', 'and can ask again');
+select t.is(t.yash($$select public.remove_friend('00000000-0000-4000-8000-0000000000a1')$$), 'true', 'yash says no');
+select t.is(t.zoya($$select public.request_friend('00000000-0000-4000-8000-0000000000a2')$$), 'error 54000', 'and now she has to wait');
+select t.is(t.yash($$select public.request_friend('00000000-0000-4000-8000-0000000000a1')$$), 'pending', 'he can still ask her');
+select t.is(t.zoya($$select public.accept_friend('00000000-0000-4000-8000-0000000000a2')$$), '', 'and she accepts');
+select t.ok((select pg_get_constraintdef(c.oid) ~ 'paw.*want' from pg_constraint c where c.conname = 'reactions_kind_check'),
+  'a reaction is a paw or a want');
 
 select t.finish();
 rollback;

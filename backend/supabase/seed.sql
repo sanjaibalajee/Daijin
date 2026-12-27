@@ -60,7 +60,7 @@ on conflict (id) do nothing;
 
 insert into public.reactions (visit_id, user_id) values
   ('c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000002')
-on conflict (visit_id, user_id) do nothing;
+on conflict (visit_id, user_id, kind) do nothing;
 
 insert into public.saved_places (user_id, place_id, note)
 select 'a0000000-0000-4000-8000-000000000004', p.id, 'Try the podi dosa'

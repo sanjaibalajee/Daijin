@@ -12,7 +12,7 @@ Nothing here has run against a real Supabase project yet. What was proven locall
 
 | Path | What |
 | --- | --- |
-| `migrations/` | Eight SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too |
+| `migrations/` | Nine SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too. The ninth adds "want to go" beside the paw, honest answers about handles, and lets a request you cancelled be asked again |
 | `load_seed_places.sh` | Loads the starter places the app ships (`Daijin/Resources/Places/places-*.json`) as the owner |
 | `functions/` | `delete-account`, `apple-token`, `report-notify`; `.env.example` lists the secret names |
 | `config.toml` | CLI settings: no Realtime, Apple provider, the bucket, which functions check a user's JWT |
@@ -193,8 +193,8 @@ What the privacy review changed, and why each rule is there:
   the `apikey` header only; the user's token is the bearer. A visit is `upsert_place` and then an upsert of `visits`
   on `id` with `deleted_at: null`. A tombstone is a `PATCH` of `deleted_at` filtered by `id` and `user_id`, so one
   for a visit the server never had changes no row. A paw is an insert into `reactions` with
-  `Prefer: resolution=ignore-duplicates` on `visit_id,user_id`; the rule's `42501` is read as "that visit is not
-  there". Taking it back is a `DELETE` by the same two ids. Photos go up with `x-upsert: false` and
+  `Prefer: resolution=ignore-duplicates` on `visit_id,user_id,kind`; the rule's `42501` is read as "that visit is not
+  there". Taking it back is a `DELETE` by the same three. Photos go up with `x-upsert: false` and
   `image/jpeg`, and come down through a signed link that lasts a minute. Nothing is retried by the client library
   and it never refreshes on a timer; the app's outbox decides when to try again.
 
