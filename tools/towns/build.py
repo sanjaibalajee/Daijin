@@ -62,6 +62,9 @@ for line in open(sys.argv[1], encoding="utf-8"):
     # Without the scholars' accents where the list is full of them: Kodaikānāl.
     if country in ("IN", "LK", "NP", "TH", "ID", "AE", "BT"):
         name = f[2]
+    # GeoNames puts more people in these parts than in the city around them, which would take its name.
+    if country == "IN" and name in ("Kanayannur", "Rasapudipalem"):  # Kochi, Visakhapatnam
+        continue
     small = name in SMALL.get(country, ())
     if not (small or code == "PPLC" or people >= (40_000 if country == "IN" else 100_000)):
         continue

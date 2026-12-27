@@ -100,9 +100,13 @@ struct TownView: View {
     }
 
     private func heading(_ page: TownPage) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(page.town.name).type(.display).shrinksToFit(.display, lines: 2)
-            Facts([Counted.places(page.placeCount), Counted.visits(page.visitCount), "since \(TravelWords.month(page.firstAt))"]).type(.sub)
+        HStack(spacing: Space.medium) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(page.town.name).type(.display).shrinksToFit(.display, lines: 2)
+                Facts([Counted.places(page.placeCount), Counted.visits(page.visitCount), "since \(TravelWords.month(page.firstAt))"]).type(.sub)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            StampArt(page.town).image.resizable().scaledToFit().frame(width: 76).rotationEffect(.degrees(8)).accessibilityHidden(true)
         }
         .padding(.horizontal, Space.page)
         .padding(.bottom, Space.medium)

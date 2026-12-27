@@ -210,7 +210,7 @@ struct TogetherView: View {
             }
         }
         .overlay {
-            if isEmpty { CatNote("Nothing planned yet", .friendsTwo, width: 220).accessibilityIdentifier("together-empty") }
+            if isEmpty { CatNote("Nothing planned yet", .table, width: 220).accessibilityIdentifier("together-empty") }
         }
         .motion(Motion.move, value: social.plans.map(\.id))
         .motion(Motion.move, value: received.map(\.id) + notes.left.map(\.id))

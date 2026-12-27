@@ -2,8 +2,9 @@ import DaijinCore
 import SwiftUI
 
 /// Every place that holds a stamp, like a page of a passport: by what the place
-/// is, and the cat on its cushion for a regular. The seasons the user was out in
-/// stand among them. Newest stamp first. A place opens on the map, a season its first visit.
+/// is, and the cat on its cushion for a regular. The towns the user has been to
+/// and the seasons they were out in stand among them. Newest stamp first. A place
+/// opens on the map, a town its page, a season its first visit.
 struct StampsView: View {
     /// Closes the profile, before the map shows the place.
     var close: () -> Void
@@ -28,11 +29,13 @@ struct StampsView: View {
     enum Held: Identifiable, Equatable {
         case place(Stamped)
         case season(SeasonStamp)
+        case town(TownPage)
 
         var id: String {
             switch self {
             case .place(let item): "place.\(item.id.rawValue)"
             case .season(let stamp): "season.\(stamp.id)"
+            case .town(let page): "town.\(page.id.rawValue)"
             }
         }
 
@@ -40,6 +43,7 @@ struct StampsView: View {
             switch self {
             case .place(let item): item.newest
             case .season(let stamp): stamp.earnedAt
+            case .town(let page): page.firstAt
             }
         }
     }
@@ -70,6 +74,15 @@ struct StampsView: View {
                         .buttonStyle(PressableStyle())
                         .accessibilityHint("Opens the visit that earned it")
                         .accessibilityIdentifier("stamp-season")
+                    case .town(let page):
+                        NavigationLink {
+                            TownView(id: page.id, close: close)
+                        } label: {
+                            TownCell(page: page)
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityHint("Opens the town")
+                        .accessibilityIdentifier("stamp-town")
                     }
                 }
             }
@@ -105,8 +118,9 @@ struct StampsView: View {
             let found = known.compactMap { place in
                 byPlace[place.id].map { Stamped(place: place, stamps: $0, visitCount: counts[place.id] ?? 0) }
             }
+            let towns = try await app.travels().towns
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
-            held = (found.map(Held.place) + SeasonStamp.stamps(from: visits, places: known).map(Held.season))
+            held = (found.map(Held.place) + SeasonStamp.stamps(from: visits, places: known).map(Held.season) + towns.map(Held.town))
                 .sorted { ($1.earnedAt, $0.id) < ($0.earnedAt, $1.id) }
         } catch is CancellationError {
             return
@@ -122,7 +136,9 @@ private struct SeasonCell: View {
 
     var body: some View {
         VStack(spacing: Space.small) {
-            SeasonMark(season: stamp.season)
+            StampArt(stamp.season).image
+                .resizable()
+                .scaledToFit()
                 .frame(maxWidth: 104)
                 .rotationEffect(.degrees(Double((stamp.year + stamp.season.rawValue.count * 7) % 17) - 8))
             VStack(spacing: 0) {
@@ -135,6 +151,31 @@ private struct SeasonCell: View {
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(stamp.season.name) stamp, \(stamp.whereAndWhen)")
+    }
+}
+
+/// A town's own stamp, and since when.
+private struct TownCell: View {
+    var page: TownPage
+
+    var body: some View {
+        let since = page.firstAt.formatted(.dateTime.month(.abbreviated).year())
+        VStack(spacing: Space.small) {
+            StampArt(page.town).image
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 104)
+                .rotationEffect(.degrees(Double(page.town.name.count * 7 % 17) - 8))
+            VStack(spacing: 0) {
+                Text(page.town.name).lineLimit(2).multilineTextAlignment(.center)
+                Text(since).foregroundStyle(Color.secondaryInk).monospacedDigit()
+            }
+            .type(.sub)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(.rect)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(page.town.name) stamp, since \(since)")
     }
 }
 

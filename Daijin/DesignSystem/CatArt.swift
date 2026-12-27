@@ -18,6 +18,8 @@ enum CatArt: String, CaseIterable {
     case adult = "scene-adult", privacy = "scene-privacy", goodbye = "scene-goodbye", invite = "scene-invite"
     case friendsEmpty = "scene-friends-empty", friendsTwo = "scene-friends-two", friendsMany = "scene-friends-many"
     case pickPlaces = "scene-pick-places", cameraFirst = "scene-camera-first", roundDone = "scene-round-done"
+    case trip = "scene-trip", noTrips = "scene-no-trips", table = "scene-table", closeFriends = "scene-close-friends"
+    case backup = "scene-backup", quiet = "scene-quiet", help = "scene-help"
 
     func image(isBlinking: Bool = false) -> Image {
         switch self {
@@ -36,6 +38,44 @@ enum StampArt: String, CaseIterable {
     case first = "stamp-first-visit", regular = "stamp-regular", coffee = "stamp-coffee", bakery = "stamp-bakery"
     case dessert = "stamp-dessert", restaurant = "stamp-restaurant", night = "stamp-night"
     case rain = "stamp-rain"
+    case margazhi = "stamp-margazhi", pongal = "stamp-pongal", mango = "stamp-mango", rajyotsava = "stamp-rajyotsava"
+    // A town's own, and four for all the others.
+    case goa = "stamp-goa", pondicherry = "stamp-pondicherry", chennai = "stamp-chennai", bengaluru = "stamp-bengaluru"
+    case mumbai = "stamp-mumbai", kochi = "stamp-kochi", hyderabad = "stamp-hyderabad", mysuru = "stamp-mysuru"
+    case coast = "stamp-coast", hills = "stamp-hills", oldTown = "stamp-old-town", city = "stamp-city"
+
+    init(_ season: Season) {
+        self = switch season {
+        case .monsoon: .rain
+        case .margazhi: .margazhi
+        case .pongal: .pongal
+        case .mango: .mango
+        case .rajyotsava: .rajyotsava
+        }
+    }
+
+    init(_ town: Town) {
+        self = town.country == "IN" ? Self.towns[town.name] ?? .city : .city
+    }
+
+    /// By the names in `Resources/Places/towns.tsv`.
+    private static let towns: [String: StampArt] = {
+        var towns: [String: StampArt] = [
+            "Goa": .goa, "Pondicherry": .pondicherry, "Chennai": .chennai, "Bengaluru": .bengaluru,
+            "Mumbai": .mumbai, "Kochi": .kochi, "Hyderabad": .hyderabad, "Mysuru": .mysuru,
+        ]
+        for name in [
+            "Alleppey", "Daman", "Diu", "Gokarna", "Mahabalipuram", "Mangaluru", "Port Blair", "Puri", "Thiruvananthapuram", "Udupi", "Varkala", "Visakhapatnam",
+        ] { towns[name] = .coast }
+        for name in [
+            "Chikmagalur", "Coonoor", "Coorg", "Darjeeling", "Gangtok", "Kodaikanal", "Leh", "Lonavala", "Mahabaleshwar", "Manali", "Munnar",
+            "Mussoorie", "Naini Tal", "Ooty", "Panchgani", "Rishikesh", "Shimla", "Yercaud",
+        ] { towns[name] = .hills }
+        for name in [
+            "Agra", "Amritsar", "Hampi", "Jaipur", "Jaisalmer", "Jodhpur", "Madurai", "Pushkar", "Thanjavur", "Udaipur", "Varanasi",
+        ] { towns[name] = .oldTown }
+        return towns
+    }()
 
     init(_ category: PlaceCategory) {
         self = switch category {

@@ -70,9 +70,9 @@ struct CitiesView: View {
         .background(Color.ground)
         .overlay {
             if let loaded, loaded.isEmpty {
-                CatNote("No cities yet", .walk).accessibilityElement(children: .combine).accessibilityIdentifier("cities-empty")
+                CatNote("No cities yet", .trip, width: 220).accessibilityElement(children: .combine).accessibilityIdentifier("cities-empty")
             } else if let loaded, showing == .trips, loaded.years.isEmpty {
-                CatNote("No trips yet", .walk).accessibilityElement(children: .combine).accessibilityIdentifier("trips-empty")
+                CatNote("No trips yet", .noTrips, width: 220).accessibilityElement(children: .combine).accessibilityIdentifier("trips-empty")
             }
         }
         .navigationTitle(showing.name)
