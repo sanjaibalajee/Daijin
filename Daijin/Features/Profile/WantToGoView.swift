@@ -4,6 +4,8 @@ import SwiftUI
 /// The places saved for later, last saved first. A place opens on the map,
 /// and a swipe takes it off the list.
 struct WantToGoView: View {
+    /// Whose neighbourhoods an empty list offers.
+    var city: City
     /// Closes the profile, before the map shows the place.
     var close: () -> Void
     @Environment(AppModel.self) private var app
@@ -28,8 +30,12 @@ struct WantToGoView: View {
         }
         .overlay {
             if places?.isEmpty == true {
-                CatNote("Nothing saved yet", .pickPlaces, width: 220)
-                .accessibilityIdentifier("saved-empty")
+                VStack(spacing: Space.medium) {
+                    CatNote("Nothing saved yet", .pickPlaces, width: 220).accessibilityIdentifier("saved-empty")
+                    NavigationLink("Find places") { NeighbourhoodsView(city: city, close: close) }
+                        .buttonStyle(.quietCapsule)
+                        .accessibilityIdentifier("saved-find")
+                }
             }
         }
         .navigationTitle("Want to go")
@@ -42,7 +48,7 @@ struct WantToGoView: View {
         do {
             let saved = try await journal.savedPlaces()
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
-            places = saved
+            withAnimation(places == nil ? nil : Motion.gentle(Motion.move)) { places = saved }
         } catch is CancellationError {
             return
         } catch {

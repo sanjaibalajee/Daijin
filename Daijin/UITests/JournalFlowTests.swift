@@ -102,6 +102,7 @@ final class JournalFlowTests: XCTestCase {
         tap(app.buttons["start-open"])
         tap(app.journalTab)
         XCTAssertTrue(app.staticTexts["No visits yet"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["journal-capture"].isHittable)
         XCTAssertTrue(app.staticTexts["journal-month"].exists)
         XCTAssertFalse(visits.firstMatch.exists)
         XCTAssertFalse(app.buttons["journal-recap"].exists)
@@ -116,9 +117,11 @@ final class JournalFlowTests: XCTestCase {
         expect(stamps, toSay: { $0 == "Stamps, 0" })
         stamps.tap()
         XCTAssertTrue(app.staticTexts["No stamps yet"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["stamps-capture"].isHittable)
         app.navigationBars.buttons.firstMatch.tap()
         tap(app.descendants(matching: .any)["profile-saved"])
         XCTAssertTrue(app.staticTexts["Nothing saved yet"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.descendants(matching: .any)["saved-find"].isHittable)
     }
 
     // MARK: - A visit
@@ -391,8 +394,8 @@ final class JournalFlowTests: XCTestCase {
         let header = app.descendants(matching: .any)["profile-header"]
         XCTAssertTrue(header.waitForExistence(timeout: 90))
         let stamps = app.descendants(matching: .any)["profile-stamps"]
-        // Eleven places were visited, and one of them five times and more.
-        expect(stamps, toSay: { $0 == "Stamps, 12" })
+        // Eleven places were visited, and three of them five times and more.
+        expect(stamps, toSay: { $0 == "Stamps, 14" })
         expect(app.descendants(matching: .any)["profile-saved"], toSay: { $0 == "Want to go, 2" })
         capture("profile")
         stamps.tap()

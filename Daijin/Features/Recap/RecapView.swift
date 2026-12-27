@@ -1,46 +1,82 @@
 import DaijinCore
 import SwiftUI
 
-/// Which month to look back on.
+/// What to look back on: a month, or a whole year.
 struct RecapRequest: Identifiable {
-    /// Any moment in it.
-    var month: Date
-    /// The month as the Journal read it ahead, so the recap opens with
-    /// something on it. It is read again either way.
-    var ready: RecapMonth?
+    enum Span: Hashable {
+        case month, year
+    }
 
-    var id: Date { month }
+    var span = Span.month
+    /// Any moment in it.
+    var date: Date
+    /// As the Journal read it ahead, so the recap opens with something on it.
+    /// It is read again either way.
+    var ready: RecapStory?
+
+    var id: String { "\(span) \(date.timeIntervalSinceReferenceDate)" }
+}
+
+/// Where something in a recap leads.
+enum RecapLink {
+    /// The map, with the place's sheet open.
+    case place(Place.ID)
+    /// Its neighbourhood, over the recap.
+    case area(AreaRef)
 }
 
 extension View {
-    /// Opens a month's recap over everything. Set the request to open it; it
-    /// clears itself on closing.
-    func recap(_ request: Binding<RecapRequest?>) -> some View {
-        fullScreenCover(item: request, onDismiss: RecapPoster.discard) { RecapView(request: $0) }
+    /// Opens a recap over everything. Set the request to open it; it clears
+    /// itself on closing.
+    func recap(_ request: Binding<RecapRequest?>) -> some View { modifier(RecapCover(request: request)) }
+}
+
+private struct RecapCover: ViewModifier {
+    @Binding var request: RecapRequest?
+    @Environment(AppModel.self) private var app
+    /// A place picked in the recap. The map shows it once the recap is gone.
+    @State private var wanted: Place.ID?
+
+    func body(content: Content) -> some View {
+        content.fullScreenCover(item: $request) {
+            RecapPoster.discard()
+            if let place = wanted { app.showPlace(place) }
+            wanted = nil
+        } content: { request in
+            RecapView(request: request) { wanted = $0 }
+        }
     }
 }
 
-/// A month looked back on, one page at a time and at the reader's own pace:
-/// how much, what was new, where most, which neighbourhoods, the stamps, and
-/// what it cost. The last page is a picture to share, which has no amount.
+/// A month or a year looked back on, one page at a time and at the reader's own
+/// pace. The month: how much, what was new, where most, which neighbourhoods,
+/// the stamps, and what it cost. The year has pages of its own (`RecapYear`).
+/// The last page is a picture to share, which has no amount.
 ///
 /// At the accessibility text sizes a page may be taller than the screen. It then
 /// scrolls like any other, so nothing is cut or left out.
 struct RecapView: View {
-    private let month: Date
+    private let request: RecapRequest
+    /// Told which place the map should show, just before the recap closes.
+    private let leave: (Place.ID) -> Void
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var loaded: RecapMonth?
+    @State private var loaded: RecapStory?
     @State private var current: RecapPage?
     /// Pages that have been in front once. What moves on a page moves then, and not again.
     @State private var seen: Set<RecapPage> = []
     @State private var poster: UIImage?
     @State private var posterFile: URL?
+    /// Nothing could be read, which the page goes on saying after the alert.
+    @State private var hasFailed = false
+    /// The neighbourhood open over the recap.
+    @State private var area: AreaRef?
 
-    init(request: RecapRequest) {
-        month = request.month
+    init(request: RecapRequest, leave: @escaping (Place.ID) -> Void) {
+        self.request = request
+        self.leave = leave
         _loaded = State(initialValue: request.ready)
     }
 
@@ -82,11 +118,25 @@ struct RecapView: View {
             .ignoresSafeArea()
         }
         .background(Color.ground.ignoresSafeArea())
+        .overlay { if hasFailed { CatNote("The recap couldn’t be loaded", .confused) } }
         .overlay(alignment: .topLeading) { close }
         .overlay(alignment: .trailing) { marks }
         .task { await load() }
         .sensoryFeedback(Haptic.stamp, trigger: seen.contains(.stamps)) { _, landed in landed }
         .accessibilityAction(.escape) { dismiss() }
+        .sheet(item: $area) { area in
+            NavigationStack { NeighbourhoodPage(area: area, isSheet: true) { open(.place($0)) } }
+        }
+        .presentsProblems()
+    }
+
+    private func open(_ link: RecapLink) {
+        switch link {
+        case .place(let id):
+            leave(id)
+            dismiss()
+        case .area(let ref): area = ref
+        }
     }
 
     private var close: some View {
@@ -105,7 +155,7 @@ struct RecapView: View {
         .accessibilityIdentifier("recap-close")
     }
 
-    /// Where in the month's pages this is: one mark each, the one in front in ink.
+    /// Where in the pages this is: one mark each, the one in front in ink.
     @ViewBuilder
     private var marks: some View {
         if let pages = loaded?.pages, pages.count > 1 {
@@ -127,39 +177,100 @@ struct RecapView: View {
 
     @ViewBuilder
     private func content(_ page: RecapPage, width: CGFloat) -> some View {
-        if let loaded {
-            let isSeen = seen.contains(page)
-            switch page {
-            case .opening: OpeningPage(month: loaded, width: width, isSeen: isSeen)
-            case .newPlaces: NewPlacesPage(month: loaded, width: width, isSeen: isSeen)
-            case .top: TopPlacesPage(month: loaded)
-            case .areas: AreasPage(month: loaded, isSeen: isSeen)
-            case .stamps: StampsPage(month: loaded, isSeen: isSeen)
-            case .cost: CostPage(month: loaded)
-            case .share: SharePage(content: loaded.poster, poster: poster, file: posterFile)
-            }
+        let isSeen = seen.contains(page)
+        switch loaded {
+        case .month(let month): content(page, of: month, width: width, isSeen: isSeen)
+        case .year(let year): content(page, of: year, width: width, isSeen: isSeen)
+        case nil: EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ page: RecapPage, of month: RecapMonth, width: CGFloat, isSeen: Bool) -> some View {
+        switch page {
+        case .opening:
+            OpeningPage(
+                title: month.title, photos: month.photos, visitCount: month.recap.visitCount, placeCount: month.recap.placeCount,
+                width: width, isSeen: isSeen
+            )
+        case .newPlaces: NewPlacesPage(places: month.newPlaces, width: width, isSeen: isSeen, open: open)
+        case .top: TopPlacesPage(month: month, open: open)
+        case .areas: AreasPage(month: month, isSeen: isSeen, open: open)
+        case .stamps: StampsPage(month: month, isSeen: isSeen, open: open)
+        // Only what stands behind a visit. A payment without a place isn't in it.
+        case .cost: CostPage(title: "Your visits cost", spent: month.spent)
+        case .share: SharePage(content: month.poster, poster: poster, file: posterFile)
+        case .first, .returned, .home, .busiest, .dish, .wall, .together: EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ page: RecapPage, of year: RecapYear, width: CGFloat, isSeen: Bool) -> some View {
+        let recap = year.recap
+        switch page {
+        case .opening:
+            OpeningPage(
+                title: year.title, photos: recap.photos, visitCount: recap.visitCount, placeCount: recap.placeCount, width: width, isSeen: isSeen
+            )
+        case .first: if let first = recap.first { FirstVisitPage(row: first, width: width, open: open) }
+        case .newPlaces:
+            NewPlacesPage(places: recap.newPlaces.map { .init(place: $0.place, moment: $0.moment) }, width: width, isSeen: isSeen, open: open)
+        case .returned: if let returned = recap.returned { ReturnedPage(returned: returned, width: width, open: open) }
+        case .home: if let home = recap.home { HomePage(home: home, width: width, open: open) }
+        case .busiest: if let busiest = recap.busiest { BusiestPage(months: year.months, busiest: busiest) }
+        case .dish: if let dish = recap.dish { DishPage(dish: dish) }
+        case .wall: WallPage(photos: recap.wall, count: recap.photos.count, width: width, isSeen: isSeen)
+        case .together: if let companion = recap.companion { TogetherPage(companion: companion) }
+        // The same figure as its line in Money, visits or not.
+        case .cost: CostPage(title: "Eating out cost", spent: year.spent)
+        case .share: SharePage(content: year.poster, poster: poster, file: posterFile)
+        case .top, .areas, .stamps: EmptyView()
+        }
+    }
+
+    private func read(journal: JournalStore, ledger: LedgerStore) async throws -> RecapStory {
+        switch request.span {
+        case .month:
+            return .month(try await RecapMonth.load(
+                containing: request.date, journal: journal, ledger: ledger, catalogue: app.catalogue, calendar: app.calendar
+            ))
+        case .year:
+            var companions = app.companionsInYear
+            #if DEBUG
+            if let name = JournalDebug.companion { companions = { _ in [.init(name: name, visitCount: 6)] } }
+            #endif
+            return .year(try await RecapYear.load(
+                containing: request.date, journal: journal, ledger: ledger, catalogue: app.catalogue, companions: companions, calendar: app.calendar
+            ))
         }
     }
 
     private func load() async {
         guard let journal = app.journal, let ledger = app.store else { return }
         do {
-            let month = try await RecapMonth.load(containing: month, journal: journal, ledger: ledger, calendar: app.calendar)
+            let story = try await read(journal: journal, ledger: ledger)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
-            loaded = month
+            loaded = story
             #if DEBUG
             let asked = JournalDebug.recapPage
-            if asked > 0, month.pages.indices.contains(asked) { current = month.pages[asked] }
+            if asked > 0, story.pages.indices.contains(asked) { current = story.pages[asked] }
             #endif
-            if let made = await RecapPoster.render(month.poster, moments: app.moments), !Task.isCancelled {
+            let made = await RecapPoster.render(story.poster, moments: app.moments)
+            guard !Task.isCancelled else { return }
+            guard let made else {
+                app.problem = "The picture couldn’t be made. Your iPhone may be full."
+                return
+            }
+            // Comes in softly over the empty sheet that held its place.
+            withAnimation(Motion.fade) {
                 poster = made.image
                 posterFile = made.file
             }
         } catch is CancellationError {
             return
         } catch {
+            hasFailed = loaded == nil
             app.problem = "The recap couldn’t be loaded. Unlock your iPhone and try again."
-            dismiss()
         }
     }
 }
@@ -170,360 +281,5 @@ private struct PageByPage: ScrollTargetBehavior {
 
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
         if isOn { PagingScrollTargetBehavior().updateTarget(&target, context: context) }
-    }
-}
-
-// MARK: - Pieces
-
-/// A page's content, leading and in the middle of its height.
-private struct RecapLayout<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.large) { content }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-    }
-}
-
-/// "9 visits": the number in ink, the word in gray. The number rolls in once,
-/// when its page first comes in front, and stands still under Reduce Motion.
-private struct Figure: View {
-    var number: Int
-    var noun: String
-    var isSeen: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let shown = isSeen || reduceMotion ? number : 0
-        Text("\(Text(shown, format: .number).foregroundStyle(Color.primary)) \(number == 1 ? noun : noun + "s")")
-            .type(.display)
-            .foregroundStyle(Color.secondaryInk)
-            .monospacedDigit()
-            .rollsDigits(shown, towards: Double(shown))
-            .shrinksToFit(.display, lines: 2)
-            .accessibilityLabel(RecapMonth.count(number, noun))
-            .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// A page's headline that isn't a count.
-private struct Headline: View {
-    var text: String
-
-    var body: some View {
-        Text(text).type(.display).shrinksToFit(.display, lines: 2).accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// Up to eight rows, and no more than the page has room for. What is left out
-/// is counted under them.
-private struct FittingRows<Item: Identifiable, Line: View>: View {
-    var items: [Item]
-    @ViewBuilder var row: (Item) -> Line
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    private var most: Int { min(items.count, 8) }
-
-    var body: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                // The page grows instead.
-                rows(most)
-            } else {
-                ViewThatFits(in: .vertical) {
-                    ForEach(Array((1...max(most, 1)).reversed()), id: \.self) { rows($0) }
-                }
-            }
-        }
-        // Words that end at the margin keep clear of the marks in it.
-        .padding(.trailing, Space.row)
-    }
-
-    private func rows(_ count: Int) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(items.prefix(count)) { row($0) }
-            if items.count > count {
-                Text("\(items.count - count) more").type(.sub).monospacedDigit().frame(minHeight: Row.height)
-            }
-        }
-    }
-}
-
-// MARK: - The pages
-
-private struct OpeningPage: View {
-    var month: RecapMonth
-    var width: CGFloat
-    var isSeen: Bool
-
-    var body: some View {
-        RecapLayout {
-            // The newest first, as on the picture at the end.
-            PhotoCollage(count: month.photos.count, width: width, gutter: Space.half) { index, size, radius in
-                MomentPhoto(moment: month.photos[index], place: month.title, radius: radius)
-                    .frame(width: size.width, height: size.height)
-            }
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: Space.half) {
-                Text(month.title).type(.title).accessibilityIdentifier("recap-title")
-                Figure(number: month.recap.visitCount, noun: "visit", isSeen: isSeen)
-                    .accessibilityIdentifier("recap-visits")
-                Figure(number: month.recap.placeCount, noun: "place", isSeen: isSeen)
-                    .accessibilityIdentifier("recap-places")
-            }
-        }
-    }
-}
-
-private struct NewPlacesPage: View {
-    var month: RecapMonth
-    var width: CGFloat
-    var isSeen: Bool
-
-    var body: some View {
-        RecapLayout {
-            photos
-            Figure(number: month.newPlaces.count, noun: "new place", isSeen: isSeen)
-                .accessibilityIdentifier("recap-new")
-            FittingRows(items: month.newPlaces) { found in
-                PlaceLine(symbol: found.place.category.symbol, name: found.place.name, detail: found.place.neighbourhood, isStacked: true)
-            }
-        }
-    }
-
-    /// Up to three of them side by side. One alone is as large as the first
-    /// photo of the opening page.
-    @ViewBuilder
-    private var photos: some View {
-        let shown = month.newPlaces.filter { $0.moment != nil }.prefix(3)
-        if !shown.isEmpty {
-            let gutter = Space.half, count = CGFloat(max(shown.count, 2))
-            let side = shown.count == 1 ? (width * 2 + gutter) / 3 : (width - gutter * (count - 1)) / count
-            HStack(spacing: gutter) {
-                ForEach(shown) { found in
-                    if let moment = found.moment {
-                        MomentPhoto(moment: moment, place: found.place.name, radius: shown.count == 1 ? Radius.photo : Radius.thumbnail)
-                            .frame(width: side, height: side * 4 / 3)
-                    }
-                }
-            }
-            .accessibilityHidden(true)
-        }
-    }
-}
-
-private struct TopPlacesPage: View {
-    var month: RecapMonth
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .body) private var photoWidth: CGFloat = 96
-
-    var body: some View {
-        RecapLayout {
-            // Nowhere twice is no ranking.
-            Headline(text: month.top.contains { $0.visitCount > 1 } ? "Most visited" : "Where you went")
-                .accessibilityIdentifier("recap-top")
-            VStack(alignment: .leading, spacing: Space.medium) {
-                ForEach(month.top) { top in
-                    HStack(spacing: Space.medium) {
-                        Group {
-                            if let moment = top.moment {
-                                MomentPhoto(moment: moment, place: top.place.name, radius: Radius.thumbnail)
-                            } else {
-                                // Never photographed: what kind of place it is, in the photos' column.
-                                Image(systemName: top.place.category.symbol)
-                                    .type(.title)
-                                    .fontWeight(.light)
-                                    .foregroundStyle(Color.secondaryInk)
-                                    .frame(maxWidth: .infinity, minHeight: Row.height)
-                            }
-                        }
-                        .frame(width: min(photoWidth, 132))
-                        .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(top.place.name).fontWeight(.semibold).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                            Facts(detail(top)).type(.sub).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("recap-top-place")
-                }
-            }
-        }
-    }
-
-    /// "3 visits · Mylapore"
-    private func detail(_ top: RecapMonth.Top) -> [String?] {
-        [RecapMonth.count(top.visitCount, "visit"), top.place.neighbourhood]
-    }
-}
-
-private struct AreasPage: View {
-    var month: RecapMonth
-    var isSeen: Bool
-
-    var body: some View {
-        RecapLayout {
-            Figure(number: month.areas.count, noun: "neighbourhood", isSeen: isSeen)
-                .accessibilityIdentifier("recap-areas")
-            FittingRows(items: month.areas) { area in
-                FigureRow(name: area.name, figure: RecapMonth.count(area.visitCount, "visit"))
-                    .accessibilityElement(children: .combine)
-            }
-        }
-    }
-}
-
-private struct StampsPage: View {
-    var month: RecapMonth
-    var isSeen: Bool
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        RecapLayout {
-            Figure(number: month.stamps.count, noun: "stamp", isSeen: isSeen)
-                .accessibilityIdentifier("recap-stamps")
-            FittingRows(items: Array(month.stamps.enumerated()).map(Numbered.init)) { item in
-                let words = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.medium))
-                HStack(spacing: Space.medium) {
-                    StampMark(kind: item.earned.stamp.kind)
-                        // Here the stamps are the picture. The mark is sized by the text
-                        // size, so this draws it at about 46 pt whatever that is.
-                        .dynamicTypeSize(.accessibility2)
-                        .lands(isSeen, after: item.index)
-                    words {
-                        Text(item.earned.place.name)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(item.earned.stamp.kind == .firstVisit ? "First visit" : "Regular").type(.sub)
-                    }
-                }
-                .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
-                .frame(minHeight: 72)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("recap-stamp")
-            }
-        }
-    }
-
-    private struct Numbered: Identifiable {
-        var index: Int
-        var earned: RecapMonth.Earned
-
-        var id: String { earned.id }
-
-        init(_ pair: (offset: Int, element: RecapMonth.Earned)) {
-            index = pair.offset
-            earned = pair.element
-        }
-    }
-}
-
-/// The one figure from the ledger. It stays on this iPhone, and says so.
-private struct CostPage: View {
-    var month: RecapMonth
-
-    var body: some View {
-        RecapLayout {
-            VStack(alignment: .leading, spacing: Space.half) {
-                // Only what stands behind a visit. A payment without a place isn't in it.
-                Text("Your visits cost").type(.title)
-                // A total: it stands there and never counts up.
-                Text(month.spent.confirmed.formatted())
-                    .type(.display)
-                    .monospacedDigit()
-                    .shrinksToFit(.display)
-                    .accessibilityIdentifier("recap-cost")
-                if month.spent.awaiting.minorUnits > 0 {
-                    Text("\(month.spent.awaiting.formatted()) awaiting").type(.sub).monospacedDigit()
-                }
-            }
-            Label("Only you", systemImage: "lock")
-                .type(.sub)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Only you")
-                .accessibilityIdentifier("recap-private")
-        }
-    }
-}
-
-private struct SharePage: View {
-    var content: RecapPoster.Content
-    var poster: UIImage?
-    var file: URL?
-
-    var body: some View {
-        VStack(spacing: Space.large) {
-            Group {
-                if let poster {
-                    Image(uiImage: poster).resizable().scaledToFit()
-                } else {
-                    Color.surfaceRaised.aspectRatio(RecapPoster.size.width / RecapPoster.size.height, contentMode: .fit)
-                }
-            }
-            .clipShape(.rect(cornerRadius: Radius.photo, style: .continuous))
-            // The picture is white. On a white page a hairline says where it ends.
-            .overlay { RoundedRectangle(cornerRadius: Radius.photo, style: .continuous).strokeBorder(.separator) }
-            .frame(maxHeight: .infinity)
-            .accessibilityElement()
-            .accessibilityLabel(content.words.joined(separator: ", "))
-            .accessibilityAddTraits(.isImage)
-            .accessibilityIdentifier(poster == nil ? "recap-poster-loading" : "recap-poster")
-            if let file, let poster {
-                ShareLink(item: file, preview: SharePreview(content.title, image: Image(uiImage: poster))) {
-                    WideLabel("Share")
-                }
-                .prominentAction()
-                .buttonBorderShape(.capsule)
-                .accessibilityIdentifier("recap-share")
-            } else {
-                // Keeps the picture where it will be once the button is there.
-                WideLabel("Share").hidden().accessibilityHidden(true)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-// MARK: - A stamp landing
-
-private extension View {
-    /// Pressed on once, when its page first comes in front: a little large and
-    /// askew, then flat. Under Reduce Motion it only fades in.
-    func lands(_ hasLanded: Bool, after index: Int) -> some View {
-        modifier(Landing(hasLanded: hasLanded, index: index))
-    }
-}
-
-private struct Landing: ViewModifier {
-    var hasLanded: Bool
-    var index: Int
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private struct Press {
-        var scale: CGFloat = 1
-        var turn: Double = 0
-    }
-
-    /// One after the other, and all down within the time a sequence may take.
-    private var wait: Double { min(Double(index) * 0.06, 0.24) }
-
-    func body(content: Content) -> some View {
-        content
-            .keyframeAnimator(initialValue: Press(), trigger: hasLanded && !reduceMotion) { view, press in
-                view.scaleEffect(press.scale).rotationEffect(.degrees(press.turn))
-            } keyframes: { _ in
-                KeyframeTrack(\.scale) {
-                    LinearKeyframe(1.4, duration: 0.01 + wait)
-                    SpringKeyframe(1, duration: 0.35, spring: Motion.landing)
-                }
-                KeyframeTrack(\.turn) {
-                    LinearKeyframe(-8, duration: 0.01 + wait)
-                    SpringKeyframe(0, duration: 0.35, spring: Motion.landing)
-                }
-            }
-            .opacity(hasLanded ? 1 : 0)
-            .animation(Motion.gentle(Motion.fade, reduceMotion: reduceMotion).delay(reduceMotion ? 0 : wait), value: hasLanded)
     }
 }

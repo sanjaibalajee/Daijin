@@ -23,9 +23,10 @@ struct RecapMonth: Equatable {
 
     struct Area: Identifiable, Equatable {
         var name: String
+        var city: City
         var visitCount: Int
 
-        var id: String { name }
+        var id: String { "\(city.rawValue).\(name)" }
     }
 
     struct Earned: Identifiable, Equatable {
@@ -62,6 +63,8 @@ struct RecapMonth: Equatable {
             case .stamps: !stamps.isEmpty
             case .cost: spent.confirmed.minorUnits > 0 || spent.awaiting.minorUnits > 0
             case .share: recap.visitCount > 0
+            // The year's own.
+            case .first, .returned, .home, .busiest, .dish, .wall, .together: false
             }
         }
     }
@@ -76,7 +79,7 @@ struct RecapMonth: Equatable {
     static func count(_ number: Int, _ noun: String) -> String { number == 1 ? "1 \(noun)" : "\(number) \(noun)s" }
 
     /// Two files, two questions: the journal counts, the ledger says what it cost.
-    static func load(containing date: Date, journal: JournalStore, ledger: LedgerStore, calendar: Calendar) async throws -> RecapMonth {
+    static func load(containing date: Date, journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue, calendar: Calendar) async throws -> RecapMonth {
         let recap = try await journal.recap(monthContaining: date, calendar: calendar)
         let rows = try await journal.journal(in: recap.interval, calendar: calendar).flatMap(\.rows)
         let places = Dictionary(try await journal.places().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -95,16 +98,24 @@ struct RecapMonth: Equatable {
         // A new place has no visit before this month, so its photo is this month's.
         month.newPlaces = month.stamps.filter { $0.stamp.kind == .firstVisit }.map { Found(place: $0.place, moment: newestPhoto(at: $0.place.id)) }
         month.top = recap.topPlaces.map { Top(place: $0.place, visitCount: $0.visitCount, moment: newestPhoto(at: $0.id)) }
-        let byArea = Dictionary(grouping: rows.compactMap { $0.place?.neighbourhood }) { $0 }.mapValues(\.count)
-        month.areas = byArea.map { Area(name: $0.key, visitCount: $0.value) }.sorted { ($1.visitCount, $0.name) < ($0.visitCount, $1.name) }
+        // The same areas as under Neighbourhoods, which they open.
+        let finder = AreaFinder(catalogue: catalogue, places: Array(places.values))
+        let byArea = Dictionary(grouping: rows.compactMap { row -> AreaRef? in
+            guard let place = row.place, let city = place.city, let name = finder.area(of: place) else { return nil }
+            return AreaRef(city: city, name: name)
+        }) { $0 }.mapValues(\.count)
+        month.areas = byArea.map { Area(name: $0.key.name ?? "", city: $0.key.city, visitCount: $0.value) }
+            .sorted { ($1.visitCount, $0.name, $0.id) < ($0.visitCount, $1.name, $1.id) }
         month.photos = rows.compactMap(\.visit.moment)
         month.spent = try await ledger.visitSpending(for: recap.visitIDs)
         return month
     }
 }
 
+/// Every page a recap may have, in the order they come. A month and a year each
+/// have their own, and leave out those with nothing to say.
 enum RecapPage: Int, CaseIterable, Identifiable {
-    case opening, newPlaces, top, areas, stamps, cost, share
+    case opening, first, newPlaces, top, areas, stamps, returned, home, busiest, dish, wall, together, cost, share
 
     var id: Int { rawValue }
 }

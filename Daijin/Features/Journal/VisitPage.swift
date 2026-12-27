@@ -25,16 +25,23 @@ struct VisitPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loaded: Loaded?
     @State private var note = ""
+    /// As the time is set, until the journal has it.
+    @State private var time: Date?
     @State private var isLeaving = false
     @State private var sheet: Sheet?
     @State private var viewing: PhotoViewing?
     @FocusState private var isWriting: Bool
     @Namespace private var photos
 
+    #if DEBUG
+    @State private var isSharing: VisitRef?
+    #endif
+
     private enum Sheet: String, Identifiable {
-        case payment, place
+        case payment, place, editPlace
         var id: Self { self }
     }
 
@@ -58,7 +65,15 @@ struct VisitPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let loaded {
-                    if let moment = loaded.visit.moment { photo(moment, loaded) }
+                    if let moment = loaded.visit.moment {
+                        photo(moment, loaded).fades()
+                    } else if loaded.visit.canStillBePhotographed(on: app.now, calendar: app.calendar) {
+                        Button { takePhoto() } label: { ActionRow(symbol: "camera", title: "Take a photo") }
+                            .buttonStyle(PressableStyle())
+                            .accessibilityHint("Adds a photo to this visit, today only")
+                            .accessibilityIdentifier("visit-take-photo")
+                            .fades()
+                    }
                     headline(loaded)
                     SharingLine(visit: loaded.visit)
                     what(loaded)
@@ -92,6 +107,9 @@ struct VisitPage: View {
         }
         .task(id: LoadKey(journal: app.journalRevision, ledger: app.revision)) { await load() }
         .photoViewer($viewing, in: photos)
+        #if DEBUG
+        .shareVisitSheet($isSharing)
+        #endif
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .payment: PaymentPicker(visitID: visitID, current: loaded?.payment?.entryID)
@@ -99,12 +117,22 @@ struct VisitPage: View {
                 PlacePicker(title: "Place", city: loaded?.place?.city, spot: loaded?.visit.moment?.coordinate, startsTyping: false) { place in
                     Task { await app.setPlace(place, for: visitID) }
                 }
+            case .editPlace: if let place = loaded?.place { EditPlaceSheet(place: place) }
             }
         }
         .onChange(of: isWriting) { _, writing in if !writing { saveNote() } }
         .onChange(of: note) { _, text in tidy(text) }
         .onChange(of: scenePhase) { _, phase in if phase != .active { saveNote() } }
-        .onDisappear { saveNote() }
+        .onDisappear {
+            saveNote()
+            saveTime()
+        }
+        // A wheel passes many times on its way to one.
+        .task(id: time) {
+            guard time != nil else { return }
+            do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+            saveTime()
+        }
         .presentsProblems()
     }
 
@@ -134,6 +162,7 @@ struct VisitPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.small) {
                     Text(name(loaded))
+                        .contentTransition(.opacity)
                         .type(.display)
                         .shrinksToFit(.display, lines: 2)
                         .multilineTextAlignment(.leading)
@@ -144,7 +173,7 @@ struct VisitPage: View {
                             .accessibilityHidden(true)
                     }
                 }
-                Facts(whenAndWhere(loaded)).type(.sub)
+                Facts(whenAndWhere(loaded)).type(.sub).contentTransition(.opacity)
             }
             .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
             .contentShape(.rect)
@@ -158,7 +187,7 @@ struct VisitPage: View {
 
     /// "24 Dec, 4:15 PM · Mylapore"
     private func whenAndWhere(_ loaded: Loaded) -> [String?] {
-        [loaded.visit.startedAt.stamp, loaded.place?.neighbourhood]
+        [(time ?? loaded.visit.startedAt).stamp, loaded.place?.neighbourhood]
     }
 
     // MARK: - What you had
@@ -236,10 +265,13 @@ struct VisitPage: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Change or remove the payment")
                 .accessibilityIdentifier("visit-payment")
+                .id(payment.entryID)
+                .fades()
         } else {
             Button { sheet = .payment } label: { ActionRow(symbol: "plus", title: "Add the payment") }
                 .buttonStyle(PressableStyle())
                 .accessibilityIdentifier("visit-add-payment")
+                .fades()
         }
     }
 
@@ -253,6 +285,14 @@ struct VisitPage: View {
         .buttonStyle(PressableStyle())
         .accessibilityIdentifier("visit-change-place")
 
+        if let place = loaded.place, place.isAddedByUser {
+            Button { sheet = .editPlace } label: { ActionRow(symbol: "pencil", title: "Edit the place") }
+                .buttonStyle(PressableStyle())
+                .accessibilityIdentifier("visit-edit-place")
+        }
+
+        when(loaded)
+
         Toggle(isOn: onlyMe(loaded)) {
             HStack(spacing: Space.medium) {
                 IconSlot("lock")
@@ -263,6 +303,8 @@ struct VisitPage: View {
         .frame(minHeight: Row.height)
         .accessibilityIdentifier("visit-only-me")
 
+        if loaded.visit.moment != nil, loaded.place != nil { ShareVisitButton(visitID: visitID) }
+
         Color.clear.frame(height: Space.small).accessibilityHidden(true)
 
         Button(role: .destructive) { delete() } label: {
@@ -270,6 +312,27 @@ struct VisitPage: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("visit-delete")
+    }
+
+    /// When it was, up to now.
+    private func when(_ loaded: Loaded) -> some View {
+        let line = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small))
+            : AnyLayout(HStackLayout(spacing: Space.medium))
+        return HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: Space.medium) {
+            IconSlot("clock")
+            line {
+                Text("When").frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
+                DatePicker(
+                    "When", selection: Binding { min(time ?? loaded.visit.startedAt, app.now) } set: { time = $0 },
+                    in: ...app.now, displayedComponents: [.date, .hourAndMinute]
+                )
+                .labelsHidden()
+                .accessibilityIdentifier("visit-when")
+            }
+        }
+        .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
+        .frame(minHeight: Row.height)
     }
 
     /// Follows the kind of place until it is set here.
@@ -308,7 +371,8 @@ struct VisitPage: View {
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             // What is being typed is newer than what was read.
             if loaded == nil || !isWriting { note = visit.note }
-            loaded = next
+            // A new payment, place or photo fades over the old one. The first read stands there at once.
+            withAnimation(loaded == nil ? nil : Motion.fade) { loaded = next }
             #if DEBUG
             applyDebug()
             #endif
@@ -324,6 +388,21 @@ struct VisitPage: View {
         guard !isLeaving, let loaded, text != loaded.visit.note else { return }
         self.loaded?.visit.note = text
         Task { await app.setNote(text, for: visitID) }
+    }
+
+    private func saveTime() {
+        guard !isLeaving, let picked = time else { return }
+        guard let loaded, picked != loaded.visit.startedAt else { return time = nil }
+        Task {
+            await app.setStart(picked, for: visitID)
+            // Set again meanwhile: that one is still to come.
+            if time == picked { time = nil }
+        }
+    }
+
+    private func takePhoto() {
+        saveNote()
+        if let visit = loaded?.visit { app.capture.begin(for: visit, at: loaded?.place) }
     }
 
     private func showOnMap(_ place: Place?) {
@@ -348,6 +427,8 @@ struct VisitPage: View {
         switch JournalDebug.sheet {
         case "payment": sheet = .payment
         case "place": sheet = .place
+        case "edit": if loaded?.place?.isAddedByUser == true { sheet = .editPlace }
+        case "share": isSharing = VisitRef(id: visitID)
         default: break
         }
     }

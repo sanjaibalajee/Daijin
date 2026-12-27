@@ -66,6 +66,11 @@ final class AppModel {
         var count: Int
     }
 
+    /// Friends who were at the same places in a stretch of time, and how often,
+    /// for the year's recap. Whoever knows about friends sets it; without it
+    /// the recap has no such page.
+    @ObservationIgnored var companionsInYear: ((DateInterval) async -> [YearRecap.Companion])?
+
     /// The tab in front. Kept here so it outlives a change of ledger.
     var tab = MainTabs.Destination.map
     /// What Money has pushed, deepest last. Empty at its first page.

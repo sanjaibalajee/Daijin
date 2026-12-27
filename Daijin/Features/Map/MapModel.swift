@@ -185,7 +185,9 @@ final class MapModel {
         if let pin = pins[id] { return show(pin) }
         guard let journal = app?.journal else { return }
         if let own = try? await journal.mapPins().first(where: { $0.id == id }) { return show(Pin(own)) }
-        if let place = try? await journal.place(id) { show(Pin(place, kind: .found)) }
+        if let place = try? await journal.place(id) { return show(Pin(place, kind: .found)) }
+        // A starter place of the other city, or one the map doesn't draw.
+        if let seed = app?.catalogue.places.first(where: { $0.placeID == id }) { show(Pin(seed.place(now: .now), kind: .found)) }
     }
 
     /// For a debug launch: a place by its name.
