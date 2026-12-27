@@ -205,6 +205,13 @@ final class SpotlightShelf {
         case .getStarted: return self.errand = nil
         case .ready: break
         }
+        // The pick is worked out for the map, which may not have opened yet. The
+        // round comes back here once it knows.
+        if case .pick = errand, !app.isDemo, app.round.loaded != .personal {
+            app.tab = .map
+            Task { await app.round.load() }
+            return
+        }
         // Spotlight only knows the user's own. Showing that comes back here.
         if app.isDemo {
             Task { await app.startPersonal() }
@@ -223,12 +230,7 @@ final class SpotlightShelf {
             app.tab = .journal
         case .pick:
             app.tab = .map
-            Task {
-                // Worked out for the map, which may not have opened yet.
-                if app.round.loaded != .personal { await app.round.load() }
-                guard !app.isDemo, let today = app.round.coming.first(where: { app.calendar.isDateInToday($0.day) }) else { return }
-                app.showPlace(today.place.id)
-            }
+            if let today = app.round.coming.first(where: { app.calendar.isDateInToday($0.day) }) { app.showPlace(today.place.id) }
         }
     }
 }

@@ -34,6 +34,7 @@ nonisolated struct PlaceEntity: IndexedEntity {
     var attributeSet: CSSearchableItemAttributeSet {
         let set = defaultAttributeSet
         set.title = name
+        set.displayName = name
         set.contentDescription = detail
         set.keywords = dishes
         set.thumbnailURL = thumb
@@ -76,6 +77,7 @@ nonisolated struct VisitEntity: IndexedEntity {
     var attributeSet: CSSearchableItemAttributeSet {
         let set = defaultAttributeSet
         set.title = title
+        set.displayName = title
         set.contentDescription = detail
         set.contentCreationDate = startedAt
         set.thumbnailURL = thumb

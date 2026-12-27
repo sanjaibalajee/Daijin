@@ -161,7 +161,7 @@ struct CompanionView: View {
     private func load() async {
         guard !isLeaving, let journal = app.journal, let ledger = app.store else { return }
         do {
-            guard let found = try await journal.companionPage(id) else {
+            guard let found = try await journal.companionPage(id), !found.rows.isEmpty else {
                 // Their last visit was deleted, or the name forgotten elsewhere.
                 if !isLeaving, !Task.isCancelled {
                     isLeaving = true

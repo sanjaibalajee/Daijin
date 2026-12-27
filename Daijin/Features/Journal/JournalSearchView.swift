@@ -7,6 +7,10 @@ struct JournalSearchView: View {
     @Environment(AppModel.self) private var app
     @State private var typed: String
     @State private var search: JournalSearch?
+    /// What was written most, worked out with the search.
+    @State private var dishes: [Dish] = []
+    /// Counts questions. Only the last one may answer.
+    @State private var turn = 0
     @State private var result: Result?
     @State private var viewing: PhotoViewing?
     @State private var sharing: VisitRef?
@@ -32,7 +36,7 @@ struct JournalSearchView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if let result { found(result) } else if let search, typed.isEmpty { usual(search) }
+                if let result { found(result) } else if typed.isEmpty { usual }
             }
             .padding(.horizontal, Space.page)
             .padding(.top, Space.small)
@@ -46,13 +50,13 @@ struct JournalSearchView: View {
         .overlay {
             if let result, result.found.rows.isEmpty {
                 CatNote("Nothing found", .confused).accessibilityIdentifier("search-empty")
-            } else if let search, typed.isEmpty, search.usual(limit: 1).isEmpty {
+            } else if search != nil, typed.isEmpty, dishes.isEmpty {
                 CatNote("Look for a dish, a place or a month", .letter).accessibilityIdentifier("search-start")
             }
         }
         .navigationTitle("Search")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $typed, placement: .navigationBarDrawer(displayMode: .always), prompt: "Filter coffee, Amma, October")
+        .searchable(text: $typed, placement: .navigationBarDrawer(displayMode: .always), prompt: "Dish, place, person or month")
         .searchFocused($isWriting)
         .autocorrectionDisabled()
         .photoViewer($viewing, in: photos)
@@ -64,8 +68,8 @@ struct JournalSearchView: View {
     // MARK: - Before typing
 
     @ViewBuilder
-    private func usual(_ search: JournalSearch) -> some View {
-        ForEach(search.usual()) { dish in
+    private var usual: some View {
+        ForEach(dishes) { dish in
             Button {
                 typed = dish.name
                 isWriting = false
@@ -118,8 +122,10 @@ struct JournalSearchView: View {
         do {
             await app.loadCatalogue()
             let ready = try await journal.search(catalogue: app.catalogue, calendar: app.calendar)
+            let written = await Self.usual(in: ready)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             search = ready
+            dishes = written
             // Asked again, with the visits as they are now.
             await ask()
         } catch is CancellationError {
@@ -131,20 +137,22 @@ struct JournalSearchView: View {
 
     private func ask() async {
         guard let search else { return }
+        turn += 1
+        let turn = turn
         let found = await Self.find(typed, in: search)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, self.turn == turn else { return }
         guard let found else { return result = nil }
         guard let ledger = app.store else { return }
         do {
             // The journal names the visits; what they came to is the ledger's to say.
             let payments = try await ledger.visitPayments(for: found.visitIDs)
             let spent = try await ledger.visitSpending(for: found.visitIDs)
-            guard !Task.isCancelled, ledger.kind == app.ledger else { return }
+            guard !Task.isCancelled, self.turn == turn, ledger.kind == app.ledger else { return }
             result = Result(found: found, payments: payments, spent: spent.besideAPhoto)
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.turn == turn else { return }
             result = Result(found: found)
             app.problem = "What these visits came to couldn’t be read. Unlock your iPhone and try again."
         }
@@ -153,4 +161,7 @@ struct JournalSearchView: View {
     /// Away from the keyboard: thousands of visits must never hold up a letter.
     @concurrent
     private nonisolated static func find(_ typed: String, in search: JournalSearch) async -> JournalSearch.Found? { search.find(typed) }
+
+    @concurrent
+    private nonisolated static func usual(in search: JournalSearch) async -> [Dish] { search.usual() }
 }
