@@ -77,3 +77,29 @@ No server, no upload, and all of it works in the sample.
 Up: `save_plan`, `answer_plan(plan, answer, votes)`, `settle_plan(plan, option)`, `cancel_plan`, `leave_plan`, `leave_note`, `open_note`,
 `thank_note`, `remove_note`, `send_reply`, `remove_reply`, `set_favourites`. Identifiers are made on the phone, so sending twice is
 sending once.
+
+## Second round, all on the phone
+
+From a feature-by-feature look at Locket, Retro, Beli, Letterboxd, Airbuds, Partiful and nine others, and a creative pass on what
+only an app that knows real visits can do. Nothing here is uploaded.
+
+| | What | Where |
+| --- | --- | --- |
+| With someone | "With Amma". Who was there, written by the user, for people who will never have Daijin. Each of them gets a page | Look, visit page, Profile |
+| First and latest | Two photos of one place side by side, the first and the newest, with their dates | Place |
+| Back again | "Back after 8 months" when returning after a long time. Never a word about being away | Look, stamp |
+| Dish trail | Every filter coffee: its photos, visits and places, found by what was written | Journal search |
+| Season stamps | Monsoon, Margazhi, Pongal, mango season. Given quietly, by date and city, never announced as missable | Stamps |
+| Closed, remembered | A place that shut stays on the map as a hollow dot with its years | Place |
+| The cat picks | One tap picks from "Want to go", and the map flies there | Map, Want to go |
+| Guide | Three to six places the user has been to as one picture for WhatsApp, and "Want to go" as plain text | Profile, Want to go |
+| Sunday sheet | The week's photos on one sheet. A week without any says nothing | Journal |
+| Find it | A dish or place in Spotlight, and Siri. No amounts in the index | System |
+| Photos with weight | A photo swings a little when dragged, and settles | Photo viewer |
+| Paws walk in | New paws cross the page under the photo once | Visit page |
+| Cat icons | The app's icon as the cat awake, asleep or peeking | Settings |
+
+A plan starts as one friend, one place and "this weekend". Votes and more people are there for whoever wants them. It opens in
+Apple's calendar sheet, which needs no permission.
+
+Refused: a pet that must be fed, posting to see friends, match scores, AI-changed photos, photos that disappear.
