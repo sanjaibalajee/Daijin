@@ -183,7 +183,7 @@ private struct PickStop: View {
                     StopName(name: place.name, detail: [place.neighbourhood, place.category == .other ? nil : place.category.name])
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !typeSize.isAccessibilitySize { PickCat(category: place.category).frame(width: 96) }
+                if !typeSize.isAccessibilitySize { PickCat(place: place).frame(width: 96) }
             }
             VStack(spacing: Space.small) {
                 let row = typeSize.isAccessibilitySize
@@ -226,16 +226,15 @@ private struct PickStop: View {
     }
 }
 
-/// The cat already having what the place is for.
+/// The cat already having what the place is for: another dish each day, and
+/// on a festival what the day is for.
 private struct PickCat: View {
-    var category: PlaceCategory
+    var place: Place
 
     var body: some View {
-        switch category {
-        case .cafe: CatMotion(.sipCoffee)
-        case .restaurant: CatMotion(.eat)
-        case .bakery, .dessert: CatView(pose: .cake)
-        case .bar, .brewery, .other: CatMotion(.lookAround)
+        switch CatToday(at: place, on: .now) {
+        case .still(let art): CatView(pose: art)
+        case .moving(let clip): CatMotion(clip)
         }
     }
 }

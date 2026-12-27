@@ -9,6 +9,7 @@ the same from pose to pose, and all drawings of an animation share one frame. Th
 other app icons are made here too, from drawings that are there already.
 """
 import glob, json, os, re, shutil, sys
+from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageChops
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -66,11 +67,12 @@ art, missing = sys.argv[1], []
 for old in glob.glob(CATALOG + '/*.imageset'):
     if not re.match('(sit|peek)(-blink)?.imageset$', os.path.basename(old)):
         shutil.rmtree(old)
-for name in sorted(set(re.findall(r'"((?:pose|scene|stamp)-[a-z-]+)"', CODE))):
+
+
+def drawing(name):
     path = os.path.join(art, name.split('-')[0] + 's', name + '.png')
     if not os.path.exists(path):
-        missing.append(name)
-        continue
+        return name
     image = Image.open(path).convert('RGBA')
     if name.startswith('pose'):
         save(image, union([solid(image), SITTING]), name, 0.36)
@@ -79,18 +81,24 @@ for name in sorted(set(re.findall(r'"((?:pose|scene|stamp)-[a-z-]+)"', CODE))):
     else:
         save(image, solid(image), name, 0.36, is_template=True)
 
-clips = CODE[CODE.index('enum Clip'):CODE.index('var frames')]
-names = [quoted or re.sub('([A-Z])', r'-\1', plain).lower() for plain, quoted in re.findall(r'(\w+)(?: = "([a-z-]+)")?(?=,|\n)', re.sub(r'enum.*|case ', '', clips))]
-for name in names:
+
+def animation(name):
     frames = sorted(glob.glob(os.path.join(art, 'animations', name, name + '-*.png')))
     expected = 8 if name == 'walk' else 6
     if len(frames) != expected:
-        missing.append(f'{name} ({len(frames)} of {expected})')
-        continue
+        return f'{name} ({len(frames)} of {expected})'
     images = [Image.open(f).convert('RGBA') for f in frames]
     box = union([solid(i) for i in images])
     for number, image in enumerate(images, 1):
         save(image, box, f'{name}-{number:02d}', 0.32)
+
+
+clips = CODE[CODE.index('enum Clip'):CODE.index('var frames')]
+names = [quoted or re.sub('([A-Z])', r'-\1', plain).lower() for plain, quoted in re.findall(r'(\w+)(?: = "([a-z-]+)")?(?=,|\n)', re.sub(r'enum.*|case ', '', clips))]
+# Pillow lets go of Python's lock while it works, and three at once stay small in memory.
+with ThreadPoolExecutor(3) as pool:
+    missing += [m for m in pool.map(drawing, sorted(set(re.findall(r'"((?:pose|scene|stamp)-[a-z-]+)"', CODE)))) if m]
+    missing += [m for m in pool.map(animation, names) if m]
 
 # The other app icons: the cat on plain white, and on black in the dark. One flat
 # size, filled to the edge: iOS cuts the corners itself.

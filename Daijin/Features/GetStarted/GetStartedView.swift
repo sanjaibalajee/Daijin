@@ -75,12 +75,12 @@ private struct FirstPlaces: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.medium) {
                 if !typeSize.isAccessibilitySize {
-                    CatView(pose: town.city == .chennai ? .chennai : town.city == .bengaluru ? .bengaluru : .anyTown)
-                        .id(town.city)
+                    CatView(pose: CatArt(in: town.id))
+                        .id(town.id)
                         .transition(.opacity)
                         .frame(maxWidth: .infinity)
                         .frame(height: 128)
-                        .motion(Motion.move, value: town.city)
+                        .motion(Motion.move, value: town.id)
                 }
                 Text("Pick places you want to try")
                     .type(.display)
