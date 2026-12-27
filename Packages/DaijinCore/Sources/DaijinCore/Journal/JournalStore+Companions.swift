@@ -116,7 +116,7 @@ extension JournalStore {
         try dropStrayCompanions(db)
     }
 
-    private static func dropStrayCompanions(_ db: Database) throws {
+    static func dropStrayCompanions(_ db: Database) throws {
         try db.execute(sql: "DELETE FROM companion WHERE id NOT IN (SELECT companionID FROM visitCompanion)")
     }
 }

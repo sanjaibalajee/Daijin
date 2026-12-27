@@ -65,6 +65,8 @@ enum DemoJournal {
         }
     }
 
+    /// What every identifier in the sample starts with, and no other.
+    static let prefix = "demo."
     static func placeID(_ key: String) -> Place.ID { .init("demo.place.\(key)") }
     static func visitID(_ id: String) -> Visit.ID { .init("demo.visit.\(id)") }
 

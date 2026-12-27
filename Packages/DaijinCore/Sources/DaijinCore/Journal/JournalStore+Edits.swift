@@ -29,16 +29,15 @@ extension JournalStore {
     public func addPhoto(
         _ moment: Moment, to id: Visit.ID, at placeID: Place.ID?, note: String, with names: [String]? = nil, calendar: Calendar, now: Date = .now
     ) async throws -> Visit {
-        try await change(id, now: now) { visit, db in
+        let defaults = audienceDefaults
+        return try await change(id, now: now) { visit, db in
             guard visit.canStillBePhotographed(on: now, calendar: calendar) else { throw JournalError.visitNotFound }
-            if placeID != visit.placeID {
-                let place = try placeID.flatMap { try Place.fetchOne(db, key: $0) }
-                if placeID != nil, place == nil { throw JournalError.placeNotFound }
-                visit.placeID = placeID
-                if !visit.isAudienceChosen { visit.audience = Visit.defaultAudience(at: place?.category) }
-            }
+            let place = try placeID.flatMap { try Place.fetchOne(db, key: $0) }
+            if placeID != nil, place == nil { throw JournalError.placeNotFound }
+            visit.placeID = placeID
             visit.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
             visit.moment = moment
+            defaults.settle(&visit, at: place?.category)
             try Self.keep(moment, db)
             // Left out, whoever was named stays named.
             if let names { try Self.setCompanions(names, at: id, now: now, db) }
@@ -49,7 +48,8 @@ extension JournalStore {
     /// visits follows the kind, except where the user chose that.
     @discardableResult
     public func changePlace(_ place: Place, now: Date = .now) async throws -> Place {
-        try await writer.write { db in
+        let defaults = audienceDefaults
+        return try await writer.write { db in
             guard let old = try Place.fetchOne(db, key: place.id), old.isAddedByUser else { throw JournalError.placeNotFound }
             var changed = old
             changed.name = place.name
@@ -58,7 +58,7 @@ extension JournalStore {
             changed.category = place.category
             changed.city = City.containing(place.coordinate)
             try changed.update(db)
-            if old.category != changed.category { try Self.followDefaults(at: place.id, category: changed.category, now: now, db) }
+            if old.category != changed.category { try Self.follow(defaults, at: place.id, from: old.category, to: changed.category, now: now, db) }
             return changed
         }
     }
@@ -68,9 +68,10 @@ extension JournalStore {
     /// Returns how many there are.
     @discardableResult
     public func removePlace(_ id: Place.ID, now: Date = .now) async throws -> Int {
-        try await writer.write { db in
+        let defaults = audienceDefaults
+        return try await writer.write { db in
             guard let place = try Place.fetchOne(db, key: id), place.isAddedByUser else { throw JournalError.placeNotFound }
-            try Self.followDefaults(at: id, category: nil, now: now, db)
+            try Self.follow(defaults, at: id, from: place.category, to: nil, now: now, db)
             let visits = try Self.liveVisits(db, where: Column("placeID") == id).count
             // The visits let go of it, and its answers go with it.
             try place.delete(db)
@@ -78,9 +79,11 @@ extension JournalStore {
         }
     }
 
-    private static func followDefaults(at id: Place.ID, category: PlaceCategory?, now: Date, _ db: Database) throws {
+    private static func follow(
+        _ defaults: AudienceDefaults, at id: Place.ID, from old: PlaceCategory, to new: PlaceCategory?, now: Date, _ db: Database
+    ) throws {
         for var visit in try liveVisits(db, where: Column("placeID") == id) {
-            if !visit.isAudienceChosen { visit.audience = Visit.defaultAudience(at: category) }
+            defaults.settle(&visit, at: new, before: .some(old))
             visit.updatedAt = now
             try visit.update(db)
         }
