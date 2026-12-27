@@ -35,14 +35,7 @@ struct GetStartedView: View {
 
     private var welcome: some View {
         CenteredPage {
-            VStack(spacing: Space.large) {
-                Loop()
-                Text("A map of where you eat")
-                    .type(.display)
-                    .multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .padding(Space.page)
+            Loop().padding(Space.page)
         }
         .pageGround()
         .bottomAction {
@@ -92,6 +85,11 @@ private struct Loop: View {
             }
             .frame(maxWidth: 320)
             .frame(height: 240)
+            Text("A map of where you eat")
+                .type(.display)
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, Space.small)
             Text("\(words(0)) \(words(1)) \(words(2))")
                 .fontWeight(.semibold)
                 .multilineTextAlignment(.center)

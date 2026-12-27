@@ -91,7 +91,8 @@ ui)
   # Held from the build to the last test: another checkout's build would replace the app.
   lock "ui $*"
   built="$root $(state Daijin Packages)"
-  if [ "$(cat "$derived/daijin-built" 2>/dev/null)" != "$built" ]; then
+  # DAIJIN_AS_BUILT=1 tests what was built last, for a long run while the code is worked on.
+  if [ -z "${DAIJIN_AS_BUILT:-}" ] && [ "$(cat "$derived/daijin-built" 2>/dev/null)" != "$built" ]; then
     build -destination "platform=iOS Simulator,id=$id" build-for-testing
     echo "$built" >"$derived/daijin-built"
   fi

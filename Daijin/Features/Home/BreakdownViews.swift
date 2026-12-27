@@ -74,6 +74,8 @@ struct BarRow: View {
                         .foregroundStyle(Color.secondaryInk)
                         .rollsDigits(figure)
                         .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                        // "₹480 not counted yet" stays on one line, and a long name wraps instead.
+                        .layoutPriority(1)
                 }
                 ThinBar(part, of: whole, tint: tint)
             }

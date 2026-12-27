@@ -86,10 +86,12 @@ struct HomeView: View {
                             CardsRow(cards: model.cards, report: report).padding(.top, Space.half)
                         }
                     }
-                    // Always there: it is the way to Activity, which has every payment.
-                    HomeSection("Latest", all: .activity, id: "activity") {
-                        ForEach(report.recent) { row in
-                            NavigationLink(value: LedgerRoute.entry(row.id)) { EntryRowView(row: row, showsDate: true) }
+                    // It is the way to Activity, which has every payment, so also there while the period is empty.
+                    if !awaitsFirstPayment(report) {
+                        HomeSection("Latest", all: .activity, id: "activity") {
+                            ForEach(report.recent) { row in
+                                NavigationLink(value: LedgerRoute.entry(row.id)) { EntryRowView(row: row, showsDate: true) }
+                            }
                         }
                     }
                     if !awaitsFirstPayment(report) {

@@ -32,7 +32,7 @@ struct StorageView: View {
         .task { await load() }
     }
 
-    private func words(_ bytes: Int64?) -> String { bytes?.formatted(.byteCount(style: .file)) ?? "" }
+    private func words(_ bytes: Int64?) -> String { bytes?.formatted(.byteCount(style: .file, spellsOutZero: false)) ?? "" }
 
     private func load() async {
         own = await model.moments.size()

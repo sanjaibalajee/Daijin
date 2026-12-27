@@ -321,7 +321,7 @@ extension Setting {
         case .apart:
             let count = social.muted.count + social.hidden.count + social.blocked.count
             return count == 0 ? nil : "\(count)"
-        case .storage: return figures.photoBytes.map { $0.formatted(.byteCount(style: .file)) }
+        case .storage: return figures.photoBytes.map { $0.formatted(.byteCount(style: .file, spellsOutZero: false)) }
         case .about: return AppVersion.number
         case .widget, .privacy, .friends, .help, .leaves, .budget, .restore, .export, .erase, .report, .openDemo, .switchPersonal, .clearDemo: return nil
         }

@@ -114,7 +114,7 @@ struct RestoreView: View {
                 Text(contents.missingPhotoCount == 1 ? "1 photo was already missing when it was made." : "\(contents.missingPhotoCount) photos were already missing when it was made.")
                     .foregroundStyle(Color.secondaryInk)
             }
-            if let count = contents.paymentCount {
+            if let count = contents.paymentCount, count > 0 {
                 Gap()
                 Toggle(count == 1 ? "With 1 payment" : "With \(count.formatted()) payments", isOn: $withMoney)
                     .tint(Tint.leaf.color)
