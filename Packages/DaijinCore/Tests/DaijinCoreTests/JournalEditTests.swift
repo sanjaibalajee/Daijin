@@ -31,6 +31,25 @@ struct JournalEditTests {
         #expect(!can(deleted))
     }
 
+    @Test("A photo goes to the visit of today that has none, and to no other")
+    func addPhoto() async throws {
+        let journal = try await JournalStore.fixture()
+        let today = try await journal.addVisit(at: nil, startedAt: Fixture.date(16, 9), origin: .payment)
+        let before = try await journal.addVisit(at: Spots.kiosk.id, startedAt: Fixture.date(15, 9), origin: .payment)
+        let photo = Spots.photo(at: Fixture.now)
+        func add(to id: Visit.ID) async throws -> Visit {
+            try await journal.addPhoto(photo, to: id, at: Spots.kiosk.id, note: " Chai ", calendar: Fixture.calendar, now: Fixture.now)
+        }
+        let kept = try await add(to: today.id)
+        #expect(kept.moment == photo && kept.note == "Chai" && kept.placeID == Spots.kiosk.id && kept.audience == .friends)
+        #expect(kept.startedAt == today.startedAt && kept.id == today.id)
+        #expect(try await journal.visits().count == 2)
+        // It has one now, and yesterday is over.
+        await #expect(throws: JournalError.visitNotFound) { try await add(to: today.id) }
+        await #expect(throws: JournalError.visitNotFound) { try await add(to: before.id) }
+        #expect(try await journal.visit(before.id)?.moment == nil)
+    }
+
     // MARK: - A place
 
     @Test("An added place takes another name, kind and spot, and its visits follow the kind unless the user chose")

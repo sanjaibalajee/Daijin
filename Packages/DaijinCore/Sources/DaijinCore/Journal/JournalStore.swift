@@ -298,7 +298,7 @@ public final class JournalStore: Sendable {
         }
     }
 
-    private static func keep(_ moment: Moment, _ db: Database) throws {
+    static func keep(_ moment: Moment, _ db: Database) throws {
         try DiscardedFile.filter([moment.fileName, moment.thumbName].contains(Column("name"))).deleteAll(db)
     }
 

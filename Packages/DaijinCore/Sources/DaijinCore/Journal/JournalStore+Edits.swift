@@ -23,6 +23,26 @@ extension JournalStore {
         try await change(id, now: now) { visit, _ in visit.startedAt = min(date, latest) }
     }
 
+    /// Gives a visit of today the photo it hasn't got, with what the user said
+    /// beside it. Refused for any other visit: see `canStillBePhotographed`.
+    @discardableResult
+    public func addPhoto(
+        _ moment: Moment, to id: Visit.ID, at placeID: Place.ID?, note: String, calendar: Calendar, now: Date = .now
+    ) async throws -> Visit {
+        try await change(id, now: now) { visit, db in
+            guard visit.canStillBePhotographed(on: now, calendar: calendar) else { throw JournalError.visitNotFound }
+            if placeID != visit.placeID {
+                let place = try placeID.flatMap { try Place.fetchOne(db, key: $0) }
+                if placeID != nil, place == nil { throw JournalError.placeNotFound }
+                visit.placeID = placeID
+                if !visit.isAudienceChosen { visit.audience = Visit.defaultAudience(at: place?.category) }
+            }
+            visit.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            visit.moment = moment
+            try Self.keep(moment, db)
+        }
+    }
+
     /// Another name, kind or spot for a place the user added. Who sees its
     /// visits follows the kind, except where the user chose that.
     @discardableResult

@@ -771,7 +771,7 @@ struct SocialSyncTests {
         try await join(sample, "guest")
         await server.forgetCalls()
         let visits = try await sampleJournal.visits()
-        #expect(visits.count == 25 && visits.contains { $0.moment?.isSample == true && $0.audience == .friends })
+        #expect(visits.count == 42 && visits.contains { $0.moment?.isSample == true && $0.audience == .friends })
         #expect(try await sample.noteAll(in: sampleJournal, now: t) == 0)
         for visit in visits {
             #expect(try await sample.note(visit.id, in: sampleJournal, now: t) == .notShared)

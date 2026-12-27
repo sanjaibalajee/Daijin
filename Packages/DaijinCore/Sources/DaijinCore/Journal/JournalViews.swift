@@ -39,6 +39,11 @@ public struct JournalRow: Identifiable, Hashable, Sendable {
     public var place: Place?
 
     public var id: Visit.ID { visit.id }
+
+    public init(visit: Visit, place: Place?) {
+        self.visit = visit
+        self.place = place
+    }
 }
 
 /// One day of the journal, newest visit first.
