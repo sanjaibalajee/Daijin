@@ -210,6 +210,13 @@ public enum SocialPaths {
         "\(user.rawValue)/\(visit.rawValue)-\(token)-t.jpg"
     }
 
+    /// The thumbnail that goes with a visit's photo. `nil` for a profile
+    /// picture, a sample, and a path that is a thumbnail already.
+    public static func thumb(ofPhoto path: String) -> String? {
+        guard path.contains("/"), path.hasSuffix(".jpg"), !path.hasSuffix("-t.jpg"), !path.contains("/avatar-") else { return nil }
+        return path.dropLast(4) + "-t.jpg"
+    }
+
     /// A profile picture. A new one gets a new name, as photos do.
     public static func avatar(user: SocialProfile.ID, token: String) -> String {
         "\(user.rawValue)/avatar-\(token).jpg"

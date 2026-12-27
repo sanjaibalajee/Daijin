@@ -289,9 +289,9 @@ final class CaptureModel {
         isChangingReminder = true
         defer { isChangingReminder = false }
         if isOn {
-            let isAllowed = await prompts.requestPermission()
-            reminderIsBlocked = !isAllowed
-            reminderIsOn = isAllowed
+            // Kept also when iOS says no: it starts once iOS lets it.
+            reminderIsBlocked = await !prompts.requestPermission()
+            reminderIsOn = true
         } else {
             reminderIsOn = false
             reminderIsBlocked = false
@@ -301,15 +301,10 @@ final class CaptureModel {
     }
 
     /// It may have been allowed, or switched off, in the iPhone's settings.
+    /// What the user chose here stays.
     func recheckReminder() async {
         let isDenied = await prompts.isDenied()
-        if reminderIsOn, isDenied {
-            reminderIsOn = false
-            reminderIsBlocked = true
-            defaults.set(false, forKey: Self.reminderKey)
-        } else if !isDenied {
-            reminderIsBlocked = false
-        }
+        reminderIsBlocked = reminderIsOn && isDenied
     }
 
     /// Erasing everything takes the reminder and what was asked with it.

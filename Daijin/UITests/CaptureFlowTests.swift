@@ -407,7 +407,7 @@ final class CaptureFlowTests: XCTestCase {
         app.opensOnMoney()
         start(at: Self.atThirdWave)
         tap(app.buttons["settings"])
-        tap(app.buttons["photo-reminder"])
+        app.openSetting("photo-reminder")
         let toggle = app.switches["photo-reminder-toggle"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 90))
         XCTAssertEqual(toggle.value as? String, "0")
@@ -424,7 +424,7 @@ final class CaptureFlowTests: XCTestCase {
         capture("reminder-on")
         app.navigationBars.buttons.firstMatch.tap()
 
-        tap(app.buttons["sources"])
+        app.openSetting("sources")
         tap(app.buttons["apple-pay"])
         tap(app.buttons["new-account"])
         let name = app.textFields["account-name"]
@@ -464,7 +464,7 @@ final class CaptureFlowTests: XCTestCase {
 
     private func turnOnApplePay() {
         tap(app.buttons["settings"])
-        tap(app.buttons["sources"])
+        app.openSetting("sources")
         tap(app.buttons["apple-pay"])
         tap(app.buttons["new-account"])
         let name = app.textFields["account-name"]

@@ -10,6 +10,16 @@ enum FrontScreen {
             .first { $0.presentedViewController != nil }
     }
 
+    /// Whether a sheet is coming or going right now.
+    static var isMoving: Bool {
+        var front = covered?.presentedViewController
+        while let sheet = front {
+            if sheet.isBeingPresented || sheet.isBeingDismissed { return true }
+            front = sheet.presentedViewController
+        }
+        return false
+    }
+
     /// Whether a sheet on screen refuses to be swiped away, as one with
     /// something unsaved in it does.
     static func isHeld(_ root: UIViewController) -> Bool {

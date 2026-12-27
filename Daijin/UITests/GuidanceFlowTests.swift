@@ -130,7 +130,7 @@ final class GuidanceFlowTests: XCTestCase {
 
         XCTAssertTrue(app.buttons["Week"].isSelected)
         tap(app.buttons["settings"])
-        tap(app.buttons["weekly-reminder"])
+        app.openSetting("weekly-reminder")
         XCTAssertTrue(toggle.waitForExistence(timeout: 90))
         setToggle(to: "0")
         // One from before may have come while the switch was being reached. A new
@@ -155,7 +155,7 @@ final class GuidanceFlowTests: XCTestCase {
         XCTAssertTrue(reminder.waitForNonExistence(timeout: 90))
 
         tap(app.buttons["settings"])
-        tap(app.buttons["open-demo"])
+        app.openSetting("open-demo")
         XCTAssertTrue(app.staticTexts["sample-mark"].waitForExistence(timeout: 90))
         tap(app.buttons["Week"])
         XCTAssertTrue(app.buttons.matching(
@@ -203,7 +203,7 @@ final class GuidanceFlowTests: XCTestCase {
         tap(app.buttons["save-entry"])
         XCTAssertTrue(app.buttons["save-entry"].waitForNonExistence(timeout: 90))
         tap(app.buttons["settings"])
-        tap(app.buttons["weekly-reminder"])
+        app.openSetting("weekly-reminder")
         XCTAssertTrue(toggle.waitForExistence(timeout: 90))
         XCTAssertEqual(toggle.value as? String, "0")
         capture("reminder-off")

@@ -140,7 +140,7 @@ final class CardFlowTests: XCTestCase {
 
         app.navigationBars.buttons.firstMatch.tap()
         tap(app.buttons["settings"])
-        tap(app.buttons["bill-reminder"])
+        app.openSetting("bill-reminder")
         let toggle = app.switches["due-toggle"].firstMatch
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         turnOn(toggle, home)
@@ -201,7 +201,7 @@ final class CardFlowTests: XCTestCase {
         tap(app.buttons["start-personal"])
         tap(app.buttons["start-open"])
         tap(app.buttons["settings"])
-        tap(app.buttons["sources"])
+        app.openSetting("sources")
         tap(app.buttons["gmail"])
         tap(app.buttons["connect-gmail"])
         XCTAssertTrue(app.buttons["Import \(payments) payments"].waitForExistence(timeout: 90))

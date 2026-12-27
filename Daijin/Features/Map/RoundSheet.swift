@@ -208,13 +208,11 @@ private struct PickStop: View {
                 BothBeenHere(place: place, isVisited: false)
                 // Asked for here, where it is plain what it would say.
                 if offersReminder {
-                    Toggle("Tell me each day", isOn: Binding { app.round.reminder.setting.isOn } set: { isOn in
-                        Task { await app.round.reminder.turn(on: isOn) }
-                    })
-                    .tint(Color.secondaryInk)
+                    NoticeToggle("Tell me each day", isOn: app.round.reminder.setting.isOn) { await app.round.reminder.turn(on: $0) }
+                    .followsNoticePermission()
                     .frame(minHeight: Row.target)
                     .accessibilityIdentifier("round-remind")
-                    if app.round.reminder.isBlocked { NotificationsOff() }
+                    if app.permission.isDenied { NotificationsOff() }
                 }
             }
         }

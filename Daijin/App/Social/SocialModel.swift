@@ -1042,9 +1042,27 @@ final class SocialModel {
     // MARK: - Pictures and places
 
     /// The file of a friend's picture, fetched the first time.
-    private func picture(at path: String) async -> URL? {
+    private func picture(at path: String) async -> MomentFiles.Fetched? {
         guard let line else { return nil }
-        return try? await line.sync.photo(at: path)
+        // Away from Wi-Fi the thumbnail stands in, unless the photo is here already.
+        if app?.preferences.prefersSmallPhotos == true, let small = SocialPaths.thumb(ofPhoto: path),
+           !FileManager.default.fileExists(atPath: photos(for: line.kind).file(for: path).path(percentEncoded: false)) {
+            return (try? await line.sync.photo(at: small)).map { .init(url: $0, isStandIn: true) }
+        }
+        return (try? await line.sync.photo(at: path)).map { .init(url: $0) }
+    }
+
+    /// What friends' pictures take on this iPhone, and the copies made to send.
+    func photoSizes() async -> (friends: Int64, copies: Int64) {
+        let photos = photos(for: app?.ledger ?? .personal)
+        let friends = await FileSizes.total(of: photos.friends.directory), all = await FileSizes.total(of: photos.cache)
+        return (friends, max(0, all - friends))
+    }
+
+    /// Friends' pictures leave this iPhone. Each comes again when it is looked at.
+    func clearFriendsPhotos() async {
+        await photos(for: app?.ledger ?? .personal).friends.removeAllCached()
+        app?.moments.forgetPictures()
     }
 
     /// Asks Apple what one of its places is called and where it is.

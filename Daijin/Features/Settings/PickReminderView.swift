@@ -10,14 +10,14 @@ struct PickReminderView: View {
     var body: some View {
         Page {
             CatMotion(.wake).frame(width: 156).frame(maxWidth: .infinity).padding(.vertical, Space.large)
-            Toggle("Daily pick", isOn: Binding { reminder.setting.isOn } set: { isOn in Task { await reminder.turn(on: isOn) } })
-                .tint(Color.secondaryInk)
+            NoticeToggle("Daily pick", isOn: reminder.setting.isOn) { await reminder.turn(on: $0) }
                 .accessibilityIdentifier("pick-toggle")
             DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
-            if reminder.isBlocked { NotificationsOff() }
+            if model.permission.isDenied { NotificationsOff() }
         }
         .navigationTitle("Daily pick")
         .navigationBarTitleDisplayMode(.inline)
+        .followsNoticePermission()
         .onAppear {
             time = model.calendar.date(bySettingHour: reminder.setting.hour, minute: reminder.setting.minute, second: 0, of: .now) ?? .now
         }

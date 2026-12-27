@@ -99,7 +99,7 @@ while scrolling, tab changes, the map while a finger is on it, anything looping 
   set. A trip has its days, a map of the way, a name and a cover, and a picture to share without a cost or a place's name. Eight cities
   have a stamp of their own; the coast, the hills, old towns and all others share four. They stand among the stamps.
 - **Money.** Home as it is, with Review as a row and Activity behind "Latest".
-- **Profile.** From the map: the name friends know (once signed in), city, counts, then Settings as it is, plus "Amounts: only you".
+- **Profile.** From the map: the name friends know (once signed in), city, counts, cities and trips, then one row to Settings, plus "Amounts: only you".
 - **Round.** A low sheet over the map: photo, friend, place and time, the two reactions, "Next". The last stop is the pick, with
   the cat, "Want to go", directions, and the switch for its reminder.
 - **Friends** (with sign-in). The bell opens what friends did, new things first. With no friends yet the page is the user's code. Friends' visits grouped by week, a photo with name above and no amount. "You've both been here"

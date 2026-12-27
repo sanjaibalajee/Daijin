@@ -42,6 +42,18 @@ final class PickReminder: ReminderDelivery {
         await keep()
     }
 
+    /// iOS may have been told otherwise since. What the user asked for then
+    /// happens now.
+    func recheck() async {
+        guard isBlocked, await !isDenied() else { return }
+        isBlocked = false
+        setting.isOn = true
+        await keep()
+    }
+
+    /// The quiet hours changed.
+    func scheduleAgain() async { await schedule() }
+
     func move(hour: Int, minute: Int) async {
         guard setting.hour != hour || setting.minute != minute else { return }
         setting.hour = hour
@@ -84,7 +96,8 @@ final class PickReminder: ReminderDelivery {
         center.removePendingNotificationRequests(withIdentifiers: Self.identifiers)
         guard setting.isOn else { return }
         for (identifier, pick) in zip(Self.identifiers, coming) {
-            guard let time = calendar.date(bySettingHour: setting.hour, minute: setting.minute, second: 0, of: pick.day), time > .now else { continue }
+            guard let time = calendar.date(bySettingHour: setting.hour, minute: setting.minute, second: 0, of: pick.day).flatMap({ QuietHours.moved($0, calendar: calendar) }),
+                  time > .now else { continue }
             let content = UNMutableNotificationContent()
             content.title = "Daijin"
             // A place nobody has been to yet, so it gives nothing away.

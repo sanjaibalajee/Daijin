@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The profile, from the map: where the user is at home, how much of it they
 /// have seen and by neighbourhood, the stamps they hold and where they want to
-/// go, the way to Friends, and Settings as it is.
+/// go, the way to Friends, and one to Settings.
 struct ProfileView: View {
     /// The city the map is on, for a journal that has no visits yet.
     var city: City
@@ -104,7 +104,13 @@ struct ProfileView: View {
                 .accessibilityLabel("Amounts, Only you")
                 .accessibilityIdentifier("profile-amounts")
                 Gap()
-                SettingsRows { dismiss() }
+                NavigationLink {
+                    SettingsPage { dismiss() }
+                } label: {
+                    FigureRow(name: "Settings", figure: "", icon: "gearshape")
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("profile-settings")
             }
             .ledgerDestinations()
             .navigationTitle(app.isDemo ? "Sample profile" : "Profile")

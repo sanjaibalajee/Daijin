@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Synchronization
 
 /// One journal backed by one SQLite file: places, visits, the facts about each
 /// photo, saved places, remembered shops and capture windows.
@@ -10,6 +11,12 @@ import GRDB
 public final class JournalStore: Sendable {
     public let kind: LedgerKind
     let writer: any DatabaseWriter
+    /// Who sees a new photo, by kind of place.
+    private let audiences = Mutex(AudienceDefaults())
+    public var audienceDefaults: AudienceDefaults {
+        get { audiences.withLock(\.self) }
+        set { audiences.withLock { $0 = newValue } }
+    }
 
     /// Opens or creates the journal at `url`. Refuses a file of another kind.
     public convenience init(url: URL, kind: LedgerKind, now: Date = .now) throws {
@@ -105,17 +112,19 @@ public final class JournalStore: Sendable {
         with names: [String] = [],
         now: Date = .now
     ) async throws -> Visit {
-        try await writer.write { db in
+        let defaults = audienceDefaults
+        return try await writer.write { db in
             if let existing = try Visit.fetchOne(db, key: id) { return existing }
             let place = try placeID.map { id in
                 guard let place = try Place.fetchOne(db, key: id) else { throw JournalError.placeNotFound }
                 return place
             }
-            let visit = Visit(
+            var visit = Visit(
                 id: id, placeID: placeID, startedAt: startedAt, note: Self.tidy(note), origin: origin,
                 audience: audience ?? Visit.defaultAudience(at: place?.category), isAudienceChosen: audience != nil,
                 moment: moment, createdAt: now
             )
+            defaults.settle(&visit, at: place?.category)
             try visit.insert(db)
             if let moment { try Self.keep(moment, db) }
             if !names.isEmpty { try Self.setCompanions(names, at: id, now: now, db) }
@@ -168,9 +177,14 @@ public final class JournalStore: Sendable {
     /// photo are queued for sweeping.
     @discardableResult
     public func setMoment(_ moment: Moment, for id: Visit.ID, now: Date = .now) async throws -> Visit {
-        try await change(id, now: now) { visit, db in
+        let defaults = audienceDefaults
+        return try await change(id, now: now) { visit, db in
+            let isFirst = visit.moment == nil
             if let old = visit.moment { try Self.discard(old, keeping: moment, now: now, db) }
             visit.moment = moment
+            if isFirst {
+                defaults.settle(&visit, at: try visit.placeID.flatMap { try Place.fetchOne(db, key: $0) }?.category)
+            }
             try Self.keep(moment, db)
         }
     }
@@ -185,13 +199,15 @@ public final class JournalStore: Sendable {
     /// new place unless the user chose that themselves.
     @discardableResult
     public func setPlace(_ placeID: Place.ID?, for id: Visit.ID, now: Date = .now) async throws -> Visit {
-        try await change(id, now: now) { visit, db in
+        let defaults = audienceDefaults
+        return try await change(id, now: now) { visit, db in
             let place = try placeID.map { id in
                 guard let place = try Place.fetchOne(db, key: id) else { throw JournalError.placeNotFound }
                 return place
             }
+            let old = try visit.placeID.flatMap { try Place.fetchOne(db, key: $0) }
             visit.placeID = placeID
-            if !visit.isAudienceChosen { visit.audience = Visit.defaultAudience(at: place?.category) }
+            defaults.settle(&visit, at: place?.category, before: .some(old?.category))
         }
     }
 

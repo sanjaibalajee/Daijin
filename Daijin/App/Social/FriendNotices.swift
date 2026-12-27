@@ -6,8 +6,8 @@ import UIKit
 
 /// Says on the lock screen what friends did while Daijin was closed: who asks,
 /// who left a paw or wants to go, who was somewhere new, and what they did
-/// with plans, notes and replies. Off until the
-/// user turns it on.
+/// with plans, notes and replies. Off until the user turns it on, and then
+/// each kind can be left out by itself.
 ///
 /// Nothing is pushed: iOS lets the app look now and then, and it looks. No
 /// notice ever has an amount, because nothing about friends has one.
@@ -34,9 +34,19 @@ final class FriendNotices: ReminderDelivery {
             isBlocked = await !requestPermission()
             guard !isBlocked else { return }
         }
+        isBlocked = false
         isOn = wanted
         defaults.set(wanted, forKey: Self.onKey)
         if !wanted { forgetScheduled() }
+    }
+
+    /// iOS may have been told otherwise since. What the user asked for then
+    /// happens now.
+    func recheck() async {
+        guard isBlocked, await !isDenied() else { return }
+        isBlocked = false
+        isOn = true
+        defaults.set(true, forKey: Self.onKey)
     }
 
     /// Signed out: the next person decides for themselves.
@@ -62,14 +72,19 @@ final class FriendNotices: ReminderDelivery {
     /// Looks at what is new. With the app in front it is only noted as known;
     /// behind, it is said once.
     func follow(requests: [FriendRequest], activity: [SocialActivity], visits: [FeedItem]) async {
-        var news: [(id: String, words: String)] = requests.map { ("ask.\($0.id.rawValue)", "\($0.profile.firstName) wants to be friends") }
-        news += activity.filter(\.isNew).map { ($0.id, $0.sentence) }
-        news += visits.map { ("visit.\($0.id.rawValue)", "\($0.author.firstName) was somewhere to eat") }
+        let isBehind = UIApplication.shared.applicationState == .background
+        // Not noted as known either, so the first look after the quiet hours says it.
+        if isOn, isBehind, QuietHours.isNow { return }
+        var news: [(id: String, kind: NoticeChoices.Kind, words: String)] = requests.map {
+            ("ask.\($0.id.rawValue)", .requests, "\($0.profile.firstName) wants to be friends")
+        }
+        news += activity.filter(\.isNew).map { ($0.id, $0.kind.notice, $0.sentence) }
+        news += visits.map { ("visit.\($0.id.rawValue)", .visits, "\($0.author.firstName) was somewhere to eat") }
         let told = Set(defaults.stringArray(forKey: Self.toldKey) ?? [])
         // Only what still counts as new is remembered, so the list stays short.
         defaults.set(news.map(\.id), forKey: Self.toldKey)
-        let untold = news.filter { !told.contains($0.id) }
-        guard isOn, !untold.isEmpty, UIApplication.shared.applicationState == .background else { return }
+        let untold = news.filter { !told.contains($0.id) && QuietHours.choices[$0.kind] }
+        guard isOn, !untold.isEmpty, isBehind else { return }
         let content = UNMutableNotificationContent()
         content.title = "Daijin"
         // One notice for all of it, however much there was.

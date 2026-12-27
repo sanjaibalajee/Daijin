@@ -12,8 +12,9 @@ struct DueReminderView: View {
 
     var body: some View {
         Page {
-            Toggle("Bill reminder", isOn: isOn)
-                .tint(Color.secondaryInk)
+            NoticeToggle("Bill reminder", isOn: due.reminder != nil) { isOn in
+                if isOn { await due.turnOn(chosen, calendar: model.calendar) } else { await due.turnOff(calendar: model.calendar) }
+            }
                 .disabled(due.isWorking)
                 .accessibilityIdentifier("due-toggle")
             Picker("Remind me", selection: $daysBefore) {
@@ -21,13 +22,12 @@ struct DueReminderView: View {
             }
             .accessibilityIdentifier("due-days")
             DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
-            if due.isBlocked { NotificationsOff() }
+            if model.permission.isDenied { NotificationsOff() }
         }
         .navigationTitle("Bill reminder")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: showSaved)
-        // It may have been allowed while another page was open.
-        .task { await due.recheck(wanting: nil, calendar: model.calendar) }
+        .followsNoticePermission()
         .task(id: chosen) {
             guard due.reminder != nil else { return }
             // The time wheel passes many values on its way.
@@ -39,14 +39,6 @@ struct DueReminderView: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             Task { await due.recheck(wanting: chosen, calendar: model.calendar) }
-        }
-    }
-
-    private var isOn: Binding<Bool> {
-        Binding { due.reminder != nil } set: { isOn in
-            Task {
-                if isOn { await due.turnOn(chosen, calendar: model.calendar) } else { await due.turnOff(calendar: model.calendar) }
-            }
         }
     }
 

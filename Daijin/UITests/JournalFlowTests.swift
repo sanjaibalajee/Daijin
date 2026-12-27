@@ -436,10 +436,11 @@ final class JournalFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
         app.launchArguments += ["-startTab", "map", "-mapSheet", "profile"]
         app.launch()
-        let page = app.buttons["Export and erase"]
-        XCTAssertTrue(page.waitForExistence(timeout: 90))
-        reach(page)
-        page.tap()
+        let settings = app.buttons["profile-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 90))
+        reach(settings)
+        settings.tap()
+        app.openSetting("export-erase")
         tap(app.buttons["Export everything"])
         // The Files picker, which calls it Save or Move by the system's version.
         let save = app.buttons.matching(NSPredicate(format: "label IN {'Save', 'Move', 'Export'}")).firstMatch
