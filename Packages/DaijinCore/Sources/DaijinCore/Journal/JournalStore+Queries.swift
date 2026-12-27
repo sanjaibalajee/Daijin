@@ -62,7 +62,10 @@ extension JournalStore {
 
     /// What the notes of these visits name most often, split where people put
     /// a comma or an "and". The newest spelling is the one shown.
-    static func usual(in visits: [Visit], limit: Int = 4) -> [String] {
+    static func usual(in visits: [Visit], limit: Int = 4) -> [String] { dishes(in: visits).prefix(limit).map(\.text) }
+
+    /// Everything the notes name and in how many visits, most often first.
+    static func dishes(in visits: [Visit]) -> [(text: String, count: Int)] {
         var counts: [String: (count: Int, text: String, order: Int)] = [:]
         var order = 0
         for visit in visits.sorted(by: { $0.startedAt > $1.startedAt }) {
@@ -77,7 +80,7 @@ extension JournalStore {
                 order += 1
             }
         }
-        return counts.values.sorted { ($1.count, $0.order) < ($0.count, $1.order) }.prefix(limit).map(\.text)
+        return counts.values.sorted { ($1.count, $0.order) < ($0.count, $1.order) }.map { ($0.text, $0.count) }
     }
 
     // MARK: - Journal

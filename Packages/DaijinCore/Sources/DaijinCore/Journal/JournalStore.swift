@@ -193,7 +193,7 @@ public final class JournalStore: Sendable {
     }
 
     /// One change to a visit that is still there.
-    private func change(
+    func change(
         _ id: Visit.ID, now: Date, _ body: @escaping @Sendable (inout Visit, Database) throws -> Void
     ) async throws -> Visit {
         try await writer.write { db in
