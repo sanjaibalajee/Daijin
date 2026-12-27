@@ -5,9 +5,11 @@ import Foundation
 /// Debug launch arguments for looking at a Friends screen without tapping there:
 /// `-startTab friends`, and `-friendsScreen` with `people`, `search`, `person`,
 /// `stranger`, `account`, `edit`, `shares`, `blocked`, `activity`, `invite`, `agreement`, `photo`,
-/// `visit`, `spot`, `report`, `common` (what the two have in common), `muted` (somebody's
-/// page, muted), `table` (the feed at a shared table; `-friendsQuery Nila` takes the one with that
-/// name at it), `find`, `plans` (everything of Together), or one page of it: `plan` (one that
+/// `visit`, `spot`, `report`, `muted` (somebody's page, muted), `own` (the user's own page),
+/// `friendSearch` (what friends shared; `-friendsQuery dosa` types into it), one side of Asha's
+/// page, or with `-friendsQuery Meera` of Meera's: `common` (Together), `personCities`, `personMap`
+/// (full screen), `personTrip` or `personTown`, `table` (the feed at a shared table;
+/// `-friendsQuery Nila` takes the one with that name at it), `find`, `plans` (everything of Together), or one page of it: `plan` (one that
 /// waits for an answer), `planNew`, `note` (sealed), `noteNew`, `noteOpen` (opens as it is looked
 /// at), `reply` or `favourites`. `-friendsQuery text` types into the search.
 /// `-friendsStep adult|agreement|name|earlier` signs in and opens that step.
@@ -17,6 +19,7 @@ enum FriendsDebug {
     private static var step: String? { UserDefaults.standard.string(forKey: "friendsStep") }
     private static var isSpent = false
     private static var isPageSpent = false
+    private static var isPersonSpent = false
 
     static func begin(_ app: AppModel) {
         if UserDefaults.standard.string(forKey: "startTab") == "friends" { app.tab = .friends }
@@ -37,7 +40,9 @@ enum FriendsDebug {
         return switch screen {
         case "people", "search": [.people]
         case "person": social.friends.first.map { [.person($0)] }
-        case "common": social.friends.first { $0.handle == "asha" }.map { [.person($0)] }
+        case "common", "personCities", "personMap", "personTrip", "personTown": asked(social).map { [.person($0)] }
+        case "own": [.account, .own]
+        case "friendSearch": [.people, .search]
         case "muted": await muted(social)
         case "stranger": (try? await social.find("nikhil"))?.first.map { [.people, .person($0)] }
         case "account", "edit": [.account]
@@ -50,6 +55,18 @@ enum FriendsDebug {
         case "agreement": [.account, .agreement]
         default: nil
         }
+    }
+
+    /// The friend `-friendsQuery` names, or Asha.
+    private static func asked(_ social: SocialModel) -> SocialProfile? {
+        social.friends.first { !query.isEmpty && $0.displayName.localizedStandardContains(query) } ?? social.friends.first { $0.handle == "asha" }
+    }
+
+    /// The side of a person's page to open with, once.
+    static func takePersonScreen() -> String? {
+        guard !isPersonSpent else { return nil }
+        isPersonSpent = true
+        return screen
     }
 
     /// The page of Together that opens over Friends, once.

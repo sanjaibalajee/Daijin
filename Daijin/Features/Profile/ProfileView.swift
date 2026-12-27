@@ -41,7 +41,7 @@ struct ProfileView: View {
                     }
                 } else {
                     // The user as friends know them: their page as friends see it, where it is changed too.
-                    NavigationLink { OwnPersonView() } label: { header }
+                    NavigationLink { OwnPersonView { dismiss() } } label: { header }
                         .navigationLinkIndicatorVisibility(.hidden)
                         .accessibilityHint("Shows your page as friends see it")
                         .accessibilityIdentifier("profile-header")

@@ -14,6 +14,7 @@ final class PersonScroll {
 /// Their map across the top of the page, from edge to edge: a dot for each
 /// town they shared visits from. A tap opens it full screen.
 struct PersonMap: View {
+    /// "Asha’s", or "Your".
     var name: String
     /// `nil` until they are read. The map's room is kept.
     var dots: [PersonDot]?
@@ -56,7 +57,7 @@ struct PersonMap: View {
     private var label: String {
         guard let dots, !dots.isEmpty else { return "Map" }
         let shared = dots.count(where: \.isKnown)
-        return "\(name)’s map, \(dots.count) \(dots.count == 1 ? "dot" : "dots")" + (shared > 0 ? ", \(shared) you know too" : "")
+        return "\(name) map" + (shared == 0 ? "" : shared == dots.count ? ", you know all of it" : ", you know \(shared) of \(dots.count) too")
     }
 
     /// The map lags behind the page a little, and grows when the page is
@@ -201,6 +202,9 @@ struct PersonMapView: View {
         .photoViewer($viewing, in: photos)
         .sheet(item: $spotShown) { SpotSheet(spot: $0) }
         .sensoryFeedback(Haptic.selection, trigger: chosen)
+        // A finger that moves the map down must not close it.
+        .interactiveDismissDisabled()
+        .presentsProblems()
         // From here the user went to their own map, or to a page in Friends.
         .onChange(of: app.placeToShow) { _, place in if place != nil { dismiss() } }
         .onChange(of: app.social.asked) { _, ask in if ask != nil { dismiss() } }

@@ -33,7 +33,8 @@ final class FriendsFlowTests: XCTestCase {
         tap(app.buttons.matching(identifier: "visit-author").firstMatch)
         XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 90))
         XCTAssertTrue(app.buttons.matching(identifier: "person-photo").firstMatch.waitForExistence(timeout: 90))
-        XCTAssertTrue(app.staticTexts["person-summary"].label.hasPrefix("@"), app.staticTexts["person-summary"].label)
+        XCTAssertTrue(app.staticTexts["person-handle"].label.hasPrefix("@"), app.staticTexts["person-handle"].label)
+        XCTAssertTrue(app.staticTexts["person-summary"].label.hasPrefix("Friends since"), app.staticTexts["person-summary"].label)
         expectNoAmount("person")
         capture("person")
         back()
@@ -450,14 +451,117 @@ final class FriendsFlowTests: XCTestCase {
     /// Where both go back to, and what is new, one tap from the user's own list.
     func testWhatTwoPeopleHaveInCommon() {
         opensSample(screen: "common")
-        XCTAssertTrue(any("person-both").firstMatch.waitForExistence(timeout: 90))
+        let together = app.buttons["person-side-together"]
+        XCTAssertTrue(together.waitForExistence(timeout: 90))
+        expect(together, "isSelected == true")
+        // Rows are built as they come on screen.
+        for _ in 0..<10 where !any("person-both").firstMatch.exists { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(any("person-both").firstMatch.label.contains("Kaapi Kadai"), any("person-both").firstMatch.label)
+        for _ in 0..<10 where !any("person-new").firstMatch.exists { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(any("person-new").firstMatch.exists)
         capture("common")
         let want = app.buttons.matching(identifier: "want").firstMatch
         reach(want)
         want.tap()
         expect(want, "value == 'Saved'")
+    }
+
+    /// A friend's page opens on their map. Its pages turn by their words and by a swipe,
+    /// and a town leads to its own page. None of it has an amount.
+    func testAFriendsPageHasAMapAndThreeSides() {
+        opensSample(screen: "person")
+        let journal = app.buttons["person-side-journal"], cities = app.buttons["person-side-cities"], together = app.buttons["person-side-together"]
+        XCTAssertTrue(journal.waitForExistence(timeout: 90))
+        XCTAssertTrue(journal.isSelected)
+        expectNoAmount("person")
+
+        cities.tap()
+        expect(cities, "isSelected == true")
+        let town = app.buttons.matching(identifier: "person-town").firstMatch
+        XCTAssertTrue(town.waitForExistence(timeout: 90))
+        capture("person-cities")
+        expectNoAmount("cities")
+        app.staticTexts["person-name"].swipeLeft()
+        expect(together, "isSelected == true")
+        app.staticTexts["person-name"].swipeRight()
+        expect(cities, "isSelected == true")
+
+        reach(town)
+        town.tap()
+        XCTAssertTrue(app.staticTexts["person-town-name"].waitForExistence(timeout: 90))
+        expectNoAmount("town")
+        capture("person-town")
+        back()
+
+        for _ in 0..<4 where !app.buttons["person-map"].isHittable { app.swipeDown() }
+        // Clear of the picture on its lower edge.
+        app.buttons["person-map"].coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)).tap()
+        let close = app.buttons["person-map-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 90))
+        expectNoAmount("map")
+        capture("person-map")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 90))
+    }
+
+    /// Days away are one spread, and open day by day.
+    func testAFriendsTripOpensDayByDay() {
+        opensSample(screen: "personTrip")
+        XCTAssertTrue(app.staticTexts["person-trip-name"].waitForExistence(timeout: 90))
+        for _ in 0..<4 where !any("person-trip-day").firstMatch.exists { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(any("person-trip-day").firstMatch.label.hasPrefix("Day 1"), any("person-trip-day").firstMatch.label)
+        expectNoAmount("trip")
+        capture("person-trip")
+    }
+
+    /// "Notify me" is one friend's own switch, and a muted friend has none.
+    func testNotifyMeIsKeptForOneFriend() {
+        opensSample(screen: "person")
+        let bell = app.buttons["person-bell"]
+        XCTAssertTrue(bell.waitForExistence(timeout: 90))
+        XCTAssertEqual(bell.value as? String, "Off")
+        bell.tap()
+        expect(bell, "value == 'On'")
+        capture("bell")
+        tap(app.buttons["person-menu"])
+        tap(app.buttons["mute"])
+        expect(bell, "isEnabled == false")
+        XCTAssertEqual(bell.value as? String, "Off")
+    }
+
+    /// The user's own page is the one friends see: no pages about the two of them, and it is changed from there.
+    func testTheOwnPageAsFriendsSeeIt() {
+        opensSample()
+        tap(app.buttons["friends-account"])
+        tap(app.buttons["account-own"])
+        XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["person-side-cities"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.buttons["person-side-together"].exists)
+        XCTAssertFalse(app.buttons["person-menu"].exists)
+        expectNoAmount("own page")
+        capture("own-page")
+        tap(app.buttons["own-edit"])
+        XCTAssertTrue(app.buttons["profile-save"].waitForExistence(timeout: 90))
+    }
+
+    /// What friends shared is found by a dish and by a name, on this iPhone.
+    func testSearchingWhatFriendsShared() {
+        opensSample()
+        tap(app.buttons["friends-people"])
+        tap(app.buttons["friends-search"])
+        let dish = app.buttons.matching(identifier: "friend-search-dish").firstMatch
+        XCTAssertTrue(dish.waitForExistence(timeout: 90))
+        capture("friend-search")
+        dish.tap()
+        XCTAssertTrue(any("friend-search-found").firstMatch.waitForExistence(timeout: 90))
+        expectNoAmount("friend search")
+        capture("friend-search-found")
+        let field = app.searchFields.firstMatch
+        field.tap()
+        field.typeText(delete(30) + "Asha")
+        XCTAssertTrue(any("person").matching(NSPredicate(format: "label BEGINSWITH 'Asha Raman'")).firstMatch.waitForExistence(timeout: 90))
+        field.typeText(delete(4) + "qqqq")
+        XCTAssertTrue(any("friend-search-empty").firstMatch.waitForExistence(timeout: 90))
     }
 
     /// Muted, a friend's visits leave the feed and nobody else's do. Their page has them, and the way back.
