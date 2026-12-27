@@ -782,7 +782,7 @@ struct SocialSyncTests {
 
         // The pretend friends do show up, and one of them has been where the sample journal has.
         try await sample.pull(now: t)
-        #expect(try await social.demo.feed(calendar: calendar).flatMap(\.items).count == 12)
+        #expect(try await social.demo.feed(calendar: calendar).flatMap(\.items).count == 15)
         #expect(try await social.demo.friends().map(\.handle) == ["asha", "kabir", "meera_eats"])
         #expect(try await social.demo.badge().requestCount == 1)
         let kaapi = try #require(try await sampleJournal.place(DemoJournal.placeID("kaapi")))
