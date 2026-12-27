@@ -38,9 +38,16 @@ enum FriendsDebug {
         case "invite": [.people, .invite]
         case "shares": [.account, .shares]
         case "blocked": await blocked(social)
+        case "alone": await alone(social)
         case "agreement": [.account, .agreement]
         default: nil
         }
+    }
+
+    /// The first day: no friends, and nobody who asked.
+    private static func alone(_ social: SocialModel) async -> [FriendsRoute] {
+        for id in social.friends.map(\.id) + social.incoming.map(\.profile.id) { _ = await Task { await social.remove(id) }.value }
+        return []
     }
 
     /// With somebody on the list.
