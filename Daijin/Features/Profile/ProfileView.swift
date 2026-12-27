@@ -10,6 +10,8 @@ struct ProfileView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var counts: Counts?
+    @State private var isMakingGuide = false
+    @State private var isSendingWanted = false
     #if DEBUG
     @State private var debugPage: String?
     #endif
@@ -79,15 +81,33 @@ struct ProfileView: View {
             .navigationTitle(app.isDemo ? "Sample profile" : "Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let counts, counts.places >= Guide.least || counts.saved > 0 {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu("Share", systemImage: "square.and.arrow.up") {
+                            if counts.places >= Guide.least {
+                                Button("Make a guide", systemImage: "map") { isMakingGuide = true }.accessibilityIdentifier("profile-guide")
+                            }
+                            if counts.saved > 0 {
+                                Button("Send “Want to go”", systemImage: "text.alignleft") { isSendingWanted = true }
+                                    .accessibilityIdentifier("profile-send-saved")
+                            }
+                        }
+                        .accessibilityIdentifier("profile-share")
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
             .task(id: app.journalRevision) { await load() }
+            .navigationDestination(isPresented: $isMakingGuide) { guide }
+            .sheet(isPresented: $isSendingWanted) { SendWantedView() }
             #if DEBUG
             .navigationDestination(item: $debugPage) { page in
                 switch page {
                 case "stamps": stamps
+                case "guide", "guide-picture": guide
+                case "send": SendWantedView()
                 case "areas":
                     if let name = JournalDebug.area {
                         NeighbourhoodPage(area: AreaRef(city: city, name: name)) { showPlace($0) }
@@ -109,6 +129,10 @@ struct ProfileView: View {
 
     private var stamps: some View {
         StampsView { dismiss() }
+    }
+
+    private var guide: some View {
+        GuidePicker(city: counts?.city ?? city)
     }
 
     private var saved: some View {

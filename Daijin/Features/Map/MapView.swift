@@ -52,12 +52,14 @@ private struct MapScreen: View {
                 .ignoresSafeArea()
         }
         .overlay { MapChrome(map: map, locate: locate) }
+        .overlay { CatLooking(isOut: map.isCatLooking) }
         .sheet(item: $map.sheet, onDismiss: map.sheetGone) { sheet in
             switch sheet {
             case .place: PlaceSheet(map: map)
             case .round: RoundSheet(map: map)
             case .search:
-                PlacePicker(title: "Search", purpose: .look, city: map.city, known: map.known) { map.show($0) }.grows(from: .search)
+                PlacePicker(title: "Search", purpose: .look, city: map.city, known: map.known, onCatPick: { map.letTheCatPick() }) { map.show($0) }
+                    .grows(from: .search)
             case .profile: ProfileView(city: map.city).grows(from: .profile)
             }
         }
@@ -77,6 +79,11 @@ private struct MapScreen: View {
         .onChange(of: app.tab) { _, tab in if tab != .map, map.sheet == .place || map.sheet == .round { map.close() } }
         .onChange(of: app.wantsRound) { startAskedRound() }
         .onChange(of: app.placeToShow) { showAsked() }
+        .onChange(of: app.wantsCatPick) {
+            guard app.wantsCatPick else { return }
+            app.wantsCatPick = false
+            map.letTheCatPick()
+        }
         .onChange(of: app.locator.access, initial: true) { _, access in
             guard access == .allowed, !app.locator.isPretending else { return }
             map.canvas.showUser()
@@ -135,6 +142,12 @@ private struct MapScreen: View {
         guard !MapDebug.isSpent else { return }
         MapDebug.isSpent = true
         if let name = UserDefaults.standard.string(forKey: "mapPlace") { map.show(named: name) }
+        if MapDebug.asksTheCat {
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                map.letTheCatPick()
+            }
+        }
         switch UserDefaults.standard.string(forKey: "mapSheet") {
         case "search": map.open(.search)
         case "profile": map.open(.profile)
@@ -155,7 +168,9 @@ private struct MapScreen: View {
 /// Debug launch arguments for looking at a screen without tapping there:
 /// `-mapCity bengaluru`, `-mapSpan 1500` (metres across), `-mapPlace "Kaapi Kadai"`,
 /// `-mapDetent medium|large`, `-mapPhoto 1`, `-mapSheet search|profile|round`, `-mapQuery text`,
-/// `-mapFriend 1` or a name (a place only friends have been to).
+/// `-mapFriend 1` or a name (a place only friends have been to), `-mapCatPick 1` (the cat picks from
+/// Want to go), `-mapPairAt 0.4` (the first photo and the one a finger that far across would show).
+/// `-mapPlace "Adyar Brew Works"` is the sample's place that shut.
 enum MapDebug {
     /// They apply to the first map of a launch only.
     static var isSpent = false
@@ -163,6 +178,8 @@ enum MapDebug {
     static var friend: String? { UserDefaults.standard.string(forKey: "mapFriend") }
     static var detent: String? { UserDefaults.standard.string(forKey: "mapDetent") }
     static var opensPhoto: Bool { UserDefaults.standard.bool(forKey: "mapPhoto") }
+    static var asksTheCat: Bool { UserDefaults.standard.bool(forKey: "mapCatPick") }
+    static var pairAt: Double? { UserDefaults.standard.object(forKey: "mapPairAt") == nil ? nil : UserDefaults.standard.double(forKey: "mapPairAt") }
     static var query: String { UserDefaults.standard.string(forKey: "mapQuery") ?? "" }
 }
 #endif

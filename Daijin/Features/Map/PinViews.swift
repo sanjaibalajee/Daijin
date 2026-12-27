@@ -196,14 +196,14 @@ final class PlacePinView: MarkView {
     override func refresh() {
         guard let place = annotation as? PlaceAnnotation else { return }
         let pin = place.pin, isChosen = place.isChosen
-        let isStarter = pin.kind == .starter, isFriends = pin.kind == .friend
+        let isStarter = pin.kind == .starter, isFriends = pin.kind == .friend, isClosed = pin.kind == .closed
         // The selected pin stands alone. Starter places gather among themselves,
         // and so do friends': a number on the map is never of both.
         let group: String? = isChosen || pin.kind == .found ? nil : isStarter ? "starter" : isFriends ? "friends" : "own"
         // A starter place yields to everything else, and a friend's to the user's own.
         let priority: MKFeatureDisplayPriority = isChosen ? .required : isStarter
             ? MKFeatureDisplayPriority(rawValue: MKFeatureDisplayPriority.defaultLow.rawValue - 100 + Float(min(max(pin.fame, 0), 100)))
-            : isFriends ? .defaultHigh : .required
+            : isFriends || isClosed ? .defaultHigh : .required
         // Each of these makes the map sort its pins again, and it loses its
         // place if that happens while it is sorting. They only ever differ on a
         // view the map hasn't taken yet: `MapCanvas` hands a pin over again
@@ -214,7 +214,7 @@ final class PlacePinView: MarkView {
         if zPriority != depth { zPriority = depth }
         if selectedZPriority != .max { selectedZPriority = .max }
         let look = PinLook(pin, tier: tier, isChosen: isChosen)
-        show(look, name: pin.isNamed && (tier == .street || isChosen) ? pin.place.name : nil, isQuiet: (isStarter || isFriends) && !isChosen)
+        show(look, name: pin.isNamed && (tier == .street || isChosen) ? pin.place.name : nil, isQuiet: (isStarter || isFriends || isClosed) && !isChosen)
         accessibilityLabel = pin.spoken
         accessibilityIdentifier = "pin"
         accessibilityValue = isChosen ? "Selected" : nil

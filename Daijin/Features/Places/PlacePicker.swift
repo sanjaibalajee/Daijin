@@ -30,6 +30,8 @@ struct PlacePicker: View {
     /// The user's places, when the screen before has them: they are listed
     /// from the first frame, and read again after it.
     var known: [DaijinCore.MapPin]?
+    /// Lets the cat choose from "Want to go". Only the map can show what it found.
+    var onCatPick: (() -> Void)?
     var onPick: (Place) -> Void
 
     @Environment(AppModel.self) private var app
@@ -45,7 +47,8 @@ struct PlacePicker: View {
 
     init(
         title: String, purpose: Purpose = .choose, hint: String = "", city: City? = nil, kind: LedgerKind? = nil, spot: Coordinate? = nil,
-        startsTyping: Bool = true, known: [DaijinCore.MapPin]? = nil, onPick: @escaping (Place) -> Void
+        startsTyping: Bool = true, known: [DaijinCore.MapPin]? = nil, onCatPick: (() -> Void)? = nil,
+        onPick: @escaping (Place) -> Void
     ) {
         self.title = title
         self.purpose = purpose
@@ -55,6 +58,7 @@ struct PlacePicker: View {
         self.spot = spot
         self.startsTyping = startsTyping
         self.known = known
+        self.onCatPick = onCatPick
         self.onPick = onPick
         // The field is in its place from the start, so nothing moves once the sheet stands.
         _isTyping = State(initialValue: startsTyping)
@@ -113,7 +117,19 @@ struct PlacePicker: View {
         let all = own ?? []
         switch purpose {
         case .look:
-            group("Want to go", all.filter { $0.visitCount == 0 })
+            let wanted = all.filter { $0.visitCount == 0 }
+            group("Want to go", wanted)
+            if !wanted.isEmpty, let onCatPick {
+                Button {
+                    dismiss()
+                    onCatPick()
+                } label: {
+                    PlaceLine(symbol: "pawprint", name: "Let the cat pick")
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityHint("Shows one of them on the map")
+                .accessibilityIdentifier("picker-cat")
+            }
             group("Visited", all.filter { $0.visitCount > 0 })
         case .choose:
             let likely = hinted, starters = hintedStarters

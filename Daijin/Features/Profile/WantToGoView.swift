@@ -10,6 +10,7 @@ struct WantToGoView: View {
     var close: () -> Void
     @Environment(AppModel.self) private var app
     @State private var places: [Place]?
+    @State private var isSending = false
 
     var body: some View {
         Page {
@@ -38,6 +39,25 @@ struct WantToGoView: View {
                 }
             }
         }
+        .bottomAction {
+            if places?.isEmpty == false {
+                WideButton("Let the cat pick") {
+                    close()
+                    app.tab = .map
+                    app.wantsCatPick = true
+                }
+                .accessibilityHint("Shows one of them on the map")
+                .accessibilityIdentifier("saved-cat")
+            }
+        }
+        .toolbar {
+            if places?.isEmpty == false {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Send as text", systemImage: "square.and.arrow.up") { isSending = true }.accessibilityIdentifier("saved-send")
+                }
+            }
+        }
+        .sheet(isPresented: $isSending) { SendWantedView() }
         .navigationTitle("Want to go")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: app.journalRevision) { await load() }

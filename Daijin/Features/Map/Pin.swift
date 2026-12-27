@@ -14,6 +14,8 @@ struct Pin: Identifiable, Hashable {
         case starter
         /// Just found in search, and in no list yet.
         case found
+        /// Shut for good: hollow and gray, whether or not the user has been there.
+        case closed
     }
 
     var place: Place
@@ -31,10 +33,16 @@ struct Pin: Identifiable, Hashable {
     var isNamed = true
 
     var id: Place.ID { place.id }
+    /// The user has been there. A friend's pin counts the friends' visits.
+    var isVisited: Bool { kind != .friend && visitCount > 0 }
 
     init(_ pin: MapPin) {
         place = pin.place
-        kind = pin.visitCount > 0 ? .visited : .saved
+        kind = switch pin.standing {
+        case .visited: .visited
+        case .saved: .saved
+        case .closed: .closed
+        }
         visitCount = pin.visitCount
         lastVisitAt = pin.lastVisitAt
         thumbName = pin.thumbName
@@ -42,7 +50,7 @@ struct Pin: Identifiable, Hashable {
 
     init(_ place: Place, kind: Kind, fame: Double = 0) {
         self.place = place
-        self.kind = kind
+        self.kind = place.isClosed ? .closed : kind
         self.fame = fame
     }
 
@@ -56,10 +64,13 @@ struct Pin: Identifiable, Hashable {
         self.isNamed = isNamed
     }
 
+    private var visits: String { visitCount == 1 ? "1 visit" : "\(visitCount) visits" }
+
     /// What VoiceOver says: the name, how often, and where.
     var spoken: String {
         let what: String? = switch kind {
-        case .visited: visitCount == 1 ? "1 visit" : "\(visitCount) visits"
+        case .visited: visits
+        case .closed: visitCount == 0 ? "Closed" : "Closed, \(visits)"
         case .saved: "Want to go"
         case .friend: "\(people.formatted(.list(type: .and))) \(people.count == 1 ? "has" : "have") been here"
         case .starter, .found: place.category == .other ? nil : place.category.name

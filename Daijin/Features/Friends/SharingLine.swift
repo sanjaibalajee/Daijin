@@ -13,6 +13,8 @@ struct SharingLine: View {
     var leave: () -> Void = {}
     @Environment(AppModel.self) private var app
     @State private var sharing = SocialModel.Sharing.off
+    /// Counts the times somebody's new paw came to be seen.
+    @State private var arrivals = 0
 
     private struct Key: Equatable {
         var visit: Visit
@@ -22,7 +24,13 @@ struct SharingLine: View {
     var body: some View {
         // The stack is there before the words are, for the task to run.
         VStack(spacing: 0) { SharingWords(sharing: sharing, saysShared: true, leave: leave).padding(.top, Space.half) }
-            .task(id: Key(visit: visit, revision: app.social.revision)) { sharing = await app.social.sharing(of: visit) }
+            .pawsWalkIn(arrivals)
+            .task(id: Key(visit: visit, revision: app.social.revision)) {
+                let now = await app.social.sharing(of: visit)
+                guard !Task.isCancelled else { return }
+                if case .shared(let paws) = now, !app.social.look(at: paws, on: visit.id).isEmpty { arrivals += 1 }
+                sharing = now
+            }
     }
 }
 

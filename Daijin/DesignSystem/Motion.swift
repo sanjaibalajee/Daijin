@@ -46,6 +46,8 @@ enum Haptic {
     static var stamp: SensoryFeedback { .impact(flexibility: .rigid) }
     /// The cat lands or is poked.
     static var cat: SensoryFeedback { .impact(flexibility: .soft) }
+    /// A photo let go of comes to rest.
+    static var settled: SensoryFeedback { .impact(flexibility: .soft, intensity: 0.6) }
     static var saved: SensoryFeedback { .success }
     /// A save that didn't happen.
     static var failed: SensoryFeedback { .error }

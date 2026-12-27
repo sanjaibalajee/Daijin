@@ -72,7 +72,7 @@ final class DailyRound {
         let now = app.now, calendar = app.calendar
         do {
             let pins = try await journal.mapPins(), visits = try await journal.visits()
-            let last = try await journal.lastVisit(asOf: now)
+            let last = try await journal.lastVisit(asOf: now), closed = Set(try await journal.closedPlaces().map(\.id))
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             let city = last?.place.city ?? app.chosenCity ?? app.locator.lastKnown.flatMap { City.nearest(to: $0) } ?? .chennai
 
@@ -81,7 +81,7 @@ final class DailyRound {
             var candidates: [PickCandidate] = []
             let been = Set(pins.filter { $0.visitCount > 0 }.map(\.id))
             func add(_ place: Place, _ reason: PickCandidate.Reason) {
-                guard known[place.id] == nil, City.containing(place.coordinate) == city else { return }
+                guard known[place.id] == nil, !closed.contains(place.id), City.containing(place.coordinate) == city else { return }
                 known[place.id] = place
                 if !been.contains(place.id) { candidates.append(PickCandidate(place.id, reason)) }
             }
@@ -99,7 +99,7 @@ final class DailyRound {
                 saved.plan.startOver()
                 saved.city = city
             }
-            saved.plan.extend(from: candidates, now: now, calendar: calendar)
+            saved.plan.extend(from: candidates, closed: closed, now: now, calendar: calendar)
             save(saved, app)
 
             var stops = app.social.newVisits.prefix(Self.mostVisits).map(Stop.visit)
