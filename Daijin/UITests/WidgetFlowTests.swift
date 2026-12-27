@@ -20,7 +20,8 @@ final class WidgetFlowTests: XCTestCase {
         app.launch()
         // By way of the profile: the map behind it has no amounts to count.
         tap(app.buttons["map-profile"])
-        tap(row("widget"))
+        tap(row("profile-settings"))
+        app.openSetting("widget")
         XCTAssertTrue(app.navigationBars["Widget"].waitForExistence(timeout: 90))
         XCTAssertTrue(any("widget-small").waitForExistence(timeout: 90))
         XCTAssertTrue(any("widget-medium").exists)
@@ -28,7 +29,7 @@ final class WidgetFlowTests: XCTestCase {
         capture("widget")
         app.navigationBars.buttons.firstMatch.tap()
 
-        tap(row("privacy"))
+        app.openSetting("privacy")
         XCTAssertTrue(app.navigationBars["Privacy"].waitForExistence(timeout: 90))
         XCTAssertTrue(app.staticTexts["On this iPhone"].waitForExistence(timeout: 90))
         expectNoAmount()

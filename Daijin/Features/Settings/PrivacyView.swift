@@ -20,7 +20,7 @@ struct PrivacyView: View {
             ])
             if model.social.isOffered {
                 group("Friends get", [
-                    ("person.crop.circle", "Your name, handle and picture"),
+                    ("person.crop.circle", "Your name, handle, picture and the line about you"),
                     ("camera", "A visit’s photo, two hours later"),
                     ("mappin", "Its place, and where the photo was taken"),
                     ("clock", "When you were there"),
@@ -45,7 +45,15 @@ struct PrivacyView: View {
                 ("chart.bar", "How you use Daijin"),
             ])
             if model.social.isOffered {
-                group("Friends never get", [("location.slash", "Where you are right now")])
+                group("Our server also keeps", [
+                    ("heart", "Who your close friends are"),
+                    ("bell", "Where Apple delivers this iPhone’s notifications, while they are on"),
+                    ("bell.slash", "Whom you muted, so they don’t notify you"),
+                ])
+                group("Friends never get", [
+                    ("location.slash", "Where you are right now"),
+                    ("person.2.slash", "Whether they are a close friend, or muted"),
+                ])
             }
             spotlight
             deleting

@@ -1,6 +1,7 @@
 // Secrets come from the function's environment (`supabase secrets set`), never
 // from the repository. See ../.env.example for the names.
 
+import type { ApnsConfig } from './apns.ts'
 import type { AppleConfig } from './apple.ts'
 
 export const BUNDLE_ID = 'com.sanjaibalajee.daijin'
@@ -17,6 +18,18 @@ export function appleConfig(): AppleConfig | null {
   const privateKeyPem = read('APPLE_PRIVATE_KEY')
   if (teamId === null || keyId === null || privateKeyPem === null) return null
   return { teamId, keyId, privateKeyPem, clientId: read('APPLE_CLIENT_ID') ?? BUNDLE_ID }
+}
+
+/**
+ * Null until the owner has set the key for push. It is a key of its own: the
+ * one for Sign in with Apple can't send. The team is the same.
+ */
+export function apnsConfig(): ApnsConfig | null {
+  const teamId = read('APPLE_TEAM_ID')
+  const keyId = read('APNS_KEY_ID')
+  const privateKeyPem = read('APNS_PRIVATE_KEY')
+  if (teamId === null || keyId === null || privateKeyPem === null) return null
+  return { teamId, keyId, privateKeyPem, topic: read('APNS_TOPIC') ?? BUNDLE_ID }
 }
 
 export interface MailConfig {

@@ -68,6 +68,8 @@ public protocol SocialBackend: Sendable {
     /// Removes this user's files. One that is already gone is not an error.
     func removePhotos(at paths: [String]) async throws
     func registerPushToken(_ registration: PushRegistration) async throws
+    /// This phone is told nothing more. One that was never registered is not an error.
+    func removePushToken(deviceID: String) async throws
 
     // MARK: Down
 
@@ -92,6 +94,14 @@ public protocol SocialBackend: Sendable {
     func block(_ id: SocialProfile.ID) async throws
     func unblock(_ id: SocialProfile.ID) async throws
     func blockedProfiles() async throws -> [BlockedProfile]
+    /// Puts a friend on the user's own list of close friends, or takes them
+    /// off. They are never told. Taking off someone who isn't on it does nothing.
+    func setCloseFriend(_ id: SocialProfile.ID, _ isClose: Bool) async throws
+    /// What this user wants to hear of, and when not.
+    ///
+    /// - Parameter silent: Friends nothing is told of. `nil` leaves the
+    ///   server's list alone: only a phone that gets pushes has reason to send it.
+    func savePushChoices(_ choices: PushChoices, silent: [SocialProfile.ID]?) async throws
     /// Reporting the same thing twice counts once.
     func report(_ report: SocialReport) async throws
 
@@ -208,6 +218,13 @@ public enum SocialPaths {
 
     public static func thumb(user: SocialProfile.ID, visit: SharedVisit.ID, token: String) -> String {
         "\(user.rawValue)/\(visit.rawValue)-\(token)-t.jpg"
+    }
+
+    /// The thumbnail that goes with a visit's photo. `nil` for a profile
+    /// picture, a sample, and a path that is a thumbnail already.
+    public static func thumb(ofPhoto path: String) -> String? {
+        guard path.contains("/"), path.hasSuffix(".jpg"), !path.hasSuffix("-t.jpg"), !path.contains("/avatar-") else { return nil }
+        return path.dropLast(4) + "-t.jpg"
     }
 
     /// A profile picture. A new one gets a new name, as photos do.

@@ -34,11 +34,11 @@ extension AppModel {
         }
     }
 
-    /// "Only me", or back to friends. From here on the visit no longer follows
-    /// the kind of place.
+    /// Friends, close friends or only me. From here on the visit no longer
+    /// follows the kind of place.
     @discardableResult
-    func setOnlyMe(_ onlyMe: Bool, for id: Visit.ID) async -> Bool {
-        await changeJournal { journal, _ in try await journal.setAudience(onlyMe ? .onlyMe : .friends, for: id) }
+    func setAudience(_ audience: Visit.Audience, for id: Visit.ID) async -> Bool {
+        await changeJournal { journal, _ in try await journal.setAudience(audience, for: id) }
     }
 
     /// Who was there. A note of the user's own, which stays in the journal.

@@ -28,8 +28,47 @@
 	<string>$(DAIJIN_POLICY_PAGE)</string>
 	<key>DaijinTermsPage</key>
 	<string>$(DAIJIN_TERMS_PAGE)</string>
+	<key>DaijinInviteHost</key>
+	<string>$(DAIJIN_INVITE_HOST)</string>
 	<key>DaijinSupportEmail</key>
 	<string>$(DAIJIN_SUPPORT_EMAIL)</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.sanjaibalajee.daijin.backup</string>
+			<key>UTTypeDescription</key>
+			<string>Daijin backup</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>daijinbackup</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Daijin backup</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.sanjaibalajee.daijin.backup</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

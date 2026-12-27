@@ -307,7 +307,7 @@ final class MapFlowTests: XCTestCase {
     }
 
     /// The profile says where the user is at home and how much of it they have
-    /// seen, and holds Settings. Money still has its own way there.
+    /// seen, and opens Settings. Money still has its own way there.
     func testTheProfileHoldsSettings() {
         opensSample()
         tap(app.buttons["map-profile"])
@@ -316,11 +316,14 @@ final class MapFlowTests: XCTestCase {
         let counted = NSPredicate(format: "label CONTAINS 'Chennai' AND label CONTAINS '15 places' AND label CONTAINS '48 visits'")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: counted, object: header)], timeout: 90), .completed, header.label)
         XCTAssertEqual(app.descendants(matching: .any)["profile-amounts"].label, "Amounts, Only you")
-        XCTAssertTrue(app.buttons["clear-demo"].exists)
         capture("profile")
-        tap(app.buttons["sources"])
+        app.buttons["profile-settings"].tap()
+        XCTAssertTrue(app.buttons["clear-demo"].waitForExistence(timeout: 90))
+        app.openSetting("sources")
         XCTAssertTrue(app.navigationBars.buttons.firstMatch.waitForExistence(timeout: 90))
         XCTAssertTrue(header.waitForNonExistence(timeout: 90))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 90))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(header.waitForExistence(timeout: 90))
         tap(app.buttons["Done"])
@@ -329,7 +332,7 @@ final class MapFlowTests: XCTestCase {
 
         app.openMoney()
         tap(app.buttons["settings"])
-        XCTAssertTrue(app.buttons["sources"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["clear-demo"].waitForExistence(timeout: 90))
         XCTAssertFalse(header.exists)
     }
 

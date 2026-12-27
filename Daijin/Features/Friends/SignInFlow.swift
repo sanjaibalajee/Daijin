@@ -161,7 +161,7 @@ private struct Agreement: View {
             VStack(alignment: .leading, spacing: Space.small) {
                 Text("Friends see a visit two hours after it’s sent, never sooner.")
                 Text("Cafés, restaurants, bakeries and dessert places are shared. Other places stay with you unless you choose.")
-                Text("“Only me” keeps any visit to yourself.")
+                Text("“Close friends” keeps a visit to the friends you pick, and nobody is told who they are. “Only me” keeps it to yourself.")
                 Text("A reply or a note goes to one friend. A plan goes to the people asked, who see each other’s name, handle and picture.")
                 Text("Harassment, hate, nudity and violence aren’t allowed. A person reads every report, and whoever breaks this loses their account.")
                     .accessibilityIdentifier("conduct")
@@ -217,28 +217,37 @@ final class ProfileForm {
         case notAllowed
         /// Changed within the last thirty days.
         case tooSoon
-        /// The server's list of words said no, to the handle or to the name.
+        /// The server's list of words said no, to the handle, the name or the line.
         case refused
         case unreachable
     }
 
     var name: String
     var handle: String
+    /// One line about the user, on their card. Not asked for while signing in.
+    var about: String
+    let offersAbout: Bool
     private(set) var check = Check.none
     private(set) var isSaving = false
     /// The handle the user has now, which is theirs to keep.
     private let current: String
+    private let currentAbout: String
 
-    init(name: String = "", handle: String = "") {
+    init(name: String = "", handle: String = "", about: String? = nil) {
         self.name = name
         self.handle = handle
+        self.about = about ?? ""
+        offersAbout = about != nil
         current = handle
+        currentAbout = about ?? ""
     }
 
     static let handleLength = 3...20
     static let nameLimit = 40
 
-    private var cleanName: String { name.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+    private var cleanName: String { Self.clean(name) }
+
+    private static func clean(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
     var canSave: Bool {
         !cleanName.isEmpty && Self.handleLength.contains(handle.count) && ![.taken, .refused, .notAllowed, .tooSoon].contains(check) && !isSaving
@@ -249,6 +258,9 @@ final class ProfileForm {
         let typed = String(handle.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }.prefix(Self.handleLength.upperBound))
         if typed != handle { handle = typed }
         if name.count > Self.nameLimit { name = String(name.prefix(Self.nameLimit)) }
+        // One line, also when several are pasted.
+        let line = String(about.replacing(/\s*\n\s*/, with: " ").prefix(SocialProfile.aboutLimit))
+        if line != about { about = line }
     }
 
     /// Asks whether the handle is free, after a pause in the typing.
@@ -279,7 +291,8 @@ final class ProfileForm {
         isSaving = true
         defer { isSaving = false }
         do {
-            try await social.saveProfile(handle: handle, name: cleanName)
+            let line = Self.clean(about)
+            try await social.saveProfile(handle: handle, name: cleanName, about: line == currentAbout ? nil : line)
             return true
         } catch {
             check = switch error as? SocialError {
@@ -291,7 +304,7 @@ final class ProfileForm {
         }
     }
 
-    /// A name typed anew may pass where the last one didn't.
+    /// A name or a line typed anew may pass where the last one didn't.
     func nameChanged() {
         if check == .refused { check = .none }
     }
@@ -302,7 +315,7 @@ struct ProfileFields: View {
     @Environment(AppModel.self) private var app
     @FocusState private var focus: Field?
 
-    private enum Field { case name, handle }
+    private enum Field { case name, handle, about }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.medium) {
@@ -336,9 +349,24 @@ struct ProfileFields: View {
             .foregroundStyle(Color.secondaryInk)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("handle-check")
+            if form.offersAbout {
+                TextField("A line about you", text: $form.about, axis: .vertical)
+                    .lineLimit(1...4)
+                    .submitLabel(.done)
+                    .focused($focus, equals: .about)
+                    .frame(minHeight: Row.height)
+                    .accessibilityLabel("A line about you")
+                    .accessibilityIdentifier("profile-about")
+            }
         }
         .onChange(of: form.handle) { form.tidy() }
         .onChange(of: form.name) {
+            form.tidy()
+            form.nameChanged()
+        }
+        .onChange(of: form.about) { old, new in
+            // Return is "Done" here: the line has no second one.
+            if new.count == old.count + 1, new.contains("\n") { focus = nil }
             form.tidy()
             form.nameChanged()
         }
@@ -361,7 +389,7 @@ struct ProfileFields: View {
         case .taken: "@\(form.handle) is taken"
         case .notAllowed: "@\(form.handle) isn’t allowed"
         case .tooSoon: "A handle can change once in 30 days"
-        case .refused: "Daijin doesn’t allow a word in that name or handle"
+        case .refused: form.offersAbout ? "Daijin doesn’t allow a word in your name, handle or line" : "Daijin doesn’t allow a word in that name or handle"
         case .unreachable: "Daijin couldn’t reach the server. Try again."
         case .asking: "Checking"
         case .none: form.handle.isEmpty || ProfileForm.handleLength.contains(form.handle.count)

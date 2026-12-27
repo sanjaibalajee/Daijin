@@ -19,6 +19,7 @@ public enum SupabaseRows {
         case visits
         case reactions
         case pushTokens = "push_tokens"
+        case noticeChoices = "notice_choices"
 
         /// The columns an upsert is matched on.
         public var conflictColumns: String {
@@ -26,6 +27,7 @@ public enum SupabaseRows {
             case .profiles, .visits: "id"
             case .reactions: "visit_id,user_id,kind"
             case .pushTokens: "user_id,device_id"
+            case .noticeChoices: "user_id"
             }
         }
     }
@@ -33,6 +35,8 @@ public enum SupabaseRows {
     /// The functions under `/rest/v1/rpc/`.
     public enum Function: String, Sendable, CaseIterable {
         case upsertPlace = "upsert_place"
+        case saveVisit = "save_visit"
+        case setCloseFriend = "set_close_friend"
         case findProfiles = "find_profiles"
         case handleStatus = "handle_status"
         case requestFriend = "request_friend"
@@ -65,10 +69,13 @@ public enum SupabaseRows {
     }
 
     /// What is read of a profile. Never the two confirmation times.
-    public static let profileColumns = "id,handle,display_name,avatar_path"
+    public static let profileColumns = "id,handle,display_name,avatar_path,about"
 
     /// The same of the user's own, with when they joined.
     public static let ownProfileColumns = profileColumns + ",created_at"
+
+    /// What is read of the user's own choices of notices. Not who is silent:
+    /// each phone knows that itself.
 
     /// Where the photo bucket stops a file.
     public static let photoContentType = "image/jpeg"
@@ -223,6 +230,8 @@ extension SupabaseRows {
         public var id: String
         public var handle: String
         public var displayName: String
+        /// No key when the draft says nothing about it.
+        public var about: String?
         public var adultConfirmedAt: String?
         public var consentAt: String?
 
@@ -230,12 +239,13 @@ extension SupabaseRows {
             id = userID.rawValue.lowercased()
             handle = draft.handle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             displayName = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            about = draft.about.map { SupabaseRows.clamped(SupabaseRows.singleSpaced($0), to: SocialProfile.aboutLimit) }
             adultConfirmedAt = draft.adultConfirmedAt.map(SupabaseRows.text)
             consentAt = draft.consentAt.map(SupabaseRows.text)
         }
 
         private enum CodingKeys: String, CodingKey {
-            case id, handle
+            case id, handle, about
             case displayName = "display_name"
             case adultConfirmedAt = "adult_confirmed_at"
             case consentAt = "consent_at"
@@ -321,9 +331,12 @@ extension SupabaseRows {
         }
     }
 
-    /// A row of `visits`, upserted on `id`. `deleted_at` is always sent as
-    /// `null`, so sharing a visit again after it was taken back brings the
-    /// same row to life. The server sets `visible_at`, `updated_at`,
+    /// The arguments of `save_visit`: a visit whole, and which friends it is
+    /// for. A function and not a write to the table, because nobody may read
+    /// who a visit is for, and an upsert would have to.
+    ///
+    /// Sharing a visit again after it was taken back brings the same row to
+    /// life. Whose it is, the server knows from the session. It sets `visible_at`, `updated_at`,
     /// `hidden_at` and its own record of when it first had the visit and its
     /// photo; the phone has no key for them.
     ///
@@ -333,7 +346,6 @@ extension SupabaseRows {
     /// kept only at an Apple place.
     public struct VisitWrite: Encodable, Hashable, Sendable {
         public var id: String
-        public var userID: String
         public var placeID: String
         public var visitedAt: String
         /// `null` when there is nothing to say.
@@ -343,10 +355,11 @@ extension SupabaseRows {
         public var latitude: Double?
         public var longitude: Double?
         public var placeLabel: String?
+        public var audience: String
 
-        public init(_ upload: VisitUpload, userID: SocialProfile.ID, placeID: SharedPlace.ID) {
+        public init(_ upload: VisitUpload, placeID: SharedPlace.ID) {
             id = upload.id.rawValue.lowercased()
-            self.userID = userID.rawValue.lowercased()
+            audience = upload.audience.rawValue
             self.placeID = placeID.rawValue.lowercased()
             visitedAt = SupabaseRows.text(upload.visitedAt)
             let line = SupabaseRows.clamped(upload.note.trimmingCharacters(in: .whitespacesAndNewlines), to: VisitUpload.noteLimit)
@@ -363,9 +376,13 @@ extension SupabaseRows {
             }
         }
 
+        private enum Arguments: String, CodingKey {
+            case visit = "p_visit"
+            case audience = "p_audience"
+        }
+
         private enum CodingKeys: String, CodingKey {
             case id
-            case userID = "user_id"
             case placeID = "place_id"
             case visitedAt = "visited_at"
             case note
@@ -374,13 +391,13 @@ extension SupabaseRows {
             case latitude = "lat"
             case longitude = "lng"
             case placeLabel = "place_label"
-            case deletedAt = "deleted_at"
         }
 
         public func encode(to encoder: any Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
+            var arguments = encoder.container(keyedBy: Arguments.self)
+            try arguments.encode(audience, forKey: .audience)
+            var container = arguments.nestedContainer(keyedBy: CodingKeys.self, forKey: .visit)
             try container.encode(id, forKey: .id)
-            try container.encode(userID, forKey: .userID)
             try container.encode(placeID, forKey: .placeID)
             try container.encode(visitedAt, forKey: .visitedAt)
             try container.encode(note, forKey: .note)
@@ -389,7 +406,6 @@ extension SupabaseRows {
             try container.encode(latitude, forKey: .latitude)
             try container.encode(longitude, forKey: .longitude)
             try container.encode(placeLabel, forKey: .placeLabel)
-            try container.encodeNil(forKey: .deletedAt)
         }
     }
 
@@ -453,6 +469,52 @@ extension SupabaseRows {
             case deviceID = "device_id"
             case token = "apns_token"
             case environment
+        }
+    }
+
+    /// A row of `notice_choices`, upserted on the user.
+    public struct NoticeWrite: Encodable, Hashable, Sendable {
+        public var userID: String
+        public var off: [String]
+        public var bells: [String]
+        /// No key without it, and the server's list stays as it is.
+        public var silent: [String]?
+        public var quietFrom: Int
+        public var quietTo: Int
+        public var timeZone: String
+
+        public init(_ choices: PushChoices, silent: [SocialProfile.ID]?, userID: SocialProfile.ID) {
+            self.userID = userID.rawValue.lowercased()
+            off = choices.off.map(\.rawValue).sorted()
+            bells = choices.bells.map { $0.rawValue.lowercased() }.sorted().prefix(1000).map(\.self)
+            self.silent = silent.map { $0.map { $0.rawValue.lowercased() }.sorted().prefix(1000).map(\.self) }
+            quietFrom = choices.quietFrom
+            quietTo = choices.quietTo
+            timeZone = choices.timeZone
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case userID = "user_id"
+            case off, bells, silent
+            case quietFrom = "quiet_from"
+            case quietTo = "quiet_to"
+            case timeZone = "time_zone"
+        }
+    }
+
+    /// The arguments of `set_close_friend`.
+    public struct CloseArguments: Encodable, Hashable, Sendable {
+        public var friend: String
+        public var isClose: Bool
+
+        public init(_ id: SocialProfile.ID, _ isClose: Bool) {
+            friend = id.rawValue.lowercased()
+            self.isClose = isClose
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case friend = "p_friend"
+            case isClose = "p_is_close"
         }
     }
 
@@ -555,13 +617,14 @@ extension SupabaseRows {
         var handle: String
         var displayName: String
         var avatarPath: String?
+        var about: String?
 
         var profile: SocialProfile {
-            SocialProfile(id: .init(id), handle: handle, displayName: displayName, avatarPath: avatarPath)
+            SocialProfile(id: .init(id), handle: handle, displayName: displayName, avatarPath: avatarPath, about: about ?? "")
         }
 
         private enum CodingKeys: String, CodingKey {
-            case id, handle
+            case id, handle, about
             case displayName = "display_name"
             case avatarPath = "avatar_path"
         }
@@ -616,6 +679,8 @@ extension SupabaseRows {
         var placeLabel: String?
         var updatedAt: Timestamp
         var hidden: Bool
+        /// Only of the user's own visits.
+        var audience: String?
         var reactions: [ReactionRow]
 
         var visit: SharedVisit {
@@ -623,7 +688,9 @@ extension SupabaseRows {
                 id: .init(id), userID: .init(userID), placeID: .init(placeID), visitedAt: visitedAt.date, visibleAt: visibleAt.date,
                 note: note, photoPath: photoPath, thumbPath: thumbPath,
                 coordinate: latitude.flatMap { latitude in longitude.map { Coordinate(latitude: latitude, longitude: $0) } },
-                placeLabel: placeLabel, updatedAt: updatedAt.date, isHidden: hidden, reactions: reactions.compactMap(\.reaction)
+                placeLabel: placeLabel, updatedAt: updatedAt.date, isHidden: hidden,
+                // A word this version doesn't know is the narrower one.
+                audience: audience.map { SharedVisit.Audience(rawValue: $0) ?? .close }, reactions: reactions.compactMap(\.reaction)
             )
         }
 
@@ -640,7 +707,7 @@ extension SupabaseRows {
             case longitude = "lng"
             case placeLabel = "place_label"
             case updatedAt = "updated_at"
-            case hidden, reactions
+            case hidden, audience, reactions
         }
     }
 
@@ -713,6 +780,8 @@ extension SupabaseRows {
         var places: [PlaceRow]
         var profiles: [ProfileRow]
         var friendships: [FriendshipRow]
+        var closeFriends: [String]?
+        var suspended: Bool?
         var nextCursor: SocialCursor?
         var hasMore: Bool
         var serverTime: Timestamp
@@ -720,13 +789,15 @@ extension SupabaseRows {
         var changes: SocialChanges {
             SocialChanges(
                 visits: visits.map(\.visit), tombstones: tombstones.map { .init(id: .init($0.id)) }, places: places.map(\.place),
-                profiles: profiles.map(\.profile), friendships: friendships.compactMap(\.friendship), nextCursor: nextCursor,
+                profiles: profiles.map(\.profile), friendships: friendships.compactMap(\.friendship),
+                closeFriends: (closeFriends ?? []).map { SocialProfile.ID($0) }, isSuspended: suspended ?? false, nextCursor: nextCursor,
                 hasMore: hasMore, serverTime: serverTime.date
             )
         }
 
         private enum CodingKeys: String, CodingKey {
-            case visits, tombstones, places, profiles, friendships
+            case visits, tombstones, places, profiles, friendships, suspended
+            case closeFriends = "close_friends"
             case nextCursor = "next_cursor"
             case hasMore = "has_more"
             case serverTime = "server_time"

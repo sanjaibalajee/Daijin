@@ -23,7 +23,7 @@ struct SharingLine: View {
 
     var body: some View {
         // The stack is there before the words are, for the task to run.
-        VStack(spacing: 0) { SharingWords(sharing: sharing, saysShared: true, leave: leave).padding(.top, Space.half) }
+        VStack(spacing: 0) { SharingWords(sharing: sharing, isClose: visit.audience == .closeFriends, saysShared: true, leave: leave).padding(.top, Space.half) }
             .pawsWalkIn(arrivals)
             .task(id: Key(visit: visit, revision: app.social.revision)) {
                 let now = await app.social.sharing(of: visit)
@@ -37,6 +37,8 @@ struct SharingLine: View {
 /// The line itself, for a state already known.
 struct SharingWords: View {
     var sharing: SocialModel.Sharing
+    /// Only close friends see it.
+    var isClose = false
     /// Says "Friends see this" when nobody left a paw yet. Not needed where
     /// everything on the page is shared.
     var saysShared = false
@@ -87,16 +89,17 @@ struct SharingWords: View {
     }
 
     private var line: (symbol: String, words: String)? {
-        switch sharing {
+        let friends = isClose ? "Close friends" : "Friends"
+        return switch sharing {
         case .off: nil
         case .onlyYou: ("lock", "Only you")
         case .notShared: ("person.2.slash", "Not shared")
         case .sending: ("clock", "Waiting to be sent")
-        case .waiting(let time): ("clock", "Friends see this from \(time.formatted(date: .omitted, time: .shortened))")
+        case .waiting(let time): ("clock", "\(friends) see this from \(time.formatted(date: .omitted, time: .shortened))")
         case .removing: ("clock", "Being taken back")
         case .shared(let paws):
             if paws.isEmpty {
-                saysShared ? ("person.2", "Friends see this") : nil
+                saysShared ? (isClose ? "heart" : "person.2", "\(friends) see this") : nil
             } else {
                 ("pawprint", "\(paws.map(\.firstName).formatted(.list(type: .and))) left a paw")
             }

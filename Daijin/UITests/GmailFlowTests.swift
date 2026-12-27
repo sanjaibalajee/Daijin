@@ -172,7 +172,7 @@ final class GmailFlowTests: XCTestCase {
         tap(app.buttons["start-personal"])
         tap(app.buttons["start-open"])
         tap(app.buttons["settings"])
-        tap(app.buttons["sources"])
+        app.openSetting("sources")
         tap(app.buttons["gmail"])
     }
 

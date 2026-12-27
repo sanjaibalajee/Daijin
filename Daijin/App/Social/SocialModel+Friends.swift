@@ -27,7 +27,8 @@ extension SocialModel {
 
     func isMuted(_ id: SocialProfile.ID) -> Bool { muted.contains(id) }
 
-    /// Kept on this iPhone. Neither the friend nor the server is told.
+    /// The friend is never told. The server is only where it sends the
+    /// notices: it has to leave theirs out.
     func setMuted(_ isMuted: Bool, _ id: SocialProfile.ID) async {
         guard let line else { return }
         do {
@@ -37,6 +38,7 @@ extension SocialModel {
         }
         await reload()
         placesChanged()
+        await inTurn { _ = try? await line.sync.push(now: self.clock) }
     }
 
     // MARK: - Tables
@@ -140,12 +142,20 @@ extension SocialModel {
 
     /// What is behind a notice's name by now. What has gone since leaves the list it was in.
     func resolve(notice name: String) async -> FriendsAsk {
+        // A push may be about something this iPhone hasn't read yet.
+        if await !holds(notice: name) { await refresh() }
         if name.hasPrefix("ask.") { return incoming.first { "ask.\($0.id.rawValue)" == name }.map { .person($0.profile) } ?? .people }
         if name.hasPrefix("visit.") { return .visit(.init(String(name.dropFirst("visit.".count)))) }
         guard let one = activity.first(where: { $0.id == name }) else { return .activity }
         if let page = TogetherRoute(one) { return .page(page) }
         guard let visit = one.visit else { return .person(one.profile) }
         return await ask(for: visit.id)
+    }
+
+    private func holds(notice name: String) async -> Bool {
+        if name.hasPrefix("ask.") { return incoming.contains { "ask.\($0.id.rawValue)" == name } }
+        if name.hasPrefix("visit.") { return await item(.init(String(name.dropFirst("visit.".count)))) != nil }
+        return activity.contains { $0.id == name }
     }
 
     /// One of the user's own visits: the journal's page of it, or what friends

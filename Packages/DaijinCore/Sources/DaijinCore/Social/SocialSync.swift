@@ -133,7 +133,7 @@ public actor SocialSync {
         try await store.setSharingSince(shares ? nil : now, keepsEarlierShares: !shares && keepingShared)
     }
 
-    /// Makes the profile, or changes its handle and name.
+    /// Makes the profile, or changes its handle, name and line.
     @discardableResult
     public func saveProfile(_ draft: ProfileDraft) async throws -> SocialProfile {
         let isNew = try await store.session()?.hasProfile != true
@@ -179,11 +179,16 @@ public actor SocialSync {
     /// doesn't get through is kept, as identifiers only, and sent when the
     /// same person signs in on this phone again.
     ///
-    /// - Parameter patience: How long each of the two things the server is
+    /// - Parameter patience: How long each of the things the server is
     ///   told may take. On a bad network the phone goes on without it.
     public func signOut(now: Date = .now, patience: Duration = .seconds(5)) async throws {
         await Self.within(patience) { _ = try? await self.run(now: now, force: true, onlyRemovals: true) }
         let backend = backend
+        // Before the session ends: afterwards the server wouldn't take it, and
+        // would go on telling this phone about somebody who has left it.
+        if let device = try await store.signedIn()?.pushDeviceID {
+            await Self.within(patience) { try? await backend.removePushToken(deviceID: device) }
+        }
         await Self.within(patience) { try? await backend.signOut() }
         try await endSession(now: now)
     }
@@ -230,8 +235,69 @@ public actor SocialSync {
         await cache?.removeAllCached()
     }
 
+    /// The server has this phone's token from here on, and tells it what
+    /// friends did. The account's deletion takes the token along, and so does
+    /// `signOut`.
     public func registerPushToken(_ registration: PushRegistration) async throws {
+        let started = epoch
+        guard try await store.session()?.hasProfile == true else { throw SocialError.signedOut }
         try await backend.registerPushToken(registration)
+        guard epoch == started else { throw SocialError.signedOut }
+        try await store.setPushDevice(registration.deviceID)
+        try? await sendNotices()
+    }
+
+    /// Notifications were switched off, or this build no longer gets any. The
+    /// server is told; if it can't be reached the phone still counts as
+    /// getting them, so that this is tried again.
+    public func removePushToken() async throws {
+        guard let device = try await store.signedIn()?.pushDeviceID else { return }
+        let started = epoch
+        try await backend.removePushToken(deviceID: device)
+        guard epoch == started else { return }
+        try await store.setPushDevice(nil)
+    }
+
+    // MARK: - What the user wants to hear of
+
+    /// Kept at once and sent to the server; if that can't be reached, with the
+    /// next run of the outbox.
+    public func setPushChoices(_ choices: PushChoices) async throws {
+        try await store.keep(choices, waiting: true)
+        do {
+            try await sendNotices()
+        } catch SocialError.offline {
+            // It waits.
+        }
+    }
+
+    private func sendNotices() async throws {
+        guard let row = try await store.noticeRow(), row.waiting else { return }
+        let started = epoch
+        let silent = try await store.getsPushes() ? try await store.muted().sorted { $0.rawValue < $1.rawValue } : nil
+        try await backend.savePushChoices(row.choices, silent: silent)
+        // Muted somebody meanwhile: that goes with the next one.
+        if let silent, try await store.muted() != Set(silent) { return }
+        guard epoch == started else { return }
+        try await store.noticesSent(row.choices)
+    }
+
+    // MARK: - Close friends
+
+    /// Puts a friend on the user's list, or takes them off. Taken off, the
+    /// visits that are for close friends go from their phone as deleted ones
+    /// do, with what they left on them.
+    public func setCloseFriend(_ id: SocialProfile.ID, _ isClose: Bool, now: Date = .now) async throws {
+        let started = epoch
+        try await backend.setCloseFriend(id, isClose)
+        guard epoch == started else { throw SocialError.signedOut }
+        try await store.noteClose(id, isClose)
+        if isClose {
+            // A read already running has the old list and starts over.
+            if isPulling { pullsAgain = true }
+        } else {
+            await readAfterChange(now: now)
+        }
     }
 
     // MARK: - From the journal
@@ -241,7 +307,7 @@ public actor SocialSync {
     /// anything about a visit changes; calling it again changes nothing.
     ///
     /// A visit goes to friends only when someone is signed in with a profile,
-    /// it has a place and a kept photo, and its audience is friends. Nothing
+    /// it has a place and a kept photo, and it isn't "Only me". Nothing
     /// from the sample journal is ever queued.
     @discardableResult
     public func note(_ visitID: Visit.ID, in journal: JournalStore, now: Date = .now) async throws -> ShareDecision {
@@ -397,6 +463,14 @@ public actor SocialSync {
                     outcome.refused += 1
                 } catch let error as SocialError where error == .refused || error == .conflict {
                     try await store.notePawFailure(paw, now: now)
+                    outcome.refused += 1
+                }
+            }
+            if !onlyRemovals {
+                do {
+                    try await sendNotices()
+                } catch let error as SocialError where error != .offline && error != .signedOut {
+                    // The visits don't wait for this.
                     outcome.refused += 1
                 }
             }

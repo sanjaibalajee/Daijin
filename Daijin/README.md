@@ -35,7 +35,7 @@ camera starts with. `-captureCamera refused` or `unavailable` shows the camera s
 camera, so it always gets the pretend one, as every test ledger does.
 
 Friends screens open with `-startTab friends` and `-friendsScreen people` (or `search` with `-friendsQuery text`, `person`,
-`stranger`, `account`, `edit`, `shares`, `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`). The sample ledger is signed in to
+`stranger`, `personCities`, `personMap`, `personTrip`, `personTown`, `own`, `friendSearch`, `muted`, `account`, `edit`, `shares`, `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`). The sample ledger is signed in to
 a pretend server. `DAIJIN_FAKE_FRIENDS=1` gives a test ledger of the user's own one too, signed out, and
 `DAIJIN_FAKE_FRIENDS=visits` also puts four made-up visits in its journal. There `-friendsStep adult` (or `agreement`, `name`,
 `earlier`) signs in and stops at that step. No Apple sheet appears and nothing leaves the Mac.
@@ -48,8 +48,11 @@ of the first visit in that month whose place or note says so), `-journalSheet re
 Together and the second round: `-startTab friends -friendsScreen plan` (or `planNew`, `plans`, `note`, `noteNew`, `noteOpen`, `reply`,
 `favourites`, `common`). On the map: `-mapPairAt 0.4` (first and latest), `-mapCatPick 1`, `-photoTilt 1`; Adyar Brew Works has shut.
 With `-mapSheet profile`: `-profilePage guide`, `guide-picture`, `send` or `with` (and `-profilePerson Amma`). In the Journal:
-`-journalSheet search` (and `-journalSearch "filter coffee"`), `week`, `weekpicture`. With `-startTab money`: `-settingsScreen icon` or
-`privacy`. In Capture: `-captureBack "Back after 8 months"`.
+`-journalSheet search` (and `-journalSearch "filter coffee"`), `week`, `weekpicture`. With `-startTab money`: `-settingsScreen` and
+the identifier of any setting (`all` for the list, `home-towns`, `quiet-hours`, `who-sees-what`, `storage`, `backup`, `help`,
+`report`…; `Features/Settings/Setting.swift` has them), `-settingsQuery dark`, and `-restoreScreen contents` (or `password`,
+`working`, `done`, `failed`) in the user's own ledger. Trips and cities: `-mapSheet profile -profilePage cities` (or `trips`,
+`homes`, `town`, `townmap`, `trip`, `tripmap`, `tripedit`, `tripshare`) with `-travelTown Goa` or `-travelTrip Goa`, and `-mapTown Goa`. In Capture: `-captureBack "Back after 8 months"`.
 
 To run against a pretend mailbox, set the environment variables `DAIJIN_TEST_LEDGER=anything` and
 `DAIJIN_FAKE_GMAIL=alerts` (or `signed`, `cards`, `people`, `empty`, `adverts`, `expiring`, `offline`, `refused`, `slow`). Every
@@ -163,7 +166,8 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   account with "What friends see", reporting and blocking. `BothBeenHere` stands on a place's sheet and `SharingLine` on a visit's page
 - `Features/Activity/` — Unified ledger list, search/filters, transaction evidence & split controls. Opens from "Latest" on Money
 - `Features/Review/` — Unknown merchants, possible duplicates, transfers/refunds, card bills and limits, and all payments to people at once. Opens from the first row of Money, and the Money tab carries its count
-- `Features/Settings/` — Accounts, sources, Gmail connection and preview, the sources that use Shortcuts, statements, remembered merchants, demo, export/erase
+- `Features/Settings/` — One searchable list in groups (`Setting.swift`): notifications and quiet hours, who sees what, look, storage,
+  backup (`.daijinbackup`, made and read by `DaijinCore/Backup`), help, accounts, sources, Gmail connection and preview, the sources that use Shortcuts, statements, remembered merchants, demo, export/erase
 - `Features/GetStarted/`, `Features/Editor/` — First launch; add and edit sheet
 - `Intents/` — “Record Wallet tap”, “Add tap location”, “Add Wallet notification”, “Add bank app notification”, “Add bank SMS” and “Add bank email”, which the user's Shortcuts automations run, and sample actions that add nothing
 - `Shortcuts/` — Makes the ready shortcuts. Not shipped in the app

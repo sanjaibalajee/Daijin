@@ -572,11 +572,11 @@ struct ScriptedSocialTests {
         let page = try await everything(asha)
         #expect(page.visits.first?.reactions.map(\.userID) == [chitra.id] && !page.profiles.contains { $0.id == chitra.id })
 
-        // Anyone else is found by the start of their handle, two letters or more, and gets four things back.
+        // Anyone else is found by the start of their handle, two letters or more, and gets five things back.
         #expect(try await asha.phone.findProfiles(handlePrefix: "de").map(\.id) == [devi.id])
         #expect(try await asha.phone.findProfiles(handlePrefix: "d").isEmpty)
         #expect(try await asha.phone.findProfiles(handlePrefix: "").isEmpty)
-        #expect(Set(Mirror(reflecting: page.profiles[0]).children.compactMap(\.label)) == ["id", "handle", "displayName", "avatarPath"])
+        #expect(Set(Mirror(reflecting: page.profiles[0]).children.compactMap(\.label)) == ["id", "handle", "displayName", "avatarPath", "about"])
     }
 
     @Test("Each person has a day's worth of searches, requests, places and reports, and a cap on files")

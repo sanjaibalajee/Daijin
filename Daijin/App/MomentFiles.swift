@@ -17,7 +17,14 @@ final class MomentFiles {
     private let cache = NSCache<NSString, UIImage>()
     /// Finds a picture that isn't the journal's: a friend's, named by its path on
     /// the server and fetched the first time it is asked for.
-    var elsewhere: ((String) async -> URL?)?
+    var elsewhere: ((String) async -> Fetched?)?
+
+    struct Fetched {
+        var url: URL
+        /// The small picture in place of the photo, to save data. Not
+        /// remembered under the photo's name, or it would still show on Wi-Fi.
+        var isStandIn = false
+    }
 
     init(journalDirectory: URL, bundle: Bundle = .main) {
         directory = journalDirectory.appending(path: "Moments", directoryHint: .isDirectory)
@@ -70,9 +77,9 @@ final class MomentFiles {
         let pixels = Self.pixels(side), key = Self.key(name, pixels)
         if let image = cache.object(forKey: key) { return image }
         let remote = name.contains("/") ? await elsewhere?(name) : nil
-        guard let url = remote ?? url(named: name) else { return nil }
+        guard let url = remote?.url ?? url(named: name) else { return nil }
         let image = await Task.detached(priority: .userInitiated) { Self.decode(url, pixels: pixels) }.value
-        if let image { cache.setObject(image, forKey: key, cost: pixels * pixels * 4) }
+        if let image, remote?.isStandIn != true { cache.setObject(image, forKey: key, cost: pixels * pixels * 4) }
         return image
     }
 
@@ -167,6 +174,12 @@ final class MomentFiles {
         }
         throw MomentFilesError.notWritten
     }
+
+    /// How much the photos take. Counted off the main thread.
+    func size() async -> Int64 { await FileSizes.total(of: directory) }
+
+    /// Forgets what is in memory, after files were replaced or removed.
+    func forgetPictures() { cache.removeAllObjects() }
 
     // MARK: - Removing
 

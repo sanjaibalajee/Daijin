@@ -25,7 +25,13 @@ public enum SharePolicy {
         visit.isAudienceChosen ? visit.audience : Visit.defaultAudience(at: place?.category)
     }
 
-    /// Whether a visit is sent to friends.
+    /// Which friends a visit that is sent is for. What isn't plainly for all
+    /// of them is for the close ones.
+    public static func circle(of visit: Visit, at place: Place?) -> SharedVisit.Audience {
+        audience(of: visit, at: place) == .friends ? .friends : .close
+    }
+
+    /// Whether a visit is sent to the server, for all friends or for the close ones.
     ///
     /// - Parameters:
     ///   - sharingSince: When the user signed in having said that earlier
@@ -38,7 +44,7 @@ public enum SharePolicy {
         // An Apple place is told by its identifier. One without it has only
         // Apple's own name and spot to go by, and those stay on the phone.
         guard place.origin != .apple || place.appleID?.isEmpty == false else { return false }
-        guard audience(of: visit, at: place) == .friends, visit.startedAt <= now + clockSlack else { return false }
+        guard audience(of: visit, at: place) != .onlyMe, visit.startedAt <= now + clockSlack else { return false }
         guard let sharingSince, visit.startedAt < sharingSince else { return true }
         return isKeptFromBefore || (visit.isAudienceChosen && visit.updatedAt >= sharingSince)
     }
@@ -150,6 +156,7 @@ public final class SocialStore: Sendable {
             known.handle = profile.handle
             known.displayName = profile.displayName
             known.avatarPath = profile.avatarPath
+            known.about = profile.about
             try known.update(db)
             try profile.save(db)
         }
@@ -307,7 +314,8 @@ public final class SocialStore: Sendable {
                 VisitUpload(
                     id: remoteID, place: PlaceReference(place), visitedAt: visit.startedAt,
                     note: String(visit.note.prefix(VisitUpload.noteLimit)).trimmingCharacters(in: .whitespacesAndNewlines),
-                    photoPath: photoPath, thumbPath: thumbPath, coordinate: moment.coordinate, placeLabel: nil
+                    photoPath: photoPath, thumbPath: thumbPath, coordinate: moment.coordinate, placeLabel: nil,
+                    audience: SharePolicy.circle(of: visit, at: place)
                 )
             }
             func freshPaths() -> (String, String) {
@@ -447,7 +455,8 @@ public final class SocialStore: Sendable {
         let remoteID = known.id
         let sent = VisitUpload(
             id: remoteID, place: wanted.isSameListing(as: place.reference) ? wanted : place.reference.asSent, visitedAt: known.visitedAt,
-            note: known.note ?? "", photoPath: photoPath, thumbPath: thumbPath, coordinate: known.coordinate, placeLabel: known.placeLabel
+            note: known.note ?? "", photoPath: photoPath, thumbPath: thumbPath, coordinate: known.coordinate, placeLabel: known.placeLabel,
+            audience: known.audience ?? .friends
         )
         let row = OutboxRow(
             visitID: visit.id, remoteID: remoteID, wanted: sent, sent: sent, removal: false, photoName: moment.fileName,
@@ -672,6 +681,7 @@ public final class SocialStore: Sendable {
                     account.handle = profile.handle
                     account.displayName = profile.displayName
                     account.avatarPath = profile.avatarPath
+                    account.about = profile.about
                 }
             }
             for place in page.places { try place.save(db) }
@@ -696,6 +706,7 @@ public final class SocialStore: Sendable {
                     visit.note = row.wanted.note.isEmpty ? nil : row.wanted.note
                     visit.photoPath = row.wanted.photoPath
                     visit.thumbPath = row.wanted.thumbPath
+                    visit.audience = row.wanted.audience
                 }
                 try visit.save(db)
                 try StoredReaction.filter(Column("visitID") == visit.id).deleteAll(db)
@@ -729,6 +740,8 @@ public final class SocialStore: Sendable {
 
             try Friendship.deleteAll(db)
             for friendship in page.friendships { try friendship.save(db) }
+            try Self.keepClose(page.closeFriends, db)
+            account.isSuspended = page.isSuspended
             try Self.dropStrangers(me: me, db)
 
             if let next = page.nextCursor {
@@ -779,7 +792,7 @@ public final class SocialStore: Sendable {
     }
 
     /// Whatever was asked of the server before this is out of date.
-    private static func peopleChanged(_ db: Database) throws {
+    static func peopleChanged(_ db: Database) throws {
         try db.execute(sql: "UPDATE signedIn SET peopleEdition = peopleEdition + 1, togetherEdition = togetherEdition + 1")
     }
 
@@ -815,6 +828,7 @@ public final class SocialStore: Sendable {
             WHERE userID <> ? AND userID NOT IN (SELECT userID FROM friendship WHERE status = 'accepted')
             """, arguments: [me])
         try dropOldMutes(me: me, db)
+        try db.execute(sql: "DELETE FROM closeFriend WHERE friendID NOT IN (SELECT userID FROM friendship WHERE status = 'accepted')")
         try db.execute(sql: "DELETE FROM pawOutbox WHERE visitID NOT IN (SELECT id FROM sharedVisit)")
         try db.execute(sql: "DELETE FROM sharedPlace WHERE id NOT IN (SELECT placeID FROM sharedVisit)")
         try db.execute(sql: """

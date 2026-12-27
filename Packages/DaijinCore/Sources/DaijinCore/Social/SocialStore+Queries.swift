@@ -108,6 +108,9 @@ public struct MyProfile: Hashable, Sendable {
     public var waitingCount: Int
     /// Earlier visits stay private from this moment back, unless picked one by one.
     public var sharingSince: Date?
+    public var about = ""
+    /// The moderator stopped this account: the server takes nothing from it.
+    public var isSuspended = false
 }
 
 /// Something a friend did that is about the user.
@@ -321,17 +324,7 @@ extension SocialStore {
                 try SharedVisit.filter(Column("userID") == id && Column("hidden") == false).order(Column("visitedAt").desc, Column("id")).fetchAll(db),
                 me: me, db
             )
-            let places = Dictionary(grouping: visits, by: \.place.id).values
-                .compactMap { here -> FriendPlace? in
-                    guard let newest = here.first else { return nil }
-                    return FriendPlace(
-                        place: newest.place, visitCount: here.count, lastVisitAt: newest.visit.visitedAt,
-                        thumbPath: here.lazy.compactMap(\.visit.thumbPath).first, label: here.lazy.compactMap(\.visit.placeLabel).first,
-                        photoCoordinate: here.lazy.compactMap(\.visit.coordinate).first
-                    )
-                }
-                .sorted { ($1.lastVisitAt, $0.place.id.rawValue) < ($0.lastVisitAt, $1.place.id.rawValue) }
-            return FriendPage(profile: profile, friendship: try Friendship.fetchOne(db, key: id), places: places, visits: visits)
+            return FriendPage(profile: profile, friendship: try Friendship.fetchOne(db, key: id), places: FriendPlace.all(in: visits), visits: visits)
         }
     }
 
@@ -358,7 +351,9 @@ extension SocialStore {
                     """, arguments: [account.userID]) ?? 0,
                 waitingCount: try OutboxRow.filter(Column("pendingSince") != nil).fetchCount(db) + PawRow.fetchCount(db) + TogetherRow.fetchCount(db)
                     + OwedRemoval.filter(Column("userID") == account.userID).fetchCount(db),
-                sharingSince: account.sharingSince
+                sharingSince: account.sharingSince,
+                about: account.about,
+                isSuspended: account.isSuspended
             )
         }
     }

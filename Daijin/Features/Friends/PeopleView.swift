@@ -2,6 +2,7 @@ import DaijinCore
 import SwiftUI
 
 /// Who asks, who is a friend, who was asked, and finding someone by handle.
+/// Whoever shared last stands first, and those who haven’t yet by themselves.
 struct PeopleView: View {
     @Environment(AppModel.self) private var app
     @State private var text = ""
@@ -9,6 +10,8 @@ struct PeopleView: View {
     /// What `found` answers, so an old answer never shows under new letters.
     @State private var answered = ""
     @State private var isUnreachable = false
+    /// Friends in the order they shared. Until it is read they stand by name.
+    @State private var roll: FriendRoll?
 
     var body: some View {
         let social = app.social
@@ -23,6 +26,7 @@ struct PeopleView: View {
         .autocorrectionDisabled()
         .refreshable { await social.refresh() }
         .task(id: query) { await search() }
+        .task(id: social.revision) { roll = await social.roll() ?? roll }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: FriendsRoute.invite) { Label("Invite", systemImage: "qrcode") }
@@ -52,8 +56,16 @@ struct PeopleView: View {
         let social = app.social
         ForEach(social.incoming) { RequestRow(profile: $0.profile) }
         if !social.friends.isEmpty {
-            GroupHeading("Friends")
-            ForEach(social.friends) { PersonRow(profile: $0, note: social.isMuted($0.id) ? "Muted" : nil) }
+            // What was eaten is looked for on this iPhone. The field above asks the server, and only for handles.
+            NavigationLink(value: FriendsRoute.search) { ActionRow(symbol: "magnifyingglass", title: "Search what friends shared") }
+                .navigationLinkIndicatorVisibility(.hidden)
+                .accessibilityIdentifier("friends-search")
+            // A new friend is in the list before their order is read again.
+            let known = roll.map { FriendRoll($0, of: social.friends) } ?? FriendRoll(friends: social.friends, last: [:])
+            if roll == nil || !known.sharing.isEmpty { GroupHeading("Friends") }
+            ForEach(known.sharing) { PersonRow(profile: $0.profile, note: social.isMuted($0.id) ? "Muted" : app.friendlyDay($0.lastAt)) }
+            if roll != nil, !known.quiet.isEmpty { GroupHeading("Nothing shared yet") }
+            ForEach(known.quiet) { PersonRow(profile: $0, note: social.isMuted($0.id) ? "Muted" : nil) }
         }
         if !social.outgoing.isEmpty {
             GroupHeading("Asked")
@@ -110,6 +122,28 @@ struct PeopleView: View {
             isUnreachable = true
         }
         if !Task.isCancelled { answered = asked }
+    }
+}
+
+private extension FriendRoll {
+    /// The order as it was read, for the friends there are now.
+    init(_ roll: FriendRoll, of friends: [SocialProfile]) {
+        self.init(friends: friends, last: Dictionary(roll.sharing.map { ($0.id, $0.lastAt) }, uniquingKeysWith: { first, _ in first }))
+    }
+}
+
+extension AppModel {
+    /// "Today", "Tuesday", "13 Dec": when somebody last shared.
+    func friendlyDay(_ date: Date) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        switch days {
+        case ...0: return "Today"
+        case 1: return "Yesterday"
+        case 2..<7: return date.formatted(.dateTime.weekday(.wide))
+        default:
+            let day = Date.FormatStyle.dateTime.day().month(.abbreviated)
+            return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? day : day.year())
+        }
     }
 }
 

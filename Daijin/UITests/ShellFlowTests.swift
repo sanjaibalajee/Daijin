@@ -149,7 +149,7 @@ final class ShellFlowTests: XCTestCase {
 
         app.openMoney()
         tap(app.buttons["settings"])
-        tap(app.buttons["open-demo"])
+        app.openSetting("open-demo")
         XCTAssertTrue(app.staticTexts["sample-mark"].waitForExistence(timeout: 90))
         tap(app.journalTab)
         let visits = app.descendants(matching: .any).matching(identifier: "visit")
@@ -158,7 +158,7 @@ final class ShellFlowTests: XCTestCase {
 
         app.openMoney()
         tap(app.buttons["settings"])
-        tap(app.buttons["clear-demo"])
+        app.openSetting("clear-demo")
         tap(app.buttons.matching(NSPredicate(format: "label == 'Clear sample data'")).allElementsBoundByIndex.last!)
         XCTAssertTrue(app.staticTexts["sample-mark"].waitForNonExistence(timeout: 90))
         expectOwnVisit()
@@ -167,7 +167,7 @@ final class ShellFlowTests: XCTestCase {
         // The sample comes back whole when it is opened again, and still apart.
         app.openMoney()
         tap(app.buttons["settings"])
-        tap(app.buttons["open-demo"])
+        app.openSetting("open-demo")
         XCTAssertTrue(app.staticTexts["sample-mark"].waitForExistence(timeout: 90))
         tap(app.journalTab)
         XCTAssertTrue(app.images["visit-photo"].firstMatch.waitForExistence(timeout: 90))

@@ -38,22 +38,44 @@ enum Motion {
 
 /// What the hand feels. Always through `sensoryFeedback`.
 enum Haptic {
+    /// One of the kinds below. A type of its own, so that every one of them
+    /// goes through the `sensoryFeedback` that asks `isOn`.
+    struct Feel {
+        fileprivate var feedback: SensoryFeedback
+        fileprivate init(_ feedback: SensoryFeedback) { self.feedback = feedback }
+        fileprivate var now: SensoryFeedback? { Haptic.isOn ? feedback : nil }
+    }
+
+    /// Switched off in Settings. Set by `Preferences`.
+    static var isOn = true
+
     /// A pin, a period or a day on a chart was picked.
-    static var selection: SensoryFeedback { .selection }
+    static var selection: Feel { Feel(.selection) }
     /// The shutter, once the photo is taken.
-    static var shutter: SensoryFeedback { .impact(weight: .medium) }
+    static var shutter: Feel { Feel(.impact(weight: .medium)) }
     /// A stamp touches down.
-    static var stamp: SensoryFeedback { .impact(flexibility: .rigid) }
+    static var stamp: Feel { Feel(.impact(flexibility: .rigid)) }
     /// The cat lands or is poked.
-    static var cat: SensoryFeedback { .impact(flexibility: .soft) }
+    static var cat: Feel { Feel(.impact(flexibility: .soft)) }
     /// A photo let go of comes to rest.
-    static var settled: SensoryFeedback { .impact(flexibility: .soft, intensity: 0.6) }
-    static var saved: SensoryFeedback { .success }
+    static var settled: Feel { Feel(.impact(flexibility: .soft, intensity: 0.6)) }
+    static var saved: Feel { Feel(.success) }
     /// A save that didn't happen.
-    static var failed: SensoryFeedback { .error }
+    static var failed: Feel { Feel(.error) }
 }
 
 extension View {
+    /// Felt when `trigger` changes, unless the user switched that off.
+    func sensoryFeedback(_ feel: Haptic.Feel, trigger: some Equatable) -> some View {
+        sensoryFeedback(trigger: trigger) { _, _ in feel.now }
+    }
+
+    func sensoryFeedback<Value: Equatable>(
+        _ feel: Haptic.Feel, trigger: Value, condition: @escaping (_ old: Value, _ new: Value) -> Bool
+    ) -> some View {
+        sensoryFeedback(trigger: trigger) { condition($0, $1) ? feel.now : nil }
+    }
+
     /// Animates changes of `value` with a token, or with `fade` under Reduce Motion.
     func motion(_ token: Animation, value: some Equatable) -> some View {
         modifier(TokenMotion(token: token, value: value))

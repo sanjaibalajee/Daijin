@@ -34,13 +34,21 @@ struct RootView: View {
                 .environment(\.origins, origins)
         }
         .environment(\.origins, origins)
+        // Here and not in Settings: a backup is also opened from Files and on the first launch.
+        .sheet(item: Bindable(model).backupToOpen) { RestoreView(file: $0) }
+        .onAppear { model.preferences.applyLook() }
         #if DEBUG
-        .onChange(of: model.phase, initial: true) { model.capture.applyDebug() }
+        .onChange(of: model.phase, initial: true) {
+            model.capture.applyDebug()
+            model.rehearseRestore()
+        }
         #endif
         .task { await model.open() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: Task { await model.refresh() }
+            case .active:
+                model.preferences.applyLook()
+                Task { await model.refresh() }
             case .background: model.leave()
             default: break
             }

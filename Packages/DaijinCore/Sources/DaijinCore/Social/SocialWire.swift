@@ -14,18 +14,35 @@ public struct SocialProfile: Identifiable, Hashable, Codable, Sendable {
     public var handle: String
     public var displayName: String
     public var avatarPath: String?
+    /// One line about themselves, or nothing.
+    public var about: String
 
-    public init(id: ID, handle: String, displayName: String, avatarPath: String? = nil) {
+    /// The server takes a line up to this long.
+    public static let aboutLimit = 80
+
+    public init(id: ID, handle: String, displayName: String, avatarPath: String? = nil, about: String = "") {
         self.id = id
         self.handle = handle
         self.displayName = displayName
         self.avatarPath = avatarPath
+        self.about = about
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, handle
         case displayName = "display_name"
         case avatarPath = "avatar_path"
+        case about
+    }
+
+    /// An answer written down before there was a line has none.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(ID.self, forKey: .id)
+        handle = try container.decode(String.self, forKey: .handle)
+        displayName = try container.decode(String.self, forKey: .displayName)
+        avatarPath = try container.decodeIfPresent(String.self, forKey: .avatarPath)
+        about = try container.decodeIfPresent(String.self, forKey: .about) ?? ""
     }
 }
 
@@ -40,11 +57,14 @@ public struct ProfileDraft: Hashable, Codable, Sendable {
     public var adultConfirmedAt: Date?
     /// When the user agreed to the list of what is uploaded. `nil` as above.
     public var consentAt: Date?
+    /// One line about oneself. `nil` leaves it as the server has it, empty takes it away.
+    public var about: String?
 
     /// Whether the server can make a new profile from this.
     public var isComplete: Bool { adultConfirmedAt != nil && consentAt != nil }
 
-    public init(handle: String, displayName: String, adultConfirmedAt: Date? = nil, consentAt: Date? = nil) {
+    public init(handle: String, displayName: String, about: String? = nil, adultConfirmedAt: Date? = nil, consentAt: Date? = nil) {
+        self.about = about
         self.handle = handle
         self.displayName = displayName
         self.adultConfirmedAt = adultConfirmedAt
@@ -56,6 +76,7 @@ public struct ProfileDraft: Hashable, Codable, Sendable {
         case displayName = "display_name"
         case adultConfirmedAt = "adult_confirmed_at"
         case consentAt = "consent_at"
+        case about
     }
 }
 
@@ -315,6 +336,8 @@ public struct VisitUpload: Identifiable, Hashable, Codable, Sendable {
     public var longitude: Double?
     /// The name the user typed for an Apple place. Never Apple's name for it.
     public var placeLabel: String?
+    /// Which friends it is for.
+    public var audience: SharedVisit.Audience
     /// A tombstone: friends' phones drop the visit, and the files are removed.
     public var isDeleted: Bool
 
@@ -325,7 +348,7 @@ public struct VisitUpload: Identifiable, Hashable, Codable, Sendable {
 
     public init(
         id: SharedVisit.ID, place: PlaceReference, visitedAt: Date, note: String = "", photoPath: String, thumbPath: String,
-        coordinate: Coordinate? = nil, placeLabel: String? = nil, isDeleted: Bool = false
+        coordinate: Coordinate? = nil, placeLabel: String? = nil, audience: SharedVisit.Audience = .friends, isDeleted: Bool = false
     ) {
         self.id = id
         self.place = place
@@ -337,7 +360,25 @@ public struct VisitUpload: Identifiable, Hashable, Codable, Sendable {
         latitude = place.provider == .apple ? coordinate?.latitude : nil
         longitude = place.provider == .apple ? coordinate?.longitude : nil
         self.placeLabel = place.provider == .apple ? placeLabel : nil
+        self.audience = audience
         self.isDeleted = isDeleted
+    }
+
+    /// The outbox keeps these as JSON. One written before there were close
+    /// friends was for all of them.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(SharedVisit.ID.self, forKey: .id)
+        place = try container.decode(PlaceReference.self, forKey: .place)
+        visitedAt = try container.decode(Date.self, forKey: .visitedAt)
+        note = try container.decode(String.self, forKey: .note)
+        photoPath = try container.decode(String.self, forKey: .photoPath)
+        thumbPath = try container.decode(String.self, forKey: .thumbPath)
+        latitude = try container.decodeIfPresent(Double.self, forKey: .latitude)
+        longitude = try container.decodeIfPresent(Double.self, forKey: .longitude)
+        placeLabel = try container.decodeIfPresent(String.self, forKey: .placeLabel)
+        audience = try container.decodeIfPresent(SharedVisit.Audience.self, forKey: .audience) ?? .friends
+        isDeleted = try container.decode(Bool.self, forKey: .isDeleted)
     }
 
     /// What is left of it once deleted: enough to find the row and its files.
@@ -362,6 +403,7 @@ public struct VisitUpload: Identifiable, Hashable, Codable, Sendable {
         case latitude = "lat"
         case longitude = "lng"
         case placeLabel = "place_label"
+        case audience
         case isDeleted = "deleted"
     }
 }
@@ -415,6 +457,13 @@ public struct ReactionChange: Hashable, Codable, Sendable {
 public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
     public typealias ID = RecordID<SharedVisit>
 
+    /// Which friends a visit is for.
+    public enum Audience: String, Codable, Sendable {
+        case friends
+        /// Only those on the user's own list. Nobody else learns that it exists.
+        case close
+    }
+
     public let id: ID
     public var userID: SocialProfile.ID
     public var placeID: SharedPlace.ID
@@ -434,6 +483,9 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
     public var updatedAt: Date
     /// Taken out of friends' sight after reports. Only its owner still gets it.
     public var isHidden: Bool
+    /// Said to its owner alone. Of a friend's visit the server never tells
+    /// who else may see it, and there is nothing here.
+    public var audience: Audience?
     public var reactions: [Reaction]
 
     public var coordinate: Coordinate? {
@@ -444,7 +496,7 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
     public init(
         id: ID, userID: SocialProfile.ID, placeID: SharedPlace.ID, visitedAt: Date, visibleAt: Date, note: String? = nil,
         photoPath: String? = nil, thumbPath: String? = nil, coordinate: Coordinate? = nil, placeLabel: String? = nil, updatedAt: Date,
-        isHidden: Bool = false, reactions: [Reaction] = []
+        isHidden: Bool = false, audience: Audience? = nil, reactions: [Reaction] = []
     ) {
         self.id = id
         self.userID = userID
@@ -459,6 +511,7 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
         self.placeLabel = placeLabel
         self.updatedAt = updatedAt
         self.isHidden = isHidden
+        self.audience = audience
         self.reactions = reactions
     }
 
@@ -476,7 +529,7 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
         case placeLabel = "place_label"
         case updatedAt = "updated_at"
         case isHidden = "hidden"
-        case reactions
+        case audience, reactions
     }
 }
 
@@ -547,6 +600,17 @@ public struct PushRegistration: Hashable, Codable, Sendable {
     public enum Environment: String, Codable, Sendable {
         case sandbox
         case production
+
+        /// Which of Apple's two push services this build's tokens are for.
+        ///
+        /// - Parameter provision: The `embedded.mobileprovision` inside the
+        ///   app. A build from the App Store has none, and is production.
+        public init(provision: Data?) {
+            guard let provision else { self = .production; return }
+            // A signed envelope around a property list, whose text stands in it as it is.
+            let text = String(decoding: provision, as: UTF8.self)
+            self = text.firstMatch(of: /<key>aps-environment<\/key>\s*<string>development<\/string>/) != nil ? .sandbox : .production
+        }
     }
 
     /// The app's own identifier for this install, 8 to 64 letters, digits and hyphens.
@@ -602,6 +666,11 @@ public struct SocialChanges: Hashable, Codable, Sendable {
     /// Whole lists each time, not changes: someone missing is no longer there.
     public var profiles: [SocialProfile]
     public var friendships: [Friendship]
+    /// Who is on the user's own list of close friends. Nobody else gets this,
+    /// and no answer says that the user is on somebody's.
+    public var closeFriends: [SocialProfile.ID]
+    /// The moderator has stopped this account. Said to the user alone.
+    public var isSuspended: Bool
     /// For the next call. `nil` while there has never been anything to read.
     public var nextCursor: SocialCursor?
     public var hasMore: Bool
@@ -609,13 +678,15 @@ public struct SocialChanges: Hashable, Codable, Sendable {
 
     public init(
         visits: [SharedVisit] = [], tombstones: [Tombstone] = [], places: [SharedPlace] = [], profiles: [SocialProfile] = [],
-        friendships: [Friendship] = [], nextCursor: SocialCursor? = nil, hasMore: Bool = false, serverTime: Date
+        friendships: [Friendship] = [], closeFriends: [SocialProfile.ID] = [], isSuspended: Bool = false, nextCursor: SocialCursor? = nil, hasMore: Bool = false, serverTime: Date
     ) {
         self.visits = visits
         self.tombstones = tombstones
         self.places = places
         self.profiles = profiles
         self.friendships = friendships
+        self.closeFriends = closeFriends
+        self.isSuspended = isSuspended
         self.nextCursor = nextCursor
         self.hasMore = hasMore
         self.serverTime = serverTime
@@ -623,6 +694,8 @@ public struct SocialChanges: Hashable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case visits, tombstones, places, profiles, friendships
+        case closeFriends = "close_friends"
+        case isSuspended = "suspended"
         case nextCursor = "next_cursor"
         case hasMore = "has_more"
         case serverTime = "server_time"

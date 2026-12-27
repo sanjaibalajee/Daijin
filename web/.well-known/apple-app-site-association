@@ -1,0 +1,13 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["[TEAM ID].[BUNDLE ID]"],
+        "components": [
+          { "/": "/add/*", "?": { "?*": "?*" }, "exclude": true },
+          { "/": "/add/*", "comment": "An invitation: https://<host>/add/<handle>" }
+        ]
+      }
+    ]
+  }
+}

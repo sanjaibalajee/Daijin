@@ -69,4 +69,31 @@ struct PickPlanTests {
         #expect(FriendInvite(url)?.handle == handle)
         if let handle { #expect(FriendInvite(try #require(FriendInvite(handle: handle)).url)?.handle == handle) }
     }
+
+    @Test("A web invitation is one path on the owner's own host, and nothing else on it or on any other", arguments: [
+        ("https://daijin.example/add/asha", "asha"), ("HTTPS://Daijin.Example/add/Asha_9", "asha_9"), ("https://daijin.example/add/asha/", "asha"),
+        ("https://other.example/add/asha", nil), ("https://www.daijin.example/add/asha", nil), ("https://daijin.example.evil.example/add/asha", nil),
+        ("https://daijin.example/add/asha/more", nil), ("https://daijin.example/asha", nil), ("https://daijin.example/add", nil),
+        ("https://daijin.example/remove/asha", nil), ("https://daijin.example/add/asha?next=x", nil), ("https://daijin.example/add/asha#x", nil),
+        ("https://daijin.example/add/ab", nil), ("https://daijin.example/add/a%20sha", nil), ("https://daijin.example/add/as%2Fha", nil),
+        ("https://someone@daijin.example/add/asha", nil), ("https://daijin.example:8443/add/asha", nil), ("http://daijin.example/add/asha", nil),
+    ])
+    func webInvites(text: String, handle: String?) throws {
+        let url = try #require(URL(string: text))
+        #expect(FriendInvite(url, host: "daijin.example")?.handle == handle)
+        // A build without a page takes none of them.
+        #expect(FriendInvite(url) == nil && FriendInvite(url, host: "") == nil)
+    }
+
+    @Test("The link in an invitation is there only with a host that is one")
+    func webInviteLink() throws {
+        let invite = try #require(FriendInvite(handle: "asha_9"))
+        let link = try #require(invite.webURL(host: " Daijin.Example "))
+        #expect(link.absoluteString == "https://daijin.example/add/asha_9" && FriendInvite(link, host: "daijin.example")?.handle == "asha_9")
+        for host in [nil, "", "daijin", "https://daijin.example", "daijin.example/add", "daijin.example:80", "a b.example", "$(DAIJIN_INVITE_HOST)"] {
+            #expect(invite.webURL(host: host) == nil, "\(host ?? "none")")
+        }
+        // The code itself is as it was.
+        #expect(FriendInvite(invite.url, host: "daijin.example")?.handle == "asha_9")
+    }
 }

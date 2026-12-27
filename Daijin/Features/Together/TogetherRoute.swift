@@ -8,7 +8,8 @@ enum TogetherRoute: Hashable, Identifiable {
     /// Making a plan, or changing one.
     case newPlan(PlanStart)
     case note(LeftNote.ID)
-    case newNote(TogetherPlace)
+    /// Leaving one, for a friend already chosen when it starts on their page.
+    case newNote(TogetherPlace, for: SocialProfile.ID? = nil)
     /// What was said about a visit. Under the user's own it is one thread for each friend.
     case replies(SharedVisit.ID, with: SocialProfile?)
     /// Choosing the user's own four.
@@ -70,7 +71,7 @@ private struct TogetherSheet: View {
             case .plan(let id): PlanPage(id: id)
             case .newPlan(let start): PlanFlow(start: start)
             case .note(let id): NotePage(id: id)
-            case .newNote(let spot): NewNotePage(spot: spot)
+            case .newNote(let spot, let friend): NewNotePage(spot: spot, chosen: friend)
             case .replies(let visit, let person): RepliesPage(visitID: visit, person: person)
             case .favourites: FavouritesEditor()
             }

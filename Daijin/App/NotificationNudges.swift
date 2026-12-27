@@ -33,6 +33,7 @@ struct NotificationDues: DueDelivery {
     func replace(with notices: [DueNotice], calendar: Calendar) async {
         center.removePendingNotificationRequests(withIdentifiers: Self.identifiers)
         for (identifier, notice) in zip(Self.identifiers, notices) {
+            guard let date = QuietHours.moved(notice.date, calendar: calendar) else { continue }
             let content = UNMutableNotificationContent()
             content.title = "Daijin"
             // Asks rather than claims: the payment may not have reached Daijin yet.
@@ -42,7 +43,7 @@ struct NotificationDues: DueDelivery {
             default: "A card bill is due in \(notice.daysLeft) days."
             }
             content.sound = .default
-            var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: notice.date)
+            var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
             parts.timeZone = calendar.timeZone
             try? await center.add(UNNotificationRequest(
                 identifier: identifier, content: content, trigger: trigger(parts, isFirst: identifier == Self.identifiers.first)
@@ -64,7 +65,8 @@ struct NotificationNudges: NudgeDelivery {
 
     func replace(with dates: [Date], calendar: Calendar) async {
         center.removePendingNotificationRequests(withIdentifiers: Self.identifiers)
-        for (identifier, date) in zip(Self.identifiers, dates) {
+        for (identifier, planned) in zip(Self.identifiers, dates) {
+            guard let date = QuietHours.moved(planned, calendar: calendar) else { continue }
             let content = UNMutableNotificationContent()
             // Seen by anyone near a locked iPhone, so it says nothing about money.
             content.title = "Daijin"
@@ -102,13 +104,15 @@ struct NotificationPlans: PlanDelivery {
     func replace(with reminders: [PlanReminder], calendar: Calendar) async {
         center.removePendingNotificationRequests(withIdentifiers: Self.identifiers)
         for (identifier, reminder) in zip(Self.identifiers, reminders) {
+            // After the quiet hours it may be too late to be of any use.
+            guard let date = QuietHours.moved(reminder.date, calendar: calendar), date < reminder.date + PlanReminder.lead else { continue }
             let content = UNMutableNotificationContent()
             content.title = "Daijin"
             // Never where, and never with whom: anyone near the iPhone reads it.
-            content.body = "\(reminder.meal.name) is in two hours."
+            content.body = date == reminder.date ? "\(reminder.meal.name) is in two hours." : "\(reminder.meal.name) is coming up."
             content.sound = .default
             content.userInfo = [Self.planKey: reminder.id.rawValue]
-            var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.date)
+            var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
             parts.timeZone = calendar.timeZone
             try? await center.add(UNNotificationRequest(
                 identifier: identifier, content: content, trigger: trigger(parts, isFirst: identifier == Self.identifiers.first)
@@ -135,6 +139,8 @@ struct NotificationCapturePrompts: CapturePrompts {
     private nonisolated static let windowKey = "window"
 
     func post(for windowID: String, until closesAt: Date) async {
+        // Later there is nothing left to photograph. The strip in the app still asks.
+        guard !QuietHours.isNow else { return }
         let content = UNMutableNotificationContent()
         // Seen by anyone near a locked iPhone: never what was paid, or where.
         content.title = "Daijin"
@@ -179,9 +185,12 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
         let windowID = NotificationCapturePrompts.windowID(in: response.notification.request.content.userInfo)
         let subject = FriendNotices.subject(in: response.notification.request.content.userInfo)
         let plan = NotificationPlans.plan(in: response.notification.request.content.userInfo)
+        let isPushed = FriendNotices.isPushed(response.notification.request.content.userInfo)
         Task { @MainActor in
             guard isTap else { return }
-            if NotificationCapturePrompts.isCapture(identifier) {
+            if isPushed {
+                app?.social.openNotice(subject)
+            } else if NotificationCapturePrompts.isCapture(identifier) {
                 // Straight to the camera, before anything else is drawn.
                 app?.capture.openFromNotice(windowID)
             } else if NotificationNudges.isNudge(identifier) {
@@ -206,6 +215,12 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        // With the app in front Friends shows it by itself, as it does with
+        // what it finds on its own.
+        guard !FriendNotices.isPushed(notification.request.content.userInfo) else {
+            Task { @MainActor in await app?.social.refresh(force: false) }
+            return completionHandler([])
+        }
         completionHandler([.banner, .list])
     }
 }

@@ -14,6 +14,9 @@ DAIJIN_APP_GROUP = group.com.sanjaibalajee.daijin
 DAIJIN_POLICY_PAGE =
 DAIJIN_TERMS_PAGE =
 DAIJIN_SUPPORT_EMAIL =
+// Where the pages of web/ are, for the link in an invitation. Without it an
+// invitation carries the code alone.
+DAIJIN_INVITE_HOST =
 #include? "Supabase.local.xcconfig"
 CODE_SIGN_ENTITLEMENTS = $(DAIJIN_ENTITLEMENTS)
 // The simulator asks no team, so the widget always works there.

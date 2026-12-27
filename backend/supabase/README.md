@@ -96,6 +96,28 @@ the rule, not a fault, so share one early and test plans, notes and favourites w
     Apple entitlement. It needs a paid Apple Developer Program team and step 2; leave it out on a free team, where
     the app still installs and everything but signing in works.
 
+### The link in an invitation
+
+Without a page of your own an invitation carries a code only Daijin reads (`daijin://add/<handle>`). With one it
+carries `https://<host>/add/<handle>`, which opens Daijin where it is installed and says how to get it where it isn't.
+What it takes, none of it needed for the rest:
+
+1. Fill in what stands in brackets in `web/` (`grep -rn '\[[A-Z]' web` lists it) and put the folder on a host with
+   https, as the root of that host. Every path under `/add/` must answer with `add/index.html`; `web/_redirects`
+   says so to the hosts that read such a file.
+2. In `web/.well-known/apple-app-site-association` write the Team ID and `com.sanjaibalajee.daijin`. It must be served
+   as `application/json`, without a redirect.
+3. On the App ID turn on **Associated Domains** (a paid membership), and add this to `Daijin/Config/Daijin.entitlements`.
+   It is left out now because a build signed without the capability would not install:
+   ```xml
+   <key>com.apple.developer.associated-domains</key>
+   <array>
+       <string>applinks:$(DAIJIN_INVITE_HOST)</string>
+   </array>
+   ```
+4. In `Supabase.local.xcconfig`: `DAIJIN_INVITE_HOST = <host>`, without `https://`. Without step 3 the link still works:
+   the page has a button that opens Daijin.
+
 Moderating: a report arrives by mail, at most one mail per reporter per day; later ones from the same person that day
 are counted in the next mail about them and are all in the `reports` table. Three different people hide a visit by
 themselves. To put it back, in the SQL editor set `visits.hidden_at` to null and the reports' `status` to `dismissed`.

@@ -12,8 +12,9 @@ struct NudgeView: View {
 
     var body: some View {
         Page {
-            Toggle("Weekly reminder", isOn: isOn)
-                .tint(Color.secondaryInk)
+            NoticeToggle("Weekly reminder", isOn: nudge.plan.nudge != nil) { isOn in
+                if isOn { await nudge.turnOn(chosen, calendar: model.calendar) } else { await nudge.turnOff(calendar: model.calendar) }
+            }
                 .disabled(nudge.isWorking)
                 .accessibilityIdentifier("nudge-toggle")
             Picker("Day", selection: $weekday) {
@@ -23,13 +24,12 @@ struct NudgeView: View {
             }
             .accessibilityIdentifier("nudge-day")
             DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
-            if nudge.isBlocked { NotificationsOff() }
+            if model.permission.isDenied { NotificationsOff() }
         }
         .navigationTitle("Weekly reminder")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: showSaved)
-        // It may have been allowed while another page was open.
-        .task { await nudge.recheck(wanting: nil, calendar: model.calendar) }
+        .followsNoticePermission()
         .task(id: chosen) {
             guard nudge.plan.nudge != nil else { return }
             // The time wheel passes many values on its way.
@@ -41,18 +41,6 @@ struct NudgeView: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             Task { await nudge.recheck(wanting: chosen, calendar: model.calendar) }
-        }
-    }
-
-    private var isOn: Binding<Bool> {
-        Binding { nudge.plan.nudge != nil } set: { isOn in
-            Task {
-                if isOn {
-                    await nudge.turnOn(chosen, calendar: model.calendar)
-                } else {
-                    await nudge.turnOff(calendar: model.calendar)
-                }
-            }
         }
     }
 

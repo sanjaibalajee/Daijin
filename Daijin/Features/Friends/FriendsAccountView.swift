@@ -18,13 +18,18 @@ struct FriendsAccountView: View {
         Page {
             Button { isEditing = true } label: { header }
                 .buttonStyle(PressableStyle())
-                .accessibilityHint("Changes your picture, name and handle")
+                .accessibilityHint("Changes your picture, name, handle and line")
                 .accessibilityIdentifier("account-edit")
+            NavigationLink(value: FriendsRoute.own) { Text("Your page").airy() }
+                .accessibilityHint("Shows your page as friends see it")
+                .accessibilityIdentifier("account-own")
             OwnFavourites()
             NavigationLink(value: FriendsRoute.shares) {
                 count("What friends see", social.me?.sharedVisitCount ?? 0)
             }
             .accessibilityIdentifier("account-shares")
+            NavigationLink(value: FriendsRoute.close) { count("Close friends", social.closeFriends.count) }
+                .accessibilityIdentifier("account-close")
             Toggle("Share visits from before I joined", isOn: Binding {
                 social.me?.sharingSince == nil
             } set: { shares in
@@ -51,11 +56,15 @@ struct FriendsAccountView: View {
             .accessibilityIdentifier("account-earlier")
             // The sample's friends do nothing while it is closed.
             if !app.isDemo {
-                Toggle("Notifications", isOn: Binding { social.notices.isOn } set: { isOn in Task { await social.notices.set(isOn) } })
-                    .tint(Color.secondaryInk)
+                NavigationLink { FriendNoticesView() } label: {
+                    HStack {
+                        Text("Notifications")
+                        Spacer(minLength: Space.medium)
+                        Text(social.notices.isOn && !app.permission.isDenied ? "On" : "Off").foregroundStyle(Color.secondaryInk)
+                    }
                     .airy()
-                    .accessibilityIdentifier("account-notices")
-                if social.notices.isBlocked { NotificationsOff() }
+                }
+                .accessibilityIdentifier("account-notices")
             }
             NavigationLink(value: FriendsRoute.agreement) { Text("What Daijin shares").airy() }
                 .accessibilityIdentifier("account-agreement")
@@ -87,8 +96,9 @@ struct FriendsAccountView: View {
         }
         .navigationTitle("Account")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $isEditing) { ProfileEditor(name: social.displayName, handle: social.handle) }
+        .sheet(isPresented: $isEditing) { ProfileEditor(name: social.displayName, handle: social.handle, about: social.me?.about ?? "") }
         .task { await social.refreshBlocked() }
+        .followsNoticePermission()
         #if DEBUG
         .task { if FriendsDebug.screen == "edit" { isEditing = true } }
         #endif
@@ -100,6 +110,7 @@ struct FriendsAccountView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.social.displayName).type(.title)
                 Text("@\(app.social.handle)").type(.sub)
+                if let about = app.social.me?.about, !about.isEmpty { Text(about).padding(.top, Space.half) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !typeSize.isAccessibilitySize { Text("Edit").foregroundStyle(Color.secondaryInk) }
@@ -131,8 +142,8 @@ private struct Airy: ViewModifier {
     }
 }
 
-/// Another name or handle.
-private struct ProfileEditor: View {
+/// Another picture, name, handle or line.
+struct ProfileEditor: View {
     @State private var form: ProfileForm
     @State private var picked: PhotosPickerItem?
     /// Chosen and looked at here. It goes to friends with Save and not before.
@@ -142,8 +153,8 @@ private struct ProfileEditor: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
 
-    init(name: String, handle: String) {
-        _form = State(initialValue: ProfileForm(name: name, handle: handle))
+    init(name: String, handle: String, about: String) {
+        _form = State(initialValue: ProfileForm(name: name, handle: handle, about: about))
     }
 
     var body: some View {
