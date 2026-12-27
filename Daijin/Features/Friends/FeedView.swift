@@ -105,7 +105,10 @@ struct FeedView: View {
     }
 
     /// A request, a plan or a note stands above the feed.
-    private var hasRowsAbove: Bool { query.isEmpty && TogetherAbove.lines(app) != .none }
+    private var hasRowsAbove: Bool {
+        let lines = TogetherAbove.lines(app)
+        return query.isEmpty && (lines.hasMore || !lines.shown.isEmpty)
+    }
 
     /// No visit to show yet.
     private var nobody: some View {
