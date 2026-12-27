@@ -32,6 +32,7 @@ struct ActivityView: View {
         .searchable(text: $filter.searchText, prompt: "Search")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { ActivityFilterMenu(filter: $filter) }
+            ToolbarItem(placement: .topBarTrailing) { AddEntryButton() }
         }
         .ledgerBottomBar()
         .task(id: LoadKey(filter: filter, revision: model.revision)) { await load() }

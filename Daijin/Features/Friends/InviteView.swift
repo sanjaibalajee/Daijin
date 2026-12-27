@@ -50,13 +50,7 @@ struct InviteCard: View {
 /// The code on a page of its own, from People.
 struct InvitePage: View {
     var body: some View {
-        ScrollView {
-            InviteCard()
-                .padding(Space.page)
-                .frame(maxWidth: .infinity)
-                .containerRelativeFrame(.vertical, alignment: .center) { height, _ in height * 0.9 }
-        }
-        .scrollBounceBehavior(.basedOnSize)
+        CenteredPage { InviteCard().padding(Space.page) }
         .background(Color.ground)
         .navigationTitle("Invite")
         .navigationBarTitleDisplayMode(.inline)

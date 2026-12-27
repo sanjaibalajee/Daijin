@@ -3,8 +3,11 @@ import MapKit
 import SwiftUI
 
 /// A place, over the map, at three heights. Low: its name, where and what it
-/// is, how often, and what was spent. Middle: photos, the last visits, "Want
-/// to go" and directions. Full: every visit.
+/// is, how often, and what was spent. Middle: "Want to go" and directions, the
+/// photos, friends, the last visits. Full: every visit.
+///
+/// The order is the same wherever there is something to show: why the cat picked
+/// it, what to do, what waits there, the photos, friends, the visits.
 ///
 /// A place the user has never been to shows its name, save and directions, and
 /// the friends who have been.
@@ -129,23 +132,24 @@ private struct PlaceCard: View {
                         .opacity(reveal)
                         .accessibilityHidden(reveal == 0)
                 }
-                if !isVisited { PlaceTogether(place: place, isClosed: isClosed).opacity(reveal).accessibilityHidden(reveal == 0) }
-                if !isVisited, !friendVisits.isEmpty {
-                    FriendPhotos(items: friendVisits)
-                        .padding(.top, Space.small)
-                        .padding(.bottom, Space.large)
-                        .opacity(reveal)
-                        .accessibilityHidden(reveal == 0)
+                if !isVisited {
+                    VStack(alignment: .leading, spacing: 0) {
+                        PlaceWaiting(place: place)
+                        if !friendVisits.isEmpty { FriendPhotos(items: friendVisits).padding(.vertical, Space.small) }
+                        PlaceBeginning(place: place, isClosed: isClosed)
+                    }
+                    .padding(.bottom, Space.medium)
+                    .opacity(reveal)
+                    .accessibilityHidden(reveal == 0)
                 }
                 if let loaded, isVisited {
-                    VStack(alignment: .leading, spacing: Space.large) {
-                        VStack(spacing: 0) {
-                            if !isClosed { actions }
-                            BothBeenHere(place: place)
-                            PlaceTogether(place: place, isClosed: isClosed)
-                        }
-                        pictures(loaded)
-                        visits(loaded)
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !isClosed { actions }
+                        PlaceWaiting(place: place).padding(.top, isClosed ? 0 : Space.small)
+                        pictures(loaded).padding(.top, Space.small)
+                        BothBeenHere(place: place).padding(.top, Space.small)
+                        PlaceBeginning(place: place, isClosed: isClosed)
+                        visits(loaded).padding(.top, Space.medium)
                     }
                     .motion(Motion.move, value: isFull)
                     .padding(.top, Space.small)
@@ -193,21 +197,26 @@ private struct PlaceCard: View {
         VStack(alignment: .leading, spacing: Space.small) {
             HStack(alignment: .top, spacing: Space.small) {
                 VStack(alignment: .leading, spacing: PlaceHeader.lead) {
-                    HStack(alignment: .firstTextBaseline, spacing: Space.small) {
-                        Text(place.name)
-                            .type(.display)
-                            // A long name gets smaller and stays on its line.
-                            .shrinksToFit(.display)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityIdentifier("place-name")
-                        // Marks beside the name, so they leave the name its room.
-                        ForEach(loaded?.page?.stamps ?? []) { StampMark(kind: $0.kind).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
+                    Text(place.name)
+                        .type(.display)
+                        // A long name gets smaller and stays on its line.
+                        .shrinksToFit(.display)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("place-name")
+                    HStack(spacing: Space.small) {
+                        // The line stays while Apple is asked, so nothing jumps when it answers.
+                        Text(whereLine.isEmpty ? " " : whereLine).type(.sub).lineLimit(1)
+                            .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.7 : 1)
+                            .accessibilityIdentifier("place-where")
+                            .accessibilityHidden(whereLine.isEmpty)
+                        // On the short line, so that the name has the long one to itself.
+                        HStack(spacing: Space.half) {
+                            ForEach(loaded?.page?.stamps ?? []) { StampMark(kind: $0.kind).dynamicTypeSize(...DynamicTypeSize.large) }
+                        }
+                        .fixedSize()
+                        // Taller than the words, they add nothing to the line: the sheet's height is worked out from the words.
+                        .frame(height: 0)
                     }
-                    // The line stays while Apple is asked, so nothing jumps when it answers.
-                    Text(whereLine.isEmpty ? " " : whereLine).type(.sub).lineLimit(1)
-                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.7 : 1)
-                        .accessibilityIdentifier("place-where")
-                        .accessibilityHidden(whereLine.isEmpty)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 0) {

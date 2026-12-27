@@ -18,15 +18,18 @@ private struct StatementPage: View {
         RecapLayout {
             if let moment {
                 MomentPhoto(moment: moment, place: headline)
-                    // As large as a photo that stands alone on the first page.
-                    .frame(width: (width * 2 + Space.half) / 3)
+                    // The page is about this one photo: as wide as the page, or as tall as the words leave it.
+                    .frame(maxWidth: width, alignment: .leading)
                     .accessibilityHidden(true)
             }
-            if let open {
-                Button(action: open) { words }.buttonStyle(PressableStyle()).accessibilityHint(hint)
-            } else {
-                words
+            Group {
+                if let open {
+                    Button(action: open) { words }.buttonStyle(PressableStyle()).accessibilityHint(hint)
+                } else {
+                    words
+                }
             }
+            .layoutPriority(1)
         }
     }
 
@@ -100,6 +103,8 @@ struct HomePage: View {
 struct BusiestPage: View {
     var months: [RecapYear.Month]
     var busiest: Int
+    /// Of the tallest bar.
+    var height: CGFloat
     @State private var picked: Int?
 
     var body: some View {
@@ -114,7 +119,7 @@ struct BusiestPage: View {
             .accessibilityLabel("Busiest month, \(months[busiest].name), \(RecapMonth.count(months[busiest].visitCount, "visit"))")
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("recap-busiest")
-            MonthBars(months: months, inFront: shown.id) { picked = $0 }
+            MonthBars(months: months, inFront: shown.id, height: height) { picked = $0 }
                 .padding(.trailing, Space.row)
         }
         .sensoryFeedback(Haptic.selection, trigger: picked) { _, now in now != nil }
@@ -125,10 +130,9 @@ struct BusiestPage: View {
 private struct MonthBars: View {
     var months: [RecapYear.Month]
     var inFront: Int
+    var height: CGFloat
     var pick: (Int?) -> Void
     @State private var width: CGFloat = 0
-
-    private static let height: CGFloat = 180
 
     var body: some View {
         let most = max(months.map(\.visitCount).max() ?? 1, 1)
@@ -138,7 +142,7 @@ private struct MonthBars: View {
                     UnevenRoundedRectangle(topLeadingRadius: Radius.bar, topTrailingRadius: Radius.bar, style: .continuous)
                         .fill(month.id == inFront ? Color.primary : Color.secondaryInk.opacity(0.35))
                         // An empty month is a line on the ground, not a gap.
-                        .frame(height: max(2, Self.height * CGFloat(month.visitCount) / CGFloat(most)))
+                        .frame(height: max(2, height * CGFloat(month.visitCount) / CGFloat(most)))
                     Text(month.letter)
                         .type(.stamp)
                         .foregroundStyle(month.id == inFront ? Color.primary : Color.secondaryInk)
@@ -149,7 +153,7 @@ private struct MonthBars: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .frame(minHeight: Self.height, alignment: .bottom)
+        .frame(minHeight: height, alignment: .bottom)
         .motion(Motion.quick, value: inFront)
         .contentShape(.rect)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -174,7 +178,7 @@ struct DishPage: View {
 
     var body: some View {
         RecapLayout {
-            if !typeSize.isAccessibilitySize { CatMotion(.sipCoffee).frame(maxWidth: 180) }
+            if !typeSize.isAccessibilitySize { CatMotion(.sipCoffee).frame(maxWidth: 280) }
             VStack(alignment: .leading, spacing: Space.half) {
                 Text("Had most").type(.title)
                 RecapHeadline(text: dish.name.prefix(1).uppercased() + dish.name.dropFirst())
@@ -223,7 +227,7 @@ struct TogetherPage: View {
 
     var body: some View {
         RecapLayout {
-            if !typeSize.isAccessibilitySize { CatView(pose: .friendsTwo).frame(maxWidth: 240) }
+            if !typeSize.isAccessibilitySize { CatView(pose: .friendsTwo).frame(maxWidth: 320) }
             VStack(alignment: .leading, spacing: Space.half) {
                 Text("Most often there too").type(.title)
                 RecapHeadline(text: companion.name)

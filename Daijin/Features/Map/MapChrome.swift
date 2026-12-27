@@ -39,7 +39,7 @@ struct MapChrome: View {
         GlassGroup {
             HStack(spacing: Space.small) {
                 cityMenu
-                Spacer(minLength: Space.small)
+                Spacer(minLength: 0)
                 GlassCircle("Search", symbol: "magnifyingglass") { map.open(.search) }
                     .isOrigin(.search)
                     .accessibilityIdentifier("map-search")
@@ -70,8 +70,8 @@ struct MapChrome: View {
                 Image(systemName: "chevron.down").font(TextRole.stamp.font).foregroundStyle(Color.secondaryInk)
             }
             .lineLimit(1)
-            // Never cut short.
-            .fixedSize()
+            // Never cut short, and on the narrowest iPhone never over the buttons beside it.
+            .minimumScaleFactor(0.75)
             .padding(.horizontal, Space.medium)
             .frame(minHeight: Row.target)
             .contentShape(.capsule)

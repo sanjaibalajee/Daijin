@@ -31,7 +31,7 @@ struct ReviewView: View {
         }
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
-        .ledgerBottomBar(showsAdd: false)
+        .ledgerBottomBar()
         .sheet(isPresented: $isSettlingPeople) { PeopleDecisionSheet() }
         .sheet(item: $deciding) { item in
             switch item {

@@ -20,7 +20,7 @@ struct FavouritesStrip: View {
                 Button { if !app.showOnMap(shared) { spotShown = shared } } label: {
                     VStack(alignment: .leading, spacing: Space.half) {
                         PlaceFace(moment: moment(spot), facts: facts)
-                        Text(facts.name).type(.sub).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
+                        Text(facts.name).type(.sub).foregroundStyle(.primary).lineLimit(3).multilineTextAlignment(.leading)
                     }
                 }
                 .buttonStyle(PressableStyle())

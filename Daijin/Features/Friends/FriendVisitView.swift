@@ -1,8 +1,9 @@
 import DaijinCore
 import SwiftUI
 
-/// One visit of a friend: who, the photo, then place and time, then what they
-/// had and where. The paw sits beside the lines, never on the photo.
+/// One visit of a friend: who and when, the photo, then the place, and what they
+/// had and where. The paw sits beside the lines, never on the photo. With three
+/// things to do there, the time would leave a place's name half a line.
 struct FriendVisitView: View {
     var item: FeedItem
     var photos: Namespace.ID
@@ -15,17 +16,19 @@ struct FriendVisitView: View {
 
     var body: some View {
         let spot = SharedSpot(item)
-        let facts = app.social.facts(spot)
+        let facts = app.social.facts(spot), time = app.friendlyTime(item.visit.visitedAt)
         VStack(alignment: .leading, spacing: Space.small) {
             HStack(spacing: Space.small) {
                 Button(action: openAuthor) {
                     HStack(spacing: Space.row) {
-                        PersonMark(item.author.displayName, picture: item.author.avatarPath)
-                        Text(item.author.displayName).fontWeight(.semibold).multilineTextAlignment(.leading)
+                        PersonMark(item.author.displayName, picture: item.author.avatarPath, side: 36)
+                        WhoAndWhen(name: item.author.displayName, time: time)
                     }
                     .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
                 }
                 .buttonStyle(PressableStyle())
+                // The time is said with the visit.
+                .accessibilityLabel(item.author.displayName)
                 .accessibilityHint("Opens their page")
                 .accessibilityIdentifier("visit-author")
                 PersonMenu(profile: item.author, visit: item.visit, spot: TogetherPlace(item))
@@ -41,9 +44,10 @@ struct FriendVisitView: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small)) : AnyLayout(HStackLayout(alignment: .top, spacing: Space.small))
             line {
                 Button { if !app.showOnMap(spot) { spotShown = spot } } label: {
-                    VisitLines(name: facts.name, time: app.friendlyTime(item.visit.visitedAt), detail: [item.visit.note, facts.area])
+                    VisitLines(name: facts.name, detail: [item.visit.note, facts.area])
                 }
                 .buttonStyle(PressableStyle())
+                .accessibilityValue(time)
                 .accessibilityHint("Shows the place on the map")
                 .accessibilityIdentifier("friend-visit")
                 VisitActions(item: item, place: facts.name)
@@ -57,23 +61,34 @@ struct FriendVisitView: View {
     }
 }
 
-/// The two lines under a photo. Time sits at the end of the first, or on a line
-/// of its own when the text is large.
-struct VisitLines: View {
+/// Whose photo comes next, and when it was.
+struct WhoAndWhen: View {
     var name: String
     var time: String
-    /// What was had, and the area. There is no third thing.
-    var detail: [String?]
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let line = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
-            line {
-                Text(name).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading)
-                Text(time).type(.sub).fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+            Text(name).fontWeight(.semibold)
+            Text(time).type(.sub).contentTransition(.opacity)
+        }
+        .multilineTextAlignment(.leading)
+    }
+}
+
+/// The two lines under a photo. A time sits at the end of the first, or on a
+/// line of its own where it doesn't fit there.
+struct VisitLines: View {
+    var name: String
+    /// Left out where it stands above the photo.
+    var time: String?
+    /// What was had, and the area. There is no third thing.
+    var detail: [String?]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            NameThenTime {
+                Text(name).fontWeight(.semibold)
+                if let time { Text(time).type(.sub) }
             }
             Facts(detail).type(.sub)
         }

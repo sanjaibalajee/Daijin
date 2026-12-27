@@ -10,18 +10,9 @@ struct VisitCaption: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            let line = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
-            line {
-                Text(row.placeName)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.primary)
-                    // As many lines as the name needs, however large the text.
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // Beside the name it keeps its line. Under it, large, it may take two.
-                Text(row.visit.startedAt.stamp).type(.sub).fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+            NameThenTime {
+                Text(row.placeName).fontWeight(.semibold).foregroundStyle(.primary)
+                Text(row.visit.startedAt.stamp).type(.sub)
             }
             if let detail { detail.type(.sub).monospacedDigit() }
         }

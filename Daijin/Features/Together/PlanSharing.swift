@@ -158,6 +158,9 @@ struct SharePlanView: View {
                             .prominentAction()
                             .buttonBorderShape(.capsule)
                             .accessibilityIdentifier("plan-send-picture")
+                    } else if !hasFailed {
+                        // Keeps the picture where it will be once the button is there.
+                        WideLabel("Share").hidden().accessibilityHidden(true)
                     }
                     ShareLink(item: invitation.text) {
                         Text("Send as text").frame(maxWidth: .infinity, minHeight: Row.target).contentShape(.rect)

@@ -31,7 +31,7 @@ struct EntryDetailView: View {
                     .accessibilityIdentifier("edit-entry")
             }
         }
-        .ledgerBottomBar(showsAdd: false)
+        .ledgerBottomBar()
         .task(id: model.revision) { await load() }
         .sheet(isPresented: $isEditing) {
             if let detail { EntryEditor(mode: .edit(detail.row)) }

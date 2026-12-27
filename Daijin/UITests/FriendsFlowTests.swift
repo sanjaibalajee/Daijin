@@ -394,6 +394,8 @@ final class FriendsFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["place-visits"].waitForExistence(timeout: 90))
         app.staticTexts["place-name"].press(forDuration: 0.1, thenDragTo: app.buttons["map-search"])
         expect(both, "label CONTAINS 'You and Asha have both been here'")
+        // Under the photos, which come first.
+        reach(both)
         XCTAssertTrue(both.isHittable)
         capture("place-friends")
         let visit = app.buttons.matching(identifier: "place-visit").firstMatch

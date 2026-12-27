@@ -27,7 +27,7 @@ struct TogetherRow: View {
                         .multilineTextAlignment(.leading)
                         .contentTransition(.opacity)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if let state { Text(state).type(.sub) }
+                    if let state { Text(state).type(.sub).fixedSize() }
                 }
                 if isNew { NewDot() }
                 Image(systemName: "chevron.right")
@@ -73,11 +73,15 @@ extension PlanStart {
     init(_ want: SharedWant) { self.init(friends: want.friends.map(\.id), spots: [TogetherPlace(want.place)]) }
 }
 
-/// What stands above the feed: three quiet rows at most, and the way to the rest.
+/// What stands above the feed: two quiet rows at most, so the first photo is on
+/// the screen. What waits for an answer is always the first, and the second is
+/// the way to the rest once there is more.
 struct TogetherAbove: View {
     @Binding var path: [FriendsRoute]
     @Binding var page: TogetherRoute?
     @Environment(AppModel.self) private var app
+
+    private static let most = 2
 
     /// Also asked by the feed, which keeps no gap where there is nothing.
     static func lines(_ app: AppModel) -> TogetherLines {
@@ -89,21 +93,28 @@ struct TogetherAbove: View {
 
     var body: some View {
         let lines = Self.lines(app)
+        let hasAll = lines.hasMore || lines.shown.count > Self.most
+        let shown = hasAll ? Array(lines.shown.prefix(Self.most - 1)) : lines.shown
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(lines.shown) { row($0).fades() }
-            if lines.hasMore {
+            ForEach(shown) { row($0).fades() }
+            if hasAll {
+                let isNew = lines.shown.dropFirst(shown.count).contains(where: \.isWaiting)
                 Button { path.append(.together) } label: {
-                    Text("All")
-                        .foregroundStyle(Color.secondaryInk)
-                        .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
-                        .contentShape(.rect)
+                    HStack(spacing: Space.row) {
+                        Text("Plans and notes").frame(maxWidth: .infinity, alignment: .leading)
+                        if isNew { NewDot() }
+                        Image(systemName: "chevron.right").font(TextRole.stamp.font).accessibilityHidden(true)
+                    }
+                    .foregroundStyle(Color.secondaryInk)
+                    .frame(minHeight: Row.target)
+                    .contentShape(.rect)
                 }
                 .buttonStyle(PressableStyle())
-                .accessibilityLabel("All plans and notes")
+                .accessibilityLabel(isNew ? "All plans and notes, New" : "All plans and notes")
                 .accessibilityIdentifier("feed-together")
             }
         }
-        .motion(Motion.move, value: lines.shown.map(\.id))
+        .motion(Motion.move, value: shown.map(\.id))
         .task(id: app.social.revision) {
             for line in lines.shown { await app.social.lookUp(line.spot?.applePlaceID) }
         }
@@ -134,6 +145,16 @@ extension TogetherLines {
 }
 
 private extension TogetherLine {
+    /// Somebody asked for an answer, or a note opened. Behind "Plans and notes" a dot says so.
+    var isWaiting: Bool {
+        switch self {
+        case .request: true
+        case .plan(let plan): plan.needsAnswer
+        case .note(let note): note.state == .opened
+        case .want: false
+        }
+    }
+
     /// Where it is about, when Apple has to be asked for the name.
     var spot: TogetherPlace? {
         switch self {

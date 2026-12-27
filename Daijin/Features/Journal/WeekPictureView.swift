@@ -9,6 +9,8 @@ struct WeekPictureView: View {
     @Environment(AppModel.self) private var app
     @State private var chosen: Set<Visit.ID> = []
     @State private var made: VisitPictureCard.Made?
+    /// The last picture's shape, kept while the next is drawn, so the switches under it stay put.
+    @State private var shape: CGFloat = 0.8
     @State private var hasFailed = false
     @State private var isSaving = false
     @State private var isSaved = false
@@ -54,7 +56,7 @@ struct WeekPictureView: View {
                 .accessibilityIdentifier("week-picture-failed")
         } else {
             Group {
-                if let made { Image(uiImage: made.image).resizable().scaledToFit().fades() } else { Color.surfaceRaised.aspectRatio(0.8, contentMode: .fit) }
+                if let made { Image(uiImage: made.image).resizable().scaledToFit().fades() } else { Color.surfaceRaised.aspectRatio(shape, contentMode: .fit) }
             }
             .clipShape(.rect(cornerRadius: Radius.photo, style: .continuous))
             // The picture is white. On a white page a hairline says where it ends.
@@ -90,14 +92,19 @@ struct WeekPictureView: View {
 
     @ViewBuilder
     private var actions: some View {
-        if let made, !content.photos.isEmpty {
+        if !content.photos.isEmpty, !hasFailed {
             VStack(spacing: Space.half) {
-                ShareLink(item: made.file, preview: SharePreview("Your week", image: Image(uiImage: made.image))) { WideLabel("Share") }
-                    .prominentAction()
-                    .buttonBorderShape(.capsule)
-                    .accessibilityIdentifier("week-share")
-                QuietButton(isSaved ? "Saved to Photos" : "Save to Photos") { save(made.file) }
-                    .disabled(isSaving || isSaved)
+                if let made {
+                    ShareLink(item: made.file, preview: SharePreview("Your week", image: Image(uiImage: made.image))) { WideLabel("Share") }
+                        .prominentAction()
+                        .buttonBorderShape(.capsule)
+                        .accessibilityIdentifier("week-share")
+                } else {
+                    // Keeps the bar as tall as it will be.
+                    WideLabel("Share").hidden().accessibilityHidden(true)
+                }
+                QuietButton(isSaved ? "Saved to Photos" : "Save to Photos") { if let made { save(made.file) } }
+                    .disabled(made == nil || isSaving || isSaved)
                     .accessibilityIdentifier("week-save")
             }
         }
@@ -111,6 +118,7 @@ struct WeekPictureView: View {
         guard !content.photos.isEmpty else { return }
         let picture = await WeekPoster.render(content, moments: app.moments, into: folder)
         guard !Task.isCancelled else { return }
+        if let size = picture?.image.size, size.height > 0 { shape = size.width / size.height }
         withAnimation(Motion.fade) { made = picture }
         hasFailed = picture == nil
     }

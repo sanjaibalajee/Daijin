@@ -124,10 +124,7 @@ struct LookStage: View {
     /// the amount last.
     private func known(_ place: Place) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            let line = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
-            line {
+            NameThenTime {
                 Button { session.isSearching = true } label: {
                     HStack(alignment: .firstTextBaseline, spacing: Space.half) {
                         Text(place.name).fontWeight(.semibold).foregroundStyle(.white).multilineTextAlignment(.leading)
@@ -139,9 +136,8 @@ struct LookStage: View {
                 .accessibilityLabel(place.name)
                 .accessibilityHint("Changes the place")
                 .accessibilityIdentifier("look-place")
-                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 if let time = session.takenAt {
-                    Text(time.formatted(date: .omitted, time: .shortened)).type(.sub).fixedSize()
+                    Text(time.formatted(date: .omitted, time: .shortened)).type(.sub)
                 }
             }
             Facts([place.neighbourhood, session.amount]).type(.sub).accessibilityIdentifier("look-facts")

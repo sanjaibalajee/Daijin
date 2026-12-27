@@ -88,7 +88,7 @@ struct NeighbourhoodsView: View {
         .accessibilityIdentifier("areas-city")
     }
 
-    /// A link in a list brings the system's own arrow.
+    /// Without the list's arrow: beside a name with a bar under it, it stood level with neither.
     private func row(_ area: Neighbourhood, @ViewBuilder label: () -> some View) -> some View {
         NavigationLink {
             NeighbourhoodPage(area: AreaRef(city: area.city, name: area.name)) { id in
@@ -98,6 +98,7 @@ struct NeighbourhoodsView: View {
         } label: {
             label()
         }
+        .navigationLinkIndicatorVisibility(.hidden)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Shows the neighbourhood")
         .accessibilityIdentifier(area.visitedCount > 0 ? "area-seen" : "area-new")

@@ -205,9 +205,11 @@ struct CostPage: View {
     /// What it is the cost of.
     var title: String
     var spent: SpendingTotal
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         RecapLayout {
+            if !typeSize.isAccessibilitySize { CatView(pose: .receipt).frame(maxWidth: 240) }
             VStack(alignment: .leading, spacing: Space.half) {
                 Text(title).type(.title)
                 // A total: it stands there and never counts up.

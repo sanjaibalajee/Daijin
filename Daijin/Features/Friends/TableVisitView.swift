@@ -25,7 +25,7 @@ struct TableVisitView: View {
         let spot = SharedSpot(group.items[0]), facts = app.social.facts(spot)
         VStack(alignment: .leading, spacing: Space.small) {
             HStack(spacing: Space.small) {
-                header
+                header(app.friendlyTime(front.visit.visitedAt))
                 if !app.social.isMine(front) { PersonMenu(profile: front.author, visit: front.visit, spot: TogetherPlace(front)) }
             }
             .frame(minHeight: Row.target)
@@ -59,16 +59,17 @@ struct TableVisitView: View {
     }
 
     @ViewBuilder
-    private var header: some View {
+    private func header(_ time: String) -> some View {
         let label = HStack(spacing: Space.row) {
-            PersonMarks(friends, side: 32)
-            Text(names).fontWeight(.semibold).multilineTextAlignment(.leading)
+            PersonMarks(friends, side: 36)
+            WhoAndWhen(name: names, time: time)
         }
         .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
         .contentShape(.rect)
         if friends.count == 1, let friend = friends.first {
             Button { openPerson(friend) } label: { label }
                 .buttonStyle(PressableStyle())
+                .accessibilityLabel(names)
                 .accessibilityHint("Opens their page")
                 .accessibilityIdentifier("table-people")
         } else {
@@ -119,11 +120,12 @@ struct TableVisitView: View {
         return line {
             Button { if !app.showOnMap(spot) { spotShown = spot } } label: {
                 VisitLines(
-                    name: facts.name, time: app.friendlyTime(item.visit.visitedAt),
+                    name: facts.name,
                     detail: [app.social.isMine(item) ? "You" : item.author.firstName, item.visit.note, facts.area]
                 )
             }
             .buttonStyle(PressableStyle())
+            .accessibilityValue(app.friendlyTime(item.visit.visitedAt))
             .accessibilityHint("Shows the place on the map")
             .accessibilityIdentifier("friend-visit")
             // Nobody leaves a paw on their own visit.

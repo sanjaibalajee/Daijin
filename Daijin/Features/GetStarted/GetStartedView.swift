@@ -19,7 +19,7 @@ struct GetStartedView: View {
     }
 
     private var welcome: some View {
-        ScrollView {
+        CenteredPage {
             VStack(spacing: Space.large) {
                 CatView(pose: .welcome).frame(maxWidth: 320)
                 Text("A map of where you eat")
@@ -27,10 +27,7 @@ struct GetStartedView: View {
                     .multilineTextAlignment(.center)
             }
             .padding(Space.page)
-            .frame(maxWidth: .infinity)
-            .containerRelativeFrame(.vertical, alignment: .center) { height, _ in height * 0.9 }
         }
-        .scrollBounceBehavior(.basedOnSize)
         .background(Color.ground)
         .bottomAction {
             VStack(spacing: Space.small) {

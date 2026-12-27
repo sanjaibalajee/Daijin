@@ -39,7 +39,7 @@ struct CategoriesView: View {
             }
             .presentsProblems()
         }
-        .ledgerBottomBar(showsAdd: false)
+        .ledgerBottomBar()
         .task(id: model.revision) { report = await model.loadReport(for: period) }
     }
 }
@@ -258,7 +258,7 @@ struct HistoryView: View {
         .background(Color.ground)
         .navigationTitle(period.unit == .month ? "Months" : "Weeks")
         .navigationBarTitleDisplayMode(.inline)
-        .ledgerBottomBar(showsAdd: false)
+        .ledgerBottomBar()
         .task(id: model.revision) { await load() }
     }
 
@@ -316,7 +316,7 @@ struct MerchantsView: View {
         .fadesIn(once: report != nil)
         .navigationTitle("Merchants, \(period.title)")
         .navigationBarTitleDisplayMode(.inline)
-        .ledgerBottomBar(showsAdd: false)
+        .ledgerBottomBar()
         .task(id: model.revision) { report = await model.loadReport(for: period) }
     }
 
