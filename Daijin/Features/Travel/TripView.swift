@@ -216,7 +216,7 @@ struct TripView: View {
     private func load() async {
         guard let journal = app.journal, let ledger = app.store else { return }
         do {
-            let trips = try await app.travels().trips
+            let travels = try await app.travels(), trips = travels.trips
             // Since the page was opened an earlier visit may have become the first.
             let known = loaded?.story.map { Set($0.trip.stops.map(\.id)) } ?? []
             let trip = trips.first { $0.id == id } ?? trips.first { $0.stops.contains { $0.id == id || known.contains($0.id) } }
@@ -229,7 +229,8 @@ struct TripView: View {
             let isFirst = loaded == nil
             withAnimation(isFirst ? nil : Motion.gentle(Motion.move)) { loaded = next }
             guard let story = next.story else { return }
-            if !story.look.isSeen, story.trip.isOver(on: app.now) { await app.sawTrip(story.trip) }
+            // Only the one the Journal offers. An older one needn't be written down.
+            if !story.look.isSeen, travels.justBack(on: app.now)?.id == story.id { await app.sawTrip(story.trip) }
             #if DEBUG
             if isFirst {
                 switch TravelDebug.takesSheet() {

@@ -157,7 +157,8 @@ struct TripSpread: View {
 /// two thirds, two side by side, or a large one with two beside it that end where it ends.
 struct PhotoSpread: Layout {
     var isMirrored = false
-    var gutter = Space.small
+    /// `Space.small`, which a layout, laid out off the main actor, can't ask for.
+    var gutter: CGFloat = 8
 
     static let most = 3
 
