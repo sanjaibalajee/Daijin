@@ -57,8 +57,8 @@ struct RestoreView: View {
         case .working: waiting("Bringing it back")
         case .password: asking
         case .contents(let backup): showing(backup)
-        case .done(let outcome): note(Self.words(for: outcome), .love).accessibilityIdentifier("restore-done")
-        case .failed(let message): note(message, .confused).accessibilityIdentifier("restore-failed")
+        case .done(let outcome): note(Self.words(for: outcome)) { CatMotion(.jump) }.accessibilityIdentifier("restore-done")
+        case .failed(let message): note(message, .sad).accessibilityIdentifier("restore-failed")
         }
     }
 
@@ -73,8 +73,10 @@ struct RestoreView: View {
     }
 
     /// Scrolls, for a long line at the largest sizes.
-    private func note(_ words: String, _ art: CatArt) -> some View {
-        ScrollView { CatNote(words, art).padding(.vertical, Space.extraLarge).frame(maxWidth: .infinity) }
+    private func note(_ words: String, _ art: CatArt) -> some View { note(words) { CatView(pose: art) } }
+
+    private func note(_ words: String, @ViewBuilder art: () -> some View) -> some View {
+        ScrollView { CatNote(line: words, art: art).padding(.vertical, Space.extraLarge).frame(maxWidth: .infinity) }
             .scrollBounceBehavior(.basedOnSize)
             .defaultScrollAnchor(.center, for: .alignment)
     }

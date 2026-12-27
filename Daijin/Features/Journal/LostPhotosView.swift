@@ -27,7 +27,7 @@ struct LostPhotosView: View {
         .background(Color.ground)
         .overlay {
             if rows?.isEmpty == true {
-                CatNote("Every photo has its place", .stretch).accessibilityIdentifier("lost-empty")
+                CatNote("Every photo has its place", .happy).accessibilityIdentifier("lost-empty")
             }
         }
         .navigationTitle("Without a place")

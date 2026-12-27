@@ -83,7 +83,7 @@ struct GuideView: View {
     private var picture: some View {
         if let failure {
             VStack(spacing: Space.medium) {
-                CatNote(failure, .confused).accessibilityIdentifier("guide-failed")
+                CatNote(failure, .tornPhoto).accessibilityIdentifier("guide-failed")
                 Button("Try again") {
                     self.failure = nil
                     tries += 1

@@ -25,7 +25,7 @@ struct NewNotePage: View {
         let facts = app.social.facts(SharedSpot(spot))
         ZStack {
             if isLeft {
-                CatPage(line: "It’s there for \(friend?.firstName ?? "them")", pose: .letter) {
+                CatPage(line: "It’s there for \(friend?.firstName ?? "them")", pose: .love) {
                     WideButton("Done") { dismiss() }.accessibilityIdentifier("note-done")
                 }
                 // A page of its own, so its name doesn't replace the button's.
@@ -195,9 +195,11 @@ struct NotePage: View {
                         // Up out of the envelope the cat holds.
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.1, anchor: .bottom).combined(with: .opacity))
                 }
-                let pose: CatArt = note.isMine || !isOpen(note) ? .letter : .love
+                let isRead = !note.isMine && isOpen(note)
                 // Large words need the room.
-                if !isOpen(note) || !typeSize.isAccessibilitySize { CatView(pose: pose).frame(width: 200).id(pose).fades() }
+                if !isOpen(note) || !typeSize.isAccessibilitySize {
+                    Group { if isRead { CatMotion(.heart) } else { CatView(pose: .letter) } }.frame(width: 200).id(isRead).fades()
+                }
                 about(note)
             }
             .padding(.horizontal, Space.page)

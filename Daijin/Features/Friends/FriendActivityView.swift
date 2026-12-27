@@ -27,7 +27,7 @@ struct FriendActivityView: View {
         }
         .overlay {
             if all.isEmpty {
-                CatNote("Nothing yet", .letter)
+                CatNote("Nothing yet", .napping)
                 .accessibilityIdentifier("activity-empty")
             }
         }

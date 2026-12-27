@@ -92,7 +92,7 @@ struct ShareVisitView: View {
     @ViewBuilder
     private var picture: some View {
         if let failure {
-            CatNote(failure, .confused).accessibilityIdentifier("share-failed")
+            CatNote(failure, .tornPhoto).accessibilityIdentifier("share-failed")
         } else {
             Color.surfaceRaised
                 .aspectRatio(shape.size.width / shape.size.height, contentMode: .fit)

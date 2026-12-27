@@ -57,7 +57,7 @@ struct FeedView: View {
         .clearsBar()
         .overlay {
             if weeks.isEmpty, !query.isEmpty {
-                CatNote("Nothing from friends like that", .confused, width: 120).accessibilityIdentifier("feed-nothing-found")
+                CatNote("Nothing from friends like that", .plate, width: 120).accessibilityIdentifier("feed-nothing-found")
             } else if weeks.isEmpty, social.me != nil, !hasRowsAbove {
                 nobody.padding(.horizontal, Space.page)
             }

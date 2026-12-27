@@ -59,7 +59,7 @@ struct MutedView: View {
                 .frame(minHeight: Row.height)
             }
         }
-        .overlay { if muted.isEmpty { CatNote("Nobody is muted", .friendsTwo, width: 220).accessibilityIdentifier("muted-empty") } }
+        .overlay { if muted.isEmpty { CatNote("Nobody is muted", .earmuffs).accessibilityIdentifier("muted-empty") } }
         .motion(Motion.move, value: muted.map(\.id))
         .navigationTitle("Muted")
         .navigationBarTitleDisplayMode(.inline)

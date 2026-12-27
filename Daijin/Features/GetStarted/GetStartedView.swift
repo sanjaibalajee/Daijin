@@ -75,7 +75,7 @@ private struct FirstPlaces: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.medium) {
                 if !typeSize.isAccessibilitySize {
-                    CatView(pose: town.city == .chennai ? .chennai : town.city == .bengaluru ? .bengaluru : .pickPlaces)
+                    CatView(pose: town.city == .chennai ? .chennai : town.city == .bengaluru ? .bengaluru : .anyTown)
                         .id(town.city)
                         .transition(.opacity)
                         .frame(maxWidth: .infinity)

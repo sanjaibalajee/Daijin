@@ -66,7 +66,7 @@ struct FriendSearchView: View {
         .background(Color.ground)
         .overlay {
             if let result, result.isEmpty {
-                CatNote("Nothing from friends like that", .confused, width: 120).accessibilityIdentifier("friend-search-empty")
+                CatNote("Nothing from friends like that", .plate, width: 120).accessibilityIdentifier("friend-search-empty")
             } else if let search, search.isEmpty, typed.isEmpty {
                 CatNote("Nothing from friends yet", .friendsEmpty, width: 220).accessibilityIdentifier("friend-search-start")
             } else if search != nil, typed.isEmpty, dishes.isEmpty {

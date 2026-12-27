@@ -85,7 +85,7 @@ struct TripView: View {
         #endif
         .overlay {
             if let loaded, loaded.story == nil {
-                CatNote("This trip isn’t there any more", .confused).accessibilityIdentifier("trip-empty")
+                CatNote("This trip isn’t there any more", .emptyBox).accessibilityIdentifier("trip-empty")
             }
         }
         .navigationTitle(loaded?.story?.name ?? "")

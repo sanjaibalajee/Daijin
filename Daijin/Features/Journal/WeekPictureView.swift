@@ -44,12 +44,12 @@ struct WeekPictureView: View {
     @ViewBuilder
     private var picture: some View {
         if content.photos.isEmpty {
-            CatNote("Every photo of this week is private", .napping)
+            CatNote("Every photo of this week is private", .shy)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, Space.large)
                 .accessibilityIdentifier("week-picture-empty")
         } else if hasFailed {
-            CatNote("The picture couldn’t be made", .confused)
+            CatNote("The picture couldn’t be made", .tornPhoto)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, Space.large)
                 .accessibilityIdentifier("week-picture-failed")

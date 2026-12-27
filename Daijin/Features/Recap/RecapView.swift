@@ -120,7 +120,7 @@ struct RecapView: View {
             .ignoresSafeArea()
         }
         .background(Color.ground.ignoresSafeArea())
-        .overlay { if hasFailed { CatNote("The recap couldn’t be loaded", .confused) } }
+        .overlay { if hasFailed { CatNote("The recap couldn’t be loaded", .surprised) } }
         .overlay(alignment: .topLeading) { close }
         .overlay(alignment: .trailing) { marks }
         .task { await load() }

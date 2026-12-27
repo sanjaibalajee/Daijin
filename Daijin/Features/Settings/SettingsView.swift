@@ -50,7 +50,7 @@ struct SettingsPage: View {
             }
         }
         .overlay {
-            if isSearching, found.isEmpty { CatNote("Nothing with that name", .confused, width: 120).accessibilityIdentifier("settings-none") }
+            if isSearching, found.isEmpty { CatNote("Nothing with that name", .magnifier, width: 120).accessibilityIdentifier("settings-none") }
         }
         .searchable(text: $typed, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search settings")
         .autocorrectionDisabled()

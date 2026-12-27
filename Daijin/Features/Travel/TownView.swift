@@ -76,7 +76,7 @@ struct TownView: View {
         .background(Color.ground)
         .overlay {
             if let loaded, loaded.page == nil {
-                CatNote("Nothing here any more", .confused).accessibilityIdentifier("town-empty")
+                CatNote("Nothing here any more", .emptyBox).accessibilityIdentifier("town-empty")
             }
         }
         .navigationTitle(loaded?.page?.town.name ?? "")

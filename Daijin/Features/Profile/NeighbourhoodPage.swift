@@ -53,7 +53,7 @@ struct NeighbourhoodPage: View {
         .background(Color.ground)
         .overlay {
             if let loaded, loaded.area == nil {
-                CatNote("Nothing here any more", .confused).accessibilityIdentifier("area-empty")
+                CatNote("Nothing here any more", .emptyBox).accessibilityIdentifier("area-empty")
             }
         }
         .navigationTitle(title)

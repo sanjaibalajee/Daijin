@@ -12,12 +12,16 @@ enum CatArt: String, CaseIterable {
     case cake = "pose-cake", dosa = "pose-dosa", map = "pose-map", binoculars = "pose-binoculars"
     case magnifier = "pose-magnifier", umbrella = "pose-umbrella"
     case receipt = "pose-receipt", key = "pose-key", camera = "pose-camera", stretch = "pose-stretch"
+    case happy = "pose-happy", proud = "pose-proud", shy = "pose-shy", sad = "pose-sad", surprised = "pose-surprised"
+    case pin = "pose-pin", wallet = "pose-wallet", earmuffs = "pose-earmuffs"
+    // Nothing found, a picture that failed, and what is gone.
+    case plate = "pose-plate", tornPhoto = "pose-torn-photo", emptyBox = "pose-empty-box"
 
     // The cat somewhere.
     case welcome = "scene-welcome", chennai = "scene-chennai", bengaluru = "scene-bengaluru", ready = "scene-ready"
     case adult = "scene-adult", privacy = "scene-privacy", goodbye = "scene-goodbye", invite = "scene-invite"
     case friendsEmpty = "scene-friends-empty", friendsTwo = "scene-friends-two", friendsMany = "scene-friends-many"
-    case pickPlaces = "scene-pick-places", cameraFirst = "scene-camera-first", roundDone = "scene-round-done"
+    case pickPlaces = "scene-pick-places", cameraFirst = "scene-camera-first", anyTown = "scene-any-town"
     case trip = "scene-trip", noTrips = "scene-no-trips", table = "scene-table", closeFriends = "scene-close-friends"
     case backup = "scene-backup", quiet = "scene-quiet", help = "scene-help"
 
@@ -112,16 +116,16 @@ struct TownStamp: View {
 /// it at once. With Reduce Motion it is one still drawing.
 struct CatMotion: View {
     enum Clip: String, CaseIterable {
-        case tail, sleep, walk, hello, wake, search, eat
-        case lookAround = "look-around", sipCoffee = "sip-coffee"
+        case tail, sleep, walk, hello, wake, search, eat, jump, heart
+        case lookAround = "look-around", sipCoffee = "sip-coffee", takePhoto = "take-photo"
 
         var frames: Int { self == .walk ? 8 : 6 }
 
         var framesPerSecond: Double {
             switch self {
-            case .walk, .hello: 10
+            case .walk, .hello, .jump: 10
             case .tail, .wake, .search, .eat: 8
-            case .sipCoffee: 7
+            case .sipCoffee, .heart, .takePhoto: 7
             case .lookAround: 6
             case .sleep: 5
             }
@@ -133,6 +137,7 @@ struct CatMotion: View {
             case .tail, .lookAround, .sipCoffee: 1.2
             case .search, .eat: 0.6
             case .hello: 3
+            case .jump, .heart, .takePhoto: 2
             case .wake: 5
             case .sleep, .walk: 0
             }
@@ -143,6 +148,7 @@ struct CatMotion: View {
             switch self {
             case .hello: 2
             case .search: 4
+            case .heart: 3
             default: 1
             }
         }

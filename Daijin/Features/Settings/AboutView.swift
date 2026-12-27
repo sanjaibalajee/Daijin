@@ -5,7 +5,7 @@ import SwiftUI
 struct AboutView: View {
     var body: some View {
         Page {
-            CatView(pose: .wave).frame(width: 156).frame(maxWidth: .infinity).padding(.vertical, Space.large)
+            CatView(pose: .proud).frame(width: 156).frame(maxWidth: .infinity).padding(.vertical, Space.large)
             FigureRow(name: "Version", figure: AppVersion.full).accessibilityElement(children: .combine).accessibilityIdentifier("version")
             NavigationLink("Acknowledgements") { AcknowledgementsView() }
                 .accessibilityIdentifier("acknowledgements")

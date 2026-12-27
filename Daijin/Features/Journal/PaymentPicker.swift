@@ -34,8 +34,7 @@ struct PaymentPicker: View {
             .disabled(isSaving)
             .overlay {
                 if candidates?.isEmpty == true, current == nil {
-                    Text("No payments around then")
-                        .foregroundStyle(Color.secondaryInk)
+                    CatNote("No payments around then", .wallet)
                         .accessibilityIdentifier("payment-empty")
                 }
             }

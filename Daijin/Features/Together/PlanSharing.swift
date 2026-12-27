@@ -133,7 +133,7 @@ struct SharePlanView: View {
         NavigationStack {
             Group {
                 if hasFailed {
-                    CatNote("The picture couldn’t be made", .confused).accessibilityIdentifier("plan-picture-failed")
+                    CatNote("The picture couldn’t be made", .tornPhoto).accessibilityIdentifier("plan-picture-failed")
                 } else {
                     Color.surfaceRaised
                         .aspectRatio(PlanPictureCard.size.width / PlanPictureCard.size.height, contentMode: .fit)
