@@ -88,7 +88,7 @@ enum FriendsDebug {
 
     /// What somebody sees after the owner stopped their account.
     private static func suspended(_ social: SocialModel) async -> [FriendsRoute] {
-        if let server = social.line?.backend as? ScriptedSocial, let me = social.me { await server.suspend(me.profile.id) }
+        if let server = social.line?.backend as? ScriptedSocial, let me = social.me { await server.suspend(me.session.userID) }
         await Task { await social.refresh() }.value
         return []
     }
