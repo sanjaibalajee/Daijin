@@ -14,7 +14,7 @@ struct StatementsView: View {
         Page {
             if statements.reports.isEmpty {
                 Gap()
-                hint("doc.text", "Axis as CSV, HSBC as PDF")
+                hint("doc.text", "Axis Bank as CSV, HSBC as PDF. Other banks can’t be read yet")
                 hint("iphone", "Read on this iPhone. The file and its password aren’t kept")
             }
             ForEach(statements.reports) { report in
@@ -138,8 +138,8 @@ struct StatementFigures: View {
     var body: some View {
         row("Period", period?.bankDays ?? "Not found")
         row("Payments", rowCount.formatted())
-        row(isCard ? "Previous balance" : "Opening balance", text(opening))
-        row("Closing balance", text(closing))
+        row(isCard ? "Owed at the start" : "Balance at the start", text(opening))
+        row(isCard ? "Owed at the end" : "Balance at the end", text(closing))
     }
 
     private func row(_ name: String, _ figure: String) -> some View {
@@ -183,10 +183,10 @@ extension StatementProblem {
             case .missingPage: "\(place.position) is missing"
             }
         case .noPeriod: "No statement period was found"
-        case .noOpening: "No opening balance was found"
-        case .noClosing: "No closing balance was found"
-        case .unexplained(let paise): "\(rupees(paise)) of the closing balance is unexplained"
-        case .totalDiffers(let paise): "A printed total is \(rupees(paise)) away from its rows"
+        case .noOpening: "It doesn’t say what the balance was at the start"
+        case .noClosing: "It doesn’t say what the balance was at the end"
+        case .unexplained(let paise): "\(rupees(paise)) doesn’t add up"
+        case .totalDiffers(let paise): "A printed total is \(rupees(paise)) off from its payments"
         case .balanceDiffers(let position): "The balance at \(position.lowercased()) doesn’t follow"
         case .rowCountDiffers(let printed, let read): "The statement counts \(printed) payments, but \(read) were read"
         case .contradictoryTotals: "The same total is printed twice with different amounts"

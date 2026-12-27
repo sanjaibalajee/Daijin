@@ -23,4 +23,6 @@ struct TakePhotoIntent: AppIntent {
 @MainActor
 enum AppDoor {
     static var openCamera: (() -> Void)?
+    /// The user won't take the photo this window waits for.
+    static var notNow: (@MainActor (String) async -> Void)?
 }

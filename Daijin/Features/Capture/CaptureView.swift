@@ -2,8 +2,8 @@ import AVKit
 import DaijinCore
 import SwiftUI
 
-/// The camera, the look before keeping, and a stamp where one was earned.
-/// Black in both modes, with the photo as the only picture on it.
+/// The camera, the look before keeping, where it was if nobody knows, and a
+/// stamp where one was earned. Black in both modes, with the photo as the only picture on it.
 struct CaptureView: View {
     @Bindable var session: CaptureSession
     @Environment(AppModel.self) private var app
@@ -23,6 +23,7 @@ struct CaptureView: View {
             switch session.stage {
             case .camera: CameraStage(session: session).uncovered(at: session.step)
             case .look: LookStage(session: session).uncovered(at: session.step)
+            case .place: WhereStage(session: session).uncovered(at: session.step)
             case .stamp: StampStage(session: session).uncovered(at: session.step)
             }
             traveller
@@ -45,9 +46,10 @@ struct CaptureView: View {
         }
         // Back from a call, another app or the iPhone's settings.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await session.resumeCamera() } }
+            if phase == .active { Task { await session.resumeCamera() } } else { session.saveDraft() }
         }
         .sensoryFeedback(Haptic.shutter, trigger: session.shots)
+        .sensoryFeedback(Haptic.failed, trigger: session.keepProblem) { _, problem in problem != nil }
         // VoiceOver starts over on the new stage, also when a stamp has come.
         .onChange(of: session.stage) { AccessibilityNotification.ScreenChanged().post() }
         .presentsProblems()
@@ -133,7 +135,9 @@ private struct CameraStage: View {
                 Spacer(minLength: Space.small)
                 Viewfinder(session: session)
                     .padding(.horizontal, Space.small)
-                Spacer(minLength: Space.medium)
+                lenses
+                    .padding(.vertical, Space.small)
+                Spacer(minLength: 0)
                 controls(left)
             }
             .padding(.top, Space.small)
@@ -152,6 +156,7 @@ private struct CameraStage: View {
     private func top(_ left: TimeInterval) -> some View {
         HStack(spacing: Space.small) {
             GlassCircle("Close", symbol: "xmark") { session.close() }
+                .staysUpright()
                 .accessibilityIdentifier("capture-close")
             Spacer(minLength: 0)
             if session.place != nil || left > 0 {
@@ -191,9 +196,44 @@ private struct CameraStage: View {
         [session.place?.name, left > 0 ? TimeLeft.spoken(left) : nil].compactMap(\.self).joined(separator: ", ")
     }
 
+    /// How close, in the middle, and beside it the photo there was before.
+    private var lenses: some View {
+        ZStack {
+            if session.cameraState == .ready, session.status.zoomSteps.count > 1 { ZoomSteps(session: session).fades() }
+            HStack {
+                if let last = session.last { lastPhoto(last).fades() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Space.page)
+        }
+        .frame(minHeight: Row.target)
+        .motion(Motion.fade, value: session.last == nil)
+        .motion(Motion.fade, value: session.status.zoomSteps)
+    }
+
+    private func lastPhoto(_ last: CaptureSession.Last) -> some View {
+        Button { session.useLast() } label: {
+            Image(uiImage: last.image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 33, height: Row.target)
+                .clipShape(.rect(cornerRadius: Radius.small, style: .continuous))
+                .staysUpright()
+                .padding(.trailing, Space.small)
+                .frame(minWidth: Row.target, minHeight: Row.target, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityShowsLargeContentViewer { Text("Use the last photo") }
+        .accessibilityLabel("Use the last photo")
+        .accessibilityHint("Goes back to it, not kept yet")
+        .accessibilityIdentifier("capture-last")
+    }
+
     private func controls(_ left: TimeInterval) -> some View {
         HStack(spacing: 0) {
             GlassCircle("Flash, \(session.flash.name)", symbol: session.flash.symbol) { session.flash = session.flash.next }
+                .staysUpright()
                 .disabled(!session.status.hasFlash)
                 .opacity(session.status.hasFlash ? 1 : 0.35)
                 .accessibilityIdentifier("capture-flash")
@@ -210,6 +250,7 @@ private struct CameraStage: View {
             .accessibilityIdentifier("shutter")
             Spacer(minLength: Space.medium)
             GlassCircle("Switch camera", symbol: "arrow.triangle.2.circlepath") { Task { await session.flip() } }
+                .staysUpright()
                 .disabled(!session.status.canFlip)
                 .opacity(session.status.canFlip ? 1 : 0.35)
                 .accessibilityValue(session.status.lens == .front ? "Front" : "Back")
@@ -220,10 +261,60 @@ private struct CameraStage: View {
     }
 }
 
-/// What the camera sees: upright 3:4 with radius 20, and nothing drawn on it.
+/// 0.5, 1 and 2, with the number a pinch came to in the place of the nearest.
+private struct ZoomSteps: View {
+    var session: CaptureSession
+    @State private var picks = 0
+
+    var body: some View {
+        let steps = session.status.zoomSteps, zoom = session.status.zoom
+        // The lens it is on: the longest that isn't beyond where the zoom stands.
+        let current = steps.last { $0 <= zoom + 0.01 } ?? steps.first
+        HStack(spacing: 0) {
+            ForEach(steps, id: \.self) { step in
+                let isOn = step == current
+                Button {
+                    session.zoom(to: step, isGliding: !UIAccessibility.isReduceMotionEnabled)
+                    picks += 1
+                } label: {
+                    Text(isOn ? Self.written(zoom) + "×" : Self.written(step))
+                        .font(TextRole.stamp.font)
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(isOn ? Color.persimmon : .white)
+                        .frame(minWidth: Row.target, minHeight: Row.target)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(ChipStyle())
+                .accessibilityLabel("Zoom \(Self.written(isOn ? zoom : step))")
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+                .accessibilityIdentifier("zoom-\(Self.written(step))")
+            }
+        }
+        .padding(.horizontal, Space.half)
+        .floatingSurface(isInteractive: true)
+        .sensoryFeedback(Haptic.selection, trigger: picks)
+    }
+
+    /// "0.5", "1", "1.4".
+    private static func written(_ zoom: CGFloat) -> String {
+        Double(zoom).formatted(.number.precision(.fractionLength(0...1)))
+    }
+}
+
+/// What the camera sees: upright 3:4 with radius 20. A pinch goes closer, a tap
+/// makes that spot sharp and bright and shows a ring there for a moment.
 private struct Viewfinder: View {
     var session: CaptureSession
+    /// The zoom when two fingers came down.
+    @State private var pinched: CGFloat?
+    @State private var aim: Aim?
     @Environment(\.openURL) private var openURL
+
+    private struct Aim: Equatable {
+        var point: CGPoint
+        var count: Int
+    }
 
     var body: some View {
         // Black like the page, so there is nothing to see until the picture comes in.
@@ -231,11 +322,18 @@ private struct Viewfinder: View {
             .aspectRatio(3 / 4, contentMode: .fit)
             .overlay {
                 switch session.preview {
-                case .live(let feed): CameraLayer(feed: feed)
-                case .still(let image): Image(uiImage: image).resizable().scaledToFill().fades()
+                case .live(let feed): CameraLayer(feed: feed) { focus(at: $1, shown: $0) }
+                case .still(let image): Image(uiImage: image).resizable().scaledToFill().scaleEffect(max(1, session.status.zoom)).fades()
                 case nil: EmptyView()
                 }
             }
+            .overlay {
+                if case .still = session.preview {
+                    Color.clear.contentShape(.rect).onTapGesture { focus(at: CGPoint(x: 0.5, y: 0.5), shown: $0) }
+                }
+            }
+            .overlay { if let aim { FocusRing().position(aim.point).id(aim.count) } }
+            .gesture(pinch)
             .motion(Motion.fade, value: session.preview != nil)
             // From one lens to the other through black.
             .overlay { Color.black.opacity(session.isFlipping ? 1 : 0).motion(Motion.fade, value: session.isFlipping) }
@@ -247,6 +345,25 @@ private struct Viewfinder: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Viewfinder")
             .accessibilityIdentifier("viewfinder")
+    }
+
+    private var pinch: some Gesture {
+        MagnifyGesture(minimumScaleDelta: 0)
+            .onChanged { value in
+                let start = pinched ?? session.status.zoom
+                pinched = start
+                session.zoom(to: start * value.magnification)
+            }
+            .onEnded { _ in pinched = nil }
+    }
+
+    /// - Parameters:
+    ///   - point: On the lens, for the camera.
+    ///   - shown: On screen, for the ring.
+    private func focus(at point: CGPoint, shown: CGPoint) {
+        guard session.cameraState == .ready, !session.isTaking else { return }
+        aim = Aim(point: shown, count: (aim?.count ?? 0) + 1)
+        session.focus(at: point)
     }
 
     @ViewBuilder
@@ -281,15 +398,50 @@ private struct Viewfinder: View {
     }
 }
 
+/// Where the camera looks now: it closes in on the spot and is gone in a second.
+private struct FocusRing: View {
+    @State private var isThere = false
+    @State private var isGone = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Circle()
+            .strokeBorder(Color.persimmon, lineWidth: 2)
+            .frame(width: 76, height: 76)
+            .scaleEffect(isThere || reduceMotion ? 1 : 1.4)
+            .opacity(isThere && !isGone ? 1 : 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task {
+                withAnimation(Motion.gentle(Motion.quick, reduceMotion: reduceMotion)) { isThere = true }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                withAnimation(Motion.fade) { isGone = true }
+            }
+    }
+}
+
 /// The live picture, in the layer made for it. It fades in with its first
 /// frame, which comes a moment after the camera says it runs.
 private struct CameraLayer: UIViewRepresentable {
     var feed: CameraFeed
+    /// The spot on screen, and the same on the lens.
+    var onTap: (CGPoint, CGPoint) -> Void
 
     final class Backing: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var preview: AVCaptureVideoPreviewLayer? { layer as? AVCaptureVideoPreviewLayer }
         private var watch: NSKeyValueObservation?
+        var onTap: ((CGPoint, CGPoint) -> Void)?
+
+        func listenForTaps() {
+            addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        }
+
+        @objc private func tapped(_ tap: UITapGestureRecognizer) {
+            guard let preview else { return }
+            let point = tap.location(in: self)
+            onTap?(point, preview.captureDevicePointConverted(fromLayerPoint: point))
+        }
 
         func waitForPicture() {
             alpha = 0
@@ -312,10 +464,13 @@ private struct CameraLayer: UIViewRepresentable {
         view.preview?.videoGravity = .resizeAspectFill
         view.preview?.session = feed.session
         view.waitForPicture()
+        view.listenForTaps()
+        view.onTap = onTap
         return view
     }
 
     func updateUIView(_ view: Backing, context: Context) {
+        view.onTap = onTap
         if view.preview?.session !== feed.session { view.preview?.session = feed.session }
     }
 }
@@ -376,55 +531,6 @@ enum TimeLeft {
     static func spoken(_ seconds: TimeInterval) -> String {
         let minutes = minutes(seconds)
         return minutes == 1 ? "1 minute left" : "\(minutes) minutes left"
-    }
-}
-
-// MARK: - A stamp
-
-/// The visit is kept and it earned a stamp: the first at a place, or the fifth.
-private struct StampStage: View {
-    var session: CaptureSession
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        // Beside the name, or under it where the name needs the whole width.
-        let line = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: Space.small))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: Space.row))
-        VStack(spacing: Space.large) {
-            Spacer(minLength: 0)
-            if let image = session.image {
-                CapturedPhoto(image: image, place: session.place?.name, stage: .stamp)
-                    .frame(maxWidth: 300)
-                    .layoutPriority(-1)
-            }
-            if let stamp = session.stamps.first {
-                VStack(spacing: Space.small) {
-                    line {
-                        Text(session.place?.name ?? "").type(.title).foregroundStyle(.white).multilineTextAlignment(.center)
-                        StampLanding(kind: stamp)
-                    }
-                    Text(stamp == .firstVisit ? "First visit" : "Five visits").type(.sub)
-                    if let fact = session.fact {
-                        Text(fact).type(.sub).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel([
-                    session.place?.name, stamp == .firstVisit ? "first visit stamp" : "regular stamp, five visits", session.fact,
-                ].compactMap(\.self).joined(separator: ", "))
-                .accessibilityIdentifier("stamp-earned")
-            }
-            Spacer(minLength: 0)
-            Button { session.close() } label: { WideLabel("Done") }
-                .prominentAction(.white, ink: .black)
-                .buttonBorderShape(.capsule)
-                .accessibilityIdentifier("stamp-done")
-        }
-        .padding(.horizontal, Space.page)
-        .padding(.vertical, Space.medium)
-        .frame(maxWidth: 640)
-        .accessibilityAction(.escape) { session.close() }
     }
 }
 

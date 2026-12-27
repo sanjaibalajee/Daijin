@@ -12,6 +12,7 @@ struct CreditLimitEditor: View {
     var subject: Subject
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.reviewFlow) private var flow
     @State private var amountText = ""
     @State private var covered: Set<Account.ID> = []
     @State private var isPrepared = false
@@ -41,7 +42,7 @@ struct CreditLimitEditor: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(proposal == nil ? "Cancel" : "Later") { dismiss() } }
+                ToolbarItem(placement: proposal == nil ? .cancellationAction : .topBarTrailing) { Button(proposal == nil ? "Cancel" : "Later") { flow.later(or: dismiss) } }
                 // A form saves up here. What the bank's email says is a question, with its answers below.
                 if proposal == nil {
                     ToolbarItem(placement: .confirmationAction) {
@@ -62,6 +63,7 @@ struct CreditLimitEditor: View {
             }
             .onAppear(perform: prepare)
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 
@@ -140,7 +142,7 @@ struct CreditLimitEditor: View {
     }
 
     private func finish(_ message: String, _ change: @escaping @Sendable (LedgerStore) async throws -> LedgerUndo) {
-        Task { if await model.perform(message, { try await change($0) }) { dismiss() } }
+        Task { if await model.perform(message, { try await change($0) }) { flow.answered(or: dismiss) } }
     }
 }
 

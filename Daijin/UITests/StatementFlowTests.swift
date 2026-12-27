@@ -17,14 +17,13 @@ final class StatementFlowTests: XCTestCase {
         openStatements(["card", "card", "bank"])
         capture("statements-empty")
         tap(app.buttons["import-statement"])
-        tap(app.buttons["statement-account"])
-        tap(app.buttons["New account"])
-        nameAccount("Axis Card")
+        // A card nobody has seen names itself.
         XCTAssertTrue(app.buttons["Import"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["statement-account"].label.contains("Axis Credit Card"), app.buttons["statement-account"].label)
         capture("statement-preview")
         tap(app.buttons["confirm-import"])
 
-        open(statement: "Axis Card")
+        open(statement: "Axis Credit Card")
         expectStatus("Not checked yet")
         capture("statement-unchecked")
         back()
@@ -49,26 +48,19 @@ final class StatementFlowTests: XCTestCase {
         for _ in 1...2 {
             tap(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'statement'")).firstMatch)
             capture("statement-read-correctly")
-            tap(app.buttons["accept-alerts"])
-            XCTAssertTrue(app.buttons["accept-alerts"].waitForNonExistence(timeout: 90))
+            app.answerAndLeaveReview(app.buttons["accept-alerts"])
         }
         tap(app.staticTexts["NEFT 0099 BILLER"])
         capture("statement-transfer")
-        tap(app.buttons["Yes, it’s the card bill"])
-        XCTAssertTrue(app.buttons["Yes, it’s the card bill"].waitForNonExistence(timeout: 90))
+        app.answerAndLeaveReview(app.buttons["Yes, it’s the card bill"])
 
         app.openActivity()
         scroll(to: app.staticTexts["BIGBASKET"])
         capture("statement-activity")
 
         openSources()
-        for account in ["Axis Card", "Salary Account"] {
-            scroll(to: app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS '30 Nov'", account)).firstMatch)
-        }
-        capture("sources-checked")
-        scrollUp(to: app.buttons["statements"])
         tap(app.buttons["statements"])
-        open(statement: "Axis Card")
+        open(statement: "Axis Credit Card")
         expectStatus("Checked against this statement")
         capture("statement-checked")
         scroll(to: app.buttons["undo-import"])
@@ -76,7 +68,7 @@ final class StatementFlowTests: XCTestCase {
         tap(app.buttons["Undo import"])
         // Back on the list, the other statement is still there.
         XCTAssertTrue(app.buttons.matching(identifier: "statement").matching(label("Salary Account")).firstMatch.waitForExistence(timeout: 90))
-        XCTAssertTrue(app.buttons.matching(identifier: "statement").matching(label("Axis Card")).firstMatch.waitForNonExistence(timeout: 90))
+        XCTAssertTrue(app.buttons.matching(identifier: "statement").matching(label("Axis Credit Card")).firstMatch.waitForNonExistence(timeout: 90))
     }
 
     func testUnreadRowsBlockTheCheckAndUnknownFilesAreRefused() {
@@ -96,8 +88,7 @@ final class StatementFlowTests: XCTestCase {
         open(statement: "Axis Card")
         tap(app.buttons["Open Review"])
         tap(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'statement'")).firstMatch)
-        tap(app.buttons["accept-alerts"])
-        XCTAssertTrue(app.buttons["accept-alerts"].waitForNonExistence(timeout: 90))
+        app.answerAndLeaveReview(app.buttons["accept-alerts"])
         openSources()
         tap(app.buttons["statements"])
         open(statement: "Axis Card")
@@ -145,15 +136,18 @@ final class StatementFlowTests: XCTestCase {
         tap(app.buttons["Card bill"])
         expect("PAYMENT RECEIVED", "Card bill")
         capture("correct-done")
-        tap(app.buttons["Later"])
+        app.leaveReview()
 
         // The bank's side, from its details.
         app.openActivity()
         scroll(to: app.staticTexts["NEFT 0099 BILLER"])
         app.staticTexts["NEFT 0099 BILLER"].tap()
-        scroll(to: app.buttons["Card bill"])
-        app.buttons["Card bill"].tap()
-        XCTAssertTrue(app.buttons["Count as spending"].waitForExistence(timeout: 90))
+        let what = app.buttons["what-was-this"]
+        scroll(to: what)
+        what.tap()
+        tap(app.buttons["Card bill"])
+        let isBill = XCTNSPredicateExpectation(predicate: label("Card bill"), object: what)
+        XCTAssertEqual(XCTWaiter.wait(for: [isBill], timeout: 90), .completed, what.label)
         capture("correct-detail")
         app.openReview()
         tap(app.staticTexts["Axis account statement"])
@@ -207,8 +201,7 @@ final class StatementFlowTests: XCTestCase {
     private func openStatements(_ files: [String]) {
         app.launchEnvironment["DAIJIN_FAKE_STATEMENTS"] = files.joined(separator: ",")
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         openSources()
         tap(app.buttons["statements"])
     }
@@ -222,6 +215,9 @@ final class StatementFlowTests: XCTestCase {
     private func nameAccount(_ text: String) {
         let name = app.textFields["account-name"]
         tap(name)
+        // It begins with the name the statement gives it.
+        name.press(forDuration: 1.2)
+        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
         name.typeText(text)
         tap(app.buttons["save-account"])
         XCTAssertTrue(name.waitForNonExistence(timeout: 90))
@@ -244,15 +240,6 @@ final class StatementFlowTests: XCTestCase {
         _ = element.waitForExistence(timeout: 3)
         for _ in 0..<8 where !(element.exists && element.isHittable) { app.swipeUp() }
         XCTAssertTrue(element.exists && element.isHittable, "Can't reach \(element)", line: line)
-    }
-
-    private func scrollUp(to element: XCUIElement) {
-        // From the middle, so the sheet itself isn't dragged away.
-        for _ in 0..<8 where !(element.exists && element.isHittable) {
-            app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.35)).press(
-                forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.7))
-            )
-        }
     }
 
     private func tap(_ element: XCUIElement, line: UInt = #line) {

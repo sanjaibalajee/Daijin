@@ -15,12 +15,12 @@ struct ViewedPhoto: Identifiable, Hashable {
     var area: String?
     /// Whole rupees, last and in gray. `nil` for no payment, and always for a friend's photo.
     var amount: String?
-    /// For a friend's photo: the visit a paw goes to, and whether it has one of the user's.
-    var paw: Paw?
     /// Who took it, for a friend's photo. Their name opens their page.
     var author: SocialProfile?
     /// The visit a report would be about.
     var visit: SharedVisit?
+    /// The friend's visit, to answer it from here.
+    var item: FeedItem?
     /// Where it was, when the journal doesn't know.
     var spot: SharedSpot?
 
@@ -32,11 +32,6 @@ struct ViewedPhoto: Identifiable, Hashable {
     var isOwn: Bool { author == nil }
     /// The visit a picture can be made of, to hand on.
     var handedOn: Visit.ID? { isOwn ? (spot == nil ? id : journalVisit) : nil }
-
-    struct Paw: Hashable {
-        var visit: SharedVisit.ID
-        var isOn: Bool
-    }
 }
 
 /// What the viewer opens with: the photos to page through, and the one to start on.
@@ -45,6 +40,8 @@ struct PhotoViewing: Identifiable {
     var first: Visit.ID
     /// The photo in front once the user has paged on.
     var front: Visit.ID?
+    /// Opened from the visit's own page, which then needs no way there.
+    var isOnVisitPage = false
 
     var id: Visit.ID { first }
 }
@@ -75,6 +72,26 @@ extension View {
     func photoViewer(_ viewing: Binding<PhotoViewing?>, in namespace: Namespace.ID) -> some View {
         modifier(PhotoViewerCover(viewing: viewing, namespace: namespace))
     }
+
+    /// What can be done with a friend's photo, in the viewers inside this view: it
+    /// stands under the photo, at the end of its lines, in the place of reply, want and paw.
+    ///
+    /// - Parameter actions: Gets the photo, and what closes the viewer before
+    ///   something else opens.
+    func friendPhotoActions(
+        @ViewBuilder _ actions: @escaping (_ photo: ViewedPhoto, _ leave: @escaping (@escaping () -> Void) -> Void) -> some View
+    ) -> some View {
+        environment(\.photoActions, PhotoActions { photo, leave in AnyView(actions(photo, leave)) })
+    }
+}
+
+/// The buttons a page puts under a friend's photo.
+struct PhotoActions {
+    var view: (ViewedPhoto, @escaping (@escaping () -> Void) -> Void) -> AnyView
+}
+
+private extension EnvironmentValues {
+    @Entry var photoActions: PhotoActions?
 }
 
 private struct PhotoViewerCover: ViewModifier {
@@ -109,18 +126,25 @@ struct PhotoViewer: View {
     var onPage: (Visit.ID) -> Void
     /// Closes the viewer, then does this.
     var leave: (@escaping () -> Void) -> Void
+    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var current: Visit.ID?
+    /// The user's own photos whose visit changed while they were looked at.
+    @State private var changed: [ViewedPhoto.ID: ViewedPhoto] = [:]
+    @State private var openVisit: VisitRef?
+    /// Just put into the iPhone's Photos.
+    @State private var savedPhoto: ViewedPhoto.ID?
     @State private var isZoomed = false
     @State private var reporting: ViewedPhoto?
     @State private var spotShown: SharedSpot?
 
-    private var front: ViewedPhoto? { viewing.photos.first { $0.id == current ?? viewing.first } }
+    private var photos: [ViewedPhoto] { viewing.photos.map { changed[$0.id] ?? $0 } }
+    private var front: ViewedPhoto? { photos.first { $0.id == current ?? viewing.first } }
 
     var body: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
-                ForEach(viewing.photos) { photo in
+                ForEach(photos) { photo in
                     PhotoPage(photo: photo, isInFront: photo.id == front?.id, isZoomed: $isZoomed, leave: leave) { spotShown = $0 }
                         .containerRelativeFrame(.horizontal)
                         .id(photo.id)
@@ -155,6 +179,12 @@ struct PhotoViewer: View {
             }
         }
         .sheet(item: $spotShown) { SpotSheet(spot: $0) }
+        .visitSheetOverPhoto($openVisit) { Task { await refresh() } }
+        // Deleted or changed here, or on the visit's page over it.
+        .onChange(of: app.journalRevision) { Task { await refresh() } }
+        // From the visit's page the user went to the map, or to a friend.
+        .onChange(of: app.placeToShow) { _, place in if place != nil { dismiss() } }
+        .onChange(of: app.social.asked) { _, asked in if asked != nil { dismiss() } }
         .presentsProblems()
     }
 
@@ -168,7 +198,11 @@ struct PhotoViewer: View {
             Spacer()
             if let front, !isZoomed {
                 if let visit = front.handedOn {
-                    ShareVisitButton(visitID: visit, look: .floating).fades()
+                    HStack(spacing: Space.small) {
+                        ShareVisitButton(visitID: visit)
+                        ownMenu(front, visit)
+                    }
+                    .fades()
                 } else if front.author != nil, front.visit != nil {
                     Menu {
                         Button("Report this visit", systemImage: "flag") { reporting = front }
@@ -187,6 +221,65 @@ struct PhotoViewer: View {
         .padding(.horizontal, Space.page)
         .padding(.top, Space.small)
         .motion(Motion.fade, value: isZoomed)
+    }
+
+    /// What can be done with the user's own photo: its visit first.
+    private func ownMenu(_ photo: ViewedPhoto, _ visit: Visit.ID) -> some View {
+        Menu {
+            if !viewing.isOnVisitPage {
+                Button("Open the visit", systemImage: "text.below.photo") { openVisit = VisitRef(id: visit) }.accessibilityIdentifier("photo-visit")
+            }
+            // The sample's pictures belong to the app.
+            if !photo.moment.isSample {
+                Button("Save to Photos", systemImage: "square.and.arrow.down") { save(photo) }.accessibilityIdentifier("photo-save")
+            }
+            if !viewing.isOnVisitPage {
+                Button("Delete visit", systemImage: "trash", role: .destructive) { Task { await app.removeVisit(visit) } }
+                    .accessibilityIdentifier("photo-delete")
+            }
+        } label: {
+            ViewerCircle(symbol: savedPhoto == photo.id ? "checkmark" : "ellipsis").swapsSymbol(savedPhoto)
+        }
+        .menuOrder(.fixed)
+        .buttonStyle(.plain)
+        .accessibilityLabel("More about this photo")
+        .accessibilityValue(savedPhoto == photo.id ? "Saved to Photos" : "")
+        .accessibilityIdentifier("photo-more")
+    }
+
+    /// The page's own message lies under the viewer, so the button says it.
+    private func save(_ photo: ViewedPhoto) {
+        Task {
+            guard await app.saveToPhotos(photo.moment) else { return }
+            savedPhoto = photo.id
+            try? await Task.sleep(for: .seconds(1.6))
+            if savedPhoto == photo.id { savedPhoto = nil }
+        }
+    }
+
+    /// The photo in front as its visit is now. One that is gone closes the viewer,
+    /// but never from under the visit's page: its Undo is there.
+    private func refresh() async {
+        guard openVisit == nil, let photo = front, let visit = photo.handedOn, let journal = app.journal else { return }
+        // A file that can't be read now says nothing about the photo.
+        guard let rows = try? await journal.rows(of: [visit]) else { return }
+        guard let row = rows.first, let moment = row.visit.moment else { return dismiss() }
+        var next = photo
+        next.moment = moment
+        next.place = row.placeName
+        next.time = row.visit.shownStart
+        next.note = row.visit.note
+        next.area = row.place?.neighbourhood
+        if next != photo { changed[photo.id] = next }
+    }
+}
+
+private extension View {
+    /// The visit's page over its photo. The photo is read again once the page has closed.
+    func visitSheetOverPhoto(_ visit: Binding<VisitRef?>, closed: @escaping () -> Void) -> some View {
+        sheet(item: visit, onDismiss: closed) { ref in
+            NavigationStack { VisitPage(visitID: ref.id, isSheet: true) }
+        }
     }
 }
 
@@ -213,8 +306,9 @@ private struct PhotoPage: View {
     var showSpot: (SharedSpot) -> Void
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// Given or taken back here, before the photo's own facts say so.
-    @State private var hasPaw: Bool?
+    @Environment(\.photoActions) private var actions
+    /// The friend's visit as it is now.
+    @State private var item: FeedItem?
     /// Counts the times the photo swung back to rest.
     @State private var settles = 0
     /// The journal's place of the user's own photo.
@@ -232,11 +326,10 @@ private struct PhotoPage: View {
             .zIndex(isZoomed ? 1 : 0)
             HStack(spacing: Space.small) {
                 lines
-                if let paw = photo.paw {
-                    PawButton(isOn: hasPaw ?? paw.isOn, name: "\(photo.person ?? "")’s visit to \(photo.place)") { isOn in
-                        hasPaw = isOn
-                        Task { if await !app.social.setPaw(isOn, on: paw.visit) { hasPaw = nil } }
-                    }
+                if photo.author != nil, let actions {
+                    actions.view(photo, leave)
+                } else if let item = item ?? photo.item {
+                    VisitActions(item: item, place: photo.place)
                 }
             }
             .padding(.horizontal, Space.small)
@@ -248,6 +341,9 @@ private struct PhotoPage: View {
         .padding(.horizontal, Space.small)
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: app.social.revision) {
+            if let shown = photo.item { item = await app.social.item(shown.id) ?? item }
+        }
         .task(id: photo.id) {
             guard photo.isOwn, photo.spot == nil else { return }
             ownPlace = try? await app.journal?.visit(photo.id)?.placeID

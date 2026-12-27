@@ -7,6 +7,7 @@ struct DraftDecisionSheet: View {
     var draft: PaymentDraft
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.reviewFlow) private var flow
     @State private var amountText = ""
     @State private var merchant = ""
     @State private var accountID: Account.ID?
@@ -42,7 +43,7 @@ struct DraftDecisionSheet: View {
             .navigationTitle("How much was it?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button("Later") { flow.later(or: dismiss) } }
             }
             .bottomAction {
                 VStack(spacing: Space.small) {
@@ -62,6 +63,7 @@ struct DraftDecisionSheet: View {
                 isAmountFocused = true
             }
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 
@@ -87,7 +89,7 @@ struct DraftDecisionSheet: View {
                 try await change(store)
                 return nil
             }
-            if saved { dismiss() }
+            if saved { flow.answered(or: dismiss) }
         }
     }
 }

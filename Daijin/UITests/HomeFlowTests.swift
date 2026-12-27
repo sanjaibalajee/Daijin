@@ -67,13 +67,13 @@ final class HomeFlowTests: XCTestCase {
         let budget = app.buttons["budget"]
         XCTAssertTrue(budget.waitForExistence(timeout: 90))
         XCTAssertTrue(budget.label.contains("of ₹45,000"), budget.label)
-        XCTAssertTrue(app.descendants(matching: .any)["budget-day"].label.contains(" a day for 8 days"), app.descendants(matching: .any)["budget-day"].label)
+        XCTAssertTrue(app.descendants(matching: .any)["budget-day"].label.contains(" a day until "), app.descendants(matching: .any)["budget-day"].label)
         budget.tap()
         XCTAssertTrue(app.buttons["earlier-month"].firstMatch.waitForExistence(timeout: 90))
         capture("budget")
         let amount = app.textFields["amount"]
-        XCTAssertEqual(amount.value as? String, "45000")
-        amount.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "60000")
+        XCTAssertEqual(amount.value as? String, "45,000")
+        amount.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "60000")
         tap(app.buttons["save-budget"])
         let changed = NSPredicate(format: "label CONTAINS 'of ₹60,000'")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: changed, object: budget)], timeout: 90), .completed)
@@ -83,11 +83,13 @@ final class HomeFlowTests: XCTestCase {
         XCTAssertFalse(budget.exists)
     }
 
-    /// Each figure on Money opens a list with the same figure on top.
+    /// Each figure behind Money opens a list with the same figure on top.
     func testFiguresOpenTheirPayments() {
         app.launch()
         XCTAssertTrue(total.waitForExistence(timeout: 90))
         tap(app.buttons["earlier"])
+        waitForTotal { $0.contains("November") }
+        app.openMore()
         for id in ["way-creditCard", "way-debitCard", "way-upi", "money-in", "bills-paid"] {
             let row = app.buttons[id]
             scroll(to: row)
@@ -108,6 +110,29 @@ final class HomeFlowTests: XCTestCase {
             .press(forDuration: 0.05, thenDragTo: bars.element(boundBy: 3).coordinate(withNormalizedOffset: middle))
         XCTAssertTrue(bars.element(boundBy: 3).isSelected)
         capture("history")
+    }
+
+    /// Before Money is wanted, its tab says what it would do. One tap turns it on, and
+    /// the lock is offered once.
+    func testMoneyIsAskedAboutOnceAndCanWait() {
+        app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = nil
+        app.launchArguments += ["-moneyPart", "undecided"]
+        app.launch()
+        app.startOwn()
+        tap(app.buttons["money-on"])
+        capture("money-lock")
+        tap(app.buttons["money-lock-later"])
+        XCTAssertTrue(app.buttons["add-entry"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["first-source"].waitForExistence(timeout: 90))
+        capture("money-first")
+
+        // The argument puts the question back.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["money-hide"].waitForExistence(timeout: 90))
+        capture("money-intro")
+        app.buttons["money-hide"].tap()
+        XCTAssertTrue(app.moneyTab.waitForNonExistence(timeout: 90))
     }
 
     // MARK: - Helpers

@@ -70,22 +70,7 @@ struct WeekPictureView: View {
     private var held: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Private").fontWeight(.semibold).frame(minHeight: Row.target).accessibilityAddTraits(.isHeader)
-            ForEach(sheet.held) { item in
-                Toggle(isOn: Binding { chosen.contains(item.id) } set: { if $0 { chosen.insert(item.id) } else { chosen.remove(item.id) } }) {
-                    HStack(spacing: Space.medium) {
-                        MomentPhoto(moment: item.moment, place: item.placeName, radius: Radius.thumbnail).frame(width: 36).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(item.placeName)
-                            Text(item.startedAt.formatted(.dateTime.weekday(.wide))).type(.sub)
-                        }
-                    }
-                }
-                .tint(Color.secondaryInk)
-                .padding(.vertical, Space.half)
-                .frame(minHeight: Row.height)
-                .accessibilityHint("Puts the photo on the picture")
-                .accessibilityIdentifier("week-held")
-            }
+            HeldPhotos(photos: sheet.held, chosen: $chosen, day: .dateTime.weekday(.wide))
         }
     }
 

@@ -87,7 +87,7 @@ struct PersonTogetherPage: View {
     }
 
     private func state(of note: NoteItem) -> String? {
-        if note.isMine { return note.state == .thanked ? "Read" : "Waiting" }
+        if note.isMine { return note.isWaiting ? "Not sent yet" : note.state == .thanked ? "Read" : "Left there" }
         return note.state == .sealed ? "Sealed" : nil
     }
 

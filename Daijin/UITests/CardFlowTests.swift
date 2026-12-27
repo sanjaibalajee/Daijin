@@ -117,16 +117,19 @@ final class CardFlowTests: XCTestCase {
         capture("mail-review")
         tap(app.buttons.matching(NSPredicate(format: "identifier == 'review-item' AND label CONTAINS 'limit'")).firstMatch)
         XCTAssertTrue(app.buttons["refuse-limit"].waitForExistence(timeout: 90))
-        XCTAssertEqual(app.textFields["amount"].value as? String, "200000")
+        XCTAssertEqual(app.textFields["amount"].value as? String, "2,00,000")
         capture("mail-limit")
-        tap(app.buttons["save-card-limit"])
-        XCTAssertTrue(app.buttons["save-card-limit"].waitForNonExistence(timeout: 90))
+        app.answerAndLeaveReview(app.buttons["save-card-limit"])
         tap(app.buttons.matching(NSPredicate(format: "identifier == 'review-item' AND label CONTAINS 'bill'")).firstMatch)
         XCTAssertTrue(app.buttons["Save 2 bills"].waitForExistence(timeout: 90))
-        XCTAssertEqual(app.textFields["amount"].value as? String, "12400.50")
+        XCTAssertEqual(app.textFields["amount"].value as? String, "12,400.50")
         capture("mail-bill")
         tap(app.buttons["save-bill"])
+        // The first bill ever saved on this iPhone comes with an offer to remind.
+        let noReminder = app.alerts.buttons["Not now"]
+        if noReminder.waitForExistence(timeout: 5) { noReminder.tap() }
         XCTAssertTrue(app.buttons["save-bill"].waitForNonExistence(timeout: 90))
+        app.leaveReview()
 
         app.openMoney()
         let bill = app.buttons["next-bill"]
@@ -186,6 +189,7 @@ final class CardFlowTests: XCTestCase {
         scroll(to: app.buttons["people-transfers"])
         tap(app.buttons["people-transfers"])
         XCTAssertTrue(app.buttons["people-transfers"].waitForNonExistence(timeout: 90))
+        app.leaveReview()
         app.openMoney()
         let counted = NSPredicate(format: "label CONTAINS '₹1,726'")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: counted, object: app.buttons["period-total"])], timeout: 90), .completed)
@@ -198,8 +202,7 @@ final class CardFlowTests: XCTestCase {
     private func importMail(_ name: String, payments: Int, accounts: [String], preview: () -> Void = {}) {
         app.launchEnvironment["DAIJIN_FAKE_GMAIL"] = name
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.buttons["settings"])
         app.openSetting("sources")
         tap(app.buttons["gmail"])

@@ -15,7 +15,7 @@ struct WasHereSheet: View {
         NavigationStack {
             ScrollView {
                 DatePicker(
-                    "When", selection: Binding { min(picked ?? app.now, app.now) } set: { picked = $0 }, in: ...app.now,
+                    "When", selection: Binding { min(picked ?? app.clock, app.clock) } set: { picked = $0 }, in: ...app.clock,
                     displayedComponents: [.date, .hourAndMinute]
                 )
                 .datePickerStyle(.graphical)
@@ -46,7 +46,7 @@ struct WasHereSheet: View {
     private func add() {
         isAdding = true
         Task {
-            if await app.wasHere(place, at: picked ?? app.now) { dismiss() }
+            if await app.wasHere(place, at: picked ?? app.clock) { dismiss() }
             isAdding = false
         }
     }

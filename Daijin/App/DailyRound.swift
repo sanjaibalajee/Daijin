@@ -13,14 +13,30 @@ final class DailyRound {
     enum Stop: Identifiable, Equatable {
         case visit(FeedItem)
         case memory(Visit, Place, ago: String)
-        case pick(Place)
+        case pick(Pick)
 
         var id: String {
             switch self {
             case .visit(let item): "visit.\(item.id.rawValue)"
             case .memory(let visit, _, _): "memory.\(visit.id.rawValue)"
-            case .pick(let place): "pick.\(place.id.rawValue)"
+            case .pick(let pick): "pick.\(pick.place.id.rawValue)"
             }
+        }
+    }
+
+    /// Where the cat wants to go today, and why.
+    struct Pick: Equatable {
+        var place: Place
+        var why: Why?
+        /// There is another place it could be.
+        var hasMore = false
+
+        enum Why: Equatable {
+            /// A friend has been there, by their first name.
+            case friend(String)
+            case saved
+            /// Well known where it is.
+            case known
         }
     }
 
@@ -31,6 +47,9 @@ final class DailyRound {
     private(set) var index = 0
     /// The newest friend's visit there was when the round began, in it or not.
     @ObservationIgnored private var newestWaiting: Date?
+    /// What the days were filled from, for another place today.
+    @ObservationIgnored private var candidates: [PickCandidate] = []
+    @ObservationIgnored private var closed: Set<Place.ID> = []
 
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private let defaults: UserDefaults
@@ -40,6 +59,9 @@ final class DailyRound {
 
     /// The cat's places for today and the days after it, for the widget.
     private(set) var coming: [(day: Date, place: Place)] = []
+
+    /// Today's place, also after the round was looked at. Gone at midnight.
+    private(set) var today: Pick?
 
     /// The ledger whose day was read. Until then nobody knows what there is.
     private(set) var loaded: LedgerKind?
@@ -77,13 +99,16 @@ final class DailyRound {
         // Without friends' places the week would lose the days they gave it.
         guard !(app.social.isOffered && app.social.phase == .opening) else { return }
         await app.loadAtlas()
-        let now = app.now, calendar = app.calendar
+        let now = app.clock, calendar = app.calendar
         do {
             let pins = try await journal.mapPins(), visits = try await journal.visits()
             let last = try await journal.lastVisit(asOf: now), closed = Set(try await journal.closedPlaces().map(\.id))
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
-            // A town that was picked has no starter places: there the cat picks from what was saved and what friends shared.
-            let town = last?.place.city == nil ? app.chosenTown : nil
+            // A town has no starter places: there the cat picks from what was saved and what friends shared.
+            // Whoever eats out in another town by now is picked something there, and not at home.
+            let isAway = last.map { $0.place.city == nil && City.containing($0.place.coordinate) == nil } ?? false
+            let town: Town? = isAway ? last.flatMap { app.atlas.town(at: $0.place.coordinate) }
+                : last?.place.city == nil ? app.chosenTown.map(app.atlas.around) : nil
             var city: City?
             if town == nil { city = last?.place.city ?? app.chosenCity ?? app.locator.lastKnown.flatMap { City.nearest(to: $0) } ?? City.chennai }
             func isHome(_ spot: Coordinate) -> Bool {
@@ -93,6 +118,7 @@ final class DailyRound {
             // Where the user hasn't been, in the city they are at home in.
             var known: [Place.ID: Place] = [:]
             var candidates: [PickCandidate] = []
+            var friends: [Place.ID: String] = [:]
             let been = Set(pins.filter { $0.visitCount > 0 }.map(\.id))
             func add(_ place: Place, _ reason: PickCandidate.Reason) {
                 guard known[place.id] == nil, !closed.contains(place.id), isHome(place.coordinate) else { return }
@@ -103,7 +129,9 @@ final class DailyRound {
                 let spot = SharedSpot(item)
                 // What Apple calls a place is never written down, and a reminder would be.
                 guard spot.appleID == nil || app.social.own(spot) != nil else { continue }
-                if let place = app.social.keepable(spot) { add(place, .friend) }
+                guard let place = app.social.keepable(spot) else { continue }
+                add(place, .friend)
+                if friends[place.id] == nil, !app.social.isMine(item) { friends[place.id] = item.author.firstName }
             }
             for pin in pins { add(pin.place, .saved) }
             for seed in app.catalogue.places where seed.city == city && !seed.isChain && seed.score >= 40 { add(seed.place(now: now), .starter) }
@@ -116,6 +144,8 @@ final class DailyRound {
             }
             saved.plan.extend(from: candidates, closed: closed, now: now, calendar: calendar)
             save(saved, app)
+            self.candidates = candidates
+            self.closed = closed
 
             let isDone = saved.doneOn.map { calendar.isDate($0, inSameDayAs: now) } ?? false
             let doneUpTo = isDone ? saved.doneUpTo ?? .distantPast : .distantPast
@@ -123,8 +153,11 @@ final class DailyRound {
             if !isDone {
                 let places = Dictionary(pins.map { ($0.id, $0.place) }, uniquingKeysWith: { first, _ in first })
                 if let memory = Self.memory(in: visits, places: places, now: now, calendar: calendar) { stops.append(memory) }
-                if let pick = saved.plan.pick(on: now, calendar: calendar).flatMap({ known[$0] }) { stops.append(.pick(pick)) }
             }
+            today = saved.plan.day(on: now, calendar: calendar).flatMap { day in
+                known[day.place].map { Pick(place: $0, why: Self.why(day.reason, friend: friends[day.place]), hasMore: candidates.count > 1) }
+            }
+            if !isDone, let today { stops.append(.pick(today)) }
             self.stops = stops
             coming = saved.plan.days.compactMap { day in known[day.place].map { (day.date, $0) } }
             loaded = journal.kind
@@ -137,6 +170,27 @@ final class DailyRound {
         } catch {
             // The map says what is wrong with the journal. The round waits.
         }
+    }
+
+    private static func why(_ reason: PickCandidate.Reason?, friend: String?) -> Pick.Why? {
+        switch reason {
+        case .friend: friend.map(Pick.Why.friend)
+        case .saved: .saved
+        case .starter: .known
+        case nil: nil
+        }
+    }
+
+    /// Another place for today, everywhere it is named. `false` when there is none.
+    func another() async -> Bool {
+        guard let app else { return false }
+        var saved = saved(app)
+        guard saved.plan.another(from: candidates, closed: closed, now: app.clock, calendar: app.calendar) else { return false }
+        save(saved, app)
+        await load()
+        // The round on screen shows it where the old one stood.
+        if let today, let place = running.firstIndex(where: { if case .pick = $0 { true } else { false } }) { running[place] = .pick(today) }
+        return true
     }
 
     /// A photo from this day in an earlier month or year: the oldest there is.
@@ -171,7 +225,7 @@ final class DailyRound {
         let left = stops.filter { stop in !seen.contains { $0.id == stop.id } }
         if reachedEnd {
             var saved = saved(app)
-            saved.doneOn = app.now
+            saved.doneOn = app.clock
             saved.doneUpTo = newestWaiting ?? saved.doneUpTo
             save(saved, app)
         }
@@ -187,6 +241,8 @@ final class DailyRound {
         stops = []
         running = []
         coming = []
+        today = nil
+        candidates = []
         loaded = nil
         sample = Saved()
         defaults.removeObject(forKey: Self.key)

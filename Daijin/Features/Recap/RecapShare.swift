@@ -1,28 +1,36 @@
 import DaijinCore
 import SwiftUI
 
-/// The picture, and the system's way to hand it on.
+/// A recap's picture, once it is made.
+struct RecapPicture: Equatable {
+    var image: UIImage
+    var file: URL
+}
+
+/// The picture, what was left out of it, and the system's way to hand it on.
 struct SharePage: View {
     var content: RecapPoster.Content
-    var poster: UIImage?
-    var file: URL?
+    var picture: RecapPicture?
+    /// Photos of private visits, and those among them the user put on the picture.
+    var held: [SharePhoto]
+    @Binding var chosen: Set<Visit.ID>
 
     var body: some View {
-        VStack(spacing: Space.large) {
+        VStack(spacing: Space.medium) {
             // An empty sheet holds the place, and the picture fades in over it.
             Color.surfaceRaised
                 .aspectRatio(RecapPoster.size.width / RecapPoster.size.height, contentMode: .fit)
-                .overlay { if let poster { Image(uiImage: poster).resizable().scaledToFit().fades() } }
-            .clipShape(.rect(cornerRadius: Radius.photo, style: .continuous))
-            // The picture is white. On a white page a hairline says where it ends.
-            .overlay { RoundedRectangle(cornerRadius: Radius.photo, style: .continuous).strokeBorder(.separator) }
-            .frame(maxHeight: .infinity)
-            .accessibilityElement()
-            .accessibilityLabel(content.words.joined(separator: ", "))
-            .accessibilityAddTraits(.isImage)
-            .accessibilityIdentifier(poster == nil ? "recap-poster-loading" : "recap-poster")
-            if let file, let poster {
-                ShareLink(item: file, preview: SharePreview(content.title, image: Image(uiImage: poster))) {
+                .overlay { if let picture { Image(uiImage: picture.image).resizable().scaledToFit().fades() } }
+                .clipShape(.rect(cornerRadius: Radius.photo, style: .continuous))
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+                .frame(maxHeight: .infinity)
+                .accessibilityElement()
+                .accessibilityLabel(content.words.joined(separator: ", "))
+                .accessibilityAddTraits(.isImage)
+                .accessibilityIdentifier(picture == nil ? "recap-poster-loading" : "recap-poster")
+            if !held.isEmpty { HeldPhotosButton(photos: held, chosen: $chosen) }
+            if let picture {
+                ShareLink(item: picture.file, preview: SharePreview(content.title, image: Image(uiImage: picture.image))) {
                     WideLabel("Share")
                 }
                 .prominentAction()

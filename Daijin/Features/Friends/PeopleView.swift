@@ -9,17 +9,17 @@ struct PeopleView: View {
     @State private var found: [SocialProfile] = []
     /// What `found` answers, so an old answer never shows under new letters.
     @State private var answered = ""
-    @State private var isUnreachable = false
+    /// Why there is no answer, if there is none.
+    @State private var failure: SocialError?
     /// Friends in the order they shared. Until it is read they stand by name.
     @State private var roll: FriendRoll?
-    @State private var isScanning = false
 
     var body: some View {
         let social = app.social
         Page {
             if query.isEmpty { lists } else { results }
         }
-        .overlay { if query.isEmpty ? isAlone : hasNoResult { empty } }
+        .overlay { if query.isEmpty ? isAlone : isTooShort || hasNoResult { empty } }
         .navigationTitle("People")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find by handle")
@@ -28,16 +28,18 @@ struct PeopleView: View {
         .refreshable { await social.refresh() }
         .task(id: query) { await search() }
         .task(id: social.revision) { roll = await social.roll() ?? roll }
-        .scansInvites($isScanning)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Scan a code", systemImage: "qrcode.viewfinder") { isScanning = true }.accessibilityIdentifier("people-scan")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: FriendsRoute.invite) { Label("Invite", systemImage: "qrcode") }
-                    .accessibilityIdentifier("invite")
+        // Not under the letters being typed: the field is one way, this is the other.
+        .bottomAction {
+            VStack(spacing: 0) {
+                if query.isEmpty {
+                    NavigationLink(value: FriendsRoute.invite) { WideLabel("Add a friend") }
+                        .prominentAction()
+                        .buttonBorderShape(.capsule)
+                        .accessibilityIdentifier("invite")
+                }
             }
         }
+        .watchesFriends(isOn: !social.outgoing.isEmpty)
         // An answered request goes down to the friends, and one just sent to the asked.
         .motion(Motion.move, value: [social.incoming.map(\.id), social.friends.map(\.id), social.outgoing.map(\.id)])
         #if DEBUG
@@ -59,6 +61,7 @@ struct PeopleView: View {
     @ViewBuilder
     private var lists: some View {
         let social = app.social
+        NoticesQuestion()
         ForEach(social.incoming) { RequestRow(profile: $0.profile) }
         if !social.friends.isEmpty {
             // What was eaten is looked for on this iPhone. The field above asks the server, and only for handles.
@@ -87,14 +90,19 @@ struct PeopleView: View {
 
     // MARK: - Search
 
-    private var hasNoResult: Bool { query.count >= 2 && answered == query && found.isEmpty }
+    /// The server answers to no fewer.
+    private static let fewestLetters = 3
+
+    private var isTooShort: Bool { !query.isEmpty && query.count < Self.fewestLetters }
+    private var hasNoResult: Bool { query.count >= Self.fewestLetters && answered == query && found.isEmpty }
 
     @ViewBuilder
     private var results: some View {
         let social = app.social
+        NoticesQuestion()
         ForEach(answered.isEmpty ? [] : found.filter { !social.isHidden($0.id) }) { profile in
             switch social.tie(with: profile.id) {
-            case .stranger: PersonRow(profile: profile, action: "Add") { await social.ask(profile.id) }
+            case .stranger: PersonRow(profile: profile, action: "Add") { await social.ask(profile) }
             case .askedMe: PersonRow(profile: profile, action: "Accept") { await social.accept(profile.id) }
             case .askedByMe: PersonRow(profile: profile, note: "Asked")
             case .friend: PersonRow(profile: profile)
@@ -106,7 +114,11 @@ struct PeopleView: View {
         Group {
             if query.isEmpty {
                 CatNote("No friends here yet", CatMotion.Clip.search)
-            } else if isUnreachable {
+            } else if isTooShort {
+                CatNote("Type at least \(Self.fewestLetters) letters", .magnifier, width: 120)
+            } else if failure == .tooMany {
+                CatNote("That’s a lot of searches for one day. Try again tomorrow, or scan their code.", .napping, width: 120)
+            } else if failure != nil {
                 CatNote("Daijin couldn’t reach the server", .unplugged, width: 120)
             } else {
                 CatNote("Nobody with that handle", .confused, width: 120)
@@ -116,7 +128,7 @@ struct PeopleView: View {
     }
 
     private func search() async {
-        guard query.count >= 2 else {
+        guard query.count >= Self.fewestLetters else {
             found = []
             answered = ""
             return
@@ -125,13 +137,17 @@ struct PeopleView: View {
         do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
         let asked = query
         do {
-            found = try await app.social.find(asked)
-            isUnreachable = false
+            let people = try await app.social.find(asked)
+            guard !Task.isCancelled else { return }
+            found = people
+            failure = nil
         } catch {
+            // Another letter was typed, and that search has its own answer.
+            guard !Task.isCancelled else { return }
             found = []
-            isUnreachable = true
+            failure = error as? SocialError ?? .offline
         }
-        if !Task.isCancelled { answered = asked }
+        answered = asked
     }
 }
 
@@ -301,6 +317,7 @@ struct RequestAnswers: View {
 /// People the user blocked. Unblocking doesn't make anyone friends again.
 struct BlockedView: View {
     @Environment(AppModel.self) private var app
+    @State private var reported: SocialProfile?
 
     var body: some View {
         let social = app.social
@@ -308,12 +325,15 @@ struct BlockedView: View {
             ForEach(social.blocked) { person in
                 LeftOutRow(name: person.displayName, handle: person.handle, action: "Unblock", identifiers: ("blocked-person", "unblock")) {
                     _ = await social.unblock(person.id)
+                } report: {
+                    reported = SocialProfile(id: person.id, handle: person.handle, displayName: person.displayName)
                 }
             }
         }
         .overlay { if social.blocked.isEmpty { CatNote("Nobody is blocked", .napping).accessibilityIdentifier("blocked-empty") } }
         .navigationTitle("Blocked")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $reported) { ReportSheet(profile: $0) }
         .task { await social.refreshBlocked() }
     }
 }
@@ -344,6 +364,8 @@ private struct LeftOutRow: View {
     var action: String
     var identifiers: (person: String, action: String)
     var act: () async -> Void
+    /// Offered beside the way back, for somebody blocked before they were reported.
+    var report: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -369,6 +391,15 @@ private struct LeftOutRow: View {
             .buttonStyle(.quietCapsule)
             .accessibilityLabel("\(action) \(name)")
             .accessibilityIdentifier(identifiers.action)
+            if let report {
+                Menu {
+                    Button("Report \(name)", systemImage: "flag", action: report).accessibilityIdentifier("blocked-report")
+                } label: {
+                    Image(systemName: "ellipsis").foregroundStyle(Color.secondaryInk).frame(minWidth: Row.target, minHeight: Row.target).contentShape(.rect)
+                }
+                .accessibilityLabel("More about \(name)")
+                .accessibilityIdentifier("blocked-more")
+            }
         }
         .padding(.vertical, isLarge ? Space.row : 0)
         .frame(minHeight: Row.height)

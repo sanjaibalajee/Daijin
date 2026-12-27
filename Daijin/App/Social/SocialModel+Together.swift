@@ -20,7 +20,10 @@ struct TogetherState: Equatable {
 /// Each shows its change at once, sends it, and returns `true`, also when it
 /// has to wait for a connection. `false` means that the server refused it: the
 /// change is gone again and the reason has been said (`AppModel.problem`).
+/// What goes to somebody returns a `Delivery`, so the page can say that it waits.
 extension SocialModel {
+    typealias Delivery = SocialSync.Delivery
+
     // MARK: - Reading
 
     var plans: [PlanItem] { together.plans }
@@ -81,8 +84,8 @@ extension SocialModel {
     /// (`PlanDraft(startsAt:options:people:)`, `PlanDraft(plan)`). Another time
     /// asks everyone again.
     @discardableResult
-    func save(_ draft: PlanDraft) async -> Bool {
-        guard let line else { return false }
+    func save(_ draft: PlanDraft) async -> Delivery {
+        guard let line else { return .failed(.signedOut) }
         let own = await ownPlaces(line)
         var draft = draft
         for index in draft.options.indices { draft.options[index].spot = draft.options[index].spot.told(with: own) }
@@ -97,7 +100,8 @@ extension SocialModel {
         guard plan.isMine, plan.status == .open else { return nil }
         return PlanDraft(
             id: plan.id, startsAt: plan.startsAt, options: plan.options.map { .init(id: $0.id, spot: $0.spot) },
-            people: plan.people.map(\.id).filter { $0 != plan.owner.id }
+            // Somebody hidden here stays asked: a list without them would take them out.
+            people: (plan.people.map(\.id) + plan.hiddenIDs).filter { $0 != plan.owner.id }
         )
     }
 
@@ -106,65 +110,88 @@ extension SocialModel {
     func answer(_ plan: SharedPlan.ID, _ answer: SharedPlan.Answer, votes: [SharedPlan.Option.ID] = []) async -> Bool {
         await send(.answerPlan(plan, answer, votes: votes), [
             .refused: "This plan can’t be answered any more.", .notFound: "This plan is no longer there.",
-        ])
+        ]).isKept
     }
 
     /// Picks the place. Only whoever made the plan can.
     @discardableResult
     func settle(_ plan: SharedPlan.ID, on option: SharedPlan.Option.ID) async -> Bool {
-        await send(.settlePlan(plan, option), [.refused: "This plan can’t be settled any more.", .notFound: "This plan is no longer there."])
+        await send(.settlePlan(plan, option), [.refused: "This plan can’t be settled any more.", .notFound: "This plan is no longer there."]).isKept
     }
 
     /// Whoever made the plan calls it off. The others see that it was.
     @discardableResult
-    func callOff(_ plan: SharedPlan.ID) async -> Bool { await send(.cancelPlan(plan)) }
+    func callOff(_ plan: SharedPlan.ID) async -> Bool { await send(.cancelPlan(plan)).isKept }
 
     /// Takes the user out of someone else's plan.
     @discardableResult
-    func leave(_ plan: SharedPlan.ID) async -> Bool { await send(.leavePlan(plan)) }
+    func leave(_ plan: SharedPlan.ID) async -> Bool { await send(.leavePlan(plan)).isKept }
 
     // MARK: - Left notes
 
     /// Leaves a line at a place for one friend, who can read it once they have been there.
     @discardableResult
-    func leaveNote(_ text: String, for friend: SocialProfile.ID, at spot: TogetherPlace) async -> Bool {
-        guard let line else { return false }
+    func leaveNote(_ text: String, for friend: SocialProfile.ID, at spot: TogetherPlace) async -> Delivery {
+        guard let line else { return .failed(.signedOut) }
         let draft = NoteDraft(readerID: friend, spot: spot.told(with: await ownPlaces(line)), text: text)
         return await send(.leaveNote(draft), [
             .refused: "That note wasn’t accepted. Change it and try again.", .notFound: "You can only leave notes for friends.",
         ])
     }
 
+    /// Whether the note's writer sees a visit that opened it. Without one, thanks
+    /// would tell them of something the user keeps to themselves.
+    func writerSeesVisit(opening note: NoteItem) async -> Bool {
+        guard let line, let journal = journal(for: line), let visits = try? await journal.visits(), let places = try? await journal.places() else { return false }
+        let byID = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return visits.contains { visit in
+            let place = visit.placeID.flatMap { byID[$0] }
+            guard NoteOpening.opens(note.spot, leftAt: note.leftAt, with: visit, at: place) else { return false }
+            return switch SharePolicy.audience(of: visit, at: place) {
+            case .friends: true
+            case .closeFriends: closeFriends.contains(note.person.id)
+            case .onlyMe: false
+            }
+        }
+    }
+
     /// Tells the writer that the note was read. Until then they don't know.
     @discardableResult
-    func thank(for note: LeftNote.ID) async -> Bool { await send(.thankNote(note), [.notFound: "That note is no longer there."]) }
+    func thank(for note: LeftNote.ID) async -> Bool { await send(.thankNote(note), [.notFound: "That note is no longer there."]).isKept }
 
     /// Takes back a note the user left, or removes one left for them.
     @discardableResult
-    func remove(_ note: LeftNote.ID) async -> Bool { await send(.removeNote(note)) }
+    func remove(_ note: LeftNote.ID) async -> Bool { await send(.removeNote(note)).isKept }
 
     // MARK: - Replies
 
     /// Writes to the author of a friend's visit. Only they can read it.
     @discardableResult
-    func reply(_ text: String, to item: FeedItem) async -> Bool {
-        guard let me else { return false }
+    func reply(_ text: String, to item: FeedItem) async -> Delivery {
+        guard let me else { return .failed(.signedOut) }
         return await send(.sendReply(ReplyDraft(visitID: item.id, guestID: me.session.userID, text: text)), Self.replyWords)
     }
 
     /// Writes back to a friend, on the user's own visit or on theirs.
     @discardableResult
-    func reply(_ text: String, in thread: ReplyThread) async -> Bool {
+    func reply(_ text: String, in thread: ReplyThread) async -> Delivery {
         await send(.sendReply(ReplyDraft(visitID: thread.visitID, guestID: thread.guestID, text: text)), Self.replyWords)
     }
 
-    private static let replyWords: [SocialError: String] = [
-        .refused: "That reply wasn’t accepted. Change it and try again.", .notFound: "That visit is no longer there.",
-    ]
+    private static let replyWords: [SocialError: String] = [.notFound: "That visit is no longer there."]
+
+    /// Sends a line once more that the server refused, as it is.
+    func retryReply(_ id: VisitReply.ID) async {
+        guard let line else { return }
+        if case .failed(let error) = await line.sync.retryReply(id, now: clock, shown: { await self.reload() }) {
+            tell(error, [.refused: "That reply wasn’t accepted. Change it and try again.", .notFound: "That visit is no longer there."])
+        }
+        await reload()
+    }
 
     /// Takes back a line the user wrote.
     @discardableResult
-    func removeReply(_ id: VisitReply.ID) async -> Bool { await send(.removeReply(id)) }
+    func removeReply(_ id: VisitReply.ID) async -> Bool { await send(.removeReply(id)).isKept }
 
     /// The thread is on screen, as far as it goes now. Nobody is told.
     func markSeen(_ thread: ReplyThread) async {
@@ -182,31 +209,40 @@ extension SocialModel {
         let own = await ownPlaces(line)
         return await send(.setFavourites(spots.prefix(Favourite.most).map { $0.told(with: own) }), [
             .refused: "Daijin couldn’t keep those favourites. Try again.", .notFound: "One of those places is no longer there.",
-        ])
+        ]).isKept
     }
 
     // MARK: - Sending
 
-    private func send(_ change: TogetherChange, _ words: [SocialError: String] = [:]) async -> Bool {
-        guard let line, phase == .ready else { return false }
-        let turn = turn, now = clock
-        let isDone = await attempt(words) { sync in
-            try await sync.send(change, now: now) { await self.reload() }
+    private func send(_ change: TogetherChange, _ words: [SocialError: String] = [:]) async -> Delivery {
+        guard let line, phase == .ready else { return .failed(.signedOut) }
+        let turn = turn
+        let delivery = await line.sync.deliver(change, now: clock) { await self.reload() }
+        if case .failed(let error) = delivery, self.turn == turn {
+            // A line that wasn't accepted stays in its conversation and says so there.
+            if case .sendReply = change, error == .refused {} else { tell(error, words) }
         }
         await reload()
-        if isDone, line.kind == .demo, let server = line.backend as? ScriptedSocial, let me {
+        if delivery.isKept, line.kind == .demo, let server = line.backend as? ScriptedSocial, let me {
             // The pretend friends take a moment, as people do.
             Task {
                 guard await SampleFriends.answer(change, on: server, as: me.session.userID), self.turn == turn else { return }
                 await refresh(force: false)
             }
         }
-        return isDone
+        return delivery
     }
 
-    /// Something said offline that the server refused once it heard of it.
-    func tellDropped(_ dropped: [TogetherChange]) {
-        guard let first = dropped.first else { return }
+    /// Something from before that the server refused once it heard of it.
+    func tellRefused(_ outcome: SocialSync.PushOutcome) {
+        guard let first = outcome.dropped.first else {
+            if !outcome.refusedReplies.isEmpty {
+                app?.problem = "A reply couldn’t be sent. It’s still in its conversation."
+            } else if !outcome.refusedReactions.isEmpty {
+                app?.problem = "That visit is no longer there."
+            }
+            return
+        }
         app?.problem = switch first {
         case .savePlan: "Your plan couldn’t be sent, so nobody was asked."
         case .answerPlan, .settlePlan, .cancelPlan, .leavePlan: "Your change to a plan came too late."
@@ -216,4 +252,9 @@ extension SocialModel {
         case .setFavourites: "Your favourites couldn’t be kept."
         }
     }
+}
+
+extension SocialSync.Delivery {
+    /// The server has it, or it goes as soon as it can.
+    var isKept: Bool { if case .failed = self { false } else { true } }
 }

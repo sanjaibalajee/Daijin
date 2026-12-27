@@ -6,6 +6,7 @@ struct DuplicateDecisionSheet: View {
     var pair: ReviewItem.DuplicatePair
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.reviewFlow) private var flow
 
     var body: some View {
         NavigationStack {
@@ -24,9 +25,10 @@ struct DuplicateDecisionSheet: View {
             .navigationTitle("Same purchase?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button("Later") { flow.later(or: dismiss) } }
             }
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 
@@ -48,7 +50,7 @@ struct DuplicateDecisionSheet: View {
 
     private func decide(_ message: String, _ change: @escaping @Sendable (LedgerStore) async throws -> LedgerUndo) {
         Task {
-            if await model.perform(message, { try await change($0) }) { dismiss() }
+            if await model.perform(message, { try await change($0) }) { flow.answered(or: dismiss) }
         }
     }
 }

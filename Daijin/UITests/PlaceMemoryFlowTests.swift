@@ -140,7 +140,7 @@ final class PlaceMemoryFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
         app.launchArguments += ["-startTab", "journal"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["journal-month"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.journalMonth.waitForExistence(timeout: 90))
         let visit = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'visit' AND label CONTAINS 'Cubbon Park Café'")).firstMatch
         for _ in 0..<12 where !(visit.exists && visit.isHittable) { app.swipeUp() }
         XCTAssertTrue(visit.exists, "No visit to the café Asha and Kabir left a paw on")
@@ -154,8 +154,7 @@ final class PlaceMemoryFlowTests: XCTestCase {
     func testSayingIWasHere() {
         app.launchArguments += ["-mapPlace", "Pumpkin Tales", "-mapDetent", "medium"]
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         XCTAssertTrue(app.staticTexts["place-name"].waitForExistence(timeout: 90))
         saysWasHere()
         XCTAssertTrue(app.staticTexts["Visit added"].waitForExistence(timeout: 90))
@@ -173,8 +172,8 @@ final class PlaceMemoryFlowTests: XCTestCase {
     }
 
     private func saysWasHere(line: UInt = #line) {
-        tap(app.buttons["place-more"], line: line)
-        tap(app.buttons["place-was-here"], line: line)
+        tap(app.buttons["place-been"], line: line)
+        tap(app.buttons["Another day…"], line: line)
         XCTAssertTrue(element("was-here-when").waitForExistence(timeout: 90), line: line)
         capture("was-here")
         tap(app.buttons["was-here-add"], line: line)

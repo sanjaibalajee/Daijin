@@ -10,6 +10,7 @@ struct PaymentRow: View {
     var body: some View {
         PaymentLine(
             symbol: symbol,
+            tint: .stone,
             name: name,
             day: payment.eventAt,
             amount: isArriving ? payment.amount : payment.amount.magnitude,
@@ -39,7 +40,7 @@ struct PaymentRow: View {
         return switch payment.kind {
         case .refund: "Refund"
         case .cardRepayment: "Card bill"
-        case .ownTransfer: "Own transfer"
+        case .ownTransfer: "Between my accounts"
         case .income: "Money in"
         case .unresolved: "Spending or transfer?"
         case .purchase, .fee: ""

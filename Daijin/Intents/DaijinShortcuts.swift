@@ -55,5 +55,9 @@ struct DaijinShortcuts: AppShortcutsProvider {
             intent: FindDishIntent(), phrases: ["Find my \(\.$dish) in \(.applicationName)", "Find \(\.$dish) in \(.applicationName)"],
             shortTitle: "Find a dish", systemImageName: "fork.knife"
         )
+        AppShortcut(
+            intent: AddSpendingIntent(), phrases: ["Add spending in \(.applicationName)", "Write down a payment in \(.applicationName)"],
+            shortTitle: "Add spending", systemImageName: "indianrupeesign"
+        )
     }
 }

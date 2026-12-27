@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The one search for places: over the map to look at one, and wherever a
 /// photo, a visit or a payment needs one. The user's own places first, then
-/// starter places by name, then what Apple suggests in this city, and last a
-/// way to add a place that nobody lists.
+/// friends' and starter places, towns, what Apple suggests around here, and last
+/// a way to add a place that nobody lists.
 struct PlacePicker: View {
     enum Purpose {
         /// To see a place on the map. One of Apple's opens as it is, and nothing is
@@ -33,6 +33,14 @@ struct PlacePicker: View {
     /// The user's places, when the screen before has them: they are listed
     /// from the first frame, and read again after it.
     var known: [DaijinCore.MapPin]?
+    /// What the map stands over: Apple is asked around there, and the nearest come first.
+    var near: Coordinate?
+    /// Places only friends have been to.
+    var friends: [Place] = []
+    /// What Apple has near the middle of the map, the nearest first. Only listed.
+    var around: [Place] = []
+    /// Takes the map to a town. Without it none is listed.
+    var onTown: ((Town) -> Void)?
     /// Lets the cat choose from "Want to go". Only the map can show what it found.
     var onCatPick: (() -> Void)?
     var onPick: (Place) -> Void
@@ -52,7 +60,8 @@ struct PlacePicker: View {
 
     init(
         title: String, purpose: Purpose = .choose, hint: String = "", city: City? = nil, town: Town? = nil, kind: LedgerKind? = nil, spot: Coordinate? = nil,
-        startsTyping: Bool = true, known: [DaijinCore.MapPin]? = nil, onCatPick: (() -> Void)? = nil,
+        startsTyping: Bool = true, known: [DaijinCore.MapPin]? = nil, near: Coordinate? = nil, friends: [Place] = [], around: [Place] = [],
+        onTown: ((Town) -> Void)? = nil, onCatPick: (() -> Void)? = nil,
         onPick: @escaping (Place) -> Void
     ) {
         self.title = title
@@ -64,6 +73,10 @@ struct PlacePicker: View {
         self.spot = spot
         self.startsTyping = startsTyping
         self.known = known
+        self.near = near
+        self.friends = friends
+        self.around = around
+        self.onTown = onTown
         self.onCatPick = onCatPick
         self.onPick = onPick
         // The field is in its place from the start, so nothing moves once the sheet stands.
@@ -80,7 +93,9 @@ struct PlacePicker: View {
                     untouched
                 } else {
                     group("Your places", matching)
+                    friendGroup
                     starterGroup("Places", starters)
+                    townGroup
                     appleGroup
                     addRow
                 }
@@ -124,20 +139,25 @@ struct PlacePicker: View {
         let all = own ?? []
         switch purpose {
         case .look:
-            let wanted = all.filter { $0.visitCount == 0 }
+            let wanted = all.filter(\.isSaved)
             group("Want to go", wanted)
             if !wanted.isEmpty, let onCatPick {
                 Button {
                     dismiss()
                     onCatPick()
                 } label: {
-                    PlaceLine(symbol: "pawprint", name: "Let the cat pick")
+                    PlaceLine(symbol: "pawprint", name: "The cat’s pick", tint: .persimmon)
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityHint("Shows one of them on the map")
                 .accessibilityIdentifier("picker-cat")
             }
-            group("Visited", all.filter { $0.visitCount > 0 })
+            group("Visited", all.filter { $0.visitCount > 0 && !$0.isSaved })
+            starterGroup(position == nil ? "Well known in \(searchCity.name)" : "Near you", nearby)
+            if nearby.isEmpty, !unlisted.isEmpty {
+                heading("Around here")
+                ForEach(unlisted) { place in row(place, symbol: place.category.symbol, tint: place.category.tint) }
+            }
         case .choose:
             let likely = hinted, starters = hintedStarters
             if !likely.isEmpty || !starters.isEmpty {
@@ -167,23 +187,64 @@ struct PlacePicker: View {
 
     // MARK: - What is listed
 
-    private var matching: [DaijinCore.MapPin] {
-        (own ?? []).filter { $0.place.name.localizedStandardContains(typed) || ($0.place.neighbourhood ?? "").localizedStandardContains(typed) }
+    /// Where the user is, once iOS may say so.
+    private var position: Coordinate? {
+        guard app.locator.access == .allowed, let here = app.locator.lastKnown else { return nil }
+        // Of no use for a map that stands somewhere else.
+        return here.distance(to: near ?? searchTown?.centre ?? searchCity.centre) < 35_000 ? here : nil
     }
 
-    /// Starter places by name, this city's first, without the user's own.
+    /// From where near and far are told apart.
+    private var origin: Coordinate { position ?? spot ?? near ?? searchTown?.centre ?? Coordinate(searchCity.heart) }
+
+    /// Everything Daijin knows goes by its other names, its area and its kind too: "A2B", "ice cream".
+    private var matching: [DaijinCore.MapPin] {
+        let pins = Dictionary((own ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return PlaceSearch.places((own ?? []).map(\.place), matching: typed, near: origin, catalogue: app.catalogue).compactMap { pins[$0.id] }
+    }
+
+    private var ownIDs: Set<Place.ID> { Set((own ?? []).map(\.place.id)) }
+
+    private var matchingFriends: [Place] {
+        guard typed.count >= 2, !friends.isEmpty else { return [] }
+        let known = ownIDs
+        return PlaceSearch.places(friends.filter { !known.contains($0.id) }, matching: typed, near: origin, catalogue: app.catalogue)
+    }
+
+    /// Starter places without the user's own.
     private var starters: [SeedPlace] {
         guard typed.count >= 2 else { return [] }
-        let known = Set((own ?? []).map(\.place.id))
-        return app.catalogue.places
-            .filter { !known.contains($0.placeID) && $0.name.localizedStandardContains(typed) }
-            .sorted { ($0.city == searchCity ? 0 : 1, $0.name) < ($1.city == searchCity ? 0 : 1, $1.name) }
-            .prefix(30).map(\.self)
+        let known = ownIDs.union(matchingFriends.map(\.id))
+        return app.catalogue.search(typed, near: origin, limit: 40).filter { !known.contains($0.placeID) }.prefix(30).map(\.self)
+    }
+
+    private var towns: [Town] {
+        guard onTown != nil, typed.count >= 3 else { return [] }
+        return app.atlas.towns(in: "IN", matching: typed).prefix(3).map(\.self)
+    }
+
+    private static let suggested = 8
+
+    /// Before anything is typed: starter places close to the user, or the best known of the city.
+    private var nearby: [SeedPlace] {
+        let known = ownIDs
+        if let position {
+            return app.catalogue.nearest(to: position, within: 3_000, limit: 40).filter { !known.contains($0.placeID) }.prefix(Self.suggested).map(\.self)
+        }
+        guard searchTown == nil else { return [] }
+        return app.catalogue.places.filter { $0.city == searchCity && !$0.isChain && !known.contains($0.placeID) }
+            .sorted { ($1.score, $0.name) < ($0.score, $1.name) }.prefix(Self.suggested).map(\.self)
+    }
+
+    /// The same where Daijin has no list.
+    private var unlisted: [Place] {
+        let known = ownIDs
+        return around.filter { !known.contains($0.id) }.prefix(Self.suggested).map(\.self)
     }
 
     /// Apple's suggestions, without the places already listed above them.
     private var suggestions: [AppleSearch.Suggestion] {
-        let listed = Set(matching.map { $0.place.name.lowercased() } + starters.map { $0.name.lowercased() })
+        let listed = Set(matching.map { $0.place.name.lowercased() } + starters.map { $0.name.lowercased() } + matchingFriends.map { $0.name.lowercased() })
         return apple.suggestions.filter { !listed.contains($0.title.lowercased()) }
     }
 
@@ -192,8 +253,8 @@ struct PlacePicker: View {
 
     private var isEmpty: Bool {
         guard let own else { return false }
-        if typed.isEmpty { return own.isEmpty && hintedStarters.isEmpty }
-        return matching.isEmpty && starters.isEmpty && suggestions.isEmpty && !apple.isAsking && !canAdd
+        if typed.isEmpty { return own.isEmpty && (purpose == .look ? nearby.isEmpty && unlisted.isEmpty : hintedStarters.isEmpty) }
+        return matching.isEmpty && matchingFriends.isEmpty && starters.isEmpty && towns.isEmpty && suggestions.isEmpty && !apple.isAsking && !canAdd
     }
 
     // MARK: - Rows
@@ -208,11 +269,43 @@ struct PlacePicker: View {
 
     private func rows(_ pins: [DaijinCore.MapPin]) -> some View {
         ForEach(pins) { pin in
-            Button { pick(pin.place) } label: {
-                PlaceLine(symbol: pin.visitCount == 0 ? "bookmark" : pin.place.category.symbol, name: pin.place.name, detail: pin.place.neighbourhood)
+            row(pin.place, symbol: pin.isSaved ? "bookmark.fill" : pin.place.category.symbol, tint: pin.isSaved ? .sea : pin.place.category.tint)
+        }
+    }
+
+    private func row(_ place: Place, symbol: String, tint: Tint) -> some View {
+        Button { pick(place) } label: {
+            PlaceLine(symbol: symbol, name: place.name, detail: detail(place.neighbourhood, at: place.coordinate), tint: tint)
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityIdentifier("picker-result")
+    }
+
+    @ViewBuilder
+    private var friendGroup: some View {
+        let found = matchingFriends
+        if !found.isEmpty {
+            heading("Friends")
+            ForEach(found) { row($0, symbol: "person.2", tint: .honey) }
+        }
+    }
+
+    @ViewBuilder
+    private var townGroup: some View {
+        let found = towns
+        if !found.isEmpty, let onTown {
+            heading("Towns")
+            ForEach(found) { town in
+                Button {
+                    dismiss()
+                    onTown(town)
+                } label: {
+                    PlaceLine(symbol: "building.2", name: town.name, tint: .sea)
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityHint("Shows it on the map")
+                .accessibilityIdentifier("picker-town")
             }
-            .buttonStyle(PressableStyle())
-            .accessibilityIdentifier("picker-result")
         }
     }
 
@@ -229,7 +322,10 @@ struct PlacePicker: View {
         let isStacked = found.contains { $0.city != searchCity }
         return ForEach(found) { seed in
             Button { pick(seed.place(now: .now)) } label: {
-                PlaceLine(symbol: seed.category.symbol, name: seed.name, detail: area(of: seed), isStacked: isStacked)
+                PlaceLine(
+                    symbol: seed.category.symbol, name: seed.name, detail: detail(area(of: seed), at: seed.coordinate), isStacked: isStacked,
+                    tint: seed.category.tint
+                )
             }
             .buttonStyle(PressableStyle())
             .accessibilityIdentifier("picker-result")
@@ -242,7 +338,7 @@ struct PlacePicker: View {
             heading("Apple Maps")
             ForEach(suggestions) { suggestion in
                 Button { Task { await pick(suggestion) } } label: {
-                    PlaceLine(symbol: "mappin", name: suggestion.title, detail: suggestion.subtitle, isBusy: resolving == suggestion.id)
+                    PlaceLine(symbol: "mappin", name: suggestion.title, detail: suggestion.subtitle, isBusy: resolving == suggestion.id, tint: .stone)
                 }
                 .buttonStyle(PressableStyle())
                 .disabled(resolving != nil)
@@ -254,30 +350,47 @@ struct PlacePicker: View {
     /// A stall, a friend's kitchen, a café that opened last week.
     @ViewBuilder
     private var addRow: some View {
+        if apple.didFail {
+            Text("No connection: only saved places")
+                .type(.sub)
+                .frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
+                .accessibilityIdentifier("picker-offline")
+        }
         if canAdd {
             Gap()
             Button { draft = PlaceDraft(name: typed, coordinate: ground) } label: {
-                PlaceLine(symbol: "plus", name: "Add “\(typed)”")
+                PlaceLine(symbol: "plus", name: "Add “\(typed)”", tint: .persimmon)
             }
             .buttonStyle(PressableStyle())
             .accessibilityIdentifier("picker-add")
         }
     }
 
-    /// Where Apple looks: around the photo or in the town when that is away from
-    /// both cities, else in the whole city.
+    /// Where Apple looks: around the photo, in the town or under the map when that
+    /// is away from both cities, else in the whole city.
     private var region: MKCoordinateRegion {
-        if let spot, City.containing(spot) == nil { return MKCoordinateRegion(center: spot.location, latitudinalMeters: 30_000, longitudinalMeters: 30_000) }
+        if let away = spot ?? middleOfNowhere, City.containing(away) == nil {
+            return MKCoordinateRegion(center: away.location, latitudinalMeters: 30_000, longitudinalMeters: 30_000)
+        }
         guard let searchTown else { return searchCity.searchRegion }
         // A town may be a whole island group. Beyond this Apple's answers are from anywhere.
         let side = min(max(searchTown.reach * 2, 20_000), 200_000)
         return MKCoordinateRegion(center: searchTown.centre.location, latitudinalMeters: side, longitudinalMeters: side)
     }
 
+    /// The map stands outside the town that was named to go with it.
+    private var middleOfNowhere: Coordinate? {
+        near.flatMap { near in searchTown.map { $0.centre.distance(to: near) <= max($0.reach, 8_000) } == true ? nil : near }
+    }
+
     /// Where a place without a spot starts: at the photo, else where the user
-    /// is or was last, as long as that is in this city.
+    /// is or was last, as long as that is around here, else under the map.
     private var ground: Coordinate {
         if let spot { return spot }
+        if let near {
+            if let here = app.locator.lastKnown, here.distance(to: near) < 15_000 { return here }
+            return near
+        }
         if let searchTown {
             if let here = app.locator.lastKnown, here.distance(to: searchTown.centre) <= searchTown.reach { return here }
             return searchTown.centre
@@ -290,6 +403,17 @@ struct PlacePicker: View {
     private func area(of seed: SeedPlace) -> String? {
         let words = [seed.neighbourhood, seed.city == searchCity ? nil : seed.city.name].compactMap(\.self)
         return words.isEmpty ? nil : words.joined(separator: ", ")
+    }
+
+    /// "Mylapore · 350 m", as far as each is known.
+    private func detail(_ area: String?, at coordinate: Coordinate) -> String? {
+        let words = [area, position.map { Self.far($0.distance(to: coordinate)) }].compactMap(\.self)
+        return words.isEmpty ? nil : words.joined(separator: " · ")
+    }
+
+    /// "350 m" and "2.4 km", as the iPhone's region counts.
+    static func far(_ metres: Double) -> String {
+        Measurement(value: metres, unit: UnitLength.meters).formatted(.measurement(width: .abbreviated, usage: .road))
     }
 
     private func heading(_ title: String) -> some View {
@@ -378,12 +502,14 @@ struct PlaceLine: View {
     var isStacked = false
     /// Less than a page's row where the line shares the screen with a photo.
     var height = Row.height
+    /// The color of its kind, on a soft round behind the symbol.
+    var tint: Tint?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // Beside many lines of large text the icon stays with the first.
         HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: Space.medium) {
-            IconSlot(symbol)
+            if let tint { IconSlot(symbol, tint: tint) } else { IconSlot(symbol) }
             if typeSize.isAccessibilitySize {
                 stacked(lines: nil)
             } else if isStacked {

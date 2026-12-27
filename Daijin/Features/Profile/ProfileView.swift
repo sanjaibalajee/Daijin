@@ -1,9 +1,9 @@
 import DaijinCore
 import SwiftUI
 
-/// The profile, from the map: where the user is at home, how much of it they
-/// have seen and by neighbourhood, the stamps they hold and where they want to
-/// go, the way to Friends, and one to Settings.
+/// The profile, from the map or the Journal: a passport with the user's name, home and
+/// counts, the stamps they hold, the towns they have been to, who was with them, where
+/// they want to go, the way to Friends, and one to Settings.
 struct ProfileView: View {
     /// The city the map is on, for a journal that has no visits yet.
     var city: City
@@ -14,7 +14,6 @@ struct ProfileView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var counts: Counts?
     @State private var page: TogetherRoute?
-    @State private var openTown: Town.ID?
     @State private var isMakingGuide = false
     @State private var isSendingWanted = false
     #if DEBUG
@@ -28,14 +27,13 @@ struct ProfileView: View {
         var town: Town?
         var places = 0
         var visits = 0
-        var stamps = 0
-        /// People named at a visit.
-        var company = 0
+        /// Newest first.
+        var stamps: [HeldStamp] = []
+        /// People named at a visit, most often first.
+        var company: [CompanionSummary] = []
         var saved = 0
-        /// Areas of the city the user has been to.
-        var areas = 0
         /// Towns they have been to, home among them.
-        var towns: [TownStampRow.Stop] = []
+        var towns = 0
     }
 
     private enum Route: Hashable { case settings }
@@ -57,72 +55,63 @@ struct ProfileView: View {
                         .accessibilityIdentifier("profile-header")
                     friends("\(app.social.friends.count)") { openAccount() }
                     if app.social.phase == .ready {
-                        Button { page = .favourites } label: { opening(FigureRow(name: "Favourites", figure: "\(app.social.favourites.count)", icon: "heart")) }
+                        Button { page = .favourites } label: { opening(row("Favourites", "\(app.social.favourites.count)", "heart", .rose)) }
                             .buttonStyle(PressableStyle())
                             .accessibilityElement(children: .combine)
                             .accessibilityIdentifier("profile-favourites")
                     }
                 }
-                // Home alone is no journey.
-                if let towns = counts?.towns, towns.count > 1 {
-                    TownStampRow(towns: towns) { openTown = $0 }.padding(.vertical, Space.small).fades()
-                }
                 NavigationLink {
-                    NeighbourhoodsView(city: counts?.city ?? city) { dismiss() }
+                    stamps
                 } label: {
-                    FigureRow(name: "Neighbourhoods", figure: counts.map { "\($0.areas)" } ?? "", icon: "map")
+                    VStack(alignment: .leading, spacing: 0) {
+                        row("Stamps", "\(counts?.stamps.count ?? 0)", "pawprint", .persimmon)
+                        if let newest = counts?.stamps.prefix(5), !newest.isEmpty {
+                            HStack(spacing: Space.small) {
+                                ForEach(newest) { InkStamp(art: $0.art, width: 64).rotationEffect(.degrees($0.turn)) }
+                                // As many as fill the row, and fewer keep their size.
+                                ForEach(newest.count..<5, id: \.self) { _ in Color.clear.frame(maxWidth: 64, maxHeight: 1) }
+                            }
+                            .padding(.bottom, Space.row)
+                            .fades()
+                        }
+                    }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("profile-areas")
+                .accessibilityIdentifier("profile-stamps")
                 NavigationLink {
                     CitiesView { dismiss() }
                 } label: {
-                    FigureRow(name: "Cities", figure: counts.map { "\($0.towns.count)" } ?? "", icon: "suitcase")
+                    row("Cities and trips", counts.map { "\($0.towns)" } ?? "", "suitcase", .sea)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("profile-cities")
                 NavigationLink {
-                    stamps
+                    saved
                 } label: {
-                    FigureRow(name: "Stamps", figure: counts.map { "\($0.stamps)" } ?? "", icon: "pawprint")
+                    row("Want to go", counts.map { "\($0.saved)" } ?? "", "bookmark", .leaf)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("profile-stamps")
+                .accessibilityIdentifier("profile-saved")
                 // Only once somebody was there.
-                if let counts, counts.company > 0 {
+                if let company = counts?.company, !company.isEmpty {
                     NavigationLink {
                         CompanionsView { dismiss() }
                     } label: {
-                        FigureRow(name: "With", figure: "\(counts.company)", icon: CompanyRow.symbol)
+                        HStack(spacing: Space.small) {
+                            row("People you went with", "", CompanyRow.symbol, .rose)
+                            if !typeSize.isAccessibilitySize {
+                                HStack(spacing: -Space.small) {
+                                    ForEach(company.prefix(3)) { PersonMark($0.name, side: 28) }
+                                }
+                                .accessibilityHidden(true)
+                            }
+                            Text("\(company.count)").monospacedDigit().foregroundStyle(Color.secondaryInk)
+                        }
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("profile-with")
                 }
-                NavigationLink {
-                    saved
-                } label: {
-                    FigureRow(name: "Want to go", figure: counts.map { "\($0.saved)" } ?? "", icon: "bookmark")
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("profile-saved")
-                // Said, and nothing to press: gray and smaller than the rows above.
-                HStack(spacing: Space.medium) {
-                    IconSlot("lock")
-                    Text("Amounts are only for you")
-                }
-                .type(.sub)
-                .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Amounts, Only you")
-                .accessibilityIdentifier("profile-amounts")
-                Gap()
-                // By value, as the pages inside it are: opened by its view, Settings came a
-                // second time on top of the first page chosen in it.
-                NavigationLink(value: Route.settings) {
-                    FigureRow(name: "Settings", figure: "", icon: "gearshape")
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("profile-settings")
                 if !typeSize.isAccessibilitySize {
                     CatMotion(.sleep).frame(width: 104).frame(maxWidth: .infinity).padding(.vertical, Space.large).accessibilityHidden(true)
                 }
@@ -146,13 +135,18 @@ struct ProfileView: View {
                         .accessibilityIdentifier("profile-share")
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    // By value, as the pages inside it are: opened by its view, Settings came a
+                    // second time on top of the first page chosen in it.
+                    NavigationLink(value: Route.settings) { Label("Settings", systemImage: "gearshape") }
+                        .accessibilityIdentifier("profile-settings")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
             .task(id: app.journalRevision) { await load() }
             .togetherSheet($page)
-            .navigationDestination(item: $openTown) { TownView(id: $0) { dismiss() } }
             .navigationDestination(isPresented: $isMakingGuide) { guide }
             .sheet(isPresented: $isSendingWanted) { SendWantedView() }
             #if DEBUG
@@ -183,6 +177,8 @@ struct ProfileView: View {
             }
             #endif
         }
+        // A place taken off "Want to go" is put back here.
+        .visitUndoBar()
         .presentsProblems()
     }
 
@@ -205,15 +201,23 @@ struct ProfileView: View {
             dismiss()
             action()
         } label: {
-            opening(FigureRow(name: "Friends", figure: figure, icon: "person.2"))
+            opening(row("Friends", figure, "person.2", .iris))
         }
         .buttonStyle(PressableStyle())
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("profile-friends")
     }
 
+    /// A line of the page, its symbol in a color of its own.
+    private func row(_ name: String, _ figure: String, _ symbol: String, _ tint: Tint) -> some View {
+        HStack(spacing: Space.medium) {
+            IconSlot(symbol, tint: tint)
+            FigureRow(name: name, figure: figure)
+        }
+    }
+
     /// With the arrow the links on the page have, for a row that is a button.
-    private func opening(_ row: FigureRow) -> some View {
+    private func opening(_ row: some View) -> some View {
         HStack(spacing: Space.small) {
             row
             Image(systemName: "chevron.right")
@@ -236,28 +240,33 @@ struct ProfileView: View {
     }
     #endif
 
+    /// The passport: the user, their home and their counts on a cover in their town's ink.
     private var header: some View {
-        HStack(spacing: Space.medium) {
+        let home = homeTown ?? (counts?.city ?? city).town, art = StampArt(home.id), cover = RoundedRectangle(cornerRadius: Radius.photo, style: .continuous)
+        return HStack(spacing: Space.medium) {
             // The name friends know the user by. Without friends there is none, and the city stands for it.
             let name = app.social.displayName
-            if name.isEmpty {
-                Image(systemName: "person")
-                    .type(.title)
-                    .fontWeight(.light)
-                    .foregroundStyle(Color.secondaryInk)
-                    .frame(width: 64, height: 64)
-                    .background(Color.surfaceRaised, in: .circle)
-                    .accessibilityHidden(true)
-            } else {
-                PersonMark(name, picture: app.social.picture, side: 64)
-            }
+            if !name.isEmpty { PersonMark(name, picture: app.social.picture, side: 64) }
             VStack(alignment: .leading, spacing: 2) {
-                let home = homeTown?.name ?? (counts?.city ?? city).name
-                Text(name.isEmpty ? home : name).type(.title)
-                Facts(name.isEmpty ? summary : [home] + summary).type(.sub)
+                Text(name.isEmpty ? home.name : name).type(.title)
+                Facts(name.isEmpty ? summary : [home.name] + summary).font(TextRole.sub.font)
             }
+            .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .foregroundStyle(art.ink.ink)
+        .padding(.horizontal, Space.page)
+        .padding(.vertical, Space.large)
+        .frame(minHeight: 128)
+        .background(alignment: .trailing) {
+            // Pressed into the cover, half off its edge.
+            art.image.resizable().scaledToFit().foregroundStyle(art.ink.ink.opacity(0.2))
+                .frame(width: 148).rotationEffect(.degrees(-12)).offset(x: 24, y: 10)
+        }
+        .background(art.ink.color.gradient)
+        .clipShape(cover)
+        .sheen(in: cover, strength: 0.8)
+        .shadow(color: art.ink.color.opacity(0.25), radius: 12, y: 6)
         .padding(.vertical, Space.medium)
         .accessibilityElement(children: .combine)
     }
@@ -273,34 +282,33 @@ struct ProfileView: View {
     private func load() async {
         guard let journal = app.journal else { return }
         do {
-            let pins = try await journal.mapPins()
-            let last = try await journal.lastVisit(asOf: app.now)
-            // A stamp is worked out from the visits, never stored.
-            let visits = try await journal.visits()
-            let stamps = Stamp.stamps(from: visits).count + SeasonStamp.stamps(from: visits, places: try await journal.places()).count
-            let company = try await journal.companions().count
-            await app.loadCatalogue()
-            let travels = try await app.travels()
+            let records = try await journal.records()
+            let last = try await journal.lastVisit(asOf: app.clock)
+            let travels = try await app.travels(records: records)
+            // Worked out from the visits, never stored.
+            let stamps = try await journal.heldStamps(travels: travels, calendar: app.calendar, records: records)
+            let company = try await journal.companions(), saved = try await journal.savedPlaces()
             // A trip doesn't move them: away from both cities it is the town they live in.
             let homeTown = last?.place.city?.town ?? travels.homes.first ?? town ?? city.town
-            let home = homeTown.city ?? city
-            let areas = try await journal.neighbourhoods(of: home, catalogue: app.catalogue)
+            let placed = records.visits.compactMap(\.placeID)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
-            counts = Counts(
-                city: home,
-                town: homeTown.city == nil ? homeTown : nil,
-                places: pins.count { $0.visitCount > 0 },
-                visits: pins.reduce(0) { $0 + $1.visitCount },
-                stamps: stamps,
-                company: company,
-                saved: pins.count { $0.isSaved },
-                areas: areas.count { $0.name != nil && $0.visitedCount > 0 },
-                towns: travels.towns.map {
-                    .init(id: $0.id, name: $0.town.name, facts: [$0.visitCount == 1 ? "1 visit" : "\($0.visitCount) visits"])
-                }
-            )
+            withAnimation(counts == nil ? Motion.fade : nil) {
+                counts = Counts(
+                    city: homeTown.city ?? city,
+                    town: homeTown.city == nil ? homeTown : nil,
+                    places: Set(placed).count,
+                    visits: placed.count,
+                    stamps: stamps,
+                    company: company,
+                    saved: saved.count,
+                    towns: travels.towns.count
+                )
+            }
+        } catch is CancellationError {
+            return
         } catch {
-            // The header then says nothing about counts, and Settings still works.
+            // The page still leads everywhere, without its counts.
+            _ = app.couldNotLoad("Your counts", isBlank: false)
         }
     }
 }

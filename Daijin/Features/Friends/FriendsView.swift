@@ -12,8 +12,10 @@ enum FriendsRoute: Hashable {
     case account
     /// What friends did.
     case activity
-    /// The user's own code.
+    /// The user's own code, and reading a friend's.
     case invite
+    /// Visits from before joining, to share a few.
+    case earlier
     /// The user's own visits as friends see them.
     case shares
     case blocked
@@ -37,12 +39,22 @@ struct FriendsView: View {
     @State private var viewing: PhotoViewing?
     /// A plan, a note or a conversation over the feed.
     @State private var page: TogetherRoute?
+    /// Somebody who became a friend just now, while their page is up.
+    @State private var newFriend: SocialProfile?
+    /// The user wants to make a plan with them, once that page is away.
+    @State private var planned: SocialProfile.ID?
     @Namespace private var photos
+
+    /// Whom to greet. It waits for the tab, and for whatever lies over it.
+    private var greeting: SocialProfile? {
+        app.tab == .friends && opened == nil && viewing == nil && page == nil && app.social.setup == nil ? app.social.newFriend : nil
+    }
 
     /// What another part of the app wants shown here.
     private struct Asked: Equatable {
         var isReady: Bool
         var invited: String?
+        var inviteTurn: Int
         var wantsAccount: Bool
         var ask: FriendsAsk?
         /// A code opened without a connection gets its turn once there is one.
@@ -68,7 +80,8 @@ struct FriendsView: View {
                     case .search: FriendSearchView()
                     case .account: FriendsAccountView()
                     case .activity: FriendActivityView()
-                    case .invite: InvitePage()
+                    case .invite: AddFriendPage()
+                    case .earlier: EarlierVisitsPage()
                     case .shares: OwnSharesView()
                     case .blocked: BlockedView()
                     case .hidden: HiddenView()
@@ -79,6 +92,8 @@ struct FriendsView: View {
                 }
         }
         .onChange(of: social.phase) { _, phase in if phase != .ready { path = [] } }
+        .onChange(of: social.isLeaving) { _, isLeaving in if isLeaving { path = [] } }
+        .watchesFriends(.calmly, isOn: app.tab == .friends)
         .visitSheet($opened)
         .togetherSheet($page)
         .photoViewer($viewing, in: photos)
@@ -87,8 +102,19 @@ struct FriendsView: View {
         // The feed shows it, so nothing may lie over the feed.
         .onChange(of: social.visitToShow, initial: true) { _, asked in if asked != nil { path = [] } }
         .fullScreenCover(isPresented: Binding { social.setup != nil } set: { _ in }) { SignInFlow() }
-        .task(id: Asked(isReady: social.phase == .ready && social.setup == nil, invited: social.invited, wantsAccount: social.wantsAccount, ask: social.asked,
-                        isOffline: social.invited != nil && social.isOffline)) {
+        .fullScreenCover(item: $newFriend, onDismiss: planWithNewFriend) { friend in
+            NewFriendPage(friend: friend) {
+                planned = friend.id
+                newFriend = nil
+            }
+        }
+        .onChange(of: greeting, initial: true) { _, friend in
+            guard let friend else { return }
+            newFriend = friend
+            social.didWelcome()
+        }
+        .task(id: Asked(isReady: social.phase == .ready && social.setup == nil, invited: social.invited, inviteTurn: social.inviteTurn, wantsAccount: social.wantsAccount,
+                        ask: social.asked, isOffline: social.invited != nil && social.isOffline)) {
             guard social.phase == .ready, social.setup == nil else { return }
             if social.wantsAccount {
                 social.wantsAccount = false
@@ -107,6 +133,12 @@ struct FriendsView: View {
             page = await FriendsDebug.page(app) ?? page
         }
         #endif
+    }
+
+    private func planWithNewFriend() {
+        guard let friend = planned else { return }
+        planned = nil
+        page = .newPlan(PlanStart(friends: [friend]))
     }
 
     private func show(_ ask: FriendsAsk) async {
@@ -141,6 +173,9 @@ struct FriendsView: View {
     private var content: some View {
         let social = app.social
         switch social.phase {
+        case _ where social.isLeaving:
+            CatPage(line: "Signing you out", pose: .goodbye) { ProgressView().frame(height: AppleButton.height) }
+                .accessibilityIdentifier("signing-out")
         case .opening, .unavailable:
             // Without a server there is no tab to see this on.
             Color.ground.ignoresSafeArea()
@@ -161,7 +196,7 @@ struct FriendsView: View {
             }
         case .unreachable:
             CatPage(line: "Daijin couldn’t reach the server", pose: .unplugged) {
-                WideButton("Try again") { Task { await social.refresh() } }
+                TryAgain()
             }
         case .ready where social.isSuspended:
             // Nobody sees them and nothing they do is taken, so the feed would only mislead.
@@ -172,6 +207,23 @@ struct FriendsView: View {
         case .ready:
             FeedView(path: $path, page: $page)
         }
+    }
+}
+
+/// Asks the server once more.
+private struct TryAgain: View {
+    @Environment(AppModel.self) private var app
+    @State private var isTrying = false
+
+    var body: some View {
+        WideButton("Try again", isBusy: isTrying) {
+            isTrying = true
+            Task {
+                await app.social.refresh()
+                isTrying = false
+            }
+        }
+        .accessibilityIdentifier("friends-again")
     }
 }
 
@@ -213,11 +265,18 @@ private struct OwnerLinks: View {
 private struct UnfinishedActions: View {
     @Environment(AppModel.self) private var app
     @State private var isDeleting = false
+    @State private var isGoingOn = false
 
     var body: some View {
         VStack(spacing: Space.small) {
-            WideButton("Continue") { Task { await app.social.continueSetup() } }
-                .accessibilityIdentifier("setup-continue")
+            WideButton("Continue", isBusy: isGoingOn || app.social.isDeletingAccount) {
+                isGoingOn = true
+                Task {
+                    await app.social.continueSetup()
+                    isGoingOn = false
+                }
+            }
+            .accessibilityIdentifier("setup-continue")
             HStack {
                 QuietButton("Sign out") { Task { await app.social.signOut() } }
                 QuietButton("Delete account") { isDeleting = true }
@@ -225,9 +284,10 @@ private struct UnfinishedActions: View {
                     .confirmationDialog("Delete your account?", isPresented: $isDeleting, titleVisibility: .visible) {
                         Button("Delete account", role: .destructive) { Task { await app.social.deleteAccount() } }
                     } message: {
-                        Text("Removes everything of yours on the server. Your journal and your money stay on this iPhone. This can’t be undone.")
+                        Text("Removes everything of yours on the server. Your journal and your money stay on this iPhone. Nobody can take your handle for 90 days, not even you. This can’t be undone.")
                     }
             }
+            .disabled(app.social.isDeletingAccount)
         }
     }
 }

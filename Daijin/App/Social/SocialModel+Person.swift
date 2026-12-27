@@ -51,7 +51,7 @@ extension SocialModel {
 
     /// Kept on this iPhone, like muting. The friend isn't told.
     func setBell(_ isOn: Bool, _ id: SocialProfile.ID) async {
-        if await !notices.setBell(isOn, for: id, inSample: isSample) {
+        if await !SystemQuestion.during({ await notices.setBell(isOn, for: id, inSample: isSample) }) {
             app?.problem = "Notifications are off for Daijin. Turn them on in the Settings app, then try again."
         }
     }

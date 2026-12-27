@@ -8,6 +8,7 @@ struct AlertsDecisionSheet: View {
     var item: ReviewItem
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.reviewFlow) private var flow
     @State private var editing: EntryRow?
 
     var body: some View {
@@ -29,15 +30,16 @@ struct AlertsDecisionSheet: View {
             .navigationTitle(areTaps ? "Did these go through?" : "Read correctly?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button("Later") { flow.later(or: dismiss) } }
             }
             .bottomAction {
                 WideButton(agreement, action: accept)
                     .accessibilityIdentifier("accept-alerts")
             }
             .sheet(item: $editing) { EntryEditor(mode: .edit($0)) }
-            .onChange(of: rows.isEmpty) { _, isEmpty in if isEmpty { dismiss() } }
+            .onChange(of: rows.isEmpty) { _, isEmpty in if isEmpty { flow.answered(or: dismiss) } }
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 
@@ -70,7 +72,7 @@ struct AlertsDecisionSheet: View {
             Button("Card bill", systemImage: "creditcard") { correct(row) { try await $0.markAsCardBill($1) } }
         case .income:
             if row.canBecome(.ownTransfer) {
-                Button("My own transfer", systemImage: "arrow.left.arrow.right") { correct(row) { try await $0.markAsOwnTransfer($1) } }
+                Button("Between my accounts", systemImage: "arrow.left.arrow.right") { correct(row) { try await $0.markAsOwnTransfer($1) } }
             }
             if row.canBecome(.refund) {
                 Button("Refund", systemImage: "arrow.uturn.backward") { correct(row) { try await $0.markAsRefund($1) } }

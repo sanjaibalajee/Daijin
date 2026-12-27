@@ -1,9 +1,9 @@
 import DaijinCore
 import SwiftUI
 
-/// The steps after Apple's sheet, one question to a screen: 18 or over, what is
-/// shared, a handle and a name, and whether earlier visits go along. Nothing is
-/// shared before the last one is answered.
+/// The steps after Apple's sheet: what friends see, for somebody who is 18 or
+/// older, and a name. Whoever comes back is asked about the visits since then
+/// instead. Nothing is shared before the last one is answered.
 struct SignInFlow: View {
     @Environment(AppModel.self) private var app
     @State private var path: [SocialModel.Step] = []
@@ -31,17 +31,8 @@ struct SignInFlow: View {
     @ViewBuilder
     private func screen(_ step: SocialModel.Step) -> some View {
         switch step {
-        case .adult: AdultStep { path.append(.agreement) }
         case .agreement: AgreementStep { path.append(.name) }
-        case .name:
-            NameStep {
-                // Nothing to ask about without earlier visits. They stay private.
-                if app.social.setup?.earlierCount == 0 {
-                    Task { await app.social.finishSetup(sharingEarlier: false) }
-                } else {
-                    path.append(.earlier)
-                }
-            }
+        case .name: NameStep()
         case .earlier: EarlierStep()
         }
     }
@@ -85,32 +76,6 @@ private struct StepPage<Art: View, Content: View, Action: View>: View {
     }
 }
 
-// MARK: - 18 or over
-
-private struct AdultStep: View {
-    var next: () -> Void
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        StepPage(title: "Are you 18 or older?") {
-            CatView(pose: .adult)
-        } content: {
-            Text("Friends is for adults. The map, the journal and your money work without it.")
-                .foregroundStyle(Color.secondaryInk)
-        } action: {
-            VStack(spacing: Space.small) {
-                WideButton("I’m 18 or older") {
-                    app.social.confirmAdult()
-                    next()
-                }
-                .accessibilityIdentifier("adult-yes")
-                QuietButton("I’m not") { Task { await app.social.abandonSetup() } }
-                    .accessibilityIdentifier("adult-no")
-            }
-        }
-    }
-}
-
 // MARK: - What is shared
 
 private struct AgreementStep: View {
@@ -123,11 +88,16 @@ private struct AgreementStep: View {
         } content: {
             Agreement()
         } action: {
-            WideButton("Agree") {
-                app.social.agree()
-                next()
+            VStack(spacing: Space.small) {
+                WideButton("I’m 18 or older and I agree") {
+                    app.social.agree()
+                    next()
+                }
+                .accessibilityIdentifier("agree")
+                QuietButton("I’m not 18 yet") { Task { await app.social.abandonSetup() } }
+                    .accessibilityHint("Friends is for adults. Everything else works without it.")
+                    .accessibilityIdentifier("adult-no")
             }
-            .accessibilityIdentifier("agree")
         }
     }
 }
@@ -189,9 +159,9 @@ private struct Agreement: View {
 // MARK: - Handle and name
 
 private struct NameStep: View {
-    var next: () -> Void
     @Environment(AppModel.self) private var app
     @State private var form = ProfileForm()
+    @State private var isFinishing = false
 
     var body: some View {
         StepPage(title: "Your name") {
@@ -199,10 +169,15 @@ private struct NameStep: View {
         } content: {
             ProfileFields(form: form)
         } action: {
-            WideButton("Continue") {
-                Task { if await form.save(with: app.social) { next() } }
+            WideButton("Continue", isBusy: isFinishing) {
+                isFinishing = true
+                Task {
+                    // Visits from before stay private. Once there is a friend, the user picks some.
+                    if await form.save(with: app.social) { await app.social.finishSetup(sharingEarlier: false) }
+                    isFinishing = false
+                }
             }
-            .disabled(!form.canSave)
+            .disabled(!form.canSave && !isFinishing)
             .accessibilityIdentifier("name-continue")
         }
     }
@@ -219,6 +194,8 @@ final class ProfileForm {
         case tooSoon
         /// The server's list of words said no, to the handle, the name or the line.
         case refused
+        /// As many as one day takes.
+        case tooMany
         case unreachable
     }
 
@@ -231,6 +208,10 @@ final class ProfileForm {
     private(set) var isSaving = false
     /// The handle the user has now, which is theirs to keep.
     private let current: String
+    /// The handle made from the name. It follows the name until the user types one.
+    private var suggested = ""
+    /// Suggestions that somebody else had already.
+    private var misses = 0
     private let currentAbout: String
 
     init(name: String = "", handle: String = "", about: String? = nil) {
@@ -263,6 +244,31 @@ final class ProfileForm {
         if line != about { about = line }
     }
 
+    private static let mostMisses = 5
+
+    /// A handle out of the letters of a name, in any script. Empty when there are too few.
+    static func handle(from name: String) -> String {
+        let latin = name.applyingTransform(.toLatin, reverse: false)?.applyingTransform(.stripDiacritics, reverse: false) ?? name
+        let letters = String(latin.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(handleLength.upperBound))
+        return handleLength.contains(letters.count) ? letters : ""
+    }
+
+    private func suggest() {
+        guard current.isEmpty, handle == suggested else { return }
+        misses = 0
+        suggested = Self.handle(from: name)
+        handle = suggested
+    }
+
+    /// Somebody has the suggested one: the same with a number, for a few tries.
+    private func suggestAnother() -> Bool {
+        guard !suggested.isEmpty, handle == suggested, misses < Self.mostMisses else { return false }
+        misses += 1
+        suggested = "\(Self.handle(from: name).prefix(Self.handleLength.upperBound - 3))\(Int.random(in: 10...999))"
+        handle = suggested
+        return true
+    }
+
     /// Asks whether the handle is free, after a pause in the typing.
     func ask(_ social: SocialModel) async {
         check = .none
@@ -273,6 +279,7 @@ final class ProfileForm {
         do {
             let status = try await social.status(of: asked)
             guard asked == handle, !Task.isCancelled else { return }
+            if status == .taken, suggestAnother() { return }
             check = switch status {
             case .free: .free
             case .taken: .taken
@@ -281,7 +288,7 @@ final class ProfileForm {
             case .yours: .none
             }
         } catch {
-            if asked == handle, !Task.isCancelled { check = .unreachable }
+            if asked == handle, !Task.isCancelled { check = error as? SocialError == .tooMany ? .tooMany : .unreachable }
         }
     }
 
@@ -298,6 +305,7 @@ final class ProfileForm {
             check = switch error as? SocialError {
             case .conflict: .taken
             case .refused: .refused
+            case .tooMany: .tooMany
             default: .unreachable
             }
             return false
@@ -307,6 +315,7 @@ final class ProfileForm {
     /// A name or a line typed anew may pass where the last one didn't.
     func nameChanged() {
         if check == .refused { check = .none }
+        suggest()
     }
 }
 
@@ -377,7 +386,7 @@ struct ProfileFields: View {
         switch form.check {
         case .free: "checkmark"
         case .taken, .refused, .notAllowed: "xmark"
-        case .tooSoon: "clock"
+        case .tooSoon, .tooMany: "clock"
         case .unreachable: "wifi.slash"
         case .none, .asking: nil
         }
@@ -390,6 +399,7 @@ struct ProfileFields: View {
         case .notAllowed: "@\(form.handle) isn’t allowed"
         case .tooSoon: "A handle can change once in 30 days"
         case .refused: form.offersAbout ? "Daijin doesn’t allow a word in your name, handle or line" : "Daijin doesn’t allow a word in that name or handle"
+        case .tooMany: "That’s a lot of tries for one day. Try again tomorrow."
         case .unreachable: "Daijin couldn’t reach the server. Try again."
         case .asking: "Checking"
         case .none: form.handle.isEmpty || ProfileForm.handleLength.contains(form.handle.count)
@@ -400,48 +410,36 @@ struct ProfileFields: View {
 
 // MARK: - Earlier visits
 
+/// For somebody who signs in again: the visits friends don't have yet.
 private struct EarlierStep: View {
     @Environment(AppModel.self) private var app
     @State private var shares = false
     @State private var isWorking = false
 
     var body: some View {
-        StepPage(title: "Your earlier visits") {
+        StepPage(title: "Welcome back") {
             CatView(pose: .friendsMany)
         } content: {
             VStack(alignment: .leading, spacing: Space.medium) {
-                Text(words).foregroundStyle(Color.secondaryInk).fixedSize(horizontal: false, vertical: true)
+                Text("Visits you shared before stay with your friends.").foregroundStyle(Color.secondaryInk).fixedSize(horizontal: false, vertical: true)
                 VStack(spacing: 0) {
-                    choice(isReturning ? "Keep the others to myself" : "Keep them to myself", false, "earlier-no")
-                    choice(isReturning ? "Share the others too" : "Share them with friends", true, "earlier-yes")
+                    choice("Keep the others to myself", false, "earlier-no")
+                    choice("Share the others too", true, "earlier-yes")
                 }
             }
         } action: {
-            WideButton("Done") {
+            WideButton("Done", isBusy: isWorking) {
                 isWorking = true
                 Task {
                     await app.social.finishSetup(sharingEarlier: shares)
                     isWorking = false
                 }
             }
-            .disabled(isWorking)
             .accessibilityIdentifier("setup-done")
         }
         .navigationBarBackButtonHidden()
         // Keeps the bar, so the heading stands where it did.
         .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
-    }
-
-    private var isReturning: Bool { app.social.setup?.isReturning == true }
-
-    private var words: String {
-        let setup = app.social.setup
-        if isReturning { return "Visits you shared before stay with your friends." }
-        return switch setup?.earlierCount ?? 0 {
-        case 0: "Your journal has no earlier visits friends could see."
-        case 1: "Your journal has 1 visit with a photo that friends could see."
-        case let count: "Your journal has \(count) visits with a photo that friends could see."
-        }
     }
 
     private func choice(_ name: String, _ value: Bool, _ identifier: String) -> some View {

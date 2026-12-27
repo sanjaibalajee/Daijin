@@ -52,8 +52,11 @@ private struct RecapCover: ViewModifier {
 
 /// A month or a year looked back on, one page at a time and at the reader's own
 /// pace. The month: how much, what was new, where most, which neighbourhoods,
-/// the stamps, and what it cost. The year has pages of its own (`RecapYear`).
-/// The last page is a picture to share, which has no amount.
+/// the stamps, and what it cost for whoever asked for amounts beside visits. The
+/// year has pages of its own (`RecapYear`). The last page is a picture to share,
+/// which has no amount, and which can be handed on from any page.
+///
+/// Dark in both modes, like the photo viewer: every page stands in the colors of its photo.
 ///
 /// At the accessibility text sizes a page may be taller than the screen. It then
 /// scrolls like any other, so nothing is cut or left out.
@@ -69,8 +72,9 @@ struct RecapView: View {
     @State private var current: RecapPage?
     /// Pages that have been in front once. What moves on a page moves then, and not again.
     @State private var seen: Set<RecapPage> = []
-    @State private var poster: UIImage?
-    @State private var posterFile: URL?
+    @State private var picture: RecapPicture?
+    /// Private photos the user put on the picture.
+    @State private var chosen: Set<Visit.ID> = []
     /// Nothing could be read, which the page goes on saying after the alert.
     @State private var hasFailed = false
     /// The neighbourhood open over the recap.
@@ -82,6 +86,9 @@ struct RecapView: View {
         _loaded = State(initialValue: request.ready)
     }
 
+    private var pages: [RecapPage] { loaded?.pages(showsCost: app.showsAmountsOutsideMoney) ?? [] }
+    private var front: RecapPage { current ?? pages.first ?? .opening }
+
     var body: some View {
         GeometryReader { screen in
             let insets = screen.safeAreaInsets
@@ -89,12 +96,12 @@ struct RecapView: View {
             let isLarge = typeSize.isAccessibilitySize
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    ForEach(loaded?.pages ?? []) { page in
+                    ForEach(pages) { page in
                         content(page, width: min(screen.size.width, 640) - Space.page * 2, height: height)
                             .padding(.horizontal, Space.page)
                             .frame(maxWidth: 640)
                             // Below the close button, above the home indicator.
-                            .padding(.top, insets.top + Row.target + Space.medium)
+                            .padding(.top, insets.top + Row.target + Space.large)
                             .padding(.bottom, insets.bottom + Space.large)
                             .frame(width: screen.size.width, height: isLarge ? nil : height)
                             .frame(minHeight: height)
@@ -107,6 +114,9 @@ struct RecapView: View {
                             .onScrollVisibilityChange(threshold: isLarge ? 0.1 : 0.6) { isInFront in
                                 if isInFront { seen.insert(page) }
                             }
+                            .contentShape(.rect)
+                            // As in a story: a tap beside everything that opens goes on.
+                            .onTapGesture { if !isLarge { goOn(from: page) } }
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("recap-page-\(page)")
                             .id(page)
@@ -119,11 +129,19 @@ struct RecapView: View {
             .scrollIndicators(.hidden)
             .ignoresSafeArea()
         }
-        .background(Color.ground.ignoresSafeArea())
-        .overlay { if hasFailed { CatNote("The recap couldn’t be loaded", .surprised) } }
-        .overlay(alignment: .topLeading) { close }
-        .overlay(alignment: .trailing) { marks }
+        .background {
+            // One page's colors go over into the next one's.
+            ZStack { RecapBackdrop(photo: loaded?.photo(behind: front), tint: front.tint).id(front).fades() }
+                .motion(Motion.move, value: front)
+                .background(Color.black.ignoresSafeArea())
+        }
+        .showsFailure($hasFailed, isBlank: loaded == nil) { await load() }
+        .overlay(alignment: .top) { controls }
+        // White words on the photo's colors, whatever the iPhone is set to.
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
         .task { await load() }
+        .task(id: loaded?.poster(puttingBack: chosen)) { await draw() }
         .sensoryFeedback(Haptic.stamp, trigger: seen.contains(.stamps)) { _, landed in landed }
         .accessibilityAction(.escape) { dismiss() }
         .sheet(item: $area) { area in
@@ -144,38 +162,54 @@ struct RecapView: View {
         }
     }
 
-    private var close: some View {
-        Button { dismiss() } label: {
-            Image(systemName: "xmark")
-                .type(.body)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .frame(width: Row.target, height: Row.target)
-                .contentShape(.circle)
-                .floatingSurface(in: .circle, isInteractive: true)
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, Space.page)
-        .padding(.top, Space.small)
-        .accessibilityLabel("Close")
-        .accessibilityIdentifier("recap-close")
-    }
-
-    /// Where in the pages this is: one mark each, the one in front in ink.
-    @ViewBuilder
-    private var marks: some View {
-        if let pages = loaded?.pages, pages.count > 1 {
-            VStack(spacing: Space.small) {
-                ForEach(pages) { page in
-                    Circle()
-                        .fill(page == (current ?? pages.first) ? Color.primary : Color.secondaryInk.opacity(0.35))
-                        .frame(width: 6, height: 6)
+    /// Close and Share, and between them how far this is: a bar for each page, filled up to the one in front.
+    private var controls: some View {
+        HStack(spacing: Space.row) {
+            Button { dismiss() } label: { circle("xmark") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("recap-close")
+            HStack(spacing: Space.half) {
+                if pages.count > 1 {
+                    ForEach(pages) { page in
+                        Capsule().fill(Color.primary.opacity(page.rawValue <= front.rawValue ? 0.95 : 0.3)).frame(height: 3)
+                    }
                 }
             }
-            // In the middle of the margin, beside the page and never on it.
-            .padding(.trailing, (Space.page - 6) / 2)
-            .motion(Motion.quick, value: current)
+            .frame(maxWidth: .infinity)
+            .motion(Motion.quick, value: front)
             .accessibilityHidden(true)
+            Group {
+                // The last page has a larger one of its own.
+                if let picture, front != .share {
+                    ShareLink(item: picture.file, preview: SharePreview(loaded?.poster(puttingBack: chosen).title ?? "", image: Image(uiImage: picture.image))) {
+                        circle("square.and.arrow.up")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Share a picture")
+                    .accessibilityIdentifier("recap-share-now")
+                    .fades()
+                }
+            }
+            .frame(width: Row.target, height: Row.target)
         }
+        .padding(.horizontal, Space.page)
+        .padding(.top, Space.small)
+        .frame(maxWidth: 640)
+    }
+
+    private func circle(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .type(.body)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(width: Row.target, height: Row.target)
+            .contentShape(.circle)
+            .floatingSurface(in: .circle, isInteractive: true)
+    }
+
+    private func goOn(from page: RecapPage) {
+        guard let index = pages.firstIndex(of: page), index + 1 < pages.count else { return }
+        withAnimation(Motion.gentle(Motion.move)) { current = pages[index + 1] }
     }
 
     // MARK: - Pages
@@ -196,7 +230,7 @@ struct RecapView: View {
         case .opening:
             OpeningPage(
                 title: month.title, photos: month.photos, visitCount: month.recap.visitCount, placeCount: month.recap.placeCount,
-                width: width, isSeen: isSeen
+                width: width, isSeen: isSeen, mood: month.mood
             )
         case .newPlaces: NewPlacesPage(places: month.newPlaces, width: width, isSeen: isSeen, open: open)
         case .top: TopPlacesPage(month: month, open: open)
@@ -204,7 +238,7 @@ struct RecapView: View {
         case .stamps: StampsPage(month: month, isSeen: isSeen, open: open)
         // Only what stands behind a visit. A payment without a place isn't in it.
         case .cost: CostPage(title: "Your visits cost", spent: month.spent)
-        case .share: SharePage(content: month.poster, poster: poster, file: posterFile)
+        case .share: share(month.poster(puttingBack: chosen))
         case .first, .returned, .home, .busiest, .dish, .wall, .travels, .together: EmptyView()
         }
     }
@@ -231,16 +265,21 @@ struct RecapView: View {
         case .together: if let companion = recap.companion { TogetherPage(companion: companion) }
         // The same figure as its line in Money, visits or not.
         case .cost: CostPage(title: "Eating out cost", spent: year.spent)
-        case .share: SharePage(content: year.poster, poster: poster, file: posterFile)
+        case .share: share(year.poster(puttingBack: chosen))
         case .top, .areas, .stamps: EmptyView()
         }
     }
 
+    private func share(_ content: RecapPoster.Content) -> some View {
+        SharePage(content: content, picture: picture, held: loaded?.held ?? [], chosen: $chosen)
+    }
+
     private func read(journal: JournalStore, ledger: LedgerStore) async throws -> RecapStory {
+        let records = try await journal.records()
         switch request.span {
         case .month:
             return .month(try await RecapMonth.load(
-                containing: request.date, journal: journal, ledger: ledger, catalogue: app.catalogue, calendar: app.calendar
+                containing: request.date, journal: journal, ledger: ledger, catalogue: app.catalogue, calendar: app.calendar, records: records
             ))
         case .year:
             var companions = app.companionsInYear
@@ -248,8 +287,8 @@ struct RecapView: View {
             if let name = JournalDebug.companion { companions = { _ in [.init(name: name, visitCount: 6)] } }
             #endif
             return .year(try await RecapYear.load(
-                containing: request.date, journal: journal, ledger: ledger, catalogue: app.catalogue, travels: try await app.travels(),
-                companions: companions, calendar: app.calendar
+                containing: request.date, journal: journal, ledger: ledger, catalogue: app.catalogue, travels: try await app.travels(records: records),
+                companions: companions, calendar: app.calendar, records: records
             ))
         }
     }
@@ -262,25 +301,28 @@ struct RecapView: View {
             loaded = story
             #if DEBUG
             let asked = JournalDebug.recapPage
-            if asked > 0, story.pages.indices.contains(asked) { current = story.pages[asked] }
+            if asked > 0, pages.indices.contains(asked) { current = pages[asked] }
             #endif
-            let made = await RecapPoster.render(story.poster, moments: app.moments)
-            guard !Task.isCancelled else { return }
-            guard let made else {
-                app.problem = "The picture couldn’t be made. Your iPhone may be full."
-                return
-            }
-            // Comes in softly over the empty sheet that held its place.
-            withAnimation(Motion.fade) {
-                poster = made.image
-                posterFile = made.file
-            }
         } catch is CancellationError {
             return
         } catch {
-            hasFailed = loaded == nil
-            app.problem = "The recap couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("The recap", isBlank: loaded == nil)
         }
+    }
+
+    /// The picture as it is now, with what was left out of it left out.
+    private func draw() async {
+        guard let content = loaded?.poster(puttingBack: chosen) else { return }
+        // The old one may show what was just taken off, so it goes first.
+        picture = nil
+        let made = await RecapPoster.render(content, moments: app.moments)
+        guard !Task.isCancelled else { return }
+        guard let made else {
+            app.problem = "The picture couldn’t be made. Your iPhone may be full."
+            return
+        }
+        // Comes in softly over the empty sheet that held its place.
+        withAnimation(Motion.fade) { picture = RecapPicture(image: made.image, file: made.file) }
     }
 }
 

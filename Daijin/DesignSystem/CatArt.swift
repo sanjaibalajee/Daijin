@@ -126,6 +126,7 @@ struct TownStamp: View {
         StampArt(town).image
             .resizable()
             .scaledToFit()
+            .foregroundStyle(StampArt(town).ink.color)
             .frame(maxWidth: width)
             .rotationEffect(.degrees(Double(town.rawValue.count * 7 % 17) - 8))
             .accessibilityHidden(true)

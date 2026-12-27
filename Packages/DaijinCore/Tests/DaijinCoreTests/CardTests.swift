@@ -123,6 +123,12 @@ struct CardTests {
         #expect(reminder.dueAt == Fixture.date(22, 0) && reminder.hint.digits == "9876")
     }
 
+    @Test("A bill the user pastes is read as one, not thrown away")
+    func readsPastedBills() throws {
+        guard case .bill(let reminder) = BankPaste.read("HSBC Credit Card\n" + CardMail.hsbcReminder(), now: Fixture.now) else { Issue.record(); return }
+        #expect(reminder.total == .inr(paise: 8_250_75) && reminder.dueAt == Fixture.date(22, 0))
+    }
+
     @Test("Nothing to pay, money owed to the user, and a date that can't be right are no bills", arguments: [
         CardMail.axisStatement(total: "0", minimum: "0"), CardMail.axisStatement(total: "350.00 Cr", minimum: "0"),
         CardMail.axisStatement(due: "05/11/2027"), CardMail.axisStatement(due: "45/01/2027"), CardMail.axisStatement(minimum: "99999 Dr"),

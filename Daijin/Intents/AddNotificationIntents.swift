@@ -8,7 +8,7 @@ import Foundation
 ///
 /// There is no date to fill in. An automation runs right away, and Shortcuts gives
 /// up on the whole action, and so on the payment, when it can't convert a date.
-struct AddWalletNotificationIntent: AppIntent {
+struct AddWalletNotificationIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Add Wallet notification"
     static let description = IntentDescription("Reads a payment notification from Wallet and saves the payment in Daijin. The text isn’t kept.")
     static let openAppWhenRun = false
@@ -44,7 +44,7 @@ struct AddWalletNotificationIntent: AppIntent {
 }
 
 /// The same for a bank's own app.
-struct AddBankNotificationIntent: AppIntent {
+struct AddBankNotificationIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Add bank app notification"
     static let description = IntentDescription("Reads a payment notification from a bank’s app and saves the payment in Daijin. The text isn’t kept.")
     static let openAppWhenRun = false

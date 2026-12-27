@@ -42,6 +42,7 @@ struct BudgetEditor: View {
             }
             .task { await load() }
         }
+        .lockedByMoney()
         .presentsProblems()
         .presentationDetents([.medium, .large])
     }

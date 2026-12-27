@@ -17,7 +17,12 @@ final class JournalPagesFlowTests: XCTestCase {
     func testANeighbourhoodShowsWhatIsLeftToTry() {
         opensSample(tab: "map")
         tap(app.buttons["map-profile"])
-        tap(element("profile-areas"))
+        tap(element("profile-cities"))
+        tap(app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'city' AND label BEGINSWITH 'Chennai'")).firstMatch)
+        let areas = element("town-areas")
+        XCTAssertTrue(element("town-heading").waitForExistence(timeout: 90))
+        reach(areas)
+        areas.tap()
         XCTAssertTrue(element("areas-city").waitForExistence(timeout: 90))
         XCTAssertEqual(element("areas-city").label, "City, Chennai")
         let mylapore = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'area-seen' AND label BEGINSWITH 'Mylapore, '")).firstMatch
@@ -36,6 +41,11 @@ final class JournalPagesFlowTests: XCTestCase {
         expect(save) { $0.value as? String == "Saved" }
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(element("areas-city").waitForExistence(timeout: 90))
+        // Past the town and all cities, back to the profile.
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(areas.waitForExistence(timeout: 90))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["travel-cities"].waitForExistence(timeout: 90))
         app.navigationBars.buttons.firstMatch.tap()
         expect(element("profile-saved")) { $0.label == "Want to go, 3" }
     }
@@ -69,9 +79,7 @@ final class JournalPagesFlowTests: XCTestCase {
     func testAVisitBecomesAPictureToShare() {
         opensSample(tab: "journal")
         open("Chai")
-        let button = app.buttons["visit-share"]
-        reach(button)
-        button.tap()
+        tap(app.buttons["visit-share"])
         let picture = element("share-picture")
         XCTAssertTrue(picture.waitForExistence(timeout: 90))
         XCTAssertTrue(picture.label.hasPrefix("Kaapi Kadai, Chai, Mylapore"), picture.label)
@@ -89,16 +97,16 @@ final class JournalPagesFlowTests: XCTestCase {
     func testAnAddedPlaceIsRenamedAndRemoved() {
         opensSample(tab: "journal")
         open("Chai")
-        reach(app.buttons["visit-edit-place"])
-        app.buttons["visit-edit-place"].tap()
+        tap(app.buttons["visit-more"])
+        tap(app.buttons["visit-edit-place"])
         let name = app.textFields["add-name"]
         tap(name)
         name.typeText(" Too\n")
         tap(app.buttons["add-place"])
         expect(element("visit-place")) { $0.label.hasPrefix("Kaapi Kadai Too") }
 
-        reach(app.buttons["visit-edit-place"])
-        app.buttons["visit-edit-place"].tap()
+        tap(app.buttons["visit-more"])
+        tap(app.buttons["visit-edit-place"])
         let remove = app.buttons["place-remove"]
         XCTAssertTrue(remove.waitForExistence(timeout: 90))
         reach(remove)
@@ -119,7 +127,7 @@ final class JournalPagesFlowTests: XCTestCase {
     /// A swipe goes back a month, and forth again, but never past now.
     func testASwipeStepsThroughTheMonths() {
         opensSample(tab: "journal")
-        let month = app.staticTexts["journal-month"], now = month.label
+        let month = app.journalMonth, now = month.label
         XCTAssertTrue(app.buttons["journal-earlier"].waitForExistence(timeout: 90))
         app.swipeRight()
         expect(month) { $0.label != now }
@@ -132,8 +140,7 @@ final class JournalPagesFlowTests: XCTestCase {
     /// A place nobody lists, added from the map's search, is somewhere to go.
     func testAPlaceIsAddedFromTheMapsSearch() {
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.buttons["map-search"])
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 90))
@@ -161,7 +168,7 @@ final class JournalPagesFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
         app.launchArguments += ["-startTab", tab]
         app.launch()
-        XCTAssertTrue((tab == "map" ? app.buttons["map-profile"] : app.staticTexts["journal-month"]).waitForExistence(timeout: 90), "No sample", line: line)
+        XCTAssertTrue((tab == "map" ? app.buttons["map-profile"] : app.journalMonth).waitForExistence(timeout: 90), "No sample", line: line)
     }
 
     /// Opens the page of the visit whose lines say this.

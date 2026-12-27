@@ -7,9 +7,9 @@ struct NeighbourhoodsView: View {
     /// Closes the profile, before the map shows a place.
     var close: () -> Void
     @Environment(AppModel.self) private var app
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var city: City
     @State private var loaded: Loaded?
+    @State private var hasFailed = false
 
     private struct Loaded: Equatable {
         var city: City
@@ -59,6 +59,7 @@ struct NeighbourhoodsView: View {
                 CatNote("No places known here", .binoculars).accessibilityIdentifier("areas-empty")
             }
         }
+        .showsFailure($hasFailed, isBlank: loaded == nil) { await load() }
         .navigationTitle("Neighbourhoods")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: LoadKey(city: city, revision: app.journalRevision)) { await load() }
@@ -114,7 +115,7 @@ struct NeighbourhoodsView: View {
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "The neighbourhoods couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("The neighbourhoods", isBlank: loaded == nil)
         }
     }
 }

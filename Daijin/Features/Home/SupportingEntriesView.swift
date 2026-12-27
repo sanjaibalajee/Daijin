@@ -2,18 +2,23 @@ import DaijinCore
 import SwiftUI
 
 extension View {
+    /// The pages of Money, wherever they are opened from. All of them stay behind its lock.
     func ledgerDestinations() -> some View {
         navigationDestination(for: LedgerRoute.self) { route in
-            switch route {
-            case .review: ReviewView()
-            case .activity: ActivityView()
-            case .entry(let id): EntryDetailView(entryID: id)
-            case .categories(let period): CategoriesView(period: period)
-            case .history(let period): HistoryView(period: period)
-            case .merchants(let period): MerchantsView(period: period)
-            case .card(let id): CardView(accountID: id)
-            case .evidence(let evidence): SupportingEntriesView(evidence: evidence)
+            Group {
+                switch route {
+                case .review: ReviewView()
+                case .activity: ActivityView()
+                case .entry(let id): EntryDetailView(entryID: id)
+                case .categories(let period): CategoriesView(period: period)
+                case .history(let period): HistoryView(period: period)
+                case .merchants(let period): MerchantsView(period: period)
+                case .card(let id): CardView(accountID: id)
+                case .evidence(let evidence): SupportingEntriesView(evidence: evidence)
+                case .more(let period): MoreView(period: period)
+                }
             }
+            .lockedByMoney()
         }
     }
 }
@@ -90,7 +95,7 @@ struct SupportingEntriesView: View {
     }
 
     private var emptyText: String {
-        if case .awaiting = evidence.groups.first?.part { return "All confirmed" }
+        if case .awaiting = evidence.groups.first?.part { return "Everything is counted" }
         return "Nothing here"
     }
 
@@ -100,7 +105,7 @@ struct SupportingEntriesView: View {
             var loaded: [Loaded] = []
             for group in evidence.groups {
                 let part = try await load(group, store)
-                // Nothing awaiting needs no heading of its own.
+                // Nothing left to count needs no heading of its own.
                 switch group.part {
                 case .awaiting, .moneyIn(_, isArriving: true): if part.rows.isEmpty, evidence.groups.count > 1 { continue }
                 default: break

@@ -5,16 +5,35 @@ import UIKit
 
 /// One opening of the camera, from the viewfinder to the kept visit.
 ///
-/// The photo is held in memory from the shutter until Keep. Only Keep writes
-/// anything: the two files first, then the visit's row.
+/// From the shutter on the photo is a draft (`CaptureDraft`), which outlives a
+/// crash and nothing else. Only Keep makes a visit of it: the two files first,
+/// then the row. Where it was may be answered after that.
 @Observable
 final class CaptureSession: Identifiable {
     enum Stage: Equatable {
         case camera
         /// The look before keeping.
         case look
+        /// Kept, and nobody knows yet where it was.
+        case place
         /// Kept, and it earned a stamp.
         case stamp
+    }
+
+    /// Why Keep didn't keep.
+    enum KeepProblem: Identifiable {
+        case full, other
+
+        var id: Self { self }
+    }
+
+    /// A photo that was taken and not kept, for going back to it.
+    struct Last {
+        var draft: CaptureDraft
+        var photo: Data
+        var image: UIImage
+        /// Taken again by the user. Otherwise they left with it on screen.
+        var isRetaken = false
     }
 
     enum CameraState: Equatable {
@@ -72,15 +91,30 @@ final class CaptureSession: Identifiable {
     private(set) var wish: String?
     /// What the payment behind the window came to, in whole rupees.
     private(set) var amount: String?
-    /// The first capture says once that a bill in the photo shows the amount.
-    private(set) var showsBillLine = false
+    /// The bill in the photo is worth a word, which is said once.
+    private var mentionsBill = false
     private(set) var isKeeping = false
+    var keepProblem: KeepProblem?
+    /// The photo before this one, or the one the camera was left with.
+    private(set) var last: Last?
+    /// Apple named the place and guessed its kind, and it is new to the journal.
+    private(set) var asksKind = false
+    /// The visit, from the moment it is kept.
+    private(set) var kept: Visit?
+    /// It holds the first photo in the user's journal.
+    private(set) var isFirstEver = false
+    /// Once, after a stamp: "Take your photo" after paying, and what sets it off.
+    private(set) var offer: CaptureModel.Offer?
     /// What keeping the visit earned: the place's first stamp, or its fifth visit's.
     private(set) var stamps: [Stamp.Kind] = []
+    /// How the stamp is cut: by the kind of place, or by the town the first time there.
+    private(set) var art = StampArt.first
     /// One more thing worth saying about the visit just kept, such as "First
     /// time in Indiranagar". A line under the stamp, and none without it.
     var fact: String?
     var isSearching = false
+    /// Said under the photo after `saveToPhotos`.
+    private(set) var wasSavedToPhotos = false
 
     @ObservationIgnored private weak var model: CaptureModel?
     @ObservationIgnored private weak var app: AppModel?
@@ -96,9 +130,13 @@ final class CaptureSession: Identifiable {
     @ObservationIgnored private var choseSelf = false
     /// The place the matcher was sure of, before the user said anything.
     @ObservationIgnored private var suggested: Place.ID?
-    @ObservationIgnored private var keptPlace: Place.ID?
-    @ObservationIgnored private var didKeep = false
+    /// Payments that turned out to be for something else.
+    @ObservationIgnored private var refusedWindows: Set<String> = []
+    /// The friend whose visit was the reason to come here.
+    @ObservationIgnored private var wishedBy: String?
     @ObservationIgnored private var hasPrepared = false
+    @ObservationIgnored private var zooming: Task<Void, Never>?
+    @ObservationIgnored private var wantedZoom: (zoom: CGFloat, isGliding: Bool)?
     #if DEBUG
     @ObservationIgnored var debug: CaptureDebug.Preset?
     #endif
@@ -129,31 +167,45 @@ final class CaptureSession: Identifiable {
 
     // MARK: - Opening
 
-    /// Starts the camera, asks where the iPhone is, and reads what is already
-    /// known: the window's payment and, where one place is plain, its name.
+    /// Starts the camera, looks for where the iPhone is if it may, and reads what
+    /// is already known: the window's payment and, where one place is plain, its name.
     func prepare() async {
         guard !hasPrepared, let app else { return }
         hasPrepared = true
+        if stage == .look { return await prepareLook() }
         if let awaiting, let found = try? await app.openJournal().personal.window(awaiting), found.isOpen(at: .now) { window = found }
         if window?.isOpen(at: .now) == false { window = nil }
         await startCamera()
         // Closed while it was starting: nothing may start looking for the user now.
         guard !isClosed else { return }
-        // Asked after the camera, so the two questions never stack. The
-        // sample's photos were taken nowhere, so it doesn't ask.
-        if kind == .personal, app.locator.access == .unknown { app.locator.ask() }
         app.locator.startFixing()
         #if DEBUG
         if await applyDebug() { return }
         #endif
         await loadCompany()
+        await loadLast()
         await loadAmount()
         if visit != nil, place != nil { await loadUsual() }
         await findEarly()
     }
 
+    /// The same for a photo that was there first.
+    private func prepareLook() async {
+        if isFresh { app?.locator.startFixing() }
+        await loadCompany()
+        await loadAmount()
+        if place == nil { findPlace() } else { await loadUsual() }
+    }
+
+    /// The photo the camera was left with, for as long as it is on disk.
+    private func loadLast() async {
+        guard last == nil, kind == .personal, let found = await model?.lastLeft(), found.draft.visit == visit?.id, stage == .camera, !isTaking else { return }
+        last = found
+    }
+
     private func startCamera() async {
         guard let camera else { return }
+        camera.onBreak = { [weak self] in self?.cameraBroke() }
         do {
             let started = try await camera.start()
             // Closed while it was starting: a camera nobody looks through goes off.
@@ -172,6 +224,13 @@ final class CaptureSession: Identifiable {
         }
     }
 
+    /// It stopped by itself. The page says so and offers another try.
+    private func cameraBroke() {
+        guard stage == .camera, !isClosed else { return }
+        preview = nil
+        cameraState = .unavailable
+    }
+
     /// The app is in front again, or the user asked for another try. iOS may
     /// have taken the camera away meanwhile, or handed it back. Nothing happens
     /// to one that is running.
@@ -180,13 +239,20 @@ final class CaptureSession: Identifiable {
         await startCamera()
     }
 
-    /// The user answered the location question while the camera was open.
+    /// The user allowed location, here or in the iPhone's settings.
     func locationAllowed() {
-        if !isClosed { app?.locator.startFixing() }
+        guard !isClosed, stage == .camera || isFresh else { return }
+        app?.locator.startFixing()
+        if stage == .look || stage == .place, place == nil, !isFinding, fix == nil { findPlace() }
     }
 
-    /// Closes the camera screen. A kept visit lands on the map as it goes.
+    /// Closes the camera screen. A kept visit lands on the map as it goes, and
+    /// one without a place opens in Journal, where it can still be given one. A
+    /// photo that wasn't kept waits at the camera for a day, unless it was
+    /// taken again.
     func close() {
+        if stage == .look { saveDraft(wasLeft: true) }
+        if stage == .camera, last?.isRetaken == true { drafts?.remove() }
         isClosed = true
         finding?.cancel()
         fixing?.cancel()
@@ -196,19 +262,113 @@ final class CaptureSession: Identifiable {
         Task { [weak model, kind] in
             if model?.session?.kind != kind { await camera?.stop() }
         }
-        guard didKeep, let app, kind == app.ledger else { return }
-        if let keptPlace {
+        guard let kept, let app, kind == app.ledger else { return }
+        if stage == .place {
+            app.tab = .journal
+            app.visitToShow = kept.id
+            app.journalChanged()
+        } else if visit == nil, let place = kept.placeID {
             app.tab = .map
-            app.visitAdded(at: keptPlace)
+            app.visitAdded(at: place)
         } else {
+            // It stood on the map before.
             app.journalChanged()
         }
     }
+
+    // MARK: - The draft
+
+    /// Only the user's own photos are worth it. The sample has its pictures anyway.
+    private var drafts: DraftShelf? {
+        #if DEBUG
+        if debug != nil { return nil }
+        #endif
+        return kind == .personal ? model?.drafts : nil
+    }
+
+    private func draft(of shot: CameraShot, wasLeft: Bool = false) -> CaptureDraft {
+        CaptureDraft(
+            takenAt: shot.takenAt, lens: shot.lens, coordinate: fix?.coordinate, accuracy: fix?.accuracy, window: window, visit: visit?.id,
+            place: choseSelf ? place : nil, note: note, company: company, audience: chosenAudience, wasLeft: wasLeft
+        )
+    }
+
+    /// Writes down what was said about the photo so far, as the app may not come back.
+    func saveDraft(wasLeft: Bool = false) {
+        guard stage == .look, kept == nil, let shot, let drafts else { return }
+        let draft = draft(of: shot, wasLeft: wasLeft)
+        Task { await drafts.update(draft) }
+    }
+
+    /// The photo before this one is the one to look at after all.
+    func useLast() {
+        guard stage == .camera, !isTaking, let last else { return }
+        take(up: last)
+        // From here on it is as if it were never left.
+        saveDraft()
+        findPlaceAgain()
+    }
+
+    /// Puts a photo that was there before on the look page.
+    func take(up last: Last) {
+        let draft = last.draft
+        shot = CameraShot(data: last.photo, lens: draft.lens, takenAt: draft.takenAt)
+        image = last.image
+        takenAt = draft.takenAt
+        fix = draft.fix
+        // The payment that waits now isn't this photo's, unless both are of just now.
+        window = draft.window ?? (isFresh ? window : nil)
+        note = draft.note
+        company = draft.company
+        chosenAudience = draft.audience
+        if let said = draft.place {
+            place = said
+            choseSelf = true
+        } else if visit?.placeID == nil {
+            // What is around the iPhone now needn't be where the photo was taken.
+            place = nil
+            choseSelf = false
+        }
+        choices = []
+        amount = nil
+        self.last = nil
+        stage = .look
+    }
+
+    private func findPlaceAgain() {
+        Task { await loadAmount() }
+        if choseSelf { Task { await loadUsual() } } else { findPlace() }
+    }
+
+    /// Whether the iPhone is still where the photo was taken.
+    private var isFresh: Bool { takenAt.map { abs($0.timeIntervalSinceNow) < 600 } ?? true }
 
     /// How long the window still runs. Zero without one.
     func remaining(at moment: Date) -> TimeInterval { window?.remaining(at: moment) ?? 0 }
 
     // MARK: - The camera
+
+    /// Closer or further away, as far as the lens goes. While one step is under
+    /// way only the newest wish waits: a pinch has many.
+    func zoom(to zoom: CGFloat, isGliding: Bool = false) {
+        guard cameraState == .ready, !isTaking, !isFlipping, let camera else { return }
+        status.zoom = zoom.limited(to: status.zoomRange)
+        wantedZoom = (status.zoom, isGliding)
+        guard zooming == nil else { return }
+        zooming = Task {
+            while let next = wantedZoom {
+                wantedZoom = nil
+                await camera.zoom(to: next.zoom, isGliding: next.isGliding)
+            }
+            zooming = nil
+        }
+    }
+
+    /// Sharp and bright at a point of the lens.
+    func focus(at point: CGPoint) {
+        guard cameraState == .ready, let camera else { return }
+        Task { await camera.focus(at: point) }
+    }
 
     func flip() async {
         guard cameraState == .ready, !isTaking, !isFlipping, let camera else { return }
@@ -234,12 +394,14 @@ final class CaptureSession: Identifiable {
             self.image = image
             takenAt = shot.takenAt
             shots += 1
-            if !model.hasShownBillLine {
-                showsBillLine = true
-                model.hasShownBillLine = true
-            }
+            last = nil
+            mentionsBill = !model.hasShownBillLine
             stage = .look
             adoptWindow()
+            if let drafts {
+                let draft = draft(of: shot)
+                Task { await drafts.put(draft, photo: shot.data) }
+            }
             findPlace()
             // The ledger may not have been open yet when the camera was.
             if amount == nil { Task { await loadAmount() } }
@@ -248,20 +410,25 @@ final class CaptureSession: Identifiable {
         }
     }
 
+    /// Back to the camera, without a question: the photo can be had back there
+    /// until the next one is taken.
     func retake() {
-        guard stage == .look, !isKeeping else { return }
+        guard stage == .look, !isKeeping, let shot, let image else { return }
+        saveDraft(wasLeft: true)
+        last = Last(draft: draft(of: shot, wasLeft: true), photo: shot.data, image: image, isRetaken: true)
         finding?.cancel()
         fixing?.cancel()
         fix = nil
         isFinding = false
-        // The picture stays with the screen that is fading away. Nothing can keep it any more.
-        shot = nil
+        // The picture stays with the screen that is fading away.
+        self.shot = nil
         stage = .camera
-        Task { await resumeCamera() }
+        // After a launch that opened on the photo it hasn't run yet.
+        Task { await startCamera() }
     }
 
     /// The photo for the screen, upright and no larger than it is shown.
-    private nonisolated static func picture(of data: Data) async -> UIImage? {
+    nonisolated static func picture(of data: Data) async -> UIImage? {
         await Task.detached(priority: .userInitiated) {
             guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
             let options: [CFString: Any] = [
@@ -289,14 +456,18 @@ final class CaptureSession: Identifiable {
         await loadUsual()
     }
 
-    /// At the shutter: a fix, everything nearby, and the matcher's answer.
+    /// At the shutter: a fix, everything nearby, and the matcher's answer. A
+    /// photo that has its fix keeps it.
     private func findPlace() {
         guard let app, let model else { return }
         fixing?.cancel()
         let fixing = Task {
+            guard fix == nil else { return }
             // Where the shutter was pressed. Failing that, where Shortcuts said the tap was.
-            let taken = await app.locator.fix() ?? window?.fix
-            if !Task.isCancelled { fix = taken }
+            let here = await app.locator.fix()
+            guard !Task.isCancelled else { return }
+            fix = (isFresh ? here : nil) ?? window?.fix
+            saveDraft()
         }
         self.fixing = fixing
         guard !choseSelf else { return }
@@ -318,9 +489,55 @@ final class CaptureSession: Identifiable {
                 choices = found.choices
                 suggested = found.winner?.id
             }
+            if kept == nil { await checkWindow(in: journal) }
             isFinding = false
-            await loadUsual()
+            if stage == .place, !choseSelf, let place { await settle(place) } else { await loadUsual() }
         }
+    }
+
+    /// What is in the way of finding the place by itself.
+    enum Hindrance {
+        /// iOS hasn't been asked, or only gives the part of town.
+        case notAsked
+        case refused
+    }
+
+    var hindrance: Hindrance? {
+        guard kind == .personal, isFresh, fix == nil, let locator = app?.locator else { return nil }
+        switch locator.access {
+        case .unknown: return .notAsked
+        case .allowed: return locator.isRough ? .notAsked : nil
+        case .refused: return .refused
+        }
+    }
+
+    /// "Find it for me": iOS asks now, where the reason is on screen.
+    func findForMe() async {
+        guard let app, hindrance == .notAsked, !isFinding else { return }
+        await app.locator.askToBeFound()
+        if app.locator.access == .allowed { locationAllowed() }
+    }
+
+    /// Takes the photo off a payment that was made somewhere else: too far from
+    /// here, or at a shop the user has given another place. The payment goes on
+    /// waiting for its own.
+    private func checkWindow(in journal: JournalStore) async {
+        guard let window else { return }
+        if let tap = window.fix, let fix, tap.coordinate.distance(to: fix.coordinate) > max(300, 2 * (tap.accuracy + fix.accuracy)) {
+            return refuseWindow()
+        }
+        // A place the user picked for this very payment corrects the old answer.
+        guard !choseSelf, let place, let shop = window.merchantKey, let remembered = try? await journal.rememberedShops() else { return }
+        let answers = remembered.places(for: shop)
+        if !answers.isEmpty, !answers.contains(place.id), PlaceMatcher.nameLikeness(shop, to: PlaceCandidate(place)) < 0.6 { refuseWindow() }
+    }
+
+    /// "Not this payment".
+    func refuseWindow() {
+        guard let window else { return }
+        refusedWindows.insert(window.sourceItemID)
+        self.window = nil
+        amount = nil
     }
 
     /// The user said where this is: one of the choices, or a place from search.
@@ -329,6 +546,14 @@ final class CaptureSession: Identifiable {
     ///   the photo's own doesn't take its place.
     func choose(_ chosen: Place, isPlaced: Bool = false) {
         if isPlaced { found.remove(chosen.id) }
+        if stage == .place {
+            isSearching = false
+            choseSelf = true
+            finding?.cancel()
+            isFinding = false
+            Task { await settle(chosen) }
+            return
+        }
         finding?.cancel()
         isFinding = false
         place = chosen
@@ -337,23 +562,22 @@ final class CaptureSession: Identifiable {
         Task { await loadUsual() }
     }
 
-    /// Lets the user pick again.
-    func clearPlace() {
-        guard !isKeeping else { return }
-        place = nil
-        usual = []
-        back = nil
-        wish = nil
+    /// What kind of place it is, for one that Apple named.
+    func setKind(_ category: PlaceCategory) {
+        guard asksKind, !isKeeping else { return }
+        place?.category = category
     }
 
     /// A payment made while the camera was open: the photo answers it after all.
     private func adoptWindow() {
-        guard visit == nil, window == nil, kind == .personal, let open = model?.window, open.isOpen(at: .now) else { return }
+        guard visit == nil, window == nil, kind == .personal, let open = model?.window, open.isOpen(at: .now),
+              !refusedWindows.contains(open.sourceItemID), isFresh
+        else { return }
         window = open
     }
 
     /// Where a place no list knows would be: where the photo was taken.
-    var spot: Coordinate? { fix?.coordinate ?? app?.locator.lastKnown }
+    var spot: Coordinate? { fix?.coordinate ?? (isFresh ? app?.locator.lastKnown : nil) }
 
     /// The city search looks in: the place's, the fix's, or the map's.
     var city: City {
@@ -368,13 +592,17 @@ final class CaptureSession: Identifiable {
             usual = []
             back = nil
             wish = nil
+            asksKind = false
             return
         }
+        let isNewToJournal = (try? await journal.place(place.id)) == nil
         let found = (try? await journal.placePage(place.id))?.usual ?? []
         let since = try? await journal.backAgain(at: place.id, on: kind == .demo ? app.now : takenAt ?? .now, leavingOut: visit?.id, calendar: app.calendar)
         // Friends belong to the ledger on screen.
         let wanted = kind == app.ledger ? await app.social.wantedDish(at: place) : nil
         guard self.place?.id == place.id else { return }
+        asksKind = isNewToJournal && place.origin == .apple && self.found.contains(place.id)
+        wishedBy = wanted?.friend
         // Had already: then nothing is left of the wish.
         let isNew = wanted.map { wanted in !found.contains { $0.caseInsensitiveCompare(wanted.dish) == .orderedSame } } ?? false
         usual = (isNew ? [wanted?.dish].compactMap(\.self) : []) + found
@@ -386,7 +614,7 @@ final class CaptureSession: Identifiable {
     private func loadCompany() async {
         guard let journal = await journal else { return }
         knownCompany = ((try? await journal.companions()) ?? []).map(\.name)
-        if let visit { company = ((try? await journal.companions(at: visit.id)) ?? []).map(\.name) }
+        if let visit, company.isEmpty { company = ((try? await journal.companions(at: visit.id)) ?? []).map(\.name) }
     }
 
     /// What the payment behind the window adds to spending, when the ledger is
@@ -394,8 +622,12 @@ final class CaptureSession: Identifiable {
     private func loadAmount() async {
         guard let window, kind == .personal, let ledger = app?.personalStore else { return }
         guard let entryID = try? await ledger.entry(holdingSourceItem: window.sourceItemID) else { return }
-        amount = try? await ledger.spending(on: entryID).besideAPhoto
+        let paid = try? await ledger.spending(on: entryID).besideAPhoto
+        if self.window == window { amount = paid }
     }
+
+    /// The amount, for whoever wants amounts outside Money.
+    var shownAmount: String? { app?.showsAmountsOutsideMoney == true ? amount : nil }
 
     // MARK: - Keeping
 
@@ -428,91 +660,189 @@ final class CaptureSession: Identifiable {
         set { chosenAudience = newValue }
     }
 
-    /// Writes the photo, then the visit. Nothing was saved before this.
+    /// Said once, before anything is kept, and only where somebody else would see it.
+    var showsBillLine: Bool { mentionsBill && offersAudience && audience != .onlyMe }
+
+    /// Makes a visit of the photo, at once: where it was may still be on its way
+    /// or for the user to say, and comes after.
     func keep() async {
         guard stage == .look, !isKeeping, let shot, let app else { return }
         isKeeping = true
-        defer { isKeeping = false }
-        // The place is still being worked out: a moment more.
-        let wasFinding = isFinding
-        await finding?.value
+        let moment = BorrowedMoment()
+        defer { moment.end() }
+        // Where the shutter was pressed belongs to the photo, and is a moment away at most.
         await fixing?.value
+        // So is a place that is nearly found. Longer than that nobody waits for it here.
+        let patience = ContinuousClock.now + .milliseconds(700)
+        while isFinding, ContinuousClock.now < patience { try? await Task.sleep(for: .milliseconds(50)) }
         adoptWindow()
-        // It isn't clear after all, so the choices come first. The next Keep
-        // keeps the visit with or without one of them.
-        if wasFinding, place == nil, !choices.isEmpty { return }
         do {
-            guard let journal = await journal else { throw CameraProblem.unavailable }
-            let written = try await app.moments.write(shot.data)
-            let visit: Visit
+            let journal = try await app.openJournal().store(for: kind)
+            await checkWindow(in: journal)
             do {
-                var placeID: Place.ID?
-                if var place {
-                    // Of a place Apple found nearby, only the identifier and the name
-                    // are kept. The spot is the user's own: where the shutter was
-                    // pressed. A place the journal has already stays where it is.
-                    if place.origin == .apple, found.contains(place.id), let fix, try await journal.place(place.id) == nil {
-                        place.coordinate = fix.coordinate
-                    }
-                    placeID = try await journal.upsertPlace(place).id
-                }
-                let moment = Moment(
-                    fileName: written.fileName, thumbName: written.thumbName, pixelWidth: written.pixelWidth, pixelHeight: written.pixelHeight,
-                    byteCount: written.byteCount, sha256: written.sha256, takenAt: shot.takenAt, lens: shot.lens,
-                    coordinate: fix?.coordinate, accuracy: fix?.accuracy
-                )
-                // The sample lives in its own time.
-                let startedAt = kind == .demo ? app.now : shot.takenAt
-                // "I was here" was said a moment ago: this is its photo. After a tap, the photo goes with the payment.
-                if self.visit == nil, window == nil, let placeID, let said = try await journal.addedByHand(at: placeID, around: startedAt, calendar: app.calendar) {
-                    if note.isEmpty { note = said.note }
-                    if company.isEmpty { company = try await journal.companions(at: said.id).map(\.name) }
-                    self.visit = said
-                }
-                if let known = self.visit {
-                    // First who sees it: with its photo on it a visit is ready to go to friends.
-                    if let chosenAudience { try await journal.setAudience(chosenAudience, for: known.id, now: startedAt) }
-                    visit = try await journal.addPhoto(
-                        moment, to: known.id, at: placeID, note: note, with: company, isRetake: known.moment != nil, calendar: app.calendar, now: startedAt
-                    )
-                } else {
-                    visit = try await journal.addVisit(
-                        at: placeID, startedAt: startedAt, note: note, origin: .photo, audience: chosenAudience, moment: moment, window: window?.sourceItemID,
-                        with: company, now: startedAt
-                    )
-                }
-                // The user's answer holds for this shop from now on.
-                if choseSelf, let placeID, let shop = window?.merchantKey {
-                    // What was wrong here isn't offered here again.
-                    if let suggested, suggested != placeID, fix != nil { try? await journal.forgetShop(shop, at: suggested) }
-                    _ = try? await journal.rememberShop(shop, at: placeID)
-                }
-                // A visit that was there already doesn't land on the map again.
-                keptPlace = self.visit == nil ? placeID : nil
-                didKeep = true
-            } catch {
-                // No row names them, so the files go again.
-                try? await app.moments.remove([written.fileName, written.thumbName])
-                throw error
+                kept = try await write(shot, to: journal, of: app)
+            } catch JournalError.visitNotFound where visit != nil {
+                // Deleted meanwhile, or of a day that is over. The photo is a visit of its own.
+                visit = nil
+                kept = try await write(shot, to: journal, of: app)
             }
-            // Its stamp, if it has one, was earned without the photo.
-            stamps = self.visit == nil ? ((try? await journal.stampsEarned(by: visit.id)) ?? []).map(\.kind) : []
-            if !stamps.isEmpty, let area = try? await journal.areaFirstSeen(by: visit.id, catalogue: app.catalogue) {
-                fact = "First time in \(area)"
-            } else if !stamps.isEmpty, let placeID = visit.placeID {
-                // The place on the visit, which may have been chosen after the look.
-                fact = try? await journal.backAgain(at: placeID, on: visit.startedAt, leavingOut: visit.id, calendar: app.calendar)
-            }
-            await app.captured(in: kind)
-            if stamps.isEmpty {
-                close()
+            if showsBillLine { model?.hasShownBillLine = true }
+            drafts?.remove()
+            if kept?.placeID == nil {
+                await askWhere(app)
             } else {
-                stage = .stamp
-                await camera?.stop()
+                finding?.cancel()
+                isFinding = false
+                await finish(in: journal, of: app)
+                isKeeping = false
             }
         } catch {
-            app.captureFailed("The photo couldn’t be saved. Your iPhone may be full. Try Keep again.")
+            isKeeping = false
+            keepProblem = Self.isFull(error) ? .full : .other
         }
+    }
+
+    /// The two files, then the row that names them.
+    private func write(_ shot: CameraShot, to journal: JournalStore, of app: AppModel) async throws -> Visit {
+        let written = try await app.moments.write(shot.data)
+        do {
+            var placeID: Place.ID?
+            if let place { placeID = try await enter(place, in: journal) }
+            let moment = Moment(
+                fileName: written.fileName, thumbName: written.thumbName, pixelWidth: written.pixelWidth, pixelHeight: written.pixelHeight,
+                byteCount: written.byteCount, sha256: written.sha256, takenAt: shot.takenAt, lens: shot.lens,
+                coordinate: fix?.coordinate, accuracy: fix?.accuracy
+            )
+            // The sample lives in its own time.
+            let startedAt = kind == .demo ? app.now : shot.takenAt
+            // "I was here" was said a moment ago: this is its photo. After a tap, the photo goes with the payment.
+            if visit == nil, window == nil, let placeID, let said = try await journal.addedByHand(at: placeID, around: startedAt, calendar: app.calendar) {
+                if note.isEmpty { note = said.note }
+                if company.isEmpty { company = try await journal.companions(at: said.id).map(\.name) }
+                visit = said
+            }
+            if let visit {
+                // First who sees it: with its photo on it a visit is ready to go to friends.
+                if let chosenAudience { try await journal.setAudience(chosenAudience, for: visit.id, now: startedAt) }
+                return try await journal.addPhoto(
+                    moment, to: visit.id, at: placeID, note: note, with: company, isRetake: visit.moment != nil, calendar: app.calendar, now: startedAt
+                )
+            }
+            return try await journal.addVisit(
+                at: placeID, startedAt: startedAt, note: note, origin: .photo, audience: chosenAudience, moment: moment, window: window?.sourceItemID,
+                with: company, now: startedAt
+            )
+        } catch {
+            // No row names them, so the files go again.
+            try? await app.moments.remove([written.fileName, written.thumbName])
+            throw error
+        }
+    }
+
+    /// Puts the place into the journal, and holds the user's answer for this
+    /// payment's shop from now on.
+    private func enter(_ place: Place, in journal: JournalStore) async throws -> Place.ID {
+        var place = place
+        // Of a place Apple found nearby, its identifier, its name and the kind the
+        // user saw are kept. The spot is the user's own: where the shutter was
+        // pressed. A place the journal has already stays where it is.
+        if place.origin == .apple, found.contains(place.id), let fix, try await journal.place(place.id) == nil {
+            place.coordinate = fix.coordinate
+        }
+        let id = try await journal.upsertPlace(place).id
+        if let shop = window?.merchantKey {
+            if choseSelf {
+                // What was wrong here isn't offered here again.
+                if let suggested, suggested != id, fix != nil { try? await journal.forgetShop(shop, at: suggested) }
+                _ = try? await journal.rememberShop(shop, at: id)
+            }
+            await model?.photographed(shop, in: journal)
+        }
+        return id
+    }
+
+    /// The visit is safe, so this can take its time: the place is still being
+    /// found, or the user says it, or leaves it for later.
+    private func askWhere(_ app: AppModel) async {
+        stage = .place
+        isKeeping = false
+        await app.captured(in: kind)
+        await camera?.stop()
+        // Found while the photo was being written.
+        if !isFinding, !choseSelf, let place { await settle(place) }
+    }
+
+    /// Gives the kept visit its place.
+    private func settle(_ place: Place) async {
+        guard stage == .place, !isClosed, !isKeeping, let app, let kept else { return }
+        isKeeping = true
+        defer { isKeeping = false }
+        self.place = place
+        do {
+            let journal = try await app.openJournal().store(for: kind)
+            self.kept = try await journal.setPlace(enter(place, in: journal), for: kept.id, now: kind == .demo ? app.now : .now)
+            if kind == .personal { await app.keepJournal() }
+            await finish(in: journal, of: app)
+        } catch {
+            self.place = nil
+            choseSelf = false
+            app.captureFailed("The photo is kept, but not where it was. Try again.")
+        }
+    }
+
+    /// Says what the visit earned, or closes.
+    private func finish(in journal: JournalStore, of app: AppModel) async {
+        guard let kept, let placeID = kept.placeID else { return }
+        // Where the visit was before the photo, its stamp was earned without it.
+        if visit?.placeID == nil { stamps = ((try? await journal.stampsEarned(by: kept.id)) ?? []).map(\.kind) }
+        if kind == .personal { isFirstEver = ((try? await journal.visits()) ?? []).count(where: { $0.moment != nil }) == 1 }
+        if !stamps.isEmpty {
+            if let wishedBy {
+                fact = "You went where \(wishedBy) did"
+            } else if let area = try? await journal.areaFirstSeen(by: kept.id, catalogue: app.catalogue) {
+                fact = "First time in \(area)"
+            } else {
+                // The place on the visit, which may have been chosen after the look.
+                fact = try? await journal.backAgain(at: placeID, on: kept.startedAt, leavingOut: kept.id, calendar: app.calendar)
+            }
+        }
+        if stage != .place { await app.captured(in: kind) }
+        guard !stamps.isEmpty || isFirstEver else { return close() }
+        art = await stampArt(for: kept, in: journal, of: app)
+        offer = kind == .personal ? await model?.offer() : nil
+        stage = .stamp
+        await camera?.stop()
+    }
+
+    private func stampArt(for kept: Visit, in journal: JournalStore, of app: AppModel) async -> StampArt {
+        guard stamps.first != .regular else { return .regular }
+        guard let place else { return .first }
+        await app.loadAtlas()
+        guard let town = app.atlas.town(at: place.coordinate), let visits = try? await journal.visits(), let places = try? await journal.places()
+        else { return StampArt(place.category) }
+        let before = Set(visits.filter { $0.id != kept.id }.compactMap(\.placeID))
+        let isNewTown = !places.contains { before.contains($0.id) && app.atlas.town(at: $0.coordinate)?.id == town.id }
+        return isNewTown ? StampArt(town.id) : StampArt(place.category)
+    }
+
+    /// Who sees the visit that was kept, where there is anybody to ask about.
+    var keptAudience: Visit.Audience? { offersAudience ? kept?.audience : nil }
+
+    /// The way out for a photo that can't be kept here.
+    func saveToPhotos() async {
+        guard let shot, let app else { return }
+        do {
+            try await PhotosApp.add(shot.data, takenAt: shot.takenAt)
+            wasSavedToPhotos = true
+        } catch {
+            app.captureFailed(PhotosApp.words(for: error, saving: "photo"))
+        }
+    }
+
+    private static func isFull(_ error: any Error) -> Bool {
+        if (error as? CocoaError)?.code == .fileWriteOutOfSpace { return true }
+        let left = try? URL.homeDirectory.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+        return left.map { $0 < 20_000_000 } ?? false
     }
 
     // MARK: - Debug
@@ -534,7 +864,7 @@ final class CaptureSession: Identifiable {
         // Straight to the look step, without the search for a place.
         choseSelf = true
         await take()
-        showsBillLine = debug.saysBill
+        mentionsBill = debug.saysBill
         if debug.offersChoices {
             place = nil
             usual = []
@@ -544,7 +874,10 @@ final class CaptureSession: Identifiable {
         }
         if let stamp = debug.stamp, place != nil {
             stamps = [stamp]
+            art = stamp == .regular ? .regular : place.map { StampArt($0.category) } ?? .first
             fact = UserDefaults.standard.string(forKey: "captureFact") ?? CaptureDebug.back
+            isFirstEver = UserDefaults.standard.bool(forKey: "captureFirst")
+            offer = isFirstEver ? .reminder : nil
             stage = .stamp
         }
         return true
@@ -559,6 +892,7 @@ final class CaptureSession: Identifiable {
 /// place it is about, `-capturePhoto cappuccino` for the picture and
 /// `-captureFact "First time in Indiranagar"` for the line under a stamp, and
 /// `-captureBack "Back after 8 months"` for the one on the look step and the stamp.
+/// `-captureFirst YES` has the stamp be the one for the first photo ever.
 enum CaptureDebug {
     struct Preset {
         var hasWindow = false

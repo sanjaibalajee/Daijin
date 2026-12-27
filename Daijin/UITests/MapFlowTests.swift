@@ -48,8 +48,7 @@ final class MapFlowTests: XCTestCase {
     /// and nothing of the sample.
     func testAFreshMapShowsStarterPlacesOnly() {
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         XCTAssertTrue(map.waitForExistence(timeout: 90))
         XCTAssertEqual(map.label, "Map of Chennai")
         XCTAssertTrue(pins.firstMatch.waitForExistence(timeout: 90))
@@ -59,14 +58,17 @@ final class MapFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["capture"].isHittable)
 
         tap(app.buttons["map-search"])
-        XCTAssertTrue(app.staticTexts["picker-empty"].waitForExistence(timeout: 90))
-        XCTAssertEqual(app.staticTexts["picker-empty"].label, "No places yet")
-        capture("search-empty")
+        // Nothing of the user's own yet, so the best known places stand there.
+        XCTAssertTrue(app.staticTexts["Well known in Chennai"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.staticTexts["Want to go"].exists)
+        XCTAssertFalse(app.staticTexts["Visited"].exists)
+        capture("search-fresh")
     }
 
     /// Search lists the sample's own places, and one of them opens with its
     /// visits, what was spent there, its photos and every visit.
     func testSearchFindsAPlaceAndOpensItsSheet() {
+        app.launchArguments += ["-showsAmounts", "1"]
         opensSample()
         tap(app.buttons["map-search"])
         // Before anything is typed: where the user wants to go, then where they have been.
@@ -126,8 +128,7 @@ final class MapFlowTests: XCTestCase {
     /// their journal, on the map as theirs, and still there after a relaunch.
     func testSavingAStarterPlaceKeepsIt() {
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.buttons["map-search"])
         type("pumpkin")
         XCTAssertTrue(result("Pumpkin Tales").waitForExistence(timeout: 90))
@@ -135,9 +136,10 @@ final class MapFlowTests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["place-name"].waitForExistence(timeout: 90))
         XCTAssertEqual(app.staticTexts["place-name"].label, "Pumpkin Tales")
-        // Never been: no visits, nothing spent, only saving it and getting there.
+        // Never been: no visits, nothing spent, only what can be done there.
         let save = app.buttons["place-save"]
         XCTAssertTrue(save.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["place-photograph"].exists)
         XCTAssertTrue(app.buttons["place-directions"].exists)
         XCTAssertFalse(app.staticTexts["place-visits"].exists)
         XCTAssertFalse(app.staticTexts["place-spent"].exists)
@@ -163,7 +165,51 @@ final class MapFlowTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: unsaved, object: app.buttons["place-save"])], timeout: 90), .completed)
         tap(app.buttons["place-close"])
         tap(app.buttons["map-search"])
-        XCTAssertTrue(app.staticTexts["picker-empty"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["Well known in Chennai"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.staticTexts["Want to go"].exists)
+    }
+
+    /// One kind of pin at a time, and the same tap shows everything again.
+    func testOneKindOfPinCanBeLookedFor() {
+        opensSample()
+        XCTAssertTrue(pin("Kaapi Kadai").waitForExistence(timeout: 90))
+        let want = app.buttons["filter-want"]
+        tap(want)
+        XCTAssertTrue(pin("Kaapi Kadai").waitForNonExistence(timeout: 90))
+        XCTAssertTrue(want.isSelected)
+        capture("only-want-to-go")
+        want.tap()
+        XCTAssertTrue(pin("Kaapi Kadai").waitForExistence(timeout: 90))
+        XCTAssertFalse(want.isSelected)
+    }
+
+    /// The camera opened from a place knows where it is, and asks nobody.
+    func testAPhotoIsTakenForThePlaceOnScreen() {
+        app.launchArguments += ["-mapPlace", "Kaapi Kadai"]
+        opensSample()
+        tap(app.buttons["place-photograph"])
+        tap(app.buttons["shutter"])
+        XCTAssertTrue(app.buttons["look-place"].waitForExistence(timeout: 90))
+        XCTAssertEqual(app.buttons["look-place"].label, "Kaapi Kadai")
+        capture("photo-at-place")
+    }
+
+    /// Search knows what people call a place, what kind it is, and towns to go to.
+    func testSearchKnowsOtherNamesKindsAndTowns() {
+        app.launch()
+        app.startOwn()
+        tap(app.buttons["map-search"])
+        type("a2b")
+        XCTAssertTrue(result("Adyar Ananda Bhavan").waitForExistence(timeout: 90))
+        let field = app.searchFields.firstMatch
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "madurai")
+        let town = app.buttons.matching(identifier: "picker-town").firstMatch
+        XCTAssertTrue(town.waitForExistence(timeout: 90))
+        capture("search-town")
+        for _ in 0..<4 where !town.isHittable { app.swipeUp() }
+        town.tap()
+        let there = NSPredicate(format: "label == 'City, Madurai'")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: there, object: app.buttons["map-city"])], timeout: 90), .completed)
     }
 
     /// The sample opens where its last visit was. The menu carries the map to
@@ -194,8 +240,7 @@ final class MapFlowTests: XCTestCase {
     func testAFreshMapOpensOnTheCityNearestToTheUser() {
         app.launchEnvironment["DAIJIN_FAKE_LOCATION"] = "12.9716,77.5946"
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         XCTAssertTrue(map.waitForExistence(timeout: 90))
         XCTAssertEqual(map.label, "Map of Bengaluru")
         XCTAssertEqual(app.buttons["map-city"].label, "City, Bengaluru")
@@ -225,13 +270,13 @@ final class MapFlowTests: XCTestCase {
             next.tap()
         }
         XCTAssertGreaterThanOrEqual(seen.count, 6)
-        XCTAssertTrue(app.staticTexts["Today’s pick"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["The cat’s pick"].waitForExistence(timeout: 90))
         XCTAssertTrue(app.buttons["round-save"].exists)
         capture("round-pick")
         next.tap()
         XCTAssertTrue(place.waitForNonExistence(timeout: 90))
+        // The next card comes up in its place.
         XCTAssertTrue(app.buttons["week-strip"].waitForExistence(timeout: 90))
-        // It fades out beside the week, which was there all along.
         XCTAssertTrue(strip.waitForNonExistence(timeout: 20))
     }
 
@@ -275,18 +320,30 @@ final class MapFlowTests: XCTestCase {
         XCTAssertTrue(app.hasInFront("Friends"))
     }
 
-    /// Ticked on the first launch, a place is on the user's map and never a visit.
+    /// A place marked on the first launch is on the user's map as one they want to go to.
     func testTheFirstPlacesAreOnTheMap() {
         app.launch()
         tap(app.buttons["start-personal"])
-        let places = app.buttons.matching(identifier: "start-place")
-        XCTAssertTrue(places.firstMatch.waitForExistence(timeout: 90))
-        places.element(boundBy: 0).tap()
-        places.element(boundBy: 1).tap()
-        XCTAssertEqual(app.buttons["start-open"].label, "Add 2 to my map")
+        capture("first-town")
+        tap(app.buttons.matching(NSPredicate(format: "identifier == 'start-city' AND label == 'Chennai'")).firstMatch)
+        let wanted = app.buttons.matching(identifier: "start-want")
+        XCTAssertTrue(wanted.firstMatch.waitForExistence(timeout: 90))
+        wanted.element(boundBy: 0).tap()
+        wanted.element(boundBy: 1).tap()
+        XCTAssertTrue(wanted.element(boundBy: 1).isSelected)
+        // A second tap takes it off again.
+        wanted.element(boundBy: 2).tap()
+        wanted.element(boundBy: 2).tap()
+        XCTAssertFalse(wanted.element(boundBy: 2).isSelected)
         capture("first-places")
+        tap(app.buttons["start-next"])
+        XCTAssertTrue(app.buttons["start-remind"].waitForExistence(timeout: 90))
+        capture("first-reminder")
         tap(app.buttons["start-open"])
-        XCTAssertTrue(app.buttons["first-photo"].waitForExistence(timeout: 90))
+        // The cat's pick matters more, and how it starts is the card behind it.
+        let first = app.buttons["first-photo"]
+        if app.buttons["round-strip"].waitForExistence(timeout: 90) { app.buttons["round-strip"].swipeLeft() }
+        XCTAssertTrue(first.waitForExistence(timeout: 90))
         capture("first-map")
         tap(app.buttons["map-profile"])
         let saved = app.descendants(matching: .any)["profile-saved"].firstMatch
@@ -295,43 +352,68 @@ final class MapFlowTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["profile-header"].label.contains("No visits yet"))
     }
 
+    /// The town is found by itself, without one to pick.
+    func testTheFirstTownIsFound() {
+        app.launchEnvironment["DAIJIN_FAKE_LOCATION"] = "13.033574,80.255295"
+        app.launch()
+        tap(app.buttons["start-personal"])
+        tap(app.buttons["start-locate"])
+        tap(app.buttons["start-next"])
+        tap(app.buttons["start-open"])
+        XCTAssertTrue(map.waitForExistence(timeout: 90))
+        XCTAssertEqual(map.label, "Map of Chennai")
+    }
+
     /// Any town in India can be picked first. It has no list of places, and the map opens there.
     func testTheFirstTownCanBeAnyInIndia() {
         app.launch()
         tap(app.buttons["start-personal"])
-        XCTAssertTrue(app.buttons["start-place"].firstMatch.waitForExistence(timeout: 90))
         tap(app.buttons["start-town"])
         let field = app.searchFields.firstMatch
         tap(field)
         field.typeText("Pune")
         capture("towns")
         tap(app.buttons.matching(NSPredicate(format: "identifier == 'town' AND label BEGINSWITH 'Pune'")).firstMatch)
-        XCTAssertTrue(app.buttons["start-place"].firstMatch.waitForNonExistence(timeout: 90))
-        XCTAssertTrue(app.buttons["start-town"].label.hasPrefix("Pune"), app.buttons["start-town"].label)
-        capture("first-town")
+        // Without a list there is one thing to do here, and a way past it.
+        XCTAssertTrue(app.buttons["start-find"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.buttons["start-want"].exists)
+        capture("first-town-without-places")
+        tap(app.buttons["start-next"])
         tap(app.buttons["start-open"])
         let pune = NSPredicate(format: "label == 'City, Pune'")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pune, object: app.buttons["map-city"])], timeout: 90), .completed)
         XCTAssertFalse(app.buttons["round-strip"].exists)
         capture("pune")
 
-        // The two cities are still a tap away, and so is the way back.
+        // The two cities are still a tap away, and a look there doesn't lose the way back.
         app.buttons["map-city"].tap()
         tap(app.buttons["Chennai"])
         let chennai = NSPredicate(format: "label == 'City, Chennai'")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: chennai, object: app.buttons["map-city"])], timeout: 90), .completed)
         XCTAssertTrue(pins.firstMatch.waitForExistence(timeout: 90))
+        app.buttons["map-city"].tap()
+        tap(app.buttons["Pune"])
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pune, object: app.buttons["map-city"])], timeout: 90), .completed)
     }
 
-    /// The journal's count and the ledger's money for the week, and the way to Journal.
+    /// One card at a time: a finger drawn sideways goes from the note over the round to
+    /// the week, which says how many places it had, never an amount, and leads to Journal.
     func testTheWeekStripOpensJournal() {
         opensSample()
-        let week = app.buttons["week-strip"]
+        let note = app.buttons["note-strip"], round = app.buttons["round-strip"], week = app.buttons["week-strip"]
+        XCTAssertTrue(note.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.descendants(matching: .any)["now-dots"].waitForExistence(timeout: 90))
+        note.swipeLeft()
+        XCTAssertTrue(round.waitForExistence(timeout: 90))
+        XCTAssertTrue(note.waitForNonExistence(timeout: 20))
+        capture("next-card")
+        round.swipeLeft()
         XCTAssertTrue(week.waitForExistence(timeout: 90))
-        XCTAssertEqual(week.label, "This week, 2 places, ₹220")
+        XCTAssertTrue(week.label.hasPrefix("This week, 2 places"), week.label)
+        XCTAssertFalse(week.label.contains("₹"), week.label)
         week.tap()
         XCTAssertTrue(app.hasInFront("Journal"))
-        XCTAssertTrue(app.staticTexts["journal-month"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.journalMonth.waitForExistence(timeout: 90))
     }
 
     /// The profile says where the user is at home and how much of it they have
@@ -343,13 +425,14 @@ final class MapFlowTests: XCTestCase {
         XCTAssertTrue(header.waitForExistence(timeout: 90))
         let counted = NSPredicate(format: "label CONTAINS 'Chennai' AND label CONTAINS '15 places' AND label CONTAINS '48 visits'")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: counted, object: header)], timeout: 90), .completed, header.label)
-        XCTAssertEqual(app.descendants(matching: .any)["profile-amounts"].label, "Amounts, Only you")
         capture("profile")
         app.buttons["profile-settings"].tap()
         XCTAssertTrue(app.buttons["clear-demo"].waitForExistence(timeout: 90))
-        app.openSetting("sources")
+        app.openSetting("accounts")
         XCTAssertTrue(app.navigationBars.buttons.firstMatch.waitForExistence(timeout: 90))
         XCTAssertTrue(header.waitForNonExistence(timeout: 90))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Money"].waitForExistence(timeout: 90))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 90))
         app.navigationBars.buttons.firstMatch.tap()

@@ -7,10 +7,19 @@ nonisolated enum PhotosApp {
 
     /// - Parameter takenAt: The day Photos files it under. Left out, that is today.
     static func add(_ file: URL, takenAt: Date? = nil) async throws {
+        try await add(takenAt: takenAt) { $0.addResource(with: .photo, fileURL: file, options: nil) }
+    }
+
+    /// The same for a photo that is in no file yet.
+    static func add(_ photo: Data, takenAt: Date? = nil) async throws {
+        try await add(takenAt: takenAt) { $0.addResource(with: .photo, data: photo, options: nil) }
+    }
+
+    private static func add(takenAt: Date?, _ fill: @escaping @Sendable (PHAssetCreationRequest) -> Void) async throws {
         guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else { throw Problem.refused }
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
-            request.addResource(with: .photo, fileURL: file, options: nil)
+            fill(request)
             if let takenAt { request.creationDate = takenAt }
         }
     }

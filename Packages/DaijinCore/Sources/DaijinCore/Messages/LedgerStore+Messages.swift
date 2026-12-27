@@ -147,12 +147,13 @@ public enum BankPaste {
     public static func read(_ text: String, now: Date = .now) -> AlertReading {
         let id = UUID().uuidString
         var reading = BankMessageReader().read(BankMessage(text: text, sender: nil, receivedAt: now), id: id)
-        // Emails use other words for the same thing. A code or a failure is final.
-        if [.ignored(.unreadable), .ignored(.notAPayment)].contains(reading) {
+        // Emails use other words for the same thing, and only they say all of a bill.
+        // A code or a failure is final.
+        if [.ignored(.unreadable), .ignored(.notAPayment), .ignored(.statement)].contains(reading) {
             let mail = BankEmail(handedOver: text, sender: nil, subject: nil, id: id, scope: LedgerStore.pasteScope, receivedAt: now)
             switch BankEmailReader().read(mail) {
             case .payment(let candidate): reading = .payment(candidate)
-            case .bill: reading = .ignored(.statement)
+            case .bill(let notice): return .bill(notice)
             case .ignored: break
             }
         }

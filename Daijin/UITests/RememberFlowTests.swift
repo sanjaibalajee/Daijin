@@ -82,6 +82,7 @@ final class RememberFlowTests: XCTestCase {
         let back = app.staticTexts["look-back"]
         XCTAssertTrue(back.waitForExistence(timeout: 90))
         XCTAssertEqual(back.label, "Back after 8 months")
+        tap(app.buttons["look-more"])
         let amma = app.buttons.matching(NSPredicate(format: "identifier == 'company-chip' AND label == 'With Amma'")).firstMatch
         XCTAssertTrue(amma.waitForExistence(timeout: 90))
         amma.tap()
@@ -92,6 +93,7 @@ final class RememberFlowTests: XCTestCase {
 
     /// The dishes written most are there before a word is typed, and one leads to all its visits.
     func testADishLeadsToEveryVisitWithIt() {
+        app.launchArguments += ["-moneyPart", "on", "-showsAmounts", "1"]
         launch(tab: "journal")
         tap(app.buttons["journal-search"])
         let dish = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'search-dish' AND label BEGINSWITH 'Filter coffee, '")).firstMatch
@@ -134,7 +136,7 @@ final class RememberFlowTests: XCTestCase {
         XCTAssertFalse(picture.label.contains("₹"), picture.label)
         let before = picture.label
         capture("week-picture")
-        let held = app.switches.matching(identifier: "week-held").firstMatch
+        let held = app.switches.matching(identifier: "held-photo").firstMatch
         reach(held)
         held.switches.firstMatch.exists ? held.switches.firstMatch.tap() : held.tap()
         expect(picture) { $0.label != before }

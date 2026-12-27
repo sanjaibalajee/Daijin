@@ -6,6 +6,7 @@ import Foundation
 /// `-startTab friends`, and `-friendsScreen` with `people`, `search`, `person`,
 /// `stranger`, `account`, `edit`, `shares`, `close` (the close friends), `suspended`, `blocked`, `activity`, `invite`, `scan` (see `ScanDebug`), `agreement`, `photo`,
 /// `visit`, `spot`, `report`, `muted` (somebody's page, muted),
+/// `alone` (no friends yet), `earlier` (visits from before joining),
 /// `hidden` (whom the user reported), `hiddenPerson` (the page of one of them), `signInLinks`
 /// (signed out, with made-up pages of a publisher), `own` (the user's own page),
 /// `friendSearch` (what friends shared; `-friendsQuery dosa` types into it), one side of Asha's
@@ -14,7 +15,7 @@ import Foundation
 /// `-friendsQuery Nila` takes the one with that name at it), `find`, `plans` (everything of Together), or one page of it: `plan` (one that
 /// waits for an answer), `planNew`, `note` (sealed), `noteNew`, `noteOpen` (opens as it is looked
 /// at), `reply` or `favourites`. `-friendsQuery text` types into the search.
-/// `-friendsStep adult|agreement|name|earlier` signs in and opens that step.
+/// `-friendsStep agreement|name` signs in and opens that step.
 enum FriendsDebug {
     static var screen: String? { UserDefaults.standard.string(forKey: "friendsScreen") }
     static var query: String { UserDefaults.standard.string(forKey: "friendsQuery") ?? "" }
@@ -62,6 +63,7 @@ enum FriendsDebug {
         case "close": [.account, .close]
         case "suspended": await suspended(social)
         case "alone": await alone(social)
+        case "earlier": [.earlier]
         case "agreement": [.account, .agreement]
         default: nil
         }
@@ -135,13 +137,7 @@ enum FriendsDebug {
     }
 
     static var steps: [SocialModel.Step] {
-        let all: [SocialModel.Step] = [.agreement, .name, .earlier]
-        return switch step {
-        case "agreement": Array(all.prefix(1))
-        case "name": Array(all.prefix(2))
-        case "earlier": all
-        default: []
-        }
+        step == "name" ? [.name] : []
     }
 }
 #endif

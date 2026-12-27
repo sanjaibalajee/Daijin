@@ -134,19 +134,36 @@ protocol CapturePrompts: ReminderDelivery {
 }
 
 /// Hands "Take your photo" to iOS. One at a time: a newer one replaces it.
+///
+/// It comes in the quiet hours too: whoever paid a moment ago is up and has the
+/// iPhone in the hand, and later there is nothing left to photograph.
 struct NotificationCapturePrompts: CapturePrompts {
+    /// What can be answered on the notification itself.
+    nonisolated enum Answer: String {
+        case notNow = "capture-not-now", neverHere = "capture-never-here"
+    }
+
     private nonisolated static let identifier = "capture-window"
     private nonisolated static let windowKey = "window"
 
+    /// Told to iOS at each launch, as it forgets what it doesn't hear again.
+    static let category = UNNotificationCategory(
+        identifier: identifier,
+        actions: [
+            UNNotificationAction(identifier: Answer.notNow.rawValue, title: "Not now"),
+            UNNotificationAction(identifier: Answer.neverHere.rawValue, title: "Not a place to eat"),
+        ],
+        intentIdentifiers: []
+    )
+
     func post(for windowID: String, until closesAt: Date) async {
-        // Later there is nothing left to photograph. The strip in the app still asks.
-        guard !QuietHours.isNow else { return }
         let content = UNMutableNotificationContent()
         // Seen by anyone near a locked iPhone: never what was paid, or where.
         content.title = "Daijin"
         content.body = "Take your photo"
         content.sound = .default
         content.userInfo = [Self.windowKey: windowID]
+        content.categoryIdentifier = Self.identifier
         // Half an hour is all there is, so it may break through a Focus where
         // the app is allowed to. Without that it is an ordinary notification.
         let settings = await center.notificationSettings()
@@ -159,7 +176,7 @@ struct NotificationCapturePrompts: CapturePrompts {
         center.removePendingNotificationRequests(withIdentifiers: [Self.identifier])
     }
 
-    static func isCapture(_ identifier: String) -> Bool { identifier == self.identifier }
+    nonisolated static func isCapture(_ identifier: String) -> Bool { identifier == self.identifier }
 
     /// The window a tapped notification was about.
     nonisolated static func windowID(in userInfo: [AnyHashable: Any]) -> String? { userInfo[windowKey] as? String }
@@ -174,6 +191,9 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
     func listen(for app: AppModel) {
         self.app = app
         UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().setNotificationCategories([NotificationCapturePrompts.category])
+        // The same answer from the Lock Screen's own card.
+        AppDoor.notNow = { [weak app] in await app?.capture.notNow($0) }
     }
 
     nonisolated func userNotificationCenter(
@@ -182,17 +202,31 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
     ) {
         let identifier = response.notification.request.identifier
         let isTap = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+        let answer = NotificationCapturePrompts.Answer(rawValue: response.actionIdentifier)
         let windowID = NotificationCapturePrompts.windowID(in: response.notification.request.content.userInfo)
         let subject = FriendNotices.subject(in: response.notification.request.content.userInfo)
         let plan = NotificationPlans.plan(in: response.notification.request.content.userInfo)
         let isPushed = FriendNotices.isPushed(response.notification.request.content.userInfo)
         Task { @MainActor in
+            if let answer, let windowID {
+                // Answered without opening Daijin, which iOS would soon put to sleep again.
+                let moment = BorrowedMoment()
+                switch answer {
+                case .notNow: await app?.capture.notNow(windowID)
+                case .neverHere: await app?.capture.neverAsk(after: windowID)
+                }
+                return moment.end()
+            }
             guard isTap else { return }
+            if NotificationCapturePrompts.isCapture(identifier) {
+                // Straight to the camera, before anything else is drawn. It sees to open sheets itself.
+                app?.capture.openFromNotice(windowID)
+                return
+            }
+            // Whatever was left open would hide what the notification is about.
+            FrontScreen.clear()
             if isPushed {
                 app?.social.openNotice(subject)
-            } else if NotificationCapturePrompts.isCapture(identifier) {
-                // Straight to the camera, before anything else is drawn.
-                app?.capture.openFromNotice(windowID)
             } else if NotificationNudges.isNudge(identifier) {
                 app?.tab = .money
                 app?.wantsWeek = true
@@ -221,6 +255,8 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
             Task { @MainActor in await app?.social.refresh(force: false) }
             return completionHandler([])
         }
+        // The strip asks already, or the camera is open.
+        guard !NotificationCapturePrompts.isCapture(notification.request.identifier) else { return completionHandler([]) }
         completionHandler([.banner, .list])
     }
 }

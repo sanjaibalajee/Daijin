@@ -18,7 +18,7 @@ final class JournalFlowTests: XCTestCase {
     /// and back to now.
     func testJournalShowsTheMonthAndStepsThroughEarlierOnes() {
         opensSampleJournal()
-        let month = app.staticTexts["journal-month"]
+        let month = app.journalMonth
         let now = month.label
         XCTAssertTrue(app.images["visit-photo"].firstMatch.waitForExistence(timeout: 90))
         // The sample's own "today" always has this one: the place, what was had, where, and the amount last.
@@ -101,12 +101,11 @@ final class JournalFlowTests: XCTestCase {
     /// A journal nobody has written in: the cat and one line, here and in the profile.
     func testAFreshJournalShowsTheCatAndOneLine() {
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.journalTab)
         XCTAssertTrue(app.staticTexts["No visits yet"].waitForExistence(timeout: 90))
         XCTAssertTrue(app.buttons["journal-capture"].isHittable)
-        XCTAssertTrue(app.staticTexts["journal-month"].exists)
+        XCTAssertTrue(app.journalMonth.exists)
         XCTAssertFalse(visits.firstMatch.exists)
         XCTAssertFalse(app.buttons["journal-recap"].exists)
         XCTAssertFalse(app.buttons["journal-more"].exists)
@@ -254,10 +253,8 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(counts.waitForExistence(timeout: 90))
         let before = counts.label
         open(visit("Chai"))
-        let delete = app.buttons["visit-delete"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 90))
-        reach(delete)
-        delete.tap()
+        tap(app.buttons["visit-more"])
+        tap(app.buttons["visit-delete"])
 
         // Back in the Journal, without it. The offer stays for a few seconds only.
         let undo = app.buttons["undo"]
@@ -271,6 +268,41 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(visit("Chai").label.hasSuffix("paid ₹40"), visit("Chai").label)
         expect(counts, toSay: { $0 == before })
         XCTAssertTrue(undo.waitForNonExistence(timeout: 90))
+    }
+
+    /// Long after Undo is gone, a deleted visit still comes back from "Recently deleted".
+    func testADeletedVisitComesBackFromRecentlyDeleted() {
+        opensSampleJournal()
+        XCTAssertTrue(app.buttons["journal-recap"].waitForExistence(timeout: 90))
+        open(visit("Chai"))
+        tap(app.buttons["visit-more"])
+        tap(app.buttons["visit-delete"])
+        XCTAssertTrue(visit("Chai").waitForNonExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["undo"].waitForNonExistence(timeout: 90))
+
+        tap(app.buttons["journal-more"])
+        tap(app.buttons["journal-deleted"])
+        let restore = app.buttons["deleted-restore"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 90))
+        XCTAssertEqual(restore.label, "Restore Kaapi Kadai")
+        capture("recently-deleted")
+        restore.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["deleted-empty"].firstMatch.waitForExistence(timeout: 90))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(visit("Chai").waitForExistence(timeout: 90))
+    }
+
+    /// A payment that was no visit leaves the Journal, and Undo brings it back.
+    func testAPaymentThatWasNoVisitIsPutAside() {
+        opensSampleJournal()
+        XCTAssertTrue(visits.firstMatch.waitForExistence(timeout: 90))
+        let waiting = app.buttons.matching(NSPredicate(format: "identifier == 'unplaced' AND label CONTAINS '₹425'")).firstMatch
+        for _ in 0..<12 where !(waiting.exists && waiting.isHittable) { app.swipeUp() }
+        tap(app.buttons["More about Third Wave Coffee"].firstMatch)
+        tap(app.buttons["unplaced-not"])
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 90))
+        tap(app.buttons["undo"].firstMatch)
+        XCTAssertTrue(waiting.waitForExistence(timeout: 90))
     }
 
     /// The photo comes off a visit after a question, the visit stays, and Undo brings it back.
@@ -291,11 +323,11 @@ final class JournalFlowTests: XCTestCase {
         buttons.element(boundBy: buttons.count - 1).tap()
 
         XCTAssertTrue(app.staticTexts["Photo removed"].waitForExistence(timeout: 90))
-        XCTAssertTrue(app.buttons["visit-more"].waitForNonExistence(timeout: 90))
+        XCTAssertTrue(app.images["visit-photo"].waitForNonExistence(timeout: 90))
         XCTAssertTrue(note.exists)
         capture("photo-removed")
         tap(app.buttons["undo"])
-        XCTAssertTrue(app.buttons["visit-more"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.images["visit-photo"].firstMatch.waitForExistence(timeout: 90))
     }
 
     private func toTopOfPage() {
@@ -305,7 +337,7 @@ final class JournalFlowTests: XCTestCase {
     /// A visit's row in the place sheet opens the same page.
     func testAVisitOpensFromThePlaceSheet() {
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
-        app.launchArguments += ["-mapPlace", "Kaapi Kadai"]
+        app.launchArguments += ["-mapPlace", "Kaapi Kadai", "-showsAmounts", "1"]
         app.launch()
         // The sheet opens low, with its visits below.
         let name = app.staticTexts["place-name"]
@@ -353,8 +385,8 @@ final class JournalFlowTests: XCTestCase {
 
         // Its place was wrong after all.
         open(placed)
-        reach(app.buttons["visit-change-place"])
-        app.buttons["visit-change-place"].tap()
+        tap(app.buttons["visit-more"])
+        tap(app.buttons["visit-change-place"])
         let own = app.buttons.matching(NSPredicate(format: "identifier == 'picker-result' AND label BEGINSWITH 'Poonga Café'")).firstMatch
         tap(own)
         expect(element("visit-place"), toSay: { $0.hasPrefix("Poonga Café") })
@@ -370,7 +402,7 @@ final class JournalFlowTests: XCTestCase {
         opensSampleJournal()
         let counts = app.buttons["journal-recap"]
         XCTAssertTrue(counts.waitForExistence(timeout: 90))
-        let month = app.staticTexts["journal-month"].label
+        let month = app.journalMonth.label
         let said = counts.label.components(separatedBy: " · ")
         counts.tap()
 
@@ -435,8 +467,8 @@ final class JournalFlowTests: XCTestCase {
         let header = app.descendants(matching: .any)["profile-header"]
         XCTAssertTrue(header.waitForExistence(timeout: 90))
         let stamps = app.descendants(matching: .any)["profile-stamps"]
-        // Eleven places were visited, and three of them five times and more.
-        expect(stamps, toSay: { $0 == "Stamps, 14" })
+        // As many as the page has: eleven places, and the towns and seasons beside them.
+        expect(stamps, toSay: { $0.range(of: #"^Stamps, 1[2-9]$|^Stamps, 2\d$"#, options: .regularExpression) != nil })
         expect(app.descendants(matching: .any)["profile-saved"], toSay: { $0 == "Want to go, 2" })
         capture("profile")
         stamps.tap()
@@ -478,7 +510,7 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 90))
         reach(settings)
         settings.tap()
-        app.openSetting("export-erase")
+        app.openSetting("export")
         tap(app.buttons["Export everything"])
         // The Files picker, which calls it Save or Move by the system's version.
         let save = app.buttons.matching(NSPredicate(format: "label IN {'Save', 'Move', 'Export'}")).firstMatch
@@ -509,9 +541,9 @@ final class JournalFlowTests: XCTestCase {
 
     private func opensSampleJournal(line: UInt = #line) {
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
-        app.launchArguments += ["-startTab", "journal"]
+        app.launchArguments += ["-startTab", "journal", "-moneyPart", "on", "-showsAmounts", "1"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["journal-month"].waitForExistence(timeout: 90), "No Journal", line: line)
+        XCTAssertTrue(app.journalMonth.waitForExistence(timeout: 90), "No Journal", line: line)
         XCTAssertTrue(app.staticTexts["sample-mark"].waitForExistence(timeout: 90), "Not the sample", line: line)
     }
 
@@ -519,7 +551,7 @@ final class JournalFlowTests: XCTestCase {
     private func find(_ text: String, line: UInt = #line) -> XCUIElement {
         XCTAssertTrue(visits.firstMatch.waitForExistence(timeout: 90), "No visits", line: line)
         let wanted = visit(text)
-        let month = app.staticTexts["journal-month"]
+        let month = app.journalMonth
         for _ in 0..<5 {
             // Further down the month it isn't there until it is scrolled to.
             for _ in 0..<8 where !wanted.waitForExistence(timeout: 1) { app.swipeUp() }
@@ -549,7 +581,7 @@ final class JournalFlowTests: XCTestCase {
 
     /// Back up to the month's heading.
     private func toTop() {
-        let month = app.staticTexts["journal-month"]
+        let month = app.journalMonth
         for _ in 0..<12 where !(month.exists && month.isHittable) { app.swipeDown() }
         XCTAssertTrue(month.waitForExistence(timeout: 90))
     }

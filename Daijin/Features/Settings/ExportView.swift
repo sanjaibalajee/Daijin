@@ -2,46 +2,24 @@ import DaijinCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Export a copy of everything, photos included, or erase it all.
-struct DataView: View {
+/// A copy for the user and other apps: a spreadsheet, or a folder with the photos.
+struct ExportView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     @State private var document: ExportDocument?
     @State private var isExporting = false
-    @State private var isErasing = false
 
     var body: some View {
         Page {
-            Button("Export spreadsheet") { export(.commaSeparatedText) }
-            Button("Export everything") { export(.folder) }
-            // The sample is cleared from Settings instead.
-            if !model.isDemo {
-                Gap()
-                Button(role: .destructive) { isErasing = true } label: {
-                    HStack(spacing: Space.medium) {
-                        Text("Erase everything")
-                        if model.isErasing { ProgressView() }
-                    }
-                }
-                    .foregroundStyle(.red)
-                    .accessibilityIdentifier("erase")
-                    .confirmationDialog("Erase everything?", isPresented: $isErasing, titleVisibility: .visible) {
-                        Button("Erase everything", role: .destructive) {
-                            Task { await model.eraseEverything() }
-                        }
-                    } message: {
-                        Text(
-                            model.social.isSignedIn
-                                ? "Deletes every payment, visit and photo in Daijin on this iPhone, and signs you out of Friends. Your account and what friends see stay until you delete the account. This can’t be undone."
-                                : "Deletes every payment, visit and photo in Daijin on this iPhone, and the sample. This can’t be undone."
-                        )
-                    }
-            }
+            row("Export spreadsheet", "Your payments, for Excel or Numbers", "tablecells") { export(.commaSeparatedText) }
+            row("Export everything", "Payments, visits and photos in a folder", "folder") { export(.folder) }
+            Text("Anyone who gets the file can read it. To bring everything back into Daijin, make a backup instead.")
+                .type(.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, Space.medium)
+            if let problem = model.moneyLock.message { Text(problem).foregroundStyle(Color.secondaryInk) }
         }
-        .disabled(model.isErasing)
-        .navigationTitle(model.isDemo ? "Export" : "Export and erase")
+        .navigationTitle(Setting.export.name)
         .navigationBarTitleDisplayMode(.inline)
-        .interactiveDismissDisabled(model.isErasing)
         .fileExporter(
             isPresented: $isExporting,
             document: document,
@@ -53,9 +31,30 @@ struct DataView: View {
         }
     }
 
+    private func row(_ title: String, _ words: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: Space.medium) {
+                IconSlot(symbol, tint: .iris)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                    Text(words).type(.sub)
+                }
+                .multilineTextAlignment(.leading)
+            }
+            .padding(.vertical, Space.small)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityLabel(title)
+        .accessibilityHint(words)
+    }
+
     private func export(_ type: UTType) {
         guard let store = model.store, let journal = model.journal else { return }
         Task {
+            // Both hold amounts, so whoever may not see Money may not take them along.
+            if model.isMoneyLocked { guard await model.moneyLock.unlock(reason: "Export your payments") else { return } }
             do {
                 let ledger = try await store.export()
                 if type == .folder {

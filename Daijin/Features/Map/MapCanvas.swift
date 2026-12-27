@@ -14,8 +14,8 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
 
     /// The user picked a pin, or tapped the empty map (`nil`).
     var onSelect: (Pin?) -> Void = { _ in }
-    /// The map came to rest, here.
-    var onSettle: (CLLocationCoordinate2D) -> Void = { _ in }
+    /// The map came to rest here, this many metres across.
+    var onSettle: (_ centre: CLLocationCoordinate2D, _ width: CLLocationDistance) -> Void = { _, _ in }
     /// The map found the user.
     var onLocate: (CLLocationCoordinate2D) -> Void = { _ in }
     /// Whether the map is still centred on the user since locate was tapped.
@@ -23,6 +23,11 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
         didSet { if isOnUser != oldValue { onFollow(isOnUser) } }
     }
     var onFollow: (Bool) -> Void = { _ in }
+    /// Whether the map waits for the iPhone to say where it is, to go there.
+    private(set) var isSeeking = false {
+        didSet { if isSeeking != oldValue { onSeek(isSeeking) } }
+    }
+    var onSeek: (Bool) -> Void = { _ in }
 
     private let art: PinArt
     private var annotations: [Place.ID: PlaceAnnotation] = [:]
@@ -38,7 +43,6 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
     private var awaited: Place.ID?
     /// Pins added since the last pass, to land instead of fading in.
     private var landing: (place: Place.ID, isNew: Bool)?
-    private var wantsUser = false
     /// Pins handed to the map again because their group changed, with the size they had.
     private var resized: [Place.ID: CGFloat] = [:]
     private var isRetiering = false
@@ -94,8 +98,17 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
         for pin in pins {
             if let annotation = stale.removeValue(forKey: pin.id) {
                 guard annotation.pin != pin else { continue }
+                guard annotation.stands(for: pin) else {
+                    let moved = PlaceAnnotation(pin)
+                    moved.isChosen = annotation.isChosen
+                    if chosen === annotation { chosen = moved }
+                    annotations[pin.id] = moved
+                    removed.append(annotation)
+                    added.append(moved)
+                    continue
+                }
                 // Another kind clusters with other pins, so the map has to meet it again.
-                let isSameKind = annotation.pin.kind == pin.kind
+                let isSameKind = annotation.pin.kind == pin.kind && annotation.pin.group == pin.group
                 annotation.pin = pin
                 if isSameKind || annotation.isChosen {
                     refresh(annotation)
@@ -206,6 +219,8 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
         }
         chosen = annotation
         guard let annotation else { return seatCat() }
+        // Looking at a place, nobody wants to be taken elsewhere.
+        isSeeking = false
         annotation.isChosen = true
         rejoin(annotation)
         view.selectAnnotation(annotation, animated: false)
@@ -321,11 +336,22 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
     func lookAtUser() {
         view.showsUserLocation = true
         guard let location = view.userLocation.location else {
-            wantsUser = true
+            isSeeking = true
             return
         }
         look(at: location.coordinate, width: max(1_400, min(metresPerPoint * view.bounds.width, 3_000)))
         isOnUser = true
+    }
+
+    /// The iPhone took too long, and the map stays where it is.
+    func stopSeeking() { isSeeking = false }
+
+    /// Goes to the nearest of these spots when none of them is in view.
+    func bring(_ spots: [CLLocationCoordinate2D]) {
+        let points = spots.map { MKMapPoint($0) }, seen = view.visibleMapRect, centre = MKMapPoint(view.centerCoordinate)
+        guard !points.contains(where: { seen.contains($0) }),
+              let nearest = points.min(by: { $0.distance(to: centre) < $1.distance(to: centre) }) else { return }
+        look(at: nearest.coordinate, width: min(width, City.openingWidth))
     }
 
     /// Shows the dot without moving the map.
@@ -342,6 +368,9 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
         guard view.bounds.width > 0 else { return 0 }
         return view.visibleMapRect.width / view.bounds.width * MKMetersPerMapPointAtLatitude(view.centerCoordinate.latitude)
     }
+
+    /// Metres across the screen.
+    var width: CLLocationDistance { metresPerPoint * view.bounds.width }
 
     private func fingerLifted() {
         // What waited for the finger: nothing moves under it, so check again now.
@@ -451,6 +480,7 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
         // Only a finger can take the map away from the user's dot.
         if touch.isDown {
             isOnUser = false
+            isSeeking = false
             // The user has taken the map somewhere: its first view is over.
             isOpening = false
         }
@@ -477,14 +507,14 @@ final class MapCanvas: NSObject, MKMapViewDelegate {
             if view.selectedAnnotations.isEmpty { view.selectAnnotation(annotation, animated: false) }
             isArranging = false
         }
-        onSettle(view.centerCoordinate)
+        onSettle(view.centerCoordinate, width)
     }
 
     func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
         guard let location = userLocation.location else { return }
         onLocate(location.coordinate)
-        if wantsUser {
-            wantsUser = false
+        if isSeeking {
+            isSeeking = false
             lookAtUser()
         }
     }

@@ -22,7 +22,7 @@ final class GmailFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["DECATHLON"].exists)
         capture("gmail-preview")
 
-        // Give the Axis card an account now, and leave the HSBC one for Review.
+        // Name the Axis card here. The HSBC one names itself.
         tap(app.buttons.matching(identifier: "account-hint").firstMatch)
         tap(app.buttons["New account"])
         XCTAssertTrue(app.textFields["account-name"].waitForExistence(timeout: 90))
@@ -50,15 +50,10 @@ final class GmailFlowTests: XCTestCase {
         XCTAssertTrue(app.textFields["amount"].waitForExistence(timeout: 90))
         XCTAssertEqual(app.textFields["amount"].value as? String, "480")
         tap(app.buttons["Cancel"])
-        tap(app.buttons["accept-alerts"])
+        app.answerAndLeaveReview(app.buttons["accept-alerts"])
         XCTAssertTrue(app.staticTexts["Axis card alerts"].waitForNonExistence(timeout: 90))
-
-        tap(app.staticTexts["HSBC card ·· 9876"])
-        capture("gmail-unknown-card")
-        tap(app.buttons["new-account"])
-        tap(app.buttons["save-account"])
-        tap(app.buttons["Add 1 payment"])
         XCTAssertTrue(app.staticTexts["Bank emails"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.staticTexts["HSBC card ·· 9876"].exists)
 
         app.openActivity()
         XCTAssertTrue(app.staticTexts["DECATHLON"].waitForExistence(timeout: 90))
@@ -86,7 +81,7 @@ final class GmailFlowTests: XCTestCase {
         tap(app.staticTexts["Bank emails"])
         XCTAssertTrue(app.buttons["All 3 look right"].waitForExistence(timeout: 90))
         capture("gmail-batch")
-        tap(app.buttons["accept-alerts"])
+        app.answerAndLeaveReview(app.buttons["accept-alerts"])
         XCTAssertTrue(app.staticTexts["Bank emails"].waitForNonExistence(timeout: 90))
         capture("gmail-batch-done")
     }
@@ -169,8 +164,7 @@ final class GmailFlowTests: XCTestCase {
     private func openGmail(_ scenario: String) {
         app.launchEnvironment["DAIJIN_FAKE_GMAIL"] = scenario
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.buttons["settings"])
         app.openSetting("sources")
         tap(app.buttons["gmail"])

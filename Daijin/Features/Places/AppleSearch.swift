@@ -17,6 +17,8 @@ final class AppleSearch: NSObject, MKLocalSearchCompleterDelegate {
 
     private(set) var suggestions: [Suggestion] = []
     private(set) var isAsking = false
+    /// Apple couldn't be reached, which is not the same as nothing found.
+    private(set) var didFail = false
 
     @ObservationIgnored private lazy var completer: MKLocalSearchCompleter = {
         let completer = MKLocalSearchCompleter()
@@ -34,6 +36,7 @@ final class AppleSearch: NSObject, MKLocalSearchCompleterDelegate {
             completer.cancel()
             suggestions = []
             isAsking = false
+            didFail = false
             return
         }
         completer.region = region
@@ -68,11 +71,13 @@ final class AppleSearch: NSObject, MKLocalSearchCompleterDelegate {
         }
         suggestions = Array(found.prefix(12))
         isAsking = false
+        didFail = false
     }
 
     func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: any Error) {
         // No network, or nothing found: the user's own places are still listed.
         suggestions = []
         isAsking = false
+        didFail = (error as? MKError)?.code != .placemarkNotFound
     }
 }

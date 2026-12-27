@@ -6,6 +6,7 @@ import SwiftUI
 struct LostPhotosView: View {
     @Environment(AppModel.self) private var app
     @State private var rows: [JournalRow]?
+    @State private var hasFailed = false
     @State private var viewing: PhotoViewing?
     @Namespace private var photos
 
@@ -30,6 +31,7 @@ struct LostPhotosView: View {
                 CatNote("Every photo has its place", .happy).accessibilityIdentifier("lost-empty")
             }
         }
+        .showsFailure($hasFailed, isBlank: rows == nil) { await load() }
         .navigationTitle("Without a place")
         .navigationBarTitleDisplayMode(.inline)
         .photoViewer($viewing, in: photos)
@@ -37,10 +39,7 @@ struct LostPhotosView: View {
     }
 
     private func open(_ row: JournalRow) {
-        let shown = (rows ?? []).compactMap { row in
-            row.visit.moment.map { ViewedPhoto(id: row.id, moment: $0, place: row.placeName, time: row.visit.startedAt, note: row.visit.note) }
-        }
-        viewing = PhotoViewing(photos: shown, first: row.id)
+        viewing = PhotoViewing(photos: (rows ?? []).viewed(), first: row.id)
     }
 
     private func load() async {
@@ -52,7 +51,7 @@ struct LostPhotosView: View {
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "The photos couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("The photos", isBlank: rows == nil)
         }
     }
 }

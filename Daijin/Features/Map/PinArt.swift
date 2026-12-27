@@ -4,21 +4,21 @@ import UIKit
 /// What one pin shows right now. Two pins with the same look share one picture.
 struct PinLook: Hashable {
     enum Mark: Hashable {
-        /// Visited, seen from far: a solid ink dot.
+        /// Visited, seen from far: a solid persimmon dot.
         case dot
-        /// Visited but never photographed: an ink dot with a hole.
-        case hollow(large: Bool)
         /// Saved, seen from far: a thin ring.
         case ring
         /// Shut for good: a thin gray circle around nothing.
         case closed(large: Bool)
-        /// A starter place: a small gray dot.
-        case quiet(large: Bool)
-        /// Where only friends have been, seen from far: a small gray diamond.
+        /// A starter place: a small dot in the color of its kind. Several of them: a gray one.
+        case quiet(Tint, large: Bool)
+        /// Where only friends have been, seen from far: a small diamond.
         /// Its shape says so, and not its color alone.
         case diamond
-        /// A symbol on a small disc: a bookmark, or a starter place's category.
-        case glyph(String, isQuiet: Bool)
+        /// A symbol in its color on a small pale disc: somewhere the user hasn't been.
+        case glyph(String, Tint)
+        /// A symbol on a disc full of its color: the user's own, or just found.
+        case solid(String, Tint)
         /// The newest photo, round. `side` is the photo's diameter.
         case photo(String, side: CGFloat)
         /// A photo that is still being read.
@@ -26,16 +26,18 @@ struct PinLook: Hashable {
         /// Several places without a photo between them.
         case count(Int, isQuiet: Bool)
         /// The selected pin without a photo: its symbol, larger.
-        case chosenGlyph(String)
+        case chosenGlyph(String, Tint)
     }
 
     var mark: Mark
     /// The persimmon ring of the selected pin.
     var isChosen = false
-    /// A friend's photo, which a thin gray ring sets apart from the user's own.
+    /// A friend's photo, which a thin honey ring sets apart from the user's own.
     var isFriends = false
     /// A cluster's number, on the corner.
     var badge: Int?
+    /// What waits at the place, on the lower corner.
+    var sticker: Pin.Sticker?
 }
 
 extension PinLook {
@@ -46,35 +48,40 @@ extension PinLook {
         self.isChosen = isChosen
         let isFar = tier == .city
         if isChosen {
-            mark = if let thumb = pin.thumbName { .photo(thumb, side: Self.chosenSide) } else { .chosenGlyph(Self.symbol(of: pin)) }
+            mark = if let thumb = pin.thumbName { .photo(thumb, side: Self.chosenSide) } else { .chosenGlyph(Self.symbol(of: pin), Self.tint(of: pin)) }
+            sticker = pin.sticker
+            return
+        }
+        // What waits somewhere is seen from any height.
+        if isFar, let sticker = pin.sticker {
+            mark = .solid(sticker.symbol, .persimmon)
             return
         }
         mark = switch pin.kind {
         case .visited:
-            if let thumb = pin.thumbName {
-                isFar ? .dot : .photo(thumb, side: tier == .street ? 44 : 36)
-            } else {
-                .hollow(large: !isFar)
-            }
-        case .saved: isFar ? .ring : .glyph("bookmark", isQuiet: false)
+            if isFar { .dot } else if let thumb = pin.thumbName { .photo(thumb, side: tier == .street ? 44 : 36) } else { .solid(Self.symbol(of: pin), Self.tint(of: pin)) }
+        case .saved: isFar ? .ring : .solid(Self.symbol(of: pin), Self.tint(of: pin))
         case .friend:
-            if isFar { .diamond } else if let thumb = pin.thumbName { .photo(thumb, side: Self.friendSide(tier)) } else { .glyph("person.2", isQuiet: true) }
-        case .starter: tier == .street ? .glyph(pin.place.category.symbol, isQuiet: true) : .quiet(large: false)
-        case .found: .glyph(pin.place.category.symbol, isQuiet: false)
+            if isFar { .diamond } else if let thumb = pin.thumbName { .photo(thumb, side: Self.friendSide(tier)) } else { .glyph("person.2", .honey) }
+        case .starter:
+            tier == .street || tier == .neighbourhood && (pin.isNotable || pin.sticker != nil)
+                ? .glyph(Self.symbol(of: pin), Self.tint(of: pin)) : .quiet(Self.tint(of: pin), large: false)
+        case .found: .solid(Self.symbol(of: pin), Self.tint(of: pin))
         case .closed: .closed(large: !isFar)
         }
         isFriends = pin.kind == .friend
+        sticker = pin.sticker
     }
 
     /// Several places drawn as one: the newest photo and how many.
     init(cluster pins: [Pin], tier: MapTier) {
-        let isQuiet = pins.allSatisfy { $0.kind == .starter }
+        let isQuiet = pins.allSatisfy { $0.group == .starter }
         // Friends' places gather among themselves, so one speaks for all.
         isFriends = pins.allSatisfy { $0.kind == .friend }
         // A place that shut speaks for none that is open.
         let open = pins.filter { $0.kind != .closed }
         if isQuiet {
-            mark = .quiet(large: true)
+            mark = .quiet(.stone, large: true)
         } else if isFriends, tier == .city {
             // How many there are says little from this far, and would be louder than the user's own dots.
             mark = .diamond
@@ -84,13 +91,18 @@ extension PinLook {
         } else {
             mark = .count(pins.count, isQuiet: isFriends || open.isEmpty)
         }
+        sticker = pins.lazy.compactMap(\.sticker).first
     }
 
     /// Always a step smaller than the user's own photos.
     private static func friendSide(_ tier: MapTier) -> CGFloat { tier == .street ? 36 : 28 }
 
     private static func symbol(of pin: Pin) -> String {
-        pin.kind == .saved ? "bookmark" : pin.place.category.symbol
+        pin.kind == .saved ? "bookmark.fill" : pin.place.category.symbol
+    }
+
+    private static func tint(of pin: Pin) -> Tint {
+        pin.kind == .saved ? .sea : pin.kind == .closed ? .stone : pin.place.category.tint
     }
 
     /// The thumbnail this look needs before it can be drawn.
@@ -109,7 +121,7 @@ extension PinLook {
     /// The same pin while its photo is read.
     var waiting: PinLook {
         guard let photo else { return self }
-        return PinLook(mark: .blank(side: photo.side), isChosen: isChosen, isFriends: isFriends, badge: badge)
+        return PinLook(mark: .blank(side: photo.side), isChosen: isChosen, isFriends: isFriends, badge: badge, sticker: sticker)
     }
 }
 
@@ -131,13 +143,46 @@ final class PinArt {
     private static let discSides: [CGFloat] = [36, 56]
 
     private let moments: MomentFiles
-    private var pictures: [PictureKey: Picture] = [:]
-    private var captions: [CaptionKey: Picture] = [:]
-    private var discs: [DiscKey: UIImage] = [:]
+    private var pictures = Shelf<PictureKey, Picture>(room: 24_000_000)
+    private var captions = Shelf<CaptionKey, Picture>(room: 6_000_000)
+    private var discs = Shelf<DiscKey, UIImage>(room: 24_000_000)
     private var cutting: [DiscKey: Task<UIImage?, Never>] = [:]
 
     init(moments: MomentFiles) {
         self.moments = moments
+        // The camera needs the room more. What is on the map is drawn again when it is asked for.
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clear() }
+        }
+    }
+
+    private func clear() {
+        pictures.clear()
+        captions.clear()
+        discs.clear()
+    }
+
+    /// Pictures drawn before, up to so many bytes. When they are full it starts
+    /// over: whatever is still on the map holds its own, and the rest is drawn again.
+    private struct Shelf<Key: Hashable, Value> {
+        let room: Int
+        private var values: [Key: Value] = [:]
+        private var bytes = 0
+
+        init(room: Int) { self.room = room }
+
+        subscript(key: Key) -> Value? { values[key] }
+
+        mutating func keep(_ value: Value, of image: UIImage, for key: Key) {
+            let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+            if bytes + cost > room { clear() }
+            if values.updateValue(value, forKey: key) == nil { bytes += cost }
+        }
+
+        mutating func clear() {
+            values = [:]
+            bytes = 0
+        }
     }
 
     private struct PictureKey: Hashable {
@@ -189,7 +234,7 @@ final class PinArt {
                 return nil
             }
             let disc = await Task.detached(priority: .userInitiated) { Self.cutRound(thumb, side: side, scale: scale) }.value
-            self?.discs[key] = disc
+            self?.discs.keep(disc, of: disc, for: key)
             self?.cutting[key] = nil
             return disc
         }
@@ -220,7 +265,7 @@ final class PinArt {
         let key = PictureKey(look: look, isDark: traits.userInterfaceStyle == .dark, text: traits.preferredContentSizeCategory)
         if let picture = pictures[key] { return picture }
         let picture = draw(look, traits: traits)
-        pictures[key] = picture
+        pictures.keep(picture, of: picture.image, for: key)
         return picture
     }
 
@@ -230,6 +275,7 @@ final class PinArt {
         var gray: UIColor
         var raised: UIColor
         var accent: UIColor
+        private let traits: UITraitCollection
 
         init(_ traits: UITraitCollection) {
             ink = UIColor.label.resolvedColor(with: traits)
@@ -237,7 +283,24 @@ final class PinArt {
             gray = UIColor.secondaryInk.resolvedColor(with: traits)
             raised = UIColor.surfaceRaised.resolvedColor(with: traits)
             accent = UIColor.persimmon.resolvedColor(with: traits)
+            self.traits = traits
         }
+
+        func color(_ tint: Tint) -> UIColor {
+            let color: UIColor = switch tint {
+            case .persimmon: .persimmon
+            case .honey: .tintHoney
+            case .leaf: .tintLeaf
+            case .sea: .tintSea
+            case .rose: .tintRose
+            case .iris: .tintIris
+            case .stone: .tintStone
+            }
+            return color.resolvedColor(with: traits)
+        }
+
+        /// What is written on a disc full of the color.
+        func ink(on tint: Tint) -> UIColor { tint == .persimmon ? UIColor.onAccent.resolvedColor(with: traits) : ground }
     }
 
     private func draw(_ look: PinLook, traits: UITraitCollection) -> Picture {
@@ -245,21 +308,21 @@ final class PinArt {
         let stampFont = Self.stampFont(traits)
         // The disc itself, then what goes around it.
         let core: CGFloat = switch look.mark {
-        case .dot: 10
-        case .hollow(let large): large ? 14 : 10
+        case .dot: 11
         case .ring: 10
         case .closed(let large): large ? 16 : 11
         case .diamond: 9
-        case .quiet(let large): large ? 7.5 : 6
-        case .glyph(_, let isQuiet): isQuiet ? 22 : 26
+        case .quiet(_, let large): large ? 7.5 : 7
+        case .glyph: 24
+        case .solid: 28
         case .photo(_, let side), .blank(let side): side
         case .count(let count, _): max(26, ("\(count)" as NSString).size(withAttributes: [.font: stampFont]).width + 14)
         case .chosenGlyph: 44
         }
         let halo: CGFloat = switch look.mark {
-        case .dot, .hollow, .ring, .closed: 1.5
+        case .dot, .ring, .closed: 1.5
         case .quiet: 1
-        case .diamond: 1.5
+        case .diamond, .solid: 1.5
         case .glyph, .count: 0
         case .photo, .blank, .chosenGlyph: 2
         }
@@ -295,7 +358,7 @@ final class PinArt {
                 colors.ground.setFill()
                 diamond(core + 2 * halo).fill()
             } else if ring > 0 {
-                (look.isChosen ? colors.accent : colors.gray).setFill()
+                (look.isChosen ? colors.accent : colors.color(.honey)).setFill()
                 circle(side).fill()
                 context.restoreGState()
                 colors.ground.setFill()
@@ -310,33 +373,36 @@ final class PinArt {
 
             switch look.mark {
             case .dot:
-                colors.ink.setFill()
+                colors.accent.setFill()
                 circle(core).fill()
-            case .hollow(let large):
-                colors.ink.setFill()
-                circle(core).fill()
-                colors.ground.setFill()
-                circle(large ? 5.5 : 4).fill()
             case .ring:
-                colors.ink.setFill()
+                colors.color(.sea).setFill()
                 circle(core).fill()
                 colors.ground.setFill()
-                circle(core - 3.5).fill()
+                circle(core - 4).fill()
             case .closed:
                 colors.gray.setFill()
                 circle(core).fill()
                 colors.ground.setFill()
                 circle(core - 2.5).fill()
             case .diamond:
-                colors.gray.setFill()
+                colors.color(.honey).setFill()
                 diamond(core).fill()
-            case .quiet:
-                colors.gray.withAlphaComponent(0.72).setFill()
+            case .quiet(let tint, _):
+                colors.color(tint).withAlphaComponent(0.8).setFill()
                 circle(core).fill()
-            case .glyph(let symbol, let isQuiet):
-                Self.drawSymbol(symbol, size: isQuiet ? 11 : 12, weight: isQuiet ? .regular : .semibold, color: isQuiet ? colors.gray : colors.ink, at: centre)
-            case .chosenGlyph(let symbol):
-                Self.drawSymbol(symbol, size: 19, weight: .regular, color: colors.ink, at: centre)
+            case .glyph(let symbol, let tint):
+                colors.color(tint).withAlphaComponent(0.17).setFill()
+                circle(core).fill()
+                Self.drawSymbol(symbol, size: 11.5, weight: .medium, color: colors.color(tint), at: centre)
+            case .solid(let symbol, let tint):
+                colors.color(tint).setFill()
+                circle(core).fill()
+                Self.drawSymbol(symbol, size: 12.5, weight: .semibold, color: colors.ink(on: tint), at: centre)
+            case .chosenGlyph(let symbol, let tint):
+                colors.color(tint).withAlphaComponent(0.17).setFill()
+                circle(core).fill()
+                Self.drawSymbol(symbol, size: 19, weight: .medium, color: colors.color(tint), at: centre)
             case .photo(let name, let photoSide):
                 if let disc = discs[DiscKey(name: name, side: Self.discSide(for: photoSide))] {
                     context.interpolationQuality = .high
@@ -364,6 +430,17 @@ final class PinArt {
                 colors.ink.setFill()
                 UIBezierPath(roundedRect: box, cornerRadius: height / 2).fill()
                 Self.drawNumber(badge, font: stampFont, color: colors.ground, at: CGPoint(x: box.midX, y: box.midY))
+            }
+            if let sticker = look.sticker {
+                let spot = CGPoint(x: centre.x + side * 0.35, y: centre.y + side * 0.35)
+                func disc(_ diameter: CGFloat) -> UIBezierPath {
+                    UIBezierPath(ovalIn: CGRect(x: spot.x - diameter / 2, y: spot.y - diameter / 2, width: diameter, height: diameter))
+                }
+                colors.ground.setFill()
+                disc(19).fill()
+                colors.accent.setFill()
+                disc(16).fill()
+                Self.drawSymbol(sticker.symbol, size: 8, weight: .semibold, color: colors.ink(on: .persimmon), at: spot)
             }
         }
         return Picture(image: image, size: CGSize(width: side, height: side))
@@ -412,7 +489,7 @@ final class PinArt {
             ], context: nil)
         }
         let caption = Picture(image: image, size: size)
-        captions[key] = caption
+        captions.keep(caption, of: image, for: key)
         return caption
     }
 

@@ -7,6 +7,7 @@ struct AccountDecisionSheet: View {
     var group: ReviewItem.HeldGroup
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.reviewFlow) private var flow
     @State private var accountID: Account.ID?
     @State private var adding: Account?
     @State private var isDiscarding = false
@@ -24,7 +25,7 @@ struct AccountDecisionSheet: View {
             .navigationTitle(group.hint.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button("Later") { flow.later(or: dismiss) } }
             }
             .bottomAction {
                 VStack(spacing: Space.small) {
@@ -43,6 +44,7 @@ struct AccountDecisionSheet: View {
                 AccountEditor(account: account, isNew: true) { accountID = $0 }
             }
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 
@@ -70,7 +72,7 @@ struct AccountDecisionSheet: View {
                 try await change(store)
                 return nil
             }
-            if saved { dismiss() }
+            if saved { flow.answered(or: dismiss) }
         }
     }
 }

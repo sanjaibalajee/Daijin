@@ -302,7 +302,7 @@ extension AppModel {
     }
 
     /// "March", with the year once it isn't this one.
-    private func since(_ date: Date) -> String {
+    private func monthOf(_ date: Date) -> String {
         date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? .dateTime.month(.wide) : .dateTime.month(.wide).year())
     }
 

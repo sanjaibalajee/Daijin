@@ -15,9 +15,8 @@ extension View {
     }
 }
 
-/// One visit: its photo, where and when, what you had and the payment behind
-/// it, then its place and who sees it. All of it can be changed, and the visit
-/// deleted.
+/// One visit: its photo, where and when, who sees it, what you had, who was there
+/// and the payment behind it. The rest that can be done with it is one menu.
 struct VisitPage: View {
     var visitID: Visit.ID
     /// In a sheet of its own, which then needs a way out.
@@ -25,11 +24,14 @@ struct VisitPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loaded: Loaded?
     @State private var note = ""
     /// As the time is set, until the journal has it.
     @State private var time: Date?
+    @State private var isPickingTime = false
+    /// The latest a visit can have been: when the page opened, so the wheel stands still under it.
+    @State private var latest = Date.now
+    @State private var hasFailed = false
     @State private var isLeaving = false
     @State private var isRemovingPhoto = false
     @State private var sheet: Sheet?
@@ -37,9 +39,7 @@ struct VisitPage: View {
     @FocusState private var isWriting: Bool
     @Namespace private var photos
 
-    #if DEBUG
-    @State private var isSharing: VisitRef?
-    #endif
+    @State private var sharing: VisitRef?
 
     private enum Sheet: String, Identifiable {
         case payment, place, editPlace
@@ -71,7 +71,7 @@ struct VisitPage: View {
                 if let loaded {
                     if let moment = loaded.visit.moment {
                         photo(moment, loaded).fades()
-                    } else if loaded.visit.canStillBePhotographed(on: app.now, calendar: app.calendar) {
+                    } else if loaded.visit.canStillBePhotographed(on: app.clock, calendar: app.calendar) {
                         Button { takePhoto() } label: { ActionRow(symbol: "camera", title: "Take a photo") }
                             .buttonStyle(PressableStyle())
                             .accessibilityHint("Adds a photo to this visit, today only")
@@ -79,13 +79,12 @@ struct VisitPage: View {
                             .fades()
                     }
                     headline(loaded)
-                    SharingLine(visit: loaded.visit) { if isSheet { dismiss() } }
+                    seenBy(loaded)
                     what(loaded)
                     CompanyRow(names: company(loaded), known: loaded.knownCompany).frame(minHeight: Row.height)
-                    payment(loaded)
+                    if app.isMoneyOn { payment(loaded) }
                     SameTableSection(visit: loaded.visit, place: loaded.place)
                     RepliesSection(visit: loaded.visit.id)
-                    settings(loaded)
                 }
             }
             .padding(.horizontal, Space.page)
@@ -96,7 +95,8 @@ struct VisitPage: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .clearsBar()
-        .pageGround()
+        // In the light of the kind of place it was.
+        .pageGround(loaded?.place?.category.tint)
         #if DEBUG
         .defaultScrollAnchor(JournalDebug.startsAtEnd ? .bottom : .top)
         #endif
@@ -107,7 +107,16 @@ struct VisitPage: View {
         // The place is the headline.
         .toolbar(removing: .title)
         .toolbar {
-            if let visit = loaded?.visit, let moment = visit.moment { ToolbarItem(placement: .topBarTrailing) { photoMenu(visit, moment) } }
+            if let loaded {
+                // A picture of a visit names its place.
+                if loaded.visit.moment != nil, loaded.place != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Share a picture", systemImage: "square.and.arrow.up") { sharing = VisitRef(id: visitID) }
+                            .accessibilityIdentifier("visit-share")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { more(loaded) }
+            }
             if isSheet {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }.accessibilityIdentifier("visit-done")
@@ -115,10 +124,9 @@ struct VisitPage: View {
             }
         }
         .task(id: LoadKey(journal: app.journalRevision, ledger: app.revision)) { await load() }
+        .showsFailure($hasFailed, isBlank: loaded == nil) { await load() }
         .photoViewer($viewing, in: photos)
-        #if DEBUG
-        .shareVisitSheet($isSharing)
-        #endif
+        .shareVisitSheet($sharing)
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .payment: PaymentPicker(visitID: visitID, current: loaded?.payment?.entryID)
@@ -161,33 +169,51 @@ struct VisitPage: View {
 
     // MARK: - Photo, place and time
 
-    /// What can be done with the photo besides looking at it.
-    private func photoMenu(_ visit: Visit, _ moment: Moment) -> some View {
+    /// Everything else that can be done with the visit, its photo first.
+    private func more(_ loaded: Loaded) -> some View {
         Menu {
-            // The sample's pictures belong to the app.
-            if !moment.isSample {
-                Button("Save to Photos", systemImage: "square.and.arrow.down") { Task { await app.saveToPhotos(moment) } }
-                    .accessibilityIdentifier("visit-save-photo")
+            if let moment = loaded.visit.moment {
+                Section {
+                    // The sample's pictures belong to the app.
+                    if !moment.isSample {
+                        Button("Save to Photos", systemImage: "square.and.arrow.down") { Task { await app.saveToPhotos(moment) } }
+                            .accessibilityIdentifier("visit-save-photo")
+                    }
+                    if loaded.visit.canStillBeRetaken(on: app.clock, calendar: app.calendar) {
+                        Button("Retake photo", systemImage: "camera") { takePhoto() }.accessibilityIdentifier("visit-retake")
+                    }
+                    Button("Remove photo", systemImage: "photo.badge.minus") { isRemovingPhoto = true }.accessibilityIdentifier("visit-remove-photo")
+                }
             }
-            if visit.canStillBeRetaken(on: app.now, calendar: app.calendar) {
-                Button("Retake photo", systemImage: "camera") { takePhoto() }.accessibilityIdentifier("visit-retake")
+            Section {
+                Button(loaded.place == nil ? "Choose the place" : "Change the place", systemImage: "mappin.and.ellipse") { sheet = .place }
+                    .accessibilityIdentifier("visit-change-place")
+                if let place = loaded.place, place.isAddedByUser {
+                    Button("Edit \(place.name)", systemImage: "pencil") { sheet = .editPlace }.accessibilityIdentifier("visit-edit-place")
+                }
+                // Without friends there is one thing to say, for the day there are some.
+                if !app.social.offersAudience {
+                    Toggle("Only me", systemImage: "lock", isOn: onlyMe(loaded)).accessibilityIdentifier("visit-only-me")
+                }
             }
-            Button("Remove photo", systemImage: "trash", role: .destructive) { isRemovingPhoto = true }.accessibilityIdentifier("visit-remove-photo")
+            Section {
+                Button("Delete visit", systemImage: "trash", role: .destructive) { delete() }.accessibilityIdentifier("visit-delete")
+            }
         } label: {
             Label("More", systemImage: "ellipsis")
         }
         .menuOrder(.fixed)
-        .accessibilityLabel("More about this photo")
+        .accessibilityLabel("More about this visit")
         .accessibilityIdentifier("visit-more")
     }
 
     private func photo(_ moment: Moment, _ loaded: Loaded) -> some View {
         Button {
             let photo = ViewedPhoto(
-                id: visitID, moment: moment, place: name(loaded), time: loaded.visit.startedAt, note: loaded.visit.note,
-                area: loaded.place?.neighbourhood, amount: loaded.payment?.besideAPhoto
+                id: visitID, moment: moment, place: name(loaded), time: loaded.visit.shownStart, note: loaded.visit.note,
+                area: loaded.place?.neighbourhood, amount: amount(loaded)
             )
-            viewing = PhotoViewing(photos: [photo], first: visitID)
+            viewing = PhotoViewing(photos: [photo], first: visitID, isOnVisitPage: true)
         } label: {
             MomentPhoto(moment: moment, place: name(loaded))
         }
@@ -199,38 +225,102 @@ struct VisitPage: View {
 
     private func name(_ loaded: Loaded) -> String { loaded.place?.name ?? "Place not known" }
 
-    /// The place, which opens on the map, and when it was.
+    /// What was paid, for whoever asked for amounts beside visits.
+    private func amount(_ loaded: Loaded) -> String? { app.showsAmountsOutsideMoney ? loaded.payment?.besideAPhoto : nil }
+
+    /// The place, which opens on the map, and when it was, which can be changed there.
     private func headline(_ loaded: Loaded) -> some View {
-        Button { showOnMap(loaded.place) } label: {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { if loaded.place == nil { sheet = .place } else { showOnMap(loaded.place) } } label: {
                 HStack(alignment: .firstTextBaseline, spacing: Space.small) {
                     Text(name(loaded))
                         .contentTransition(.opacity)
                         .type(.display)
                         .shrinksToFit(.display, lines: 2)
                         .multilineTextAlignment(.leading)
-                    if loaded.place != nil {
-                        Image(systemName: "chevron.right")
-                            .font(TextRole.stamp.font)
-                            .foregroundStyle(Color.secondaryInk)
-                            .accessibilityHidden(true)
-                    }
+                    Image(systemName: "chevron.right")
+                        .font(TextRole.stamp.font)
+                        .foregroundStyle(Color.secondaryInk)
+                        .accessibilityHidden(true)
                 }
-                Facts(whenAndWhere(loaded)).type(.sub).contentTransition(.opacity)
+                .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
+                .contentShape(.rect)
             }
-            .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
+            .buttonStyle(PressableStyle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([name(loaded), loaded.place?.neighbourhood ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(loaded.place == nil ? "Asks where this was" : "Shows the place on the map")
+            .accessibilityIdentifier("visit-place")
+            when(loaded)
+            if loaded.place == nil {
+                Button("Choose the place") { sheet = .place }
+                    .buttonStyle(.quietCapsule(.persimmon))
+                    .padding(.vertical, Space.half)
+                    .accessibilityIdentifier("visit-choose-place")
+            }
+        }
+    }
+
+    /// "24 Dec, 4:15 PM · Mylapore", by the clock there. A tap opens the wheel under it.
+    @ViewBuilder
+    private func when(_ loaded: Loaded) -> some View {
+        let shown = shownTime(loaded).stamp
+        Button { withAnimation(Motion.gentle(Motion.quick)) { isPickingTime.toggle() } } label: {
+            HStack(spacing: Space.half) {
+                Facts([shown, loaded.place?.neighbourhood]).contentTransition(.opacity)
+                Image(systemName: "chevron.down")
+                    .font(TextRole.stamp.font)
+                    .rotationEffect(.degrees(isPickingTime ? 180 : 0))
+                    .accessibilityHidden(true)
+            }
+            .type(.sub)
+            .frame(minHeight: Row.target, alignment: .leading)
             .contentShape(.rect)
         }
         .buttonStyle(PressableStyle())
-        .disabled(loaded.place == nil)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(loaded.place == nil ? "" : "Shows the place on the map")
-        .accessibilityIdentifier("visit-place")
+        // The place's name keeps its line close; the finger still gets its room.
+        .padding(.top, -Space.small)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("When, \(shown)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(isPickingTime ? "Closes the calendar" : "Changes the day and time")
+        .accessibilityIdentifier("visit-when")
+        if isPickingTime {
+            DatePicker(
+                "When", selection: Binding { min(time ?? loaded.visit.startedAt, latest) } set: { time = $0 },
+                in: ...latest, displayedComponents: [.date, .hourAndMinute]
+            )
+            .datePickerStyle(.graphical)
+            .labelsHidden()
+            .tint((loaded.place?.category.tint ?? .persimmon).color)
+            .environment(\.timeZone, loaded.visit.timeZone ?? .autoupdatingCurrent)
+            .environment(\.calendar, clock(of: loaded.visit))
+            .accessibilityIdentifier("visit-when-picker")
+            .fades()
+        }
     }
 
-    /// "24 Dec, 4:15 PM · Mylapore"
-    private func whenAndWhere(_ loaded: Loaded) -> [String?] {
-        [(time ?? loaded.visit.startedAt).stamp, loaded.place?.neighbourhood]
+    /// The time as it is set, to be printed as the clock there showed it.
+    private func shownTime(_ loaded: Loaded) -> Date {
+        var visit = loaded.visit
+        visit.startedAt = time ?? visit.startedAt
+        return visit.shownStart
+    }
+
+    private func clock(of visit: Visit) -> Calendar {
+        var calendar = app.calendar
+        if let zone = visit.timeZone { calendar.timeZone = zone }
+        return calendar
+    }
+
+    /// What friends did with it, and who sees it: one small button that offers the three.
+    @ViewBuilder
+    private func seenBy(_ loaded: Loaded) -> some View {
+        if app.social.offersAudience {
+            SharingLine(visit: loaded.visit) { if isSheet { dismiss() } }
+            AudienceChip(audience: audience(loaded))
+        }
     }
 
     // MARK: - What you had
@@ -238,7 +328,7 @@ struct VisitPage: View {
     @ViewBuilder
     private func what(_ loaded: Loaded) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
-            IconSlot("fork.knife").foregroundStyle(Color.secondaryInk)
+            IconSlot("fork.knife", tint: loaded.place?.category.tint ?? .honey)
             // Grows with what was had instead of hiding the end of it.
             TextField("What did you have?", text: $note, axis: .vertical)
                 .focused($isWriting)
@@ -311,10 +401,10 @@ struct VisitPage: View {
     @ViewBuilder
     private func payment(_ loaded: Loaded) -> some View {
         if let payment = loaded.payment {
-            Button { sheet = .payment } label: { PaidRow(shop: loaded.paidAt ?? "Paid", amount: payment.besideAPhoto) }
+            Button { sheet = .payment } label: { PaidRow(shop: loaded.paidAt ?? "Paid", amount: amount(loaded)) }
                 .buttonStyle(PressableStyle())
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(["Paid", loaded.paidAt, payment.besideAPhoto].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityLabel(["Paid", loaded.paidAt, amount(loaded)].compactMap(\.self).joined(separator: ", "))
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Change or remove the payment")
                 .accessibilityIdentifier("visit-payment")
@@ -328,70 +418,7 @@ struct VisitPage: View {
         }
     }
 
-    // MARK: - Its place, who sees it, and delete
-
-    @ViewBuilder
-    private func settings(_ loaded: Loaded) -> some View {
-        Button { sheet = .place } label: {
-            ActionRow(symbol: "mappin.and.ellipse", title: loaded.place == nil ? "Choose the place" : "Change the place")
-        }
-        .buttonStyle(PressableStyle())
-        .accessibilityIdentifier("visit-change-place")
-
-        if let place = loaded.place, place.isAddedByUser {
-            Button { sheet = .editPlace } label: { ActionRow(symbol: "pencil", title: "Edit \(place.name)") }
-                .buttonStyle(PressableStyle())
-                .accessibilityIdentifier("visit-edit-place")
-        }
-
-        when(loaded)
-
-        if app.social.offersAudience {
-            AudienceMenu(audience: audience(loaded))
-        } else {
-            // Without friends there is one thing to say, for the day there are some.
-            Toggle(isOn: onlyMe(loaded)) {
-                HStack(spacing: Space.medium) {
-                    IconSlot("lock")
-                    Text("Only me")
-                }
-            }
-            .tint(Color.secondaryInk)
-            .frame(minHeight: Row.height)
-            .accessibilityIdentifier("visit-only-me")
-        }
-
-        if loaded.visit.moment != nil, loaded.place != nil { ShareVisitButton(visitID: visitID) }
-
-        Color.clear.frame(height: Space.small).accessibilityHidden(true)
-
-        Button(role: .destructive) { delete() } label: {
-            ActionRow(symbol: "trash", title: "Delete visit").foregroundStyle(.red)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("visit-delete")
-    }
-
-    /// When it was, up to now.
-    private func when(_ loaded: Loaded) -> some View {
-        let line = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small))
-            : AnyLayout(HStackLayout(spacing: Space.medium))
-        return HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: Space.medium) {
-            IconSlot("clock")
-            line {
-                Text("When").frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
-                DatePicker(
-                    "When", selection: Binding { min(time ?? loaded.visit.startedAt, app.now) } set: { time = $0 },
-                    in: ...app.now, displayedComponents: [.date, .hourAndMinute]
-                )
-                .labelsHidden()
-                .accessibilityIdentifier("visit-when")
-            }
-        }
-        .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
-        .frame(minHeight: Row.height)
-    }
+    // MARK: - Who sees it
 
     /// Follows the kind of place until it is set here.
     private func audience(_ loaded: Loaded) -> Binding<Visit.Audience> {
@@ -412,6 +439,7 @@ struct VisitPage: View {
 
     private func load() async {
         guard !isLeaving, let journal = app.journal, let ledger = app.store else { return }
+        if loaded == nil { latest = app.clock }
         do {
             guard let visit = try await journal.visit(visitID), !visit.isDeleted else {
                 // Deleted from somewhere else: there is nothing left to show.
@@ -444,7 +472,7 @@ struct VisitPage: View {
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "This visit couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("This visit", isBlank: loaded == nil)
         }
     }
 
@@ -493,7 +521,7 @@ struct VisitPage: View {
         case "payment": sheet = .payment
         case "place": sheet = .place
         case "edit": if loaded?.place?.isAddedByUser == true { sheet = .editPlace }
-        case "share": isSharing = VisitRef(id: visitID)
+        case "share": sharing = VisitRef(id: visitID)
         case "removephoto": isRemovingPhoto = loaded?.visit.moment != nil
         default: break
         }
@@ -526,8 +554,8 @@ private struct PaidRow: View {
         let line = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.medium))
-        HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
-            IconSlot("checkmark")
+        HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: Space.medium) {
+            IconSlot("checkmark", tint: .leaf)
             line {
                 Text(shop)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 1)

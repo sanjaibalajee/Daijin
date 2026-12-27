@@ -7,7 +7,9 @@ import Foundation
 ///
 /// The text is read in memory and only a payment's parsed fields are saved. The
 /// answer can appear on the lock screen, so it never says what the message was.
-struct AddBankSMSIntent: AppIntent {
+///
+/// A `LiveActivityIntent` for the same reason as "Record Wallet tap".
+struct AddBankSMSIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Add bank SMS"
     static let description = IntentDescription("Reads a bank’s SMS and saves its payment in Daijin. The text isn’t kept.")
     static let openAppWhenRun = false
@@ -35,7 +37,7 @@ struct AddBankSMSIntent: AppIntent {
 }
 
 /// The same for an Email automation, for people who don't connect Gmail.
-struct AddBankEmailIntent: AppIntent {
+struct AddBankEmailIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Add bank email"
     static let description = IntentDescription("Reads a bank’s email and saves its payment in Daijin. The text isn’t kept.")
     static let openAppWhenRun = false
@@ -114,7 +116,7 @@ enum BankMessageProblem: Error, CustomLocalizedStringResourceConvertible {
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
-        case .turnedOff: "Not saved. Turn this on in Daijin’s Settings, under Sources, first."
+        case .turnedOff: "Not saved. First turn this on in Daijin’s Settings, under Money, Where payments come from."
         case .notSaved: "Not saved. Paste the message in Daijin yourself."
         case .empty: "Not saved. The action got no text. Set its first field to Shortcut Input."
         }

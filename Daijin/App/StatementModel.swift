@@ -17,6 +17,8 @@ final class StatementModel {
     /// What the import sheet shows. `nil` while it is closed.
     private(set) var step: Step?
     private(set) var accountID: Account.ID?
+    /// Made when the statement is imported: it is from an account that is new here.
+    private(set) var newAccount: Account?
     private(set) var plan: StatementPlan?
     private(set) var isWorking = false
     private(set) var imports = 0
@@ -70,7 +72,12 @@ final class StatementModel {
             guard self.file != nil else { return }
             self.file = nil
             step = .preview(readout)
-            if let suggested { try await choose(suggested, for: readout) }
+            if let suggested { return try await choose(suggested, for: readout) }
+            switch NewAccount(readout.namedBy, among: try await store.accounts(includingArchived: true)) {
+            case .known(let id): try await choose(id, for: readout)
+            case .new(let account): if step != nil { newAccount = account }
+            case .unclear: break
+            }
         } catch StatementError.passwordNeeded {
             step = .password(wasWrong: false)
         } catch StatementError.wrongPassword {
@@ -113,12 +120,14 @@ final class StatementModel {
         let plan = try await store.planStatement(readout, into: id)
         guard step != nil else { return }
         accountID = id
+        newAccount = nil
         self.plan = plan
     }
 
     func importStatement() async {
-        guard case .preview(let readout) = step, let accountID else { return }
+        guard case .preview(let readout) = step, let accountID = accountID ?? newAccount?.id else { return }
         await work { [self] store in
+            if let newAccount { try await store.saveAccount(newAccount) }
             try await store.importStatement(readout, into: accountID)
             imports += 1
             close()
@@ -143,6 +152,7 @@ final class StatementModel {
         file = nil
         step = nil
         accountID = nil
+        newAccount = nil
         plan = nil
     }
 
@@ -162,4 +172,9 @@ final class StatementModel {
             app?.report(error)
         }
     }
+}
+
+extension StatementReadout {
+    /// What it says about whose it is, also when it prints no number.
+    var namedBy: AccountHint { hint ?? AccountHint(issuer: layout.issuer, instrument: layout.isCard ? .card : .account, digits: "") }
 }

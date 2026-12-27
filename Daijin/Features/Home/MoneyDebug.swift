@@ -3,7 +3,7 @@ import DaijinCore
 import SwiftUI
 
 /// Debug launch argument for looking at a Money page without tapping there, with
-/// `-startTab money`: `-moneyPage entry`, `card`, `categories`, `merchants`, `history` or `day`,
+/// `-startTab money`: `-moneyPage entry`, `card`, `categories`, `merchants`, `history`, `more` or `day`,
 /// or a sheet: `limit`, `budget`, `add`, `edit`, `paste`, `bill`, `cardlimit`, and
 /// `decision` with `-moneyItem 2` (which question of Review, from 0).
 struct MoneyDebugPages: ViewModifier {
@@ -28,6 +28,7 @@ struct MoneyDebugPages: ViewModifier {
         case "categories": .categories(report.period)
         case "merchants": .merchants(report.period)
         case "history": .history(report.period)
+        case "more": .more(report.period)
         case "day": .evidence(.day(model.calendar.dateInterval(of: .day, for: model.now) ?? report.period.interval))
         case "decision": .review
         default: nil

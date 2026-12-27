@@ -13,8 +13,7 @@ final class WidgetFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
     }
 
-    /// The widget as it would look, and what stays, goes and can be deleted. No
-    /// page of these has an amount.
+    /// The widget as it would look, and what stays and goes. Neither page has an amount.
     func testSettingsShowTheWidgetAndSayWhatIsPrivate() {
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
         app.launch()
@@ -34,11 +33,11 @@ final class WidgetFlowTests: XCTestCase {
 
         app.openSetting("privacy")
         XCTAssertTrue(app.navigationBars["Privacy"].waitForExistence(timeout: 90))
+        capture("privacy")
+        tap(row("what-leaves"))
         XCTAssertTrue(app.staticTexts["On this iPhone"].waitForExistence(timeout: 90))
         expectNoAmount()
-        capture("privacy")
-        tap(row("privacy-erase"))
-        XCTAssertTrue(app.navigationBars["Export and erase"].waitForExistence(timeout: 90))
+        capture("what-leaves")
     }
 
     /// Today's pick on the widget opens that place on the map, over whatever
@@ -46,8 +45,7 @@ final class WidgetFlowTests: XCTestCase {
     func testATapOnThePickOpensItsPlace() {
         app.launchEnvironment["DAIJIN_FAKE_LOCATION"] = "13.033574,80.255295"
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.buttons["map-profile"])
         XCTAssertTrue(any("profile-header").waitForExistence(timeout: 90))
         app.open(URL(string: "daijin://pick/seed.che_0011")!)

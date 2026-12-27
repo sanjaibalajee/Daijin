@@ -56,20 +56,24 @@ final class CaptureFlowTests: XCTestCase {
         let place = app.buttons["look-place"]
         XCTAssertTrue(place.waitForExistence(timeout: 90))
         XCTAssertEqual(place.label, "Pumpkin Tales")
-        // Said once, at the first photo.
-        XCTAssertTrue(app.staticTexts["bill-line"].exists)
-        XCTAssertEqual(app.staticTexts["bill-line"].label, "A bill in the photo shows the amount.")
+        // Only for a photo that friends would see.
+        XCTAssertFalse(app.staticTexts["bill-line"].exists)
         // No payment is known, so no amount stands here.
         XCTAssertFalse(label(of: "look-facts").contains("₹"))
         let note = app.textFields["look-note"]
-        note.tap()
-        note.typeText("Pumpkin soup\n")
+        XCTAssertFalse(note.exists)
         capture("look")
+        tap(app.buttons["look-more"])
+        tap(note)
+        note.typeText("Pumpkin soup\n")
+        capture("look-more")
         keep.tap()
 
         let stamp = app.descendants(matching: .any)["stamp-earned"]
         XCTAssertTrue(stamp.waitForExistence(timeout: 90))
         XCTAssertEqual(stamp.label, "Pumpkin Tales, first visit stamp")
+        // The first photo is the moment to offer the next one.
+        XCTAssertTrue(app.buttons["offer-reminder"].exists)
         capture("stamp")
         tap(app.buttons["stamp-done"])
 
@@ -92,13 +96,13 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertTrue(visit.waitForExistence(timeout: 90))
         capture("journal")
 
-        // The second photo there earns nothing and says nothing about bills.
+        // The second photo there earns nothing.
         app.mapTab.tap()
         tap(app.buttons["capture"])
         tap(app.buttons["shutter"])
         XCTAssertTrue(app.buttons["keep"].waitForExistence(timeout: 90))
-        XCTAssertFalse(app.staticTexts["bill-line"].exists)
         // What was had here before is offered.
+        tap(app.buttons["look-more"])
         let chip = app.buttons.matching(NSPredicate(format: "identifier == 'look-chip' AND label == 'Pumpkin soup'")).firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 90))
         chip.tap()
@@ -111,7 +115,7 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: two, object: app.staticTexts["place-visits"])], timeout: 90), .completed)
     }
 
-    /// Retake goes back to the camera, and leaving from there keeps nothing.
+    /// Retake asks nothing and the photo can be had back. Leaving from the camera then keeps nothing.
     func testRetakeAndLeavingKeepNothing() {
         start(at: Self.atPumpkinTales)
         tap(app.buttons["capture"])
@@ -121,6 +125,10 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["shutter"].waitForExistence(timeout: 90))
         XCTAssertFalse(app.buttons["keep"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["captured-photo"].exists)
+        capture("camera-last")
+        tap(app.buttons["capture-last"])
+        XCTAssertTrue(app.buttons["keep"].waitForExistence(timeout: 90))
+        tap(app.buttons["retake"])
         // The other lens, and back.
         let flip = app.buttons["capture-flip"]
         XCTAssertEqual(flip.value as? String, "Back")
@@ -138,7 +146,48 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["journal-empty"].waitForExistence(timeout: 90))
         app.mapTab.tap()
         tap(app.buttons["map-search"])
-        XCTAssertTrue(app.staticTexts["picker-empty"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["picker-result"].firstMatch.waitForExistence(timeout: 90))
+        XCTAssertFalse(app.staticTexts["Visited"].exists)
+    }
+
+    /// A photo that was left, or that Daijin was closed over, is still there.
+    func testAPhotoNotKeptYetIsNotLost() {
+        start(at: Self.atPumpkinTales)
+        tap(app.buttons["capture"])
+        tap(app.buttons["shutter"])
+        XCTAssertTrue(app.buttons["look-place"].waitForExistence(timeout: 90))
+        tap(app.buttons["look-close"])
+        // Left on purpose: it waits at the camera.
+        tap(app.buttons["capture"])
+        tap(app.buttons["capture-last"])
+        XCTAssertTrue(app.buttons["look-place"].waitForExistence(timeout: 90))
+        Thread.sleep(forTimeInterval: 1)
+        app.terminate()
+        app.launch()
+        // Closed over it: it is on screen again.
+        XCTAssertTrue(app.buttons["keep"].waitForExistence(timeout: 90))
+        capture("reopened")
+        app.buttons["keep"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["stamp-earned"].waitForExistence(timeout: 90))
+        tap(app.buttons["stamp-done"])
+        // Kept, so it is offered nowhere any more.
+        tap(app.buttons["capture"])
+        XCTAssertTrue(app.buttons["shutter"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.buttons["capture-last"].waitForExistence(timeout: 3))
+    }
+
+    /// Keep keeps at once. Where it was is asked after, and can be said later.
+    func testAPhotoIsKeptWithoutItsPlace() {
+        start(at: Self.betweenThree)
+        tap(app.buttons["capture"])
+        tap(app.buttons["shutter"])
+        XCTAssertTrue(app.buttons["place-choice"].firstMatch.waitForExistence(timeout: 90))
+        tap(app.buttons["keep"])
+        XCTAssertTrue(app.staticTexts["kept-where"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["place-choice"].firstMatch.exists)
+        capture("kept-where")
+        tap(app.buttons["place-later"])
+        XCTAssertTrue(app.hasInFront("Journal"))
     }
 
     /// Where the fix can't say which of three places it is, they are offered,
@@ -258,6 +307,7 @@ final class CaptureFlowTests: XCTestCase {
     /// same payment asks for nothing.
     func testATapOpensTheStripAndThePhotoIsPaidFor() {
         app.opensOnMoney()
+        app.launchArguments += ["-showsAmounts", "1"]
         start(at: Self.atThirdWave)
         turnOnApplePay()
         XCTAssertFalse(app.buttons["capture-strip"].exists)
@@ -330,6 +380,7 @@ final class CaptureFlowTests: XCTestCase {
     /// owner's name. The user is asked, and what was paid follows their answer.
     func testAPickedPlaceHoldsWhenThePaymentNamesAnotherShop() {
         app.opensOnMoney()
+        app.launchArguments += ["-showsAmounts", "1"]
         start(at: Self.betweenThree)
         turnOnApplePay()
         send("full")
@@ -356,6 +407,7 @@ final class CaptureFlowTests: XCTestCase {
     /// tied, and nobody is asked for a photo they have already taken.
     func testAPhotoBeforeThePaymentIsPaidForAndNotAskedForAgain() {
         app.opensOnMoney()
+        app.launchArguments += ["-showsAmounts", "1"]
         start(at: Self.atThirdWave)
         turnOnApplePay()
         leaveSettings()
@@ -458,8 +510,7 @@ final class CaptureFlowTests: XCTestCase {
     private func start(at location: String, line: UInt = #line) {
         app.launchEnvironment["DAIJIN_FAKE_LOCATION"] = location
         app.launch()
-        tap(app.buttons["start-personal"], line: line)
-        tap(app.buttons["start-open"], line: line)
+        app.startOwn(line: line)
     }
 
     private func turnOnApplePay() {

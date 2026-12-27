@@ -45,7 +45,7 @@ struct WeekBars: View {
                         .frame(height: max(5, length(day.total.awaiting)))
                 }
                 RoundedRectangle(cornerRadius: Radius.bar)
-                    .fill(day.isFuture || length(day.total.confirmed) == 0 ? Color.surfaceRaised : day.isToday ? .persimmon : .primary)
+                    .fill(day.isFuture || length(day.total.confirmed) == 0 ? AnyShapeStyle(Color.surfaceRaised) : AnyShapeStyle((day.isToday ? Tint.persimmon : .leaf).color.gradient))
                     .frame(height: max(4, length(day.total.confirmed)))
             }
             .frame(maxWidth: 36)
@@ -73,7 +73,7 @@ struct WeekBars: View {
 
     private func label(for day: SpendingDay) -> String {
         var label = "\(day.date.formatted(.dateTime.weekday(.wide))), \(day.total.confirmed.formatted()) spent"
-        if !day.total.awaiting.isZero { label += ", \(day.total.awaiting.formatted()) awaiting confirmation" }
+        if !day.total.awaiting.isZero { label += ", \(day.total.awaiting.formatted()) not counted yet" }
         return label
     }
 }
@@ -103,7 +103,7 @@ struct MonthLine: View {
         Chart {
             ForEach(spent) { point in
                 AreaMark(x: .value("Day", point.day), y: .value("Spent", point.total))
-                    .foregroundStyle(Color.surfaceRaised)
+                    .foregroundStyle(LinearGradient(colors: [Tint.leaf.color.opacity(0.34), Tint.leaf.color.opacity(0.04)], startPoint: .top, endPoint: .bottom))
             }
             if let budget = report.budget {
                 ForEach([Point(day: 0, total: 0), Point(day: count, total: budget.amount.minorUnits)]) { point in
@@ -120,7 +120,7 @@ struct MonthLine: View {
             ForEach(spent) { point in
                 LineMark(x: .value("Day", point.day), y: .value("Spent", point.total), series: .value("Line", "spent"))
             }
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(Tint.leaf.color)
             .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
             if let marked {
                 if selection != nil {
@@ -128,7 +128,7 @@ struct MonthLine: View {
                 }
                 PointMark(x: .value("Day", marked.day), y: .value("Spent", marked.total))
                     .symbolSize(90)
-                    .foregroundStyle(isToday(marked.day) ? Color.persimmon : .primary)
+                    .foregroundStyle(isToday(marked.day) ? Color.persimmon : Tint.leaf.color)
             }
         }
         .chartXScale(domain: 0...count)
@@ -199,7 +199,7 @@ struct DayInMonth {
 
     /// "₹420, ₹8,300 so far"
     var figure: String {
-        "\(spent.confirmed.formatted()), \(soFar.formatted()) so far" + (spent.awaiting.isZero ? "" : "\n\(spent.awaiting.formatted()) awaiting")
+        "\(spent.confirmed.formatted()), \(soFar.formatted()) so far" + (spent.awaiting.isZero ? "" : "\n\(spent.awaiting.formatted()) not counted yet")
     }
 
     init?(_ report: SpendingReport, day: Int) {
@@ -244,7 +244,7 @@ struct FlowBars: View {
         let flow = item.flow
         var parts = [item.period.title, "\(flow.arrived.formatted()) in", "\(flow.spent.confirmed.formatted()) out"]
         if !flow.arriving.isZero || !flow.spent.awaiting.isZero {
-            parts.append("\(flow.arriving.formatted()) in and \(flow.spent.awaiting.formatted()) out awaiting")
+            parts.append("\(flow.arriving.formatted()) in and \(flow.spent.awaiting.formatted()) out not counted yet")
         }
         return parts.joined(separator: ", ")
     }
@@ -252,8 +252,8 @@ struct FlowBars: View {
     private func column(_ item: PeriodFlow) -> some View {
         VStack(spacing: Space.small) {
             HStack(alignment: .bottom, spacing: 3) {
-                RoundedRectangle(cornerRadius: Radius.bar).strokeBorder(Color.primary, lineWidth: 1.5).frame(height: length(item.flow.arrived))
-                RoundedRectangle(cornerRadius: Radius.bar).fill(Color.primary).frame(height: length(item.flow.spent.confirmed))
+                RoundedRectangle(cornerRadius: Radius.bar).strokeBorder(Tint.leaf.color, lineWidth: 1.5).frame(height: length(item.flow.arrived))
+                RoundedRectangle(cornerRadius: Radius.bar).fill(Tint.sea.color.gradient).frame(height: length(item.flow.spent.confirmed))
             }
             .frame(maxWidth: 40)
             .opacity(selection == nil || selection == item.period ? 1 : 0.35)
@@ -282,59 +282,80 @@ struct FlowBars: View {
 /// How much of a whole something is, as a thin line under its row.
 struct ThinBar: View {
     var share: Double
+    var tint: Tint?
 
-    init(_ part: Money, of whole: Money) {
+    init(_ part: Money, of whole: Money, tint: Tint? = nil) {
+        self.tint = tint
         share = whole.minorUnits > 0 ? min(1, max(0, Double(part.minorUnits) / Double(whole.minorUnits))) : 0
     }
 
     var body: some View {
         GeometryReader { space in
             Capsule().fill(Color.surfaceRaised)
-            Capsule().fill(Color.primary).frame(width: share == 0 ? 0 : max(Radius.bar, space.size.width * share))
+            Capsule().fill(tint?.color ?? .primary).frame(width: share == 0 ? 0 : max(Radius.bar, space.size.width * share))
         }
         .frame(height: Radius.bar)
         .accessibilityHidden(true)
     }
 }
 
-/// Parts of one total side by side, with a hairline of the page between them.
-/// The rows below name them, each with its mark.
+/// The ways of paying side by side. The rows below name them, each with its mark.
 struct PartsBar: View {
     var parts: [WaySpending]
 
-    private static let gap: CGFloat = 2
+    var body: some View { SharesBar(parts: parts, amount: \.total.confirmed) { WayMark(way: $0.way) } }
+}
+
+/// The categories side by side, each in its color. The rows below name them.
+struct CategoriesBar: View {
+    var parts: [CategorySpending]
 
     var body: some View {
-        let shown = parts.filter { $0.total.confirmed.minorUnits > 0 }
-        let whole = shown.reduce(0) { $0 + Double($1.total.confirmed.minorUnits) }
+        SharesBar(parts: parts, amount: \.total.confirmed) { part in
+            let shape = RoundedRectangle(cornerRadius: Radius.bar)
+            shape.fill(SpendingCategory.tint(of: part.category?.id).color.gradient).sheen(in: shape, strength: 0.5)
+        }
+        .joinsMotion(Motion.move, value: parts)
+    }
+}
+
+/// Parts of one total side by side, with a hairline of the page between them.
+private struct SharesBar<Part: Identifiable, Mark: View>: View {
+    var parts: [Part]
+    var amount: KeyPath<Part, Money>
+    @ViewBuilder var mark: (Part) -> Mark
+
+    private static var gap: CGFloat { 2 }
+
+    var body: some View {
+        let shown = parts.filter { $0[keyPath: amount].minorUnits > 0 }
+        let whole = shown.reduce(0) { $0 + Double($1[keyPath: amount].minorUnits) }
         GeometryReader { space in
             let width = space.size.width - CGFloat(max(0, shown.count - 1)) * Self.gap
             HStack(spacing: Self.gap) {
                 ForEach(shown) { part in
-                    WayMark(way: part.way)
-                        .frame(width: max(Radius.bar, width * Double(part.total.confirmed.minorUnits) / whole))
+                    mark(part).frame(width: max(Radius.bar, width * Double(part[keyPath: amount].minorUnits) / whole))
                 }
             }
         }
-        .frame(height: Space.row)
+        .frame(height: Space.medium)
         .accessibilityHidden(true)
     }
 }
 
-/// How one way of paying is drawn in the bar and beside its name. Three fills
-/// that each stand at least 3:1 off the page, then two outlines: no two ways
-/// rely on shades that are hard to tell apart.
+/// How one way of paying is drawn in the bar and beside its name: three fills,
+/// then two outlines, so that color is never the only thing that tells them apart.
 struct WayMark: View {
     var way: PaymentWay
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.bar)
         switch way {
-        case .creditCard: shape.fill(Color.primary)
-        case .debitCard: shape.fill(Color.primary.opacity(0.7))
-        case .upi: shape.fill(Color.primary.opacity(0.45))
-        case .bankTransfer: shape.strokeBorder(Color.primary, lineWidth: 1.5)
-        case .cash: shape.strokeBorder(Color.primary, style: StrokeStyle(lineWidth: 1.5, dash: [2, 2]))
+        case .creditCard: shape.fill(Tint.iris.color.gradient)
+        case .debitCard: shape.fill(Tint.sea.color.gradient)
+        case .upi: shape.fill(Tint.leaf.color.gradient)
+        case .bankTransfer: shape.strokeBorder(Tint.honey.color, lineWidth: 1.5)
+        case .cash: shape.strokeBorder(Tint.stone.color, style: StrokeStyle(lineWidth: 1.5, dash: [2, 2]))
         }
     }
 }

@@ -61,7 +61,7 @@ struct FirstVisitPage: View {
     var body: some View {
         StatementPage(
             lead: "The first visit", headline: row.placeName,
-            facts: [row.visit.startedAt.formatted(.dateTime.day().month(.wide)), row.visit.note, row.place?.neighbourhood],
+            facts: [row.visit.shownStart.formatted(.dateTime.day().month(.wide)), row.visit.note, row.place?.neighbourhood],
             moment: row.visit.moment, width: width, open: row.place.map { place in { open(.place(place.id)) } }, hint: "Shows the place on the map"
         )
         .accessibilityIdentifier("recap-first")
@@ -142,7 +142,7 @@ private struct MonthBars: View {
             ForEach(months) { month in
                 VStack(spacing: Space.small) {
                     UnevenRoundedRectangle(topLeadingRadius: Radius.bar, topTrailingRadius: Radius.bar, style: .continuous)
-                        .fill(month.id == inFront ? Color.primary : Color.secondaryInk.opacity(0.35))
+                        .fill(month.id == inFront ? Tint.persimmon.color.gradient : Tint.iris.color.opacity(0.45).gradient)
                         // An empty month is a line on the ground, not a gap.
                         .frame(height: max(2, height * CGFloat(month.visitCount) / CGFloat(most)))
                     Text(month.letter)

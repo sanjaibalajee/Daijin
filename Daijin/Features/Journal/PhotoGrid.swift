@@ -31,11 +31,13 @@ struct PhotoGrid<Actions: View>: View {
 
 extension [JournalRow] {
     /// The photos among these visits as the viewer pages through them.
+    ///
+    /// - Parameter payments: Only where the user shows amounts beside visits.
     func viewed(_ payments: [Visit.ID: VisitPayment] = [:]) -> [ViewedPhoto] {
         compactMap { row in
             row.visit.moment.map {
                 ViewedPhoto(
-                    id: row.id, moment: $0, place: row.placeName, time: row.visit.startedAt, note: row.visit.note,
+                    id: row.id, moment: $0, place: row.placeName, time: row.visit.shownStart, note: row.visit.note,
                     area: row.place?.neighbourhood, amount: payments[row.id]?.besideAPhoto
                 )
             }

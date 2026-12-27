@@ -35,11 +35,12 @@ struct AccountsView: View {
 
     private func row(_ account: Account) -> some View {
         Button { editing = account } label: {
-            Label {
-                Text(account.fullName)
-            } icon: {
-                Image(systemName: account.symbol).foregroundStyle(.primary)
+            HStack(spacing: Space.medium) {
+                IconSlot { AccountDot(account: account) }
+                Text(account.fullName).multilineTextAlignment(.leading)
             }
+            .frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
+            .contentShape(.rect)
         }
         .foregroundStyle(.primary)
     }

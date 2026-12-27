@@ -4,7 +4,7 @@ import SwiftUI
 /// The guide as it will be, in one of two shapes, with its title to change,
 /// and the ways to hand it on: the picture, or plain lines for a chat.
 struct GuideView: View {
-    var choices: [GuideChoice]
+    var choices: [GuidePlace]
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
@@ -134,33 +134,21 @@ struct GuideView: View {
 
     /// What the user has at each place, and their newest photo of it.
     private func read() async {
-        guard stops == nil, let journal = app.journal else { return }
-        do {
-            var stops: [Guide.Stop] = [], photos: [Int: UIImage] = [:]
-            for (index, choice) in choices.enumerated() {
-                let page = try await journal.placePage(choice.id)
-                stops.append(.init(number: index + 1, name: choice.place.name, area: choice.area, usual: page?.usual ?? []))
-                // As sharp as the tallest line draws it.
-                if let moment = page?.visits.lazy.compactMap(\.moment).first {
-                    photos[index + 1] = await app.moments.photo(of: moment, side: 210 / displayScale)
-                }
-            }
-            guard !Task.isCancelled, journal.kind == app.ledger else { return }
-            self.photos = photos
-            self.stops = stops
-        } catch is CancellationError {
-            return
-        } catch {
-            failure = "Your places couldn’t be loaded"
+        guard stops == nil else { return }
+        var stops: [Guide.Stop] = [], photos: [Int: UIImage] = [:]
+        for (index, choice) in choices.enumerated() {
+            // Of a place whose visits are the user's own these are empty: its name is all that goes along.
+            stops.append(.init(number: index + 1, name: choice.place.name, area: choice.area, usual: choice.usual))
+            // As sharp as the tallest line draws it.
+            if let moment = choice.moment { photos[index + 1] = await app.moments.photo(of: moment, side: 210 / displayScale) }
         }
+        guard !Task.isCancelled else { return }
+        self.photos = photos
+        self.stops = stops
     }
 
     private func draw() async {
-        guard let guide else {
-            // The places couldn't be read, and the user asked for another try.
-            if tries > 0 { await read() }
-            return
-        }
+        guard let guide else { return }
         guard made[shape]?.guide != guide else { return }
         // Not one for every letter.
         if made[shape] != nil {

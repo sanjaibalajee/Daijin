@@ -6,8 +6,8 @@ import SwiftUI
 import UIKit
 @preconcurrency import UserNotifications
 
-/// What the user set about the app itself: how it looks and feels, when it may
-/// speak up, who sees a new photo, and what it may fetch away from Wi-Fi.
+/// What the user set about the app itself: how it looks, when it may speak up,
+/// who sees a new photo, and what is shown of Money.
 @Observable
 final class Preferences {
     enum Look: String, CaseIterable, Identifiable {
@@ -32,20 +32,27 @@ final class Preferences {
         }
     }
 
+    enum Bank: String, CaseIterable, Identifiable {
+        /// Axis or HSBC, whose messages, emails and statements Daijin can read.
+        case known
+        case other
+
+        var id: Self { self }
+
+        var name: String {
+            switch self {
+            case .known: "Axis or HSBC"
+            case .other: "Another bank"
+            }
+        }
+    }
+
     var look: Look {
         didSet {
             defaults.set(look.rawValue, forKey: Self.lookKey)
             applyLook()
         }
     }
-    var hasHaptics: Bool {
-        didSet {
-            defaults.set(hasHaptics, forKey: Self.hapticsKey)
-            Haptic.isOn = hasHaptics
-        }
-    }
-    /// Away from Wi-Fi friends' photos come small.
-    var savesData: Bool { didSet { defaults.set(savesData, forKey: Self.dataKey) } }
     /// Kept through `AppModel.setNotices`, which also moves what iOS was handed.
     fileprivate(set) var notices: NoticeChoices {
         didSet {
@@ -62,39 +69,47 @@ final class Preferences {
     /// Pages ask `AppModel.showsAmountsOutsideMoney`.
     var showsAmounts: Bool { didSet { defaults.set(showsAmounts, forKey: Self.amountsKey) } }
 
+    /// Whether Daijin can read what the user's bank writes, as they said. `nil` until they did.
+    var bank: Bank? { didSet { defaults.set(bank?.rawValue, forKey: Self.bankKey) } }
+
     /// When the user last put a backup somewhere.
     var lastBackupAt: Date? { didSet { defaults.set(lastBackupAt, forKey: Self.backupKey) } }
+    /// The same for one with payments and cards in it.
+    var lastMoneyBackupAt: Date? { didSet { defaults.set(lastMoneyBackupAt, forKey: Self.moneyBackupKey) } }
+    /// They were told that the iPhone's own backup leaves payments out, and said not now.
+    var hasDeclinedMoneyBackup: Bool { didSet { defaults.set(hasDeclinedMoneyBackup, forKey: Self.declinedKey) } }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let network = NWPathMonitor()
 
     private static let lookKey = "look"
-    private static let hapticsKey = "haptics"
-    private static let dataKey = "savesData"
+    private static let bankKey = "bank"
     private static let backupKey = "lastBackup"
+    private static let moneyBackupKey = "lastMoneyBackup"
+    private static let declinedKey = "declinedMoneyBackup"
     static let moneyKey = "moneyPart"
     static let amountsKey = "showsAmounts"
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
         look = defaults.string(forKey: Self.lookKey).flatMap(Look.init) ?? .system
-        hasHaptics = defaults.object(forKey: Self.hapticsKey) as? Bool ?? true
-        savesData = defaults.bool(forKey: Self.dataKey)
+        bank = defaults.string(forKey: Self.bankKey).flatMap(Bank.init)
         lastBackupAt = defaults.object(forKey: Self.backupKey) as? Date
+        lastMoneyBackupAt = defaults.object(forKey: Self.moneyBackupKey) as? Date
+        hasDeclinedMoneyBackup = defaults.bool(forKey: Self.declinedKey)
         money = defaults.string(forKey: Self.moneyKey).flatMap(MoneyPart.init) ?? .undecided
         showsAmounts = defaults.bool(forKey: Self.amountsKey)
-        notices = NoticeChoices.load(from: defaults)
+        notices = NoticeChoices.kept(in: defaults)
         audience = AudienceDefaults.load(from: defaults)
-        Haptic.isOn = hasHaptics
         QuietHours.choices = notices
         network.start(queue: DispatchQueue(label: "Daijin.Network", qos: .utility))
     }
 
     func setAudience(_ audience: AudienceDefaults) { self.audience = audience }
 
-    /// Whether a friend's photo should come small right now. A personal
-    /// hotspot counts as expensive too.
-    var prefersSmallPhotos: Bool { savesData && network.currentPath.isExpensive }
+    /// Whether a friend's photo should come small right now: while the iPhone's
+    /// own Low Data Mode is on.
+    var prefersSmallPhotos: Bool { network.currentPath.isConstrained }
 
     /// On the windows, so that sheets and the system's own menus follow too.
     func applyLook() {
@@ -106,21 +121,38 @@ final class Preferences {
     /// Everything was erased.
     func forget() {
         look = .system
-        hasHaptics = true
-        savesData = false
-        notices = NoticeChoices()
+        notices = .atFirst
         audience = AudienceDefaults()
+        bank = nil
         lastBackupAt = nil
+        lastMoneyBackupAt = nil
+        hasDeclinedMoneyBackup = false
         money = .undecided
         showsAmounts = false
-        for key in [Self.lookKey, Self.hapticsKey, Self.dataKey, Self.backupKey, Self.moneyKey, Self.amountsKey] { defaults.removeObject(forKey: key) }
+        let keys = [Self.lookKey, Self.bankKey, Self.backupKey, Self.moneyBackupKey, Self.declinedKey, Self.moneyKey, Self.amountsKey]
+        for key in keys { defaults.removeObject(forKey: key) }
         NoticeChoices.forget(in: defaults)
         AudienceDefaults.forget(in: defaults)
     }
 }
 
-/// The hours nothing may be said in, for everything here that notifies. One
-/// place, set by `Preferences`.
+extension NoticeChoices {
+    /// Before the user chose anything: everything may be said, and nothing at night.
+    static var atFirst: NoticeChoices {
+        var choices = NoticeChoices()
+        choices.quiet = .suggested
+        return choices
+    }
+
+    /// What the user chose, under the key `NoticeChoices` keeps it by. Whoever
+    /// switched the quiet hours off has them off.
+    fileprivate static func kept(in defaults: UserDefaults) -> NoticeChoices {
+        defaults.data(forKey: "noticeChoices") == nil ? .atFirst : load(from: defaults)
+    }
+}
+
+/// The hours nothing may be said in, for everything here that notifies but the
+/// question for a photo right after paying. One place, set by `Preferences`.
 enum QuietHours {
     fileprivate(set) static var choices = NoticeChoices()
 
@@ -210,6 +242,8 @@ private struct FollowsNoticePermission: ViewModifier {
 /// whatever was chosen, with the way to iOS's settings on the page.
 struct NoticeToggle: View {
     var name: String
+    /// Leads the row with its icon.
+    var setting: Setting?
     var isOn: Bool
     var set: (Bool) async -> Void
     @Environment(AppModel.self) private var model
@@ -220,14 +254,21 @@ struct NoticeToggle: View {
         self.set = set
     }
 
+    init(_ setting: Setting, isOn: Bool, set: @escaping (Bool) async -> Void) {
+        self.init(setting.name, isOn: isOn, set: set)
+        self.setting = setting
+    }
+
     var body: some View {
-        Toggle(name, isOn: Binding { isOn && !model.permission.isDenied } set: { isOn in
+        Toggle(isOn: Binding { isOn && !model.permission.isDenied } set: { isOn in
             Task {
                 // Switching one on is when iOS may ask.
                 await SystemQuestion.during { await set(isOn) }
                 await model.permission.check()
             }
-        })
-        .tint(Color.secondaryInk)
+        }) {
+            if let setting { SettingName(setting) } else { Text(name) }
+        }
+        .tint(Tint.leaf.color)
     }
 }

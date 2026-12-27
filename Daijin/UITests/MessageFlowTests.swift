@@ -16,8 +16,8 @@ final class MessageFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
     }
 
-    /// The account is asked once, a person's payment stays in Review, and the
-    /// same purchase by email adds nothing.
+    /// The card and the account name themselves, a person's payment stays in Review,
+    /// and the same purchase by email adds nothing.
     func testMessagesArriveAndWaitForTheirAnswers() {
         openSource("bank-sms")
         capture("sms-off")
@@ -37,7 +37,7 @@ final class MessageFlowTests: XCTestCase {
         send("sms-refund")
         expectStatus("2 payments to check")
         back()
-        tap(app.buttons["mail"])
+        app.openSource("mail")
         capture("mail-off")
         tap(app.buttons["turn-on-messages"])
         expectStatus("Waiting for first email")
@@ -53,27 +53,21 @@ final class MessageFlowTests: XCTestCase {
 
         app.openReview()
         capture("sms-review")
-        tap(app.staticTexts["Axis card ·· 4321"].firstMatch)
-        capture("sms-account")
-        addAccount("Axis Card", button: "add-held")
-        // The email about the same card was filed by the same answer.
-        XCTAssertTrue(app.staticTexts["Axis card ·· 4321"].waitForNonExistence(timeout: 90))
-        tap(app.staticTexts["Axis account ·· 0043"].firstMatch)
-        addAccount("Axis Savings", button: "add-held")
+        XCTAssertFalse(app.staticTexts["Axis card ·· 4321"].exists)
+        XCTAssertFalse(app.staticTexts["Axis account ·· 0043"].exists)
 
         tap(app.staticTexts["Unclear bank SMS"])
         capture("sms-unclear")
         tap(app.buttons["Not a payment"])
-        tap(app.buttons["Leave out"])
+        app.answerAndLeaveReview(app.buttons["Leave out"])
 
         for _ in 1...3 where app.staticTexts.matching(label("Axis card")).firstMatch.waitForExistence(timeout: 3) {
             tap(app.staticTexts.matching(label("Axis card")).firstMatch)
             capture("sms-check")
-            tap(app.buttons["accept-alerts"])
-            XCTAssertTrue(app.buttons["accept-alerts"].waitForNonExistence(timeout: 90))
+            app.answerAndLeaveReview(app.buttons["accept-alerts"])
         }
         tap(app.staticTexts["Axis account SMS"])
-        tap(app.buttons["accept-alerts"])
+        app.answerAndLeaveReview(app.buttons["accept-alerts"])
         XCTAssertTrue(app.staticTexts["Ananya Rao".uppercased()].waitForExistence(timeout: 90))
         capture("sms-person")
 
@@ -101,13 +95,13 @@ final class MessageFlowTests: XCTestCase {
         // An offer leaves nothing behind.
         send("notice-offer")
         back()
-        tap(app.buttons["wallet-notifications"])
+        app.openSource("wallet-notifications")
         expectStatus("Waiting for first notification")
         send("bank-notice", expecting: "refused")
 
         for source in ["bank-notifications", "bank-sms"] {
             back()
-            tap(app.buttons[source])
+            app.openSource(source)
             tap(app.buttons["turn-on-messages"])
             XCTAssertTrue(app.buttons["turn-on-messages"].waitForNonExistence(timeout: 90))
             capture(source)
@@ -122,17 +116,14 @@ final class MessageFlowTests: XCTestCase {
         tap(app.buttons["Done"])
 
         app.openReview()
+        XCTAssertTrue(app.buttons["review-item"].firstMatch.waitForExistence(timeout: 90))
+        XCTAssertFalse(app.staticTexts["Axis card ·· 4321"].exists)
         capture("notices-review")
-        tap(app.staticTexts["Axis card ·· 4321"].firstMatch)
-        addAccount("Axis Card", button: "add-held")
-        XCTAssertTrue(app.staticTexts["Axis card ·· 4321"].waitForNonExistence(timeout: 90))
-        capture("notices-review-after")
         let toCheck = app.buttons.matching(NSPredicate(format: "identifier == 'review-item' AND NOT label CONTAINS 'Unclear'")).firstMatch
         for _ in 1...3 where toCheck.waitForExistence(timeout: 3) {
             toCheck.tap()
             capture("notices-check")
-            tap(app.buttons["accept-alerts"])
-            XCTAssertTrue(app.buttons["accept-alerts"].waitForNonExistence(timeout: 90))
+            app.answerAndLeaveReview(app.buttons["accept-alerts"])
         }
 
         app.openActivity()
@@ -143,7 +134,7 @@ final class MessageFlowTests: XCTestCase {
         app.openMoney()
         tap(app.buttons["settings"])
         app.openSetting("sources")
-        tap(app.buttons["wallet-notifications"])
+        app.openSource("wallet-notifications")
         scroll(to: app.buttons["turn-off-messages"])
         tap(app.buttons["turn-off-messages"])
         tap(app.buttons["Remove what Wallet added"])
@@ -174,7 +165,7 @@ final class MessageFlowTests: XCTestCase {
         for _ in 1...2 {
             app.launch()
             app.openReview()
-            XCTAssertTrue(app.staticTexts["Axis card ·· 4321"].waitForExistence(timeout: 90))
+            XCTAssertTrue(app.staticTexts.matching(label("Axis card")).firstMatch.waitForExistence(timeout: 90))
             XCTAssertEqual(app.buttons.matching(identifier: "review-item").count, 1)
             app.terminate()
         }
@@ -187,11 +178,11 @@ final class MessageFlowTests: XCTestCase {
         expectStatus("Waiting for first message")
         send("sms")
         back()
-        tap(app.buttons["mail"])
+        app.openSource("mail")
         tap(app.buttons["turn-on-messages"])
         expectStatus("Waiting for first email")
         back()
-        tap(app.buttons["bank-sms"])
+        app.openSource("bank-sms")
         tap(app.buttons["turn-off-messages"])
         XCTAssertTrue(app.buttons["Remove what SMS added"].waitForExistence(timeout: 90))
         capture("sms-turn-off")
@@ -199,7 +190,7 @@ final class MessageFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["turn-on-messages"].waitForExistence(timeout: 90))
         send("sms", expecting: "refused")
         back()
-        tap(app.buttons["mail"])
+        app.openSource("mail")
         send("mail")
         expectStatus("1 payment to check")
     }
@@ -207,8 +198,7 @@ final class MessageFlowTests: XCTestCase {
     /// Nothing is read before Paste and nothing is saved before Add.
     func testPastingAMessageShowsItBeforeAdding() {
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         paste("123456 is your OTP for INR 425.00 at CAFE. Axis Bank")
         XCTAssertTrue(app.staticTexts["paste-problem"].waitForExistence(timeout: 90))
         capture("paste-code")
@@ -219,14 +209,16 @@ final class MessageFlowTests: XCTestCase {
         paste(text)
         XCTAssertTrue(app.staticTexts["Axis debit card ·· 5544"].waitForExistence(timeout: 90))
         capture("paste-read")
-        addAccount("Axis Savings", button: "add-pasted")
+        // Nothing says otherwise, so it goes to a new account at that bank.
+        tap(app.buttons["add-pasted"])
+        XCTAssertTrue(app.buttons["add-pasted"].waitForNonExistence(timeout: 90))
 
         app.openActivity()
         XCTAssertTrue(app.staticTexts["BIG MARKET"].waitForExistence(timeout: 90))
         // The same message again: the account is remembered. Added, it would be a
         // question in Review.
         paste(text)
-        XCTAssertTrue(app.staticTexts.matching(label("Axis Savings")).firstMatch.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts.matching(label("Axis Bank")).firstMatch.waitForExistence(timeout: 90))
         XCTAssertFalse(app.buttons["new-account"].exists)
         capture("paste-again")
     }
@@ -237,22 +229,10 @@ final class MessageFlowTests: XCTestCase {
         UIPasteboard.general.string = text
         tap(app.buttons["add-entry"])
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 90))
-        scroll(to: app.buttons["open-paste"])
-        tap(app.buttons["open-paste"])
+        tap(app.buttons["entry-more"])
+        tap(app.buttons["Paste a bank message"])
         capture("paste-empty")
         tap(app.buttons["Paste"].firstMatch)
-    }
-
-    private func addAccount(_ text: String, button: String) {
-        tap(app.buttons["new-account"])
-        let name = app.textFields["account-name"]
-        tap(name)
-        name.press(forDuration: 1.2)
-        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
-        name.typeText(text)
-        tap(app.buttons["save-account"])
-        tap(app.buttons[button])
-        XCTAssertTrue(app.buttons[button].waitForNonExistence(timeout: 90))
     }
 
     private func send(_ message: String, expecting answer: String = "saved", line: UInt = #line) {
@@ -263,11 +243,10 @@ final class MessageFlowTests: XCTestCase {
 
     private func openSource(_ id: String) {
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.buttons["settings"])
         app.openSetting("sources")
-        tap(app.buttons[id])
+        app.openSource(id)
     }
 
     private func back() { app.navigationBars.buttons.firstMatch.tap() }

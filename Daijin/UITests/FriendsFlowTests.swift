@@ -73,23 +73,22 @@ final class FriendsFlowTests: XCTestCase {
         XCTAssertTrue(label.hasPrefix(app.staticTexts["place-name"].label), "\(label) isn't \(app.staticTexts["place-name"].label)")
     }
 
-    /// Apple's button, then 18, what is shared, a handle that is taken, one
-    /// that isn't allowed, one that is free, and earlier visits. "Only me" and
-    /// a brewery stay out of what friends see. Signing out leaves the journal.
+    /// Apple's button, then what is shared for somebody who is 18, and a name
+    /// that makes its own handle: one that is taken, one that isn't allowed, one
+    /// that is free. Earlier visits are picked afterwards, without "Only me" and
+    /// a brewery. Signing out leaves the journal.
     func testSigningInAndOut() {
         app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "visits"
         app.launchArguments += ["-startTab", "friends"]
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         let apple = app.buttons["apple-sign-in"]
         XCTAssertTrue(apple.waitForExistence(timeout: 90))
         capture("signed-out")
         apple.tap()
 
-        XCTAssertTrue(app.buttons["adult-yes"].waitForExistence(timeout: 90))
-        capture("adult")
-        app.buttons["adult-yes"].tap()
+        XCTAssertTrue(app.buttons["agree"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["adult-no"].exists)
         capture("agreement")
         for words in ["Your photo", "The place and where you took the photo", "The time", "What you had", "What you paid", "Your cards", "Bank messages", "Your live location"] {
             XCTAssertTrue(app.staticTexts[words].waitForExistence(timeout: 90), words)
@@ -103,10 +102,11 @@ final class FriendsFlowTests: XCTestCase {
         capture("name")
         tap(app.textFields["profile-name"])
         app.textFields["profile-name"].typeText("Ilango")
-        XCTAssertFalse(next.isEnabled)
+        expect(check, "label == '@ilango is free'")
+        XCTAssertTrue(next.isEnabled)
         let handle = app.textFields["profile-handle"]
-        handle.tap()
-        handle.typeText("Asha")
+        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        handle.typeText(delete(6) + "Asha")
         expect(check, "label CONTAINS 'is taken'")
         XCTAssertFalse(next.isEnabled)
         handle.typeText(delete(4) + "daijin_fan")
@@ -118,17 +118,9 @@ final class FriendsFlowTests: XCTestCase {
         capture("handle")
         next.tap()
 
-        let share = app.buttons["earlier-yes"]
-        XCTAssertTrue(share.waitForExistence(timeout: 90))
-        // The brewery and the visit that is "Only me" aren't counted.
-        XCTAssertTrue(app.staticTexts["Your journal has 2 visits with a photo that friends could see."].exists)
-        XCTAssertTrue(app.buttons["earlier-no"].isSelected)
-        share.tap()
-        capture("earlier")
-        tap(app.buttons["setup-done"])
-
         XCTAssertTrue(app.buttons.matching(identifier: "friend-photo").firstMatch.waitForExistence(timeout: 90))
         tap(app.buttons["friends-account"])
+        pickEarlierVisits()
         tap(app.buttons["account-shares"])
         XCTAssertTrue(own("Cappuccino").waitForExistence(timeout: 90))
         expect(any("sharing").firstMatch, "label CONTAINS 'Friends see this from'")
@@ -156,6 +148,11 @@ final class FriendsFlowTests: XCTestCase {
         XCTAssertFalse(author("Rohan Kapoor").exists)
         row.tap()
         tap(app.buttons["request-accept"])
+        // The two of them have a moment.
+        expect(any("new-friend").firstMatch, "label CONTAINS 'Rohan'")
+        XCTAssertTrue(app.buttons["new-friend-plan"].exists)
+        capture("new-friend")
+        tap(app.buttons["new-friend-done"])
         XCTAssertTrue(app.buttons["request-accept"].waitForNonExistence(timeout: 90))
         XCTAssertTrue(any("person").matching(NSPredicate(format: "label BEGINSWITH 'Rohan Kapoor'")).firstMatch.waitForExistence(timeout: 90))
         back()
@@ -315,22 +312,16 @@ final class FriendsFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "refused"
         app.launchArguments += ["-startTab", "friends"]
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.buttons["apple-sign-in"])
-        tap(app.buttons["adult-yes"])
-        for _ in 0..<4 where !app.buttons["agree"].isHittable { app.swipeUp() }
         tap(app.buttons["agree"])
         tap(app.textFields["profile-name"])
         app.textFields["profile-name"].typeText("Ilango")
-        app.textFields["profile-handle"].tap()
-        app.textFields["profile-handle"].typeText("ilango")
         expect(any("handle-check").firstMatch, "label CONTAINS 'is free'")
         app.buttons["name-continue"].tap()
-        tap(app.buttons["earlier-yes"])
-        tap(app.buttons["setup-done"])
 
         tap(app.buttons["friends-account"])
+        pickEarlierVisits()
         tap(app.buttons["account-shares"])
         let refused = any("sharing-refused").firstMatch
         XCTAssertTrue(refused.waitForExistence(timeout: 90))
@@ -362,8 +353,7 @@ final class FriendsFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "1"
         app.launchArguments += ["-startTab", "friends", "-friendsScreen", "signInLinks"]
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         XCTAssertTrue(app.buttons["apple-sign-in"].waitForExistence(timeout: 90))
         for name in ["sign-in-terms", "sign-in-policy", "sign-in-support"] {
             let link = any(name).firstMatch
@@ -444,7 +434,7 @@ final class FriendsFlowTests: XCTestCase {
         // Nothing of the old account is left: signing in asks from the start.
         app.tabBars.buttons["Friends"].firstMatch.tap()
         tap(app.buttons["apple-sign-in"])
-        XCTAssertTrue(app.buttons["adult-yes"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["agree"].waitForExistence(timeout: 90))
         tap(app.buttons["setup-close"])
         XCTAssertTrue(app.buttons["apple-sign-in"].waitForExistence(timeout: 90))
     }
@@ -500,8 +490,7 @@ final class FriendsFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "1"
         app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         XCTAssertTrue(app.buttons["apple-sign-in"].waitForExistence(timeout: 90))
         app.open(URL(string: "daijin://add/asha")!)
         XCTAssertTrue(app.staticTexts["Sign in to add @asha"].waitForExistence(timeout: 90))
@@ -509,16 +498,11 @@ final class FriendsFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sign in to add @nikhil"].waitForExistence(timeout: 90))
 
         app.buttons["apple-sign-in"].tap()
-        tap(app.buttons["adult-yes"])
-        for _ in 0..<4 where !app.buttons["agree"].isHittable { app.swipeUp() }
         tap(app.buttons["agree"])
         tap(app.textFields["profile-name"])
         app.textFields["profile-name"].typeText("Ilango")
-        app.textFields["profile-handle"].tap()
-        app.textFields["profile-handle"].typeText("ilango")
         expect(any("handle-check").firstMatch, "label CONTAINS 'is free'")
         app.buttons["name-continue"].tap()
-        if app.buttons["setup-done"].waitForExistence(timeout: 10) { app.buttons["setup-done"].tap() }
 
         XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 90))
         XCTAssertEqual(app.staticTexts["person-name"].label, "Nikhil Das")
@@ -538,8 +522,9 @@ final class FriendsFlowTests: XCTestCase {
         // The Simulator has no camera to read codes with.
         XCTAssertTrue(any("scan-unsupported").firstMatch.waitForExistence(timeout: 90))
         capture("scan-unsupported")
-        tap(app.buttons["scan-close"])
-        XCTAssertTrue(app.buttons["invite-scan"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["scan-photo"].exists)
+        app.segmentedControls.buttons["My code"].tap()
+        XCTAssertTrue(any("invite-code").firstMatch.waitForExistence(timeout: 90))
         app.terminate()
 
         app.launchArguments += ["-scanShows", "upi://pay?pa=shop@bank"]
@@ -579,8 +564,7 @@ final class FriendsFlowTests: XCTestCase {
     func testWithoutAServerThereIsNoFriendsTab() {
         app.launchArguments += ["-startTab", "friends"]
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         XCTAssertTrue(app.mapTab.waitForExistence(timeout: 90))
         XCTAssertTrue(app.hasInFront("Map"))
         XCTAssertFalse(app.tabBars.buttons["Friends"].exists)
@@ -856,9 +840,8 @@ final class FriendsFlowTests: XCTestCase {
         opensSample(screen: "activity")
         tap(any("activity").matching(NSPredicate(format: "label BEGINSWITH 'Kabir wants to go to'")).firstMatch)
         XCTAssertTrue(app.buttons["visit-done"].waitForExistence(timeout: 90))
-        let delete = app.buttons["visit-delete"]
-        reach(delete)
-        tap(delete)
+        tap(app.buttons["visit-more"])
+        tap(app.buttons["visit-delete"])
         let undo = app.buttons["undo"].firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 90))
         XCTAssertTrue(app.hasInFront("Friends"))
@@ -867,7 +850,45 @@ final class FriendsFlowTests: XCTestCase {
         XCTAssertTrue(undo.waitForNonExistence(timeout: 90))
     }
 
+    /// What is new says so until the feed is left, and under it nothing is missing.
+    func testTheFeedSaysWhatIsNew() {
+        opensSample()
+        let new = app.buttons.matching(NSPredicate(format: "identifier IN {'visit-author', 'table-people'} AND value == 'New'")).firstMatch
+        XCTAssertTrue(new.waitForExistence(timeout: 90))
+        capture("feed-new")
+        for _ in 0..<14 where !any("caught-up").firstMatch.exists { app.swipeUp() }
+        XCTAssertTrue(any("caught-up").firstMatch.exists)
+        capture("feed-caught-up")
+    }
+
+    /// Before the first friend the feed is the code and one way to send it.
+    func testTheFirstEveningBeginsWithAnInvite() {
+        opensSample(screen: "alone")
+        XCTAssertTrue(app.buttons["invite-share"].waitForExistence(timeout: 90))
+        XCTAssertTrue(any("invite-code").firstMatch.waitForExistence(timeout: 90))
+        capture("alone")
+        tap(app.buttons["find-friends"])
+        tap(app.buttons["invite"])
+        XCTAssertTrue(app.segmentedControls.buttons["Scan"].waitForExistence(timeout: 90))
+        capture("add-friend")
+    }
+
     // MARK: - Helpers
+
+    /// From the account: all visits from before joining that friends could see, which are two.
+    private func pickEarlierVisits(line: UInt = #line) {
+        let row = app.buttons["account-pick-earlier"]
+        XCTAssertTrue(row.waitForExistence(timeout: 90), line: line)
+        reach(row)
+        row.tap()
+        let visits = app.buttons.matching(identifier: "earlier-visit")
+        XCTAssertTrue(visits.firstMatch.waitForExistence(timeout: 90), line: line)
+        XCTAssertFalse(app.buttons["earlier-share"].isEnabled, line: line)
+        tap(app.buttons["earlier-all"], line: line)
+        capture("earlier-visits")
+        tap(app.buttons["earlier-share"], line: line)
+        tap(app.buttons["earlier-done"], line: line)
+    }
 
     private func expectSaved(_ place: String, _ isSaved: Bool, line: UInt = #line) {
         // The tab bar folds away while the page is scrolled down.

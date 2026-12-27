@@ -14,18 +14,21 @@ struct NewNotePage: View {
     @State private var text = ""
     @State private var isSending = false
     @State private var isLeft = false
+    /// It goes up once there is a connection.
+    @State private var isWaiting = false
     /// Said the first time only.
     @State private var explains = false
     @FocusState private var isWriting: Bool
 
     private var friend: SocialProfile? { app.social.friends.first { reader.contains($0.id) } }
     private var line: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var name: String { friend?.firstName ?? "Your friend" }
 
     var body: some View {
         let facts = app.social.facts(SharedSpot(spot))
         ZStack {
             if isLeft {
-                CatPage(line: "It’s there for \(friend?.firstName ?? "them")", pose: .love) {
+                CatPage(line: isWaiting ? "\(name) gets it once you’re online" : "\(name) hears about it in two hours", pose: .letter) {
                     WideButton("Done") { dismiss() }.accessibilityIdentifier("note-done")
                 }
                 // A page of its own, so its name doesn't replace the button's.
@@ -86,8 +89,8 @@ struct NewNotePage: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .bottomAction {
-            WideButton(friend.map { "Leave it for \($0.firstName)" } ?? "Choose a friend") { leave() }
-                .disabled(friend == nil || line.isEmpty || isSending)
+            WideButton(friend.map { "Leave it for \($0.firstName)" } ?? "Choose a friend", isBusy: isSending) { leave() }
+                .disabled(friend == nil || line.isEmpty)
                 .accessibilityIdentifier("note-leave")
         }
     }
@@ -106,7 +109,9 @@ struct NewNotePage: View {
         isSending = true
         isWriting = false
         Task {
-            if await app.social.leaveNote(line, for: friend.id, at: spot) {
+            let delivery = await app.social.leaveNote(line, for: friend.id, at: spot)
+            if delivery.isKept {
+                isWaiting = delivery == .waiting
                 app.social.keeper.didExplainNotes(inSample: app.isDemo)
                 isLeft = true
             }
@@ -130,6 +135,8 @@ struct NotePage: View {
     @State private var openings = 0
     @State private var thanks = 0
     @State private var isRemoving = false
+    /// Thanks would tell of a visit that friends don't see.
+    @State private var isAsking = false
     /// Kept while its report is written: reported, the note is gone from here at once.
     @State private var reported: NoteItem?
     @State private var spotShown: SharedSpot?
@@ -228,7 +235,7 @@ struct NotePage: View {
             .accessibilityHint("Shows the place on the map")
             .accessibilityIdentifier("note-place")
             if note.isMine, note.state != .thanked {
-                Label("Waiting", systemImage: "envelope").type(.sub).accessibilityIdentifier("note-waiting")
+                Label(note.isWaiting ? "Not sent yet" : "Waiting there", systemImage: note.isWaiting ? "clock" : "envelope").type(.sub).accessibilityIdentifier("note-waiting")
             } else if note.state == .opening {
                 Label("Its words are on their way", systemImage: "clock").type(.sub).accessibilityIdentifier("note-opening")
             }
@@ -253,13 +260,22 @@ struct NotePage: View {
                 .accessibilityIdentifier("note-thanked")
         } else if note.state == .opened, isOpen(note) {
             WideButton("Say thanks") {
-                thanks += 1
-                Task { await app.social.thank(for: id) }
+                Task { if await app.social.writerSeesVisit(opening: note) { thank() } else { isAsking = true } }
             }
             .fades()
-            .accessibilityHint("\(note.person.firstName) then knows that you read it")
+            .accessibilityHint("Two hours from now \(note.person.firstName) learns that you read it, and so that you were here")
             .accessibilityIdentifier("note-thank")
+            .confirmationDialog("Say thanks?", isPresented: $isAsking, titleVisibility: .visible) {
+                Button("Say thanks") { thank() }
+            } message: {
+                Text("\(note.person.firstName) doesn’t see your visit here. Your thanks would tell them that you came.")
+            }
         }
+    }
+
+    private func thank() {
+        thanks += 1
+        Task { await app.social.thank(for: id) }
     }
 
     private func menu(_ note: NoteItem) -> some View {

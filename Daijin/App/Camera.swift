@@ -3,8 +3,8 @@ import DaijinCore
 import ImageIO
 import UIKit
 
-/// One photo as the camera handed it over. It lives in memory until the user
-/// keeps it: nothing is written or sent before that.
+/// One photo as the camera handed it over. Until the user keeps it, it is only
+/// a draft (`CaptureDraft`): no visit has it, and it goes nowhere.
 nonisolated struct CameraShot: Sendable {
     /// The file the camera made, HEIC where the iPhone can.
     var data: Data
@@ -50,10 +50,15 @@ nonisolated enum CameraProblem: Error {
 }
 
 /// What the camera can do right now.
-struct CameraStatus: Equatable {
+nonisolated struct CameraStatus: Equatable, Sendable {
     var lens = Moment.Lens.back
     var hasFlash = false
     var canFlip = false
+    /// As people say it: 1 is the normal lens, 0.5 the wide one.
+    var zoom: CGFloat = 1
+    var zoomRange: ClosedRange<CGFloat> = 1...1
+    /// The steps to choose from. Empty where there is nothing to choose.
+    var zoomSteps: [CGFloat] = []
 }
 
 /// What the viewfinder shows.
@@ -79,6 +84,14 @@ protocol CameraService: AnyObject {
     /// The other lens.
     func flip() async throws -> CameraStatus
     func take(flash: CameraFlash) async throws -> CameraShot
+    /// Goes closer or further away within `CameraStatus.zoomRange`, at once
+    /// under a pinch or gliding after a tap.
+    func zoom(to zoom: CGFloat, isGliding: Bool) async
+    /// Sharp and bright at this point of the lens, from 0 to 1 each way, until
+    /// something else is in front of it.
+    func focus(at point: CGPoint) async
+    /// Called when a running camera stopped by itself and didn't come back.
+    var onBreak: (() -> Void)? { get set }
 }
 
 /// Which camera a launch uses.
@@ -113,7 +126,9 @@ final class ScriptedCamera: CameraService {
     private var index = 0
     private var lens = Moment.Lens.back
     private var stills: [URL: UIImage] = [:]
+    private var zoom: CGFloat = 1
     private(set) var preview: CameraPreview?
+    var onBreak: (() -> Void)?
 
     /// - Parameter first: The picture it starts with, such as "cappuccino".
     init(bundle: Bundle = .main, first: String? = ScriptedCamera.asked) {
@@ -161,8 +176,13 @@ final class ScriptedCamera: CameraService {
 
     func flip() async throws -> CameraStatus {
         lens = lens == .back ? .front : .back
+        zoom = 1
         return status
     }
+
+    func zoom(to zoom: CGFloat, isGliding: Bool) async { self.zoom = zoom }
+
+    func focus(at point: CGPoint) async {}
 
     func take(flash: CameraFlash) async throws -> CameraShot {
         guard let file, let data = try? Data(contentsOf: file) else { throw CameraProblem.failed }
@@ -173,7 +193,10 @@ final class ScriptedCamera: CameraService {
         return shot
     }
 
-    private var status: CameraStatus { CameraStatus(lens: lens, hasFlash: lens == .back, canFlip: true) }
+    private var status: CameraStatus {
+        guard lens == .back else { return CameraStatus(lens: lens, canFlip: true, zoom: zoom, zoomRange: 1...4) }
+        return CameraStatus(lens: lens, hasFlash: true, canFlip: true, zoom: zoom, zoomRange: 0.5...6, zoomSteps: [0.5, 1, 2])
+    }
 
     private nonisolated static func decode(_ url: URL) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
@@ -197,6 +220,7 @@ final class ScriptedCamera: CameraService {
 final class LiveCamera: CameraService {
     private let service = CaptureService()
     private(set) var preview: CameraPreview?
+    var onBreak: (() -> Void)?
 
     func start() async throws -> CameraStatus {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -205,7 +229,9 @@ final class LiveCamera: CameraService {
             guard await AVCaptureDevice.requestAccess(for: .video) else { throw CameraProblem.refused }
         default: throw CameraProblem.refused
         }
-        let status = try await service.start()
+        let status = try await service.start { [weak self] in
+            Task { @MainActor in self?.onBreak?() }
+        }
         preview = .live(service.feed)
         return status
     }
@@ -213,6 +239,12 @@ final class LiveCamera: CameraService {
     func stop() async { await service.stop() }
     func flip() async throws -> CameraStatus { try await service.flip() }
     func take(flash: CameraFlash) async throws -> CameraShot { try await service.take(flash: flash) }
+    func zoom(to zoom: CGFloat, isGliding: Bool) async { await service.zoom(to: zoom, isGliding: isGliding) }
+    func focus(at point: CGPoint) async { await service.focus(at: point) }
+}
+
+nonisolated extension CGFloat {
+    func limited(to range: ClosedRange<CGFloat>) -> CGFloat { Swift.min(Swift.max(self, range.lowerBound), range.upperBound) }
 }
 
 /// Owns the `AVCaptureSession`, in the way of Apple's AVCam sample: an actor
@@ -223,6 +255,14 @@ actor CaptureService {
     private var input: AVCaptureDeviceInput?
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var isConfigured = false
+    /// What the device calls the normal lens. On a camera with a wide lens as
+    /// well, 1 is that one and the normal lens starts at 2.
+    private var normal: CGFloat = 1
+    /// Whether the camera screen wants a picture.
+    private var isWanted = false
+    private var restartedAt: ContinuousClock.Instant?
+    private var onBreak: (@Sendable () -> Void)?
+    private var watchers: [any NSObjectProtocol] = []
     /// Kept until each photo is done: the output doesn't hold on to them.
     private var inFlight: [Int64: PhotoReceiver] = [:]
 
@@ -235,14 +275,33 @@ actor CaptureService {
         feed = CameraFeed(session: session)
     }
 
-    func start() throws -> CameraStatus {
-        if !isConfigured { try configure() }
+    /// - Parameter onBreak: The camera stopped by itself and didn't come back.
+    func start(onBreak: @escaping @Sendable () -> Void) throws -> CameraStatus {
+        self.onBreak = onBreak
+        isWanted = true
+        if !isConfigured {
+            try configure()
+            // Only now: taking up a format puts the zoom back.
+            showNormalLens()
+        }
         if !session.isRunning { session.startRunning() }
         guard session.isRunning else { throw CameraProblem.unavailable }
         return status
     }
 
+    /// iOS ended the session, such as when its media service started over. One
+    /// that ends again right away is broken.
+    private func restart() {
+        guard isWanted else { return }
+        let now = ContinuousClock.now
+        let isAgain = restartedAt.map { now - $0 < .seconds(5) } ?? false
+        restartedAt = now
+        if !isAgain, !session.isRunning { session.startRunning() }
+        if isAgain || !session.isRunning { onBreak?() }
+    }
+
     func stop() {
+        isWanted = false
         if session.isRunning { session.stopRunning() }
     }
 
@@ -259,7 +318,57 @@ actor CaptureService {
             session.addInput(current)
         }
         session.commitConfiguration()
+        showNormalLens()
         return status
+    }
+
+    // MARK: - Zoom and focus
+
+    func zoom(to zoom: CGFloat, isGliding: Bool) {
+        guard let device = input?.device, (try? device.lockForConfiguration()) != nil else { return }
+        defer { device.unlockForConfiguration() }
+        let factor = zoom.limited(to: zoomRange(of: device)) * normal
+        if isGliding {
+            device.ramp(toVideoZoomFactor: factor, withRate: 8)
+        } else {
+            if device.isRampingVideoZoom { device.cancelVideoZoomRamp() }
+            device.videoZoomFactor = factor
+        }
+    }
+
+    func focus(at point: CGPoint) {
+        aim(at: point, focus: .autoFocus, exposure: .autoExpose, isHeld: true)
+    }
+
+    /// Something else is in front of the camera: it looks after itself again.
+    private func focusByItself() {
+        aim(at: CGPoint(x: 0.5, y: 0.5), focus: .continuousAutoFocus, exposure: .continuousAutoExposure, isHeld: false)
+    }
+
+    private func aim(at point: CGPoint, focus: AVCaptureDevice.FocusMode, exposure: AVCaptureDevice.ExposureMode, isHeld: Bool) {
+        guard let device = input?.device, (try? device.lockForConfiguration()) != nil else { return }
+        defer { device.unlockForConfiguration() }
+        if device.isFocusPointOfInterestSupported, device.isFocusModeSupported(focus) {
+            device.focusPointOfInterest = point
+            device.focusMode = focus
+        }
+        if device.isExposurePointOfInterestSupported, device.isExposureModeSupported(exposure) {
+            device.exposurePointOfInterest = point
+            device.exposureMode = exposure
+        }
+        device.isSubjectAreaChangeMonitoringEnabled = isHeld
+    }
+
+    private func showNormalLens() {
+        guard let device = input?.device else { return }
+        normal = device.virtualDeviceSwitchOverVideoZoomFactors.first.map { CGFloat(truncating: $0) } ?? 1
+        zoom(to: 1, isGliding: false)
+        focusByItself()
+    }
+
+    private func zoomRange(of device: AVCaptureDevice) -> ClosedRange<CGFloat> {
+        let least = device.minAvailableVideoZoomFactor / normal
+        return least...max(least, min(device.maxAvailableVideoZoomFactor / normal, 6))
     }
 
     func take(flash: CameraFlash) async throws -> CameraShot {
@@ -304,7 +413,21 @@ actor CaptureService {
         session.addInput(first)
         session.addOutput(output)
         use(first)
+        watch()
         isConfigured = true
+    }
+
+    private func watch() {
+        guard watchers.isEmpty else { return }
+        let center = NotificationCenter.default
+        watchers = [
+            center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) { [weak self] _ in
+                Task { await self?.restart() }
+            },
+            center.addObserver(forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
+                Task { await self?.focusByItself() }
+            },
+        ]
     }
 
     /// What depends on the lens: how fast and how good the output may be, and
@@ -322,11 +445,16 @@ actor CaptureService {
     }
 
     private var status: CameraStatus {
-        CameraStatus(
+        var status = CameraStatus(
             lens: input?.device.position == .front ? .front : .back,
             hasFlash: input?.device.isFlashAvailable ?? false,
             canFlip: Self.device(at: .back) != nil && Self.device(at: .front) != nil
         )
+        guard let device = input?.device else { return status }
+        status.zoom = device.videoZoomFactor / normal
+        status.zoomRange = zoomRange(of: device)
+        if status.lens == .back { status.zoomSteps = [0.5, 1, 2].filter(status.zoomRange.contains) }
+        return status
     }
 
     /// The back camera that switches lenses by itself for something close, such

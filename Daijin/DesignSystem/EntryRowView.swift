@@ -7,6 +7,8 @@ import SwiftUI
 struct PaymentLine: View {
     /// `nil` where something else leads the row, such as a checkmark.
     var symbol: String?
+    /// The color of its category, on the icon alone.
+    var tint: Tint?
     var name: String
     var day: Date?
     /// The time instead of the day, on a page about one day.
@@ -33,7 +35,9 @@ struct PaymentLine: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
         layout {
-            if let symbol { IconSlot(symbol) }
+            if let symbol {
+                if let tint { IconSlot(symbol, tint: tint) } else { IconSlot(symbol) }
+            }
             title {
                 Text(name).lineLimit(2)
                 if let day {
@@ -72,8 +76,10 @@ struct EntryRowView: View {
     var hasCaption = false
 
     var body: some View {
+        let icon = CategoryIcon(row: row)
         PaymentLine(
-            symbol: showsIcon ? CategoryIcon(row: row).symbol : nil,
+            symbol: showsIcon ? icon.symbol : nil,
+            tint: icon.tint,
             name: row.entry.merchantName,
             // A statement alone knows no time.
             day: showsDate || showsTime && row.sources != [.statement] ? row.entry.occurredAt : nil,
@@ -98,7 +104,7 @@ struct EntryRowView: View {
     private var spokenDetail: String {
         let place = switch row.entry.kind {
         case .unresolved: "Spending or transfer?"
-        case .ownTransfer: "Own transfer"
+        case .ownTransfer: "Between my accounts"
         case .cardRepayment: "Card bill"
         case .income: "Money in"
         case .purchase, .fee, .refund: row.category?.name ?? "No category yet"
@@ -123,7 +129,7 @@ extension EntryRow {
         switch entry.lifecycle {
         case .failed: "Failed, not counted"
         case .scheduled: "Upcoming"
-        case .provisional: "Awaiting"
+        case .provisional: "Not counted yet"
         case .confirmed, .posted:
             switch entry.kind {
             case .refund: "Refund"

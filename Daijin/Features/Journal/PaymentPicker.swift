@@ -12,6 +12,7 @@ struct PaymentPicker: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var candidates: [VisitCandidate]?
+    @State private var hasFailed = false
     @State private var isSaving = false
 
     var body: some View {
@@ -38,6 +39,7 @@ struct PaymentPicker: View {
                         .accessibilityIdentifier("payment-empty")
                 }
             }
+            .showsFailure($hasFailed, isBlank: candidates == nil) { await load() }
             .navigationTitle("Payment")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -59,7 +61,7 @@ struct PaymentPicker: View {
             // Newest first, like every list of payments.
             candidates = try await JournalKeeper.paymentsThatMayBelong(to: visitID, journal: journal, ledger: ledger).reversed()
         } catch {
-            app.problem = "The payments couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("The payments", isBlank: candidates == nil)
         }
     }
 

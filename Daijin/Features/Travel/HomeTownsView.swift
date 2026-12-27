@@ -6,6 +6,7 @@ import SwiftUI
 struct HomeTownsView: View {
     @Environment(AppModel.self) private var app
     @State private var travels: Travels?
+    @State private var hasFailed = false
     @State private var text = ""
 
     private var typed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -41,6 +42,7 @@ struct HomeTownsView: View {
                 }
             }
         }
+        .showsFailure($hasFailed, isBlank: travels == nil) { await load() }
         .navigationTitle("Home towns")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Town")
@@ -81,7 +83,7 @@ struct HomeTownsView: View {
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "Your towns couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("Your towns", isBlank: travels == nil)
         }
     }
 }

@@ -17,6 +17,14 @@ extension Visit.Audience {
         case .onlyMe: "lock"
         }
     }
+
+    fileprivate var tint: Tint {
+        switch self {
+        case .friends: .sea
+        case .closeFriends: .rose
+        case .onlyMe: .stone
+        }
+    }
 }
 
 /// Who sees a visit, as one row: a tap offers the three.
@@ -48,6 +56,39 @@ struct AudienceMenu: View {
             .contentShape(.rect)
         }
         .buttonStyle(PressableStyle())
+        .sensoryFeedback(Haptic.selection, trigger: audience)
+        .accessibilityLabel("Who sees it")
+        .accessibilityValue(audience.name)
+        .accessibilityIdentifier("visit-audience")
+    }
+}
+
+/// The same as a small button under a visit's headline: only its symbol and the name.
+struct AudienceChip: View {
+    @Binding var audience: Visit.Audience
+
+    var body: some View {
+        Menu {
+            Picker("Who sees it", selection: $audience) {
+                ForEach(Visit.Audience.allCases, id: \.self) { choice in
+                    Label(choice.name, systemImage: choice.symbol).tag(choice)
+                }
+            }
+        } label: {
+            HStack(spacing: Space.half) {
+                Image(systemName: audience.symbol).swapsSymbol(audience)
+                Text(audience.name)
+                Image(systemName: "chevron.down").font(TextRole.stamp.font)
+            }
+            .font(TextRole.sub.font)
+            .foregroundStyle(audience.tint.color)
+            .padding(.horizontal, Space.row)
+            .frame(minHeight: 34)
+            .background(audience.tint.soft, in: .capsule)
+            .frame(minHeight: Row.target)
+            .contentShape(.rect)
+        }
+        .buttonStyle(ChipStyle())
         .sensoryFeedback(Haptic.selection, trigger: audience)
         .accessibilityLabel("Who sees it")
         .accessibilityValue(audience.name)

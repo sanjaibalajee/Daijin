@@ -24,7 +24,7 @@ struct PawButton: View {
                 .type(.title)
                 .fontWeight(.regular)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                .foregroundStyle(isOn ? Color.primary : Color.secondaryInk)
+                .foregroundStyle(isOn ? Color.persimmon : Color.secondaryInk)
                 .contentTransition(.opacity)
                 .rotationEffect(.degrees(isOn ? -10 : 0))
                 .scaleEffect(isOn ? 1.06 : 1)
@@ -43,6 +43,7 @@ struct PawButton: View {
                         SpringKeyframe(0, duration: 0.4, spring: Motion.landing)
                     }
                 }
+                .overlay { if given > 0, !reduceMotion { PawBurst().id(given) } }
                 .frame(minWidth: Row.target, minHeight: Row.target)
                 .contentShape(.rect)
         }
@@ -53,5 +54,30 @@ struct PawButton: View {
         .accessibilityValue(isOn ? "Given" : "Not given")
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityIdentifier("paw")
+    }
+}
+
+/// A few small paws that jump off the one just given, once.
+private struct PawBurst: View {
+    @State private var isAway = false
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<5, id: \.self) { index in
+                let angle = Angle.degrees(Double(index) * 36 - 162)
+                let reach = isAway ? 30.0 : 10.0
+                Image(systemName: "pawprint.fill")
+                    .font(TextRole.stamp.font)
+                    .foregroundStyle(index.isMultiple(of: 2) ? Color.persimmon : Tint.honey.color)
+                    .rotationEffect(angle + .degrees(90))
+                    .scaleEffect(isAway ? 0.5 : 0.8)
+                    .offset(x: cos(angle.radians) * reach, y: sin(angle.radians) * reach)
+            }
+        }
+        .dynamicTypeSize(.large)
+        .opacity(isAway ? 0 : 1)
+        .onAppear { withAnimation(Motion.gentle(Motion.arrive)) { isAway = true } }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

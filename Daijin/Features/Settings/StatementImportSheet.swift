@@ -19,6 +19,7 @@ struct StatementImportSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.statements.close() } }
             }
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 }
@@ -40,7 +41,8 @@ private struct PasswordStep: View {
                 .focused($isFocused)
                 .onSubmit(open)
                 .accessibilityIdentifier("pdf-password")
-            if wasWrong { Text("That password didn’t open the PDF.") }
+            Text(wasWrong ? "That password didn’t open the PDF. Your bank’s email says what it is." : "Your bank’s email says what it is.")
+                .foregroundStyle(Color.secondaryInk)
         }
         .navigationTitle("Locked PDF")
         .bottomAction {
@@ -93,16 +95,18 @@ private struct PreviewStep: View {
         }
         .navigationTitle(readout.layout.title)
         .bottomAction {
-            WideButton(statements.accountID == nil ? (readout.layout.isCard ? "Choose a card" : "Choose an account") : "Import") {
+            WideButton(isReady ? "Import" : readout.layout.isCard ? "Choose a card" : "Choose an account") {
                 Task { await statements.importStatement() }
             }
-            .disabled(statements.accountID == nil || statements.isWorking)
+            .disabled(!isReady || statements.isWorking)
             .accessibilityIdentifier("confirm-import")
         }
         .sheet(item: $adding) { account in
             AccountEditor(account: account, isNew: true) { id in Task { await statements.choose(id) } }
         }
     }
+
+    private var isReady: Bool { statements.accountID != nil || statements.newAccount != nil }
 
     private var accountMenu: some View {
         Menu {
@@ -113,15 +117,13 @@ private struct PreviewStep: View {
             }
             .pickerStyle(.inline)
             Button("New account", systemImage: "plus") {
-                adding = Account(
-                    name: "", kind: readout.layout.isCard ? .creditCard : .bank, issuer: readout.layout.issuer,
-                    lastFour: readout.digits, createdAt: .now
-                )
+                adding = .named(by: readout.namedBy)
             }
         } label: {
             FigureRow(
                 name: readout.layout.isCard ? "Card" : "Account",
-                figure: model.accounts.first { $0.id == statements.accountID }?.fullName ?? "Choose",
+                figure: model.accounts.first { $0.id == statements.accountID }?.fullName
+                    ?? statements.newAccount.map { "\($0.fullName), new" } ?? "Choose",
                 symbol: "chevron.up.chevron.down"
             )
         }

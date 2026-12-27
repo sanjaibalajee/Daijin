@@ -8,20 +8,28 @@ enum JournalRoute: Hashable {
     case lost
     /// With these words typed already, or none.
     case search(String)
-    /// Everywhere the user has been.
-    case cities
     case trip(Trip.ID)
+    /// What was deleted in the last thirty days.
+    case deleted
 }
 
-/// A month of visits, newest first, as a feed of photos or a grid of them.
-/// The heading steps through earlier months and opens the month's recap.
+/// A month of visits, newest first, as a feed of photos or a grid of them. It
+/// opens on the newest month with something in it. The heading steps through the
+/// others, and under it lies what there is to look back on.
 struct JournalView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// A moment in the month shown. `nil` is the ledger's own now, so the
-    /// Journal follows it into a new month.
+    /// A moment in the month shown. `nil` is the newest month, so the Journal
+    /// follows the user into the next one.
     @State private var anchor: Date?
+    /// The last step went to an earlier month: which side the page turns from.
+    @State private var isGoingBack = true
+    @State private var hasFailed = false
+    @State private var hasDeleted = false
+    @State private var isProfileOpen = false
     @State private var month: JournalMonth?
+    /// What the visits say of the month, for the cat at its end.
+    @State private var mood: MonthMood?
     @State private var layout = JournalLayout.remembered
     @State private var path: [JournalRoute] = []
     @State private var viewing: PhotoViewing?
@@ -41,20 +49,23 @@ struct JournalView: View {
     private struct LoadKey: Equatable {
         var journal: Int
         var ledger: Int
-        var period: SpendingPeriod
+        var anchor: Date?
+        var isMoneyOn: Bool
     }
-
-    /// The sample lives in its own time, so "this month" is the ledger's.
-    private var period: SpendingPeriod { SpendingPeriod(.month, containing: anchor ?? model.now, calendar: model.calendar) }
-    private var isCurrent: Bool { period.contains(model.now) }
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
                     heading
-                    // Another month, or the other layout, comes in softly in its place.
-                    if let month { content(month).fadesIn(on: Shown(period: month.period, layout: layout)) }
+                    if let month {
+                        covers(month)
+                        LazyVStack(alignment: .leading, spacing: 0) { content(month) }
+                            .contentShape(.rect)
+                            // As in Money: a swipe to the right is back in time.
+                            .gesture(SidewaysPan(ended: step))
+                            .turnsPage(on: Shown(period: month.period, layout: layout), isBack: isGoingBack)
+                    }
                 }
                 .padding(.horizontal, Space.page)
                 .padding(.top, Space.small)
@@ -68,24 +79,8 @@ struct JournalView: View {
             #if DEBUG
             .defaultScrollAnchor(JournalDebug.startsAtEnd ? .bottom : .top)
             #endif
-            .overlay {
-                if let month, month.isEmpty {
-                    VStack(spacing: Space.medium) {
-                        Group {
-                            if month.isJournalEmpty { CatNote("No visits yet", .cameraFirst, width: 220) } else { CatNote("No visits this month", .napping) }
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("journal-empty")
-                        if month.isJournalEmpty {
-                            Button("Take a photo") { model.startCapture() }
-                                .buttonStyle(.quietCapsule)
-                                .accessibilityIdentifier("journal-capture")
-                        }
-                    }
-                }
-            }
-            // As in Money: a swipe to the right is back in time.
-            .gesture(SidewaysPan(ended: step))
+            .overlay { if let month, month.isEmpty { nothing(month) } }
+            .showsFailure($hasFailed, isBlank: month == nil) { await load() }
             .navigationTitle("Journal")
             .navigationBarTitleDisplayMode(.inline)
             // The month is the heading.
@@ -97,11 +92,11 @@ struct JournalView: View {
                 case .visit(let id): VisitPage(visitID: id)
                 case .lost: LostPhotosView()
                 case .search(let words): JournalSearchView(words) { path.append(.visit($0)) }
-                case .cities: CitiesView()
                 case .trip(let id): TripView(id: id)
+                case .deleted: RecentlyDeletedView()
                 }
             }
-            .task(id: LoadKey(journal: model.journalRevision, ledger: model.revision, period: period)) { await load() }
+            .task(id: LoadKey(journal: model.journalRevision, ledger: model.revision, anchor: anchor, isMoneyOn: model.isMoneyOn)) { await load() }
         }
         .onChange(of: model.visitToShow, initial: true) { _, asked in
             guard let asked else { return }
@@ -127,15 +122,18 @@ struct JournalView: View {
                 Task { await model.place(item.payment, at: place) }
             }
         }
+        .sheet(isPresented: $isProfileOpen) { ProfileView(city: model.chosenCity ?? .chennai, town: model.chosenTown) }
         .visitUndoBar(isInFront: model.tab == .journal)
-        .sensoryFeedback(Haptic.selection, trigger: period)
+        // A payment put aside is a change of the ledger, with the ledger's Undo.
+        .ledgerBottomBar()
+        .sensoryFeedback(Haptic.selection, trigger: month?.period) { old, _ in old != nil }
         .sensoryFeedback(Haptic.selection, trigger: layout)
     }
 
     // MARK: - Heading
 
     /// What is on screen. It changes with the rows, never ahead of them.
-    private var shown: SpendingPeriod { month?.period ?? period }
+    private var shown: SpendingPeriod { month?.period ?? SpendingPeriod(.month, containing: anchor ?? model.clock, calendar: model.calendar) }
 
     private var heading: some View {
         let row = typeSize.isAccessibilitySize
@@ -143,14 +141,7 @@ struct JournalView: View {
             : AnyLayout(HStackLayout(alignment: .center, spacing: Space.small))
         return VStack(alignment: .leading, spacing: 0) {
             row {
-                Text(shown.title)
-                    .type(.display)
-                    .shrinksToFit(.display)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
-                    .onTapGesture { openRecap() }
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("journal-month")
+                name.frame(maxWidth: .infinity, alignment: .leading)
                 if canStep { steps }
             }
             // Side by side while they fit, so the first photo stays high on the page.
@@ -158,14 +149,51 @@ struct JournalView: View {
         }
     }
 
-    /// The month's counts, and what there is besides the month.
+    /// The month's name, which offers every month with something in it.
+    @ViewBuilder
+    private var name: some View {
+        if let months = month?.months, months.count > 1 {
+            Menu {
+                Picker("Month", selection: Binding { shown.interval.start } set: { show($0) }) {
+                    ForEach(months, id: \.start) { Text(title($0)).tag($0.start) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: Space.small) {
+                    Text(shown.title).type(.display).shrinksToFit(.display)
+                    Image(systemName: "chevron.down").font(TextRole.stamp.font).foregroundStyle(Color.secondaryInk)
+                }
+                .frame(minHeight: Row.target, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(shown.title)
+            .accessibilityHint("Offers other months")
+            .accessibilityAddTraits([.isHeader, .isButton])
+            .accessibilityIdentifier("journal-month")
+        } else {
+            Text(shown.title)
+                .type(.display)
+                .shrinksToFit(.display)
+                .frame(minHeight: Row.target, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("journal-month")
+        }
+    }
+
+    private func title(_ month: DateInterval) -> String {
+        SpendingPeriod(.month, containing: month.start, calendar: model.calendar).title
+    }
+
+    /// The month's counts, and photos that still look for their place.
     @ViewBuilder
     private var lines: some View {
         if let month {
             if !month.rows.isEmpty {
                 Button { openRecap() } label: {
                     HStack(spacing: Space.half) {
-                        Facts(month.counts)
+                        Facts(month.counts(showsAmounts: model.showsAmountsOutsideMoney))
                         Image(systemName: "chevron.right").font(TextRole.stamp.font).accessibilityHidden(true)
                     }
                     .type(.sub)
@@ -176,55 +204,102 @@ struct JournalView: View {
                 .accessibilityHint("Opens the month’s recap")
                 .accessibilityIdentifier("journal-recap")
             }
-            ForEach(month.trips) { trip in
-                line(trip.words) { path.append(.trip(trip.id)) }
-                    .accessibilityHint("Opens the trip")
-                    .accessibilityIdentifier("journal-trip")
-            }
-            if month.period.contains(model.now) {
-                if let sheet = month.week {
-                    line("Your week, \(sheet.items.count) photos") { week = WeekRequest(sheet: sheet) }
-                        .accessibilityHint("Opens the week’s photos on one sheet")
-                        .accessibilityIdentifier("journal-week")
+            if month.later == nil, !month.lost.isEmpty {
+                Button { path.append(.lost) } label: {
+                    HStack(spacing: Space.half) {
+                        Text(month.lost.count == 1 ? "1 photo without a place" : "\(month.lost.count) photos without a place")
+                            .monospacedDigit()
+                            .multilineTextAlignment(.leading)
+                        Image(systemName: "chevron.right").font(TextRole.stamp.font).accessibilityHidden(true)
+                    }
+                    .type(.sub)
+                    .frame(minHeight: Row.target, alignment: .leading)
+                    .contentShape(.rect)
                 }
-                if let year = month.offeredYear {
-                    line("Your \(year.start.formatted(.dateTime.year()))") { openYear(year.start) }
-                        .accessibilityHint("Opens the year’s recap")
-                        .accessibilityIdentifier("journal-year")
-                }
-                if !month.lost.isEmpty {
-                    line(month.lost.count == 1 ? "1 photo without a place" : "\(month.lost.count) photos without a place") { path.append(.lost) }
-                        .accessibilityIdentifier("journal-lost")
-                }
+                .buttonStyle(PressableStyle())
+                .accessibilityIdentifier("journal-lost")
+                .fades()
             }
         }
     }
 
-    /// Something about more than this month, as quiet as its counts.
-    private func line(_ words: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: Space.half) {
-                Text(words).monospacedDigit().multilineTextAlignment(.leading)
-                Image(systemName: "chevron.right").font(TextRole.stamp.font).accessibilityHidden(true)
-            }
-            .type(.sub)
-            .frame(minHeight: Row.target, alignment: .leading)
-            .contentShape(.rect)
-        }
-        .buttonStyle(PressableStyle())
-        .fades()
+    /// Something to look back on, as a print under the heading.
+    private struct Cover: Identifiable {
+        var id: String
+        var title: String
+        var detail: String
+        var moment: Moment?
+        var stamp: StampArt?
+        var hint: String
+        var open: () -> Void
     }
 
-    /// Nothing to step through in a journal nobody has written in yet.
-    private var canStep: Bool { !isCurrent || month?.hasEarlier == true }
+    private func covers(of month: JournalMonth) -> [Cover] {
+        var all: [Cover] = []
+        // The week and the year belong to now, not to an earlier month.
+        if month.later == nil, let sheet = month.week {
+            all.append(Cover(
+                id: "journal-week", title: WeekSheet.offered(on: model.clock, calendar: model.calendar) == nil ? "Last week" : "Your week", detail: TravelWords.photos(sheet.items.count), moment: sheet.items.last?.moment,
+                hint: "Opens the week’s photos on one sheet"
+            ) { week = WeekRequest(sheet: sheet) })
+        }
+        for trip in month.trips {
+            all.append(Cover(
+                id: "journal-trip", title: trip.name, detail: trip.detail, moment: trip.moment, stamp: trip.town.map { StampArt($0) }, hint: "Opens the trip"
+            ) { path.append(.trip(trip.id)) })
+        }
+        if month.photoRows.count > 2 {
+            all.append(Cover(
+                id: "journal-recap-print", title: month.period.title, detail: "Recap", moment: month.photoRows.last?.visit.moment, hint: "Opens the month’s recap"
+            ) { openRecap() })
+        }
+        if month.later == nil, let year = month.offeredYear {
+            all.append(Cover(
+                id: "journal-year", title: "Your \(year.start.formatted(.dateTime.year()))", detail: "Recap", moment: year.moment, hint: "Opens the year’s recap"
+            ) { openYear(year.start) })
+        }
+        return all
+    }
+
+    @ViewBuilder
+    private func covers(_ month: JournalMonth) -> some View {
+        let all = covers(of: month)
+        if !all.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: Space.medium) {
+                    ForEach(Array(all.enumerated()), id: \.offset) { index, cover in
+                        Button(action: cover.open) {
+                            PaperPrint(title: cover.title, detail: cover.detail, moment: cover.moment, stamp: cover.stamp, index: index)
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(cover.title), \(cover.detail)")
+                        .accessibilityHint(cover.hint)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier(cover.id)
+                    }
+                }
+                .padding(.vertical, Space.small)
+            }
+            .scrollIndicators(.hidden)
+            .scrollClipDisabled()
+            .contentMargins(.horizontal, Space.page, for: .scrollContent)
+            // Runs from edge to edge of a page that has margins.
+            .padding(.horizontal, -Space.page)
+            .padding(.bottom, Space.medium)
+        }
+    }
+
+    /// Nothing to step through with one month.
+    private var canStep: Bool { month?.earlier != nil || month?.later != nil }
 
     private var steps: some View {
         HStack(spacing: 0) {
-            Button("Earlier", systemImage: "chevron.left") { show(period.previous(model.calendar)) }
-                .disabled(month?.hasEarlier != true)
+            Button("Earlier", systemImage: "chevron.left") { if let earlier = month?.earlier { show(earlier.start) } }
+                .disabled(month?.earlier == nil)
                 .accessibilityIdentifier("journal-earlier")
-            Button("Later", systemImage: "chevron.right") { show(period.next(model.calendar)) }
-                .disabled(isCurrent)
+            Button("Later", systemImage: "chevron.right") { if let later = month?.later { show(later.start) } }
+                .disabled(month?.later == nil)
                 .accessibilityIdentifier("journal-later")
         }
         .buttonStyle(StepStyle())
@@ -234,9 +309,9 @@ struct JournalView: View {
 
     @ToolbarContentBuilder
     private var tools: some ToolbarContent {
-        if !isCurrent {
+        if let month, month.later != nil, let newest = month.months.first {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("This month") { anchor = nil }
+                Button(newest.contains(model.clock) ? "This month" : title(newest)) { show(newest.start) }
                     .accessibilityIdentifier("journal-now")
             }
         }
@@ -246,33 +321,62 @@ struct JournalView: View {
                     .accessibilityIdentifier("journal-search")
             }
         }
+        ToolbarItem(placement: .topBarLeading) {
+            Button("Profile", systemImage: "person.crop.circle") { isProfileOpen = true }
+                .accessibilityIdentifier("journal-profile")
+        }
         // One button for the rest: how the month is laid out, and looking back.
-        if let month, !month.isJournalEmpty {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    // Without a photo there is no grid to switch to.
-                    if !month.photoRows.isEmpty {
-                        Button(layout == .feed ? "Show as a grid" : "Show as a feed", systemImage: layout == .feed ? "square.grid.3x3" : "rectangle.grid.1x2") {
-                            layout = layout == .feed ? .grid : .feed
-                            JournalLayout.remembered = layout
-                        }
-                        .accessibilityIdentifier("journal-layout")
-                    }
-                    Button("Cities and trips", systemImage: "suitcase") { path.append(.cities) }
-                        .accessibilityIdentifier("journal-cities")
-                    if month.hasYear {
-                        Section {
-                            if !month.rows.isEmpty { Button("\(month.period.title) recap") { openRecap() } }
-                            let start = month.period.interval.start
-                            Button("\(start.formatted(.dateTime.year())) recap") { openYear(start) }
-                                .accessibilityIdentifier("journal-year-recap")
-                        }
-                    }
-                } label: {
-                    Label("More", systemImage: "ellipsis")
+        if let month, !month.isJournalEmpty || hasDeleted {
+            ToolbarItem(placement: .topBarTrailing) { more(month) }
+        }
+    }
+
+    private func more(_ month: JournalMonth) -> some View {
+        Menu {
+            // Without a photo there is no grid to switch to.
+            if !month.photoRows.isEmpty {
+                Button(layout == .feed ? "Show as a grid" : "Show as a feed", systemImage: layout == .feed ? "square.grid.3x3" : "rectangle.grid.1x2") {
+                    layout = layout == .feed ? .grid : .feed
+                    JournalLayout.remembered = layout
                 }
-                .menuOrder(.fixed)
-                .accessibilityIdentifier("journal-more")
+                .accessibilityIdentifier("journal-layout")
+            }
+            if month.hasYear {
+                Section {
+                    if let sheet = month.week { Button("Last week") { week = WeekRequest(sheet: sheet) } }
+                    if !month.rows.isEmpty { Button("\(month.period.title) recap") { openRecap() } }
+                    let start = month.period.interval.start
+                    Button("\(start.formatted(.dateTime.year())) recap") { openYear(start) }
+                        .accessibilityIdentifier("journal-year-recap")
+                }
+            }
+            if hasDeleted {
+                Button("Recently deleted", systemImage: "trash") { path.append(.deleted) }
+                    .accessibilityIdentifier("journal-deleted")
+            }
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("journal-more")
+    }
+
+    // MARK: - Nothing here
+
+    private func nothing(_ month: JournalMonth) -> some View {
+        VStack(spacing: Space.medium) {
+            Group {
+                if month.isJournalEmpty { CatNote("No visits yet", .cameraFirst, width: 220) } else { CatNote("No visits this month", .napping) }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("journal-empty")
+            if month.isJournalEmpty {
+                Button("Take a photo") { model.startCapture() }
+                    .buttonStyle(.quietCapsule(.persimmon))
+                    .accessibilityIdentifier("journal-capture")
+            } else if let newest = month.months.first {
+                Button("Go to \(title(newest))") { show(newest.start) }
+                    .buttonStyle(.quietCapsule(.persimmon))
             }
         }
     }
@@ -286,12 +390,11 @@ struct JournalView: View {
         case .feed:
             ForEach(Array(month.rows.enumerated()), id: \.element.id) { index, row in
                 VisitCell(row: row, payment: month.payments[row.id], namespace: photos) {
-                    viewing = PhotoViewing(photos: month.viewed, first: row.id)
+                    viewing = PhotoViewing(photos: viewed(month), first: row.id)
                 }
                 .padding(.top, gap(above: index, in: month.rows))
                 .fades()
             }
-            unplaced(month)
         case .grid:
             grid(month)
             let rest = month.rows.filter { $0.visit.moment == nil }
@@ -300,8 +403,17 @@ struct JournalView: View {
                     .padding(.top, index == 0 ? Space.large : gap(above: index, in: rest))
                     .fades()
             }
-            unplaced(month)
         }
+        if !month.unplaced.isEmpty {
+            UnplacedPayments(items: month.unplaced) { placing = $0 }.padding(.top, month.rows.isEmpty ? 0 : Space.small)
+        }
+        // The cat has the last word.
+        if let mood, !typeSize.isAccessibilitySize { MonthMoodView(mood: mood).padding(.top, Space.extraLarge * 2) }
+    }
+
+    /// The month's photos as the viewer pages through them, newest first.
+    private func viewed(_ month: JournalMonth) -> [ViewedPhoto] {
+        month.rows.viewed(model.showsAmountsOutsideMoney ? month.payments : [:])
     }
 
     /// A photo keeps its distance. Rows without one stand closer together.
@@ -315,7 +427,7 @@ struct JournalView: View {
 
     /// Three upright photos to a row. What has no photo follows as rows.
     private func grid(_ month: JournalMonth) -> some View {
-        PhotoGrid(photos: month.viewed, viewing: $viewing, namespace: photos) { photo in
+        PhotoGrid(photos: viewed(month), viewing: $viewing, namespace: photos) { photo in
             Button("Open the visit", systemImage: "text.below.photo") { path.append(.visit(photo.id)) }
             if month.rows.contains(where: { $0.id == photo.id && $0.place != nil }) {
                 Button("Share a picture", systemImage: "square.and.arrow.up") { sharing = VisitRef(id: photo.id) }
@@ -324,39 +436,18 @@ struct JournalView: View {
         .padding(.top, Space.small)
     }
 
-    /// Eating-out payments nobody placed yet, after the visits.
-    @ViewBuilder
-    private func unplaced(_ month: JournalMonth) -> some View {
-        if !month.unplaced.isEmpty {
-            Text("No place yet")
-                .fontWeight(.semibold)
-                .padding(.bottom, Space.half)
-                .frame(minHeight: Row.height + Space.small, alignment: .bottomLeading)
-                .padding(.top, month.rows.isEmpty ? 0 : Space.small)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(month.unplaced) { item in
-                Button { placing = item } label: { UnplacedRow(item: item) }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityIdentifier("unplaced")
-                    .fades()
-            }
-        }
-    }
-
     // MARK: - Doing
 
-    private func show(_ next: SpendingPeriod) {
-        anchor = next.contains(model.now) ? nil : next.interval.start
+    /// The month with this day in it. The newest is followed, not held on to.
+    private func show(_ date: Date) {
+        isGoingBack = date < shown.interval.start
+        anchor = month?.months.first?.start == date ? nil : date
     }
 
     /// A swipe goes where the arrows do, and nowhere they can't.
     private func step(_ distance: CGFloat) {
-        guard abs(distance) > 60 else { return }
-        if distance > 0 {
-            if month?.hasEarlier == true { show(period.previous(model.calendar)) }
-        } else if !isCurrent {
-            show(period.next(model.calendar))
-        }
+        guard abs(distance) > 60, let next = distance > 0 ? month?.earlier : month?.later else { return }
+        show(next.start)
     }
 
     private func openYear(_ date: Date) { recap = RecapRequest(span: .year, date: date) }
@@ -372,32 +463,48 @@ struct JournalView: View {
         #if DEBUG
         // Asked for an earlier month: go there before anything shows.
         if !JournalDebug.isSpent, JournalDebug.monthsBack > 0, anchor == nil,
-           let earlier = model.calendar.date(byAdding: .month, value: -JournalDebug.monthsBack, to: model.now) {
+           let earlier = model.calendar.date(byAdding: .month, value: -JournalDebug.monthsBack, to: model.clock) {
             anchor = SpendingPeriod(.month, containing: earlier, calendar: model.calendar).interval.start
             return
         }
         #endif
         do {
-            let loaded = try await JournalMonth.load(
-                period, journal: journal, ledger: ledger, travels: try await model.travels(), now: model.now, calendar: model.calendar
+            let now = model.clock, calendar = model.calendar
+            let records = try await journal.records()
+            // Without Money nothing asks where a payment was.
+            let unlinked = try await model.isMoneyOn ? ledger.unlinkedEatingOutPayments() : []
+            let months = records.months(alongside: unlinked.map(\.occurredAt), calendar: calendar)
+            let reading = JournalMonth.Reading(
+                records: records, travels: try await model.travels(records: records), unlinked: unlinked, months: months
             )
+            let period = SpendingPeriod(.month, containing: anchor ?? months.first?.start ?? now, calendar: calendar)
+            let loaded = try await JournalMonth.load(period, from: reading, journal: journal, ledger: ledger, now: now, calendar: calendar)
+            let deleted = try await !journal.recentlyDeletedVisits(now: now).isEmpty
             guard !Task.isCancelled, journal.kind == model.ledger else { return }
+            hasDeleted = deleted
             // In the month on screen a deleted visit goes and a placed payment
             // moves up. Another month comes in as a whole.
             let isSame = month?.period == loaded.period
-            withAnimation(isSame ? Motion.gentle(Motion.move) : nil) { month = loaded }
+            withAnimation(isSame ? Motion.gentle(Motion.move) : nil) {
+                month = loaded
+                mood = MonthMood(loaded.rows, isAway: !loaded.trips.isEmpty)
+            }
             #if DEBUG
             applyDebug(loaded)
             #endif
             guard !loaded.rows.isEmpty else { return }
-            let recap = try? await RecapMonth.load(containing: loaded.period.interval.start, journal: journal, ledger: ledger, catalogue: model.catalogue, calendar: model.calendar)
+            // Stepping on through the months, nobody asks for these recaps.
+            try await Task.sleep(for: .milliseconds(500))
+            let recap = try? await RecapMonth.load(
+                containing: loaded.period.interval.start, journal: journal, ledger: ledger, catalogue: model.catalogue, calendar: calendar, records: records
+            )
             // Another ledger's month is never kept for this one.
             guard !Task.isCancelled, journal.kind == model.ledger else { return }
             ahead = recap
         } catch is CancellationError {
             return
         } catch {
-            model.problem = "The journal couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = model.couldNotLoad("The journal", isBlank: month == nil)
         }
     }
 
@@ -412,10 +519,11 @@ struct JournalView: View {
         switch JournalDebug.sheet {
         case "recap": openRecap()
         case "year": openYear(month.period.interval.start)
-        case "photo": if let first = month.viewed.first { viewing = PhotoViewing(photos: month.viewed, first: first.id) }
+        case "photo": if let first = viewed(month).first { viewing = PhotoViewing(photos: viewed(month), first: first.id) }
         case "unplaced": placing = month.unplaced.first
+        case "deleted": path = [.deleted]
         case "search": path = [.search(JournalDebug.search ?? "")]
-        case "week", "weekpicture": Task { week = await WeekRequest.debug(journal: model.journal, now: model.now) }
+        case "week", "weekpicture": Task { week = await WeekRequest.debug(journal: model.journal, now: model.clock) }
         default: break
         }
     }

@@ -1,41 +1,53 @@
 import DaijinCore
 import SwiftUI
 
-/// The first launch: what this is, then a city and a few places to put on the
-/// map, so that it opens on something of the user's own.
+/// The first launch: what this is, then a town, a few places in it and the
+/// reminder, so that the map opens on something of the user's own. Every page
+/// has one plain way on.
 struct GetStartedView: View {
     @Environment(AppModel.self) private var model
-    @State private var path: [Step] = []
+    @State private var start = FirstStart()
     @State private var isWorking = false
     @State private var isPickingBackup = false
 
-    private enum Step: Hashable { case places }
-
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $start.path) {
             welcome
                 .toolbarVisibility(.hidden, for: .navigationBar)
-                .navigationDestination(for: Step.self) { _ in FirstPlaces() }
+                .navigationDestination(for: FirstStart.Step.self) { step in
+                    switch step {
+                    case .town: StartTown(start: start)
+                    case .places: StartPlaces(start: start)
+                    case .reminder: StartReminder(start: start)
+                    }
+                }
         }
-        #if DEBUG
-        .onAppear { if StartDebug.screen != nil, path.isEmpty { path = [.places] } }
-        #endif
+        .onAppear { if model.skipsWelcome, start.path.isEmpty { start.path = [.town] } }
+        // Read while the first page is looked at, so the next ones stand whole.
+        .task {
+            await model.loadAtlas()
+            await model.loadCatalogue()
+            #if DEBUG
+            StartDebug.apply(to: start, in: model)
+            #endif
+        }
     }
 
     private var welcome: some View {
         CenteredPage {
             VStack(spacing: Space.large) {
-                CatView(pose: .welcome).frame(maxWidth: 320)
+                Loop()
                 Text("A map of where you eat")
                     .type(.display)
                     .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
             }
             .padding(Space.page)
         }
         .pageGround()
         .bottomAction {
             VStack(spacing: Space.small) {
-                WideButton("Start") { path = [.places] }
+                WideButton("Start") { start.path = [.town] }
                     .accessibilityIdentifier("start-personal")
                 QuietButton("Try with sample data") {
                     isWorking = true
@@ -45,7 +57,7 @@ struct GetStartedView: View {
                     }
                 }
                 .accessibilityIdentifier("start-demo")
-                QuietButton("Bring back a backup") { isPickingBackup = true }
+                QuietButton("Restore a backup") { isPickingBackup = true }
                     .accessibilityIdentifier("start-restore")
             }
             .disabled(isWorking)
@@ -59,160 +71,108 @@ struct GetStartedView: View {
     }
 }
 
-/// A town, and in the two cities with a list their best known places to tick. Ticked ones are "Want to go" and
-/// never a visit: only a photo or a payment makes one of those.
-private struct FirstPlaces: View {
-    @Environment(AppModel.self) private var model
-    @State private var town = City.chennai.town
-    @State private var isPickingTown = false
-    @State private var chosen: [SeedPlace] = []
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var isWorking = false
+/// What Daijin does, over and over: the cat pays, takes a photo, and there is a
+/// pin. The words for it stand below, and the ones it is at are the dark ones.
+private struct Loop: View {
+    @State private var step = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let shown = 14
+    private static let steps: [(art: CatArt, words: String)] = [(.wallet, "Pay,"), (.camera, "take a photo,"), (.pin, "it’s on your map")]
+
+    private var stands: Bool { reduceMotion || !UIView.areAnimationsEnabled }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Space.medium) {
-                if !typeSize.isAccessibilitySize {
-                    CatView(pose: CatArt(in: town.id))
-                        .id(town.id)
-                        .transition(.opacity)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 128)
-                        .motion(Motion.move, value: town.id)
-                }
-                Text(places.isEmpty ? "Your map starts in \(town.name)" : "Pick places you want to try")
-                    .type(.display)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                // Neither is chosen while it is another town.
-                Picker("City", selection: Binding<City?> { town.city } set: { if let city = $0 { town = city.town } }) {
-                    ForEach(City.allCases) { Text($0.name).tag(City?.some($0)) }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("start-city")
-                Button { isPickingTown = true } label: {
-                    if town.city == nil { ChoiceRow(name: town.name, isChosen: true).contentShape(.rect) } else { ActionRow(symbol: "magnifyingglass", title: "Another town") }
-                }
-                .buttonStyle(PressableStyle())
-                .accessibilityHint("Finds any town in India")
-                .accessibilityIdentifier("start-town")
-                VStack(spacing: 0) {
-                    ForEach(places) { row($0) }
+        VStack(spacing: Space.medium) {
+            ZStack {
+                if stands {
+                    CatView(pose: .welcome)
+                } else {
+                    CatView(pose: Self.steps[step].art).id(step).fades()
                 }
             }
-            .padding(.horizontal, Space.page)
-            .padding(.vertical, Space.small)
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: 320)
+            .frame(height: 240)
+            Text("\(words(0)) \(words(1)) \(words(2))")
+                .fontWeight(.semibold)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("Pay, take a photo, it’s on your map")
         }
-        .pageGround()
-        .navigationBarTitleDisplayMode(.inline)
-        .bottomAction {
-            WideButton(chosen.isEmpty ? "Open my map" : "Add \(chosen.count) to my map") {
-                isWorking = true
-                Task {
-                    await model.startPersonal(in: town, saving: chosen.map { $0.place(now: .now) })
-                    isWorking = false
-                }
-            }
-            .disabled(isWorking)
-            .padding(.bottom, Space.small)
-            .accessibilityIdentifier("start-open")
-        }
-        .sensoryFeedback(Haptic.selection, trigger: chosen)
-        .sheet(isPresented: $isPickingTown) { TownPicker(chosen: town.id) { town = $0 } }
-        .task { await model.loadAtlas() }
-        #if DEBUG
-        .onAppear {
-            guard StartDebug.screen == "town", !StartDebug.isTownSpent else { return }
-            StartDebug.isTownSpent = true
-            isPickingTown = true
-        }
+        .motion(Motion.fade, value: step)
         .task {
-            guard let name = StartDebug.town else { return }
-            await model.loadAtlas()
-            if let asked = model.atlas.towns(in: "IN", matching: name).first { town = asked }
-        }
-        #endif
-    }
-
-    private var places: [SeedPlace] {
-        guard let city = town.city else { return [] }
-        return Array(model.catalogue.places(in: city).filter { !$0.isChain }.sorted { ($1.score, $0.id) < ($0.score, $1.id) }.prefix(Self.shown))
-    }
-
-    private func row(_ place: SeedPlace) -> some View {
-        let isChosen = chosen.contains(place)
-        return Button {
-            if isChosen { chosen.removeAll { $0 == place } } else { chosen.append(place) }
-        } label: {
-            HStack(spacing: Space.small) {
-                PlaceLine(symbol: place.category.symbol, name: place.name, detail: place.neighbourhood)
-                Image(systemName: isChosen ? "bookmark.fill" : "bookmark")
-                    .foregroundStyle(isChosen ? Color.primary : Color.secondaryInk)
-                    .swapsSymbol(isChosen)
-                    .frame(width: Row.iconWidth)
-                    .accessibilityHidden(true)
+            guard !stands else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(1_700)) } catch { return }
+                step = (step + 1) % Self.steps.count
             }
-            .contentShape(.rect)
         }
-        .buttonStyle(PressableStyle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("start-place")
+    }
+
+    private func words(_ index: Int) -> Text {
+        Text(Self.steps[index].words).foregroundStyle(stands || index == step ? Color.primary : Color.secondaryInk)
     }
 }
 
-/// Any town in India, by name.
-private struct TownPicker: View {
-    var chosen: Town.ID
-    var onPick: (Town) -> Void
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
+/// What the user said so far on the way to their first map. Nothing is kept
+/// until the map opens.
+@Observable
+final class FirstStart {
+    enum Step: Hashable { case town, places, reminder }
 
-    var body: some View {
-        let towns = model.atlas.towns(in: "IN", matching: text)
-        NavigationStack {
-            Page {
-                ForEach(towns) { town in
-                    Button {
-                        onPick(town)
-                        dismiss()
-                    } label: {
-                        ChoiceRow(name: town.name, isChosen: town.id == chosen).contentShape(.rect)
-                    }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityAddTraits(town.id == chosen ? .isSelected : [])
-                    .accessibilityIdentifier("town")
-                }
-            }
-            .overlay {
-                if towns.isEmpty { Text("No towns found").foregroundStyle(Color.secondaryInk).accessibilityIdentifier("towns-none") }
-            }
-            .navigationTitle("Town")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("town-close")
-                }
-            }
-            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Town")
-            .autocorrectionDisabled()
-            .task { await model.loadAtlas() }
+    var path: [Step] = []
+    private(set) var town: Town?
+    /// Added by the user, as no list has them.
+    private(set) var added: [Place] = []
+    private(set) var wanted: [Place] = []
+    var tracksMoney = false
+    private(set) var isOpening = false
+
+    func pick(_ town: Town) {
+        if self.town?.id != town.id {
+            added = []
+            wanted = []
         }
-        .presentationDetents([.large])
+        self.town = town
+        path = [.town, .places]
+    }
+
+    func wants(_ place: Place) -> Bool { wanted.contains { $0.id == place.id } }
+
+    func toggle(_ place: Place) {
+        if wants(place) { wanted.removeAll { $0.id == place.id } } else { wanted.append(place) }
+    }
+
+    /// Found by search.
+    func add(_ place: Place, isListed: Bool) {
+        if !isListed, !added.contains(where: { $0.id == place.id }) { added.append(place) }
+        if !wants(place) { wanted.append(place) }
+    }
+
+    /// The end of it: the map opens with what was picked.
+    func open(in app: AppModel, reminding: Bool) async {
+        guard !isOpening, let town else { return }
+        isOpening = true
+        defer { isOpening = false }
+        if reminding { await SystemQuestion.during { await app.capture.setReminder(true) } }
+        if tracksMoney { app.preferences.money = .on }
+        await app.startPersonal(in: town, saving: wanted)
     }
 }
 
 #if DEBUG
-/// Debug launch arguments for the first launch, without tapping there: `-startScreen places`,
-/// or `town` for the search of towns. `-startTown Pune` has that one chosen.
+/// Debug launch arguments for the first launch, without tapping there:
+/// `-startScreen town`, `places` or `reminder`, with `-startTown Pune` for the town.
 private enum StartDebug {
-    static var isTownSpent = false
-    static var screen: String? { UserDefaults.standard.string(forKey: "startScreen") }
-    static var town: String? { UserDefaults.standard.string(forKey: "startTown") }
+    private static var isSpent = false
+
+    static func apply(to start: FirstStart, in model: AppModel) {
+        guard !isSpent, let screen = UserDefaults.standard.string(forKey: "startScreen") else { return }
+        isSpent = true
+        guard screen != "town" else { return start.path = [.town] }
+        let name = UserDefaults.standard.string(forKey: "startTown") ?? "Chennai"
+        guard let town = model.atlas.towns(in: "IN", matching: name).first else { return }
+        start.pick(town)
+        if screen == "reminder" { start.path = [.town, .places, .reminder] }
+    }
 }
 #endif

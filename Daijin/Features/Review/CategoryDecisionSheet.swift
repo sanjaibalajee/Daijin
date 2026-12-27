@@ -1,17 +1,18 @@
 import DaijinCore
 import SwiftUI
 
-/// Files a purchase, once or for every visit to the shop, and shows what each
-/// choice would change before anything happens.
+/// Files a purchase, for every visit to the shop unless the user says otherwise, and
+/// shows what that changes. In Review a tap on a category is the answer.
 struct CategoryDecisionSheet: View {
     /// Purchases from one merchant.
     var rows: [EntryRow]
     var suggestion: SpendingCategory.ID?
-    /// Asked by Review, where it stays until it is answered.
+    /// Asked by Review, where it stays until it is answered and the first tap answers.
     var isQuestion = false
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.reviewFlow) private var flow
     @State private var categoryID: SpendingCategory.ID?
     @State private var scope = CategoryScope.justThisOne
     @State private var selectedID: LedgerEntry.ID?
@@ -28,11 +29,11 @@ struct CategoryDecisionSheet: View {
             Page {
                 // What it is about comes before the answers.
                 if rows.count == 1 { EntryRowView(row: rows[0], showsDate: true) }
-                CategoryGrid(selection: $categoryID, suggestion: suggestion)
+                CategoryGrid(selection: choice, suggestion: isQuestion ? nil : suggestion)
                     .padding(.vertical, Space.small)
                 if canRemember {
-                    scopeOption(.justThisOne, "Just this one")
-                    scopeOption(.rememberForMerchant, "Remember for this merchant")
+                    scopeOption(.rememberForMerchant, "Always for \(name)")
+                    scopeOption(.justThisOne, "Only this one")
                 }
                 if rows.count > 1 || scope == .rememberForMerchant { Gap() }
                 affected
@@ -40,22 +41,22 @@ struct CategoryDecisionSheet: View {
             .navigationTitle(name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(isQuestion ? "Later" : "Cancel") { dismiss() } }
-            }
-            .bottomAction {
-                Button(action: save) {
-                    Text(saveTitle)
-                        .fontWeight(.semibold)
-                        .frame(maxWidth: .infinity, minHeight: Row.target)
+                if isQuestion {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Later") { flow.later(or: dismiss) } }
+                } else {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 }
-                .prominentAction()
-                .buttonBorderShape(.capsule)
-                .disabled(!canSave)
-                .accessibilityIdentifier("apply-category")
+            }
+            // Without a guess, Review needs no button: the tap on a category is enough.
+            .asks(!isQuestion || suggestion != nil) {
+                WideButton(saveTitle, isBusy: isSaving, action: save)
+                    .disabled(!canSave)
+                    .accessibilityIdentifier("apply-category")
             }
             .onAppear(perform: prepare)
             .task(id: PreviewKey(categoryID: categoryID, entryID: selectedID)) { await loadPreview() }
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 
@@ -89,7 +90,7 @@ struct CategoryDecisionSheet: View {
                             HStack {
                                 EntryRowView(row: row, showsDate: true)
                                 Image(systemName: "checkmark")
-                                                                        .foregroundStyle(.primary)
+                                    .foregroundStyle(.primary)
                                     .opacity(selectedID == row.id ? 1 : 0)
                             }
                         }
@@ -103,7 +104,7 @@ struct CategoryDecisionSheet: View {
                 Section {
                     ForEach(preview.affected) { row in EntryRowView(row: row, showsDate: true) }
                 } header: {
-                    Text(preview.affected.count == 1 ? "Changes 1 purchase" : "Changes \(preview.affected.count) purchases")
+                    Text(preview.affected.count == 1 ? "Changes 1 payment, and the ones to come" : "Changes \(preview.affected.count) payments, and the ones to come")
                         .type(.sub)
                         .textCase(nil)
                 }
@@ -117,22 +118,27 @@ struct CategoryDecisionSheet: View {
     private var isNamed: Bool { rows.first?.entry.merchantKey.isEmpty == false }
     private var canRemember: Bool { isNamed && MerchantIdentity(name: name).canBeRemembered }
 
-    /// Remembering waits for its preview, so nobody agrees to changes unseen.
-    private var canSave: Bool {
-        categoryID != nil && !isSaving && (scope == .justThisOne || preview != nil)
+    private var canSave: Bool { categoryID != nil && !isSaving }
+
+    /// In Review, choosing is answering.
+    private var choice: Binding<SpendingCategory.ID?> {
+        Binding { categoryID } set: { chosen in
+            categoryID = chosen
+            if isQuestion { save() }
+        }
     }
 
     private var saveTitle: String {
         guard let category = model.categories.first(where: { $0.id == categoryID }) else { return "Choose a category" }
-        return scope == .rememberForMerchant ? "Remember as \(category.name)" : "File under \(category.name)"
+        return scope == .rememberForMerchant ? "Always \(category.name)" : category.name
     }
 
     private func prepare() {
         guard selectedID == nil else { return }
         selectedID = rows.first?.id
         categoryID = suggestion
-        // Several visits to one shop make remembering the likelier wish.
-        scope = canRemember && rows.count > 1 ? .rememberForMerchant : .justThisOne
+        // A shop is nearly always one thing, and Undo takes it back.
+        scope = canRemember ? .rememberForMerchant : .justThisOne
     }
 
     private func loadPreview() async {
@@ -154,14 +160,14 @@ struct CategoryDecisionSheet: View {
         guard let categoryID, let selectedID, !isSaving else { return }
         let scope = scope
         let categoryName = model.categories.first { $0.id == categoryID }?.name ?? ""
-        let message = scope == .rememberForMerchant ? "\(name) remembered as \(categoryName)" : "Filed under \(categoryName)"
+        let message = scope == .rememberForMerchant ? "Always \(categoryName) for \(name) now" : "\(name) is \(categoryName)"
         isSaving = true
         Task {
             let saved = await model.perform(message) { store in
                 try await store.categorize(selectedID, as: categoryID, scope: scope).undo
             }
             isSaving = false
-            if saved { dismiss() }
+            if saved { flow.answered(or: dismiss) }
         }
     }
 }

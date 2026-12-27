@@ -6,6 +6,7 @@ struct StatementRowSheet: View {
     var question: StatementQuestion
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.reviewFlow) private var flow
 
     var body: some View {
         NavigationStack {
@@ -27,9 +28,10 @@ struct StatementRowSheet: View {
             .navigationTitle(question.match == nil ? "Add this?" : question.isOtherAmount ? "Same purchase, new amount?" : "Same purchase?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button("Later") { flow.later(or: dismiss) } }
             }
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 
@@ -44,7 +46,7 @@ struct StatementRowSheet: View {
     private func answer(isSame: Bool, _ message: String) {
         let question = question
         Task {
-            if await model.perform(message, { try await $0.answer(question, isSame: isSame) }) { dismiss() }
+            if await model.perform(message, { try await $0.answer(question, isSame: isSame) }) { flow.answered(or: dismiss) }
         }
     }
 }
@@ -54,6 +56,7 @@ struct TransferDecisionSheet: View {
     var pair: ReviewItem.TransferPair
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.reviewFlow) private var flow
 
     var body: some View {
         NavigationStack {
@@ -64,7 +67,7 @@ struct TransferDecisionSheet: View {
             .navigationTitle("Did this pay your card?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button("Later") { flow.later(or: dismiss) } }
             }
             .bottomAction {
                 VStack(spacing: Space.small) {
@@ -73,6 +76,7 @@ struct TransferDecisionSheet: View {
                 }
             }
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 
@@ -87,7 +91,7 @@ struct TransferDecisionSheet: View {
     private func answer(_ paidCard: Bool, _ message: String) {
         let id = pair.link.id
         Task {
-            if await model.perform(message, { try await $0.answerTransfer(id, paidCard: paidCard) }) { dismiss() }
+            if await model.perform(message, { try await $0.answerTransfer(id, paidCard: paidCard) }) { flow.answered(or: dismiss) }
         }
     }
 }

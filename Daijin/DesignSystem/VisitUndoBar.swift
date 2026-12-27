@@ -46,7 +46,7 @@ private struct VisitUndoBar: ViewModifier {
             Text(toast.message)
                 .font(TextRole.sub.font)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if toast.undo != nil {
+            if toast.canUndo {
                 Button("Undo") { Task { await model.undo(toast) } }
                     .fontWeight(.semibold)
                     .frame(minWidth: Row.target, minHeight: Row.target)

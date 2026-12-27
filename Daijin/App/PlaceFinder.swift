@@ -12,16 +12,21 @@ struct PlaceFinding {
 /// Places to eat and drink near a point that aren't in the app's own lists.
 protocol NearbyPlaces {
     func places(around coordinate: Coordinate, within radius: Double) async -> [Place]
+    /// The same for a piece of the map, to be looked at and not kept: each with
+    /// the kind Apple says it is. `nil` when there was no answer.
+    func places(in region: MKCoordinateRegion) async -> [Place]?
 }
 
 /// Nothing: for tests, which never reach Apple's servers.
 struct NoNearbyPlaces: NearbyPlaces {
     func places(around coordinate: Coordinate, within radius: Double) async -> [Place] { [] }
+    func places(in region: MKCoordinateRegion) async -> [Place]? { nil }
 }
 
 /// Apple Maps' places to eat and drink around a point. Only a place's
-/// identifier and its name go on from here. The coordinate is used to tell
-/// near from far and is replaced by the user's own before anything is kept.
+/// identifier, its name and its kind go on from here, and the user sees the
+/// kind before it is kept. The coordinate is used to tell near from far and is
+/// replaced by the user's own before anything is kept.
 struct AppleNearbyPlaces: NearbyPlaces {
     private static let food = MKPointOfInterestFilter(including: [.cafe, .restaurant, .bakery, .brewery, .winery, .nightlife, .foodMarket])
 
@@ -36,19 +41,28 @@ struct AppleNearbyPlaces: NearbyPlaces {
         }
         defer { patience.cancel() }
         guard let items = try? await search.start().mapItems else { return [] }
-        return items.compactMap { item in
-            guard let name = item.name, !name.isEmpty, let appleID = item.identifier?.rawValue else { return nil }
-            let where_: CLLocationCoordinate2D
-            if #available(iOS 26, *) {
-                where_ = item.location.coordinate
-            } else {
-                where_ = item.placemark.coordinate
-            }
-            return Place(
-                id: Place.ID("apple.\(appleID)"), name: name, coordinate: Coordinate(where_), category: .other, origin: .apple,
-                appleID: appleID, createdAt: .now
-            )
+        return items.compactMap { Self.place(of: $0, as: AppleDetails($0).category ?? .other) }
+    }
+
+    func places(in region: MKCoordinateRegion) async -> [Place]? {
+        let request = MKLocalPointsOfInterestRequest(coordinateRegion: region)
+        request.pointOfInterestFilter = Self.food
+        do {
+            return try await MKLocalSearch(request: request).start().mapItems.compactMap { Self.place(of: $0, as: AppleDetails($0).category ?? .other) }
+        } catch let error as MKError where error.code == .placemarkNotFound {
+            // Nothing to eat around here is an answer too.
+            return []
+        } catch {
+            return nil
         }
+    }
+
+    private static func place(of item: MKMapItem, as category: PlaceCategory) -> Place? {
+        guard let name = item.name, !name.isEmpty, let appleID = item.identifier?.rawValue else { return nil }
+        let spot = if #available(iOS 26, *) { item.location.coordinate } else { item.placemark.coordinate }
+        return Place(
+            id: Place.ID("apple.\(appleID)"), name: name, coordinate: Coordinate(spot), category: category, origin: .apple, appleID: appleID, createdAt: .now
+        )
     }
 }
 

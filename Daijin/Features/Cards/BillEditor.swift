@@ -8,11 +8,14 @@ struct BillEditor: View {
         case proposal(BillProposal)
         case saved(BillStatus)
         case new(Account.ID)
+        /// Read from a message the user pasted.
+        case read(BillNotice)
     }
 
     var subject: Subject
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.reviewFlow) private var flow
     @State private var accountID: Account.ID?
     @State private var amountText = ""
     @State private var minimumText = ""
@@ -20,6 +23,7 @@ struct BillEditor: View {
     @State private var issued: Date?
     @State private var adding: Account?
     @State private var isPrepared = false
+    @State private var offersReminder = false
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -27,9 +31,9 @@ struct BillEditor: View {
             Page {
                 AmountField(text: $amountText, isFocused: $isFocused)
                 if minimum == nil {
-                    Text("Check the minimum. It can’t be above the bill.").type(.sub)
+                    Text("Check the smaller amount. It can’t be above the bill.").type(.sub)
                 }
-                LabeledContent("Minimum") {
+                LabeledContent("Pay at least") {
                     if !minimumText.isEmpty { Text("₹").foregroundStyle(.primary).accessibilityHidden(true) }
                     TextField("Optional", text: $minimumText)
                         .keyboardType(.decimalPad)
@@ -70,7 +74,7 @@ struct BillEditor: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(proposal == nil ? "Cancel" : "Later") { dismiss() } }
+                ToolbarItem(placement: proposal == nil ? .cancellationAction : .topBarTrailing) { Button(proposal == nil ? "Cancel" : "Later") { flow.later(or: dismiss) } }
                 if proposal == nil {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save", action: save).disabled(draft == nil).accessibilityIdentifier("save-bill")
@@ -94,17 +98,29 @@ struct BillEditor: View {
                 AccountEditor(account: account, isNew: true) { accountID = $0 }
             }
             .onAppear(perform: prepare)
+            .alert("Remind you 3 days before a bill is due?", isPresented: $offersReminder) {
+                Button("Remind me") {
+                    Task {
+                        await SystemQuestion.during { await model.dueReminder.turnOn(.suggested, calendar: model.calendar) }
+                        flow.answered(or: dismiss)
+                    }
+                }
+                Button("Not now", role: .cancel) { flow.answered(or: dismiss) }
+            } message: {
+                Text("It never says how much, or for which card.")
+            }
             .onChange(of: due) { if let issued, issued > lastStatementDay { self.issued = lastStatementDay } }
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 
     @ViewBuilder
     private var card: some View {
-        if let proposal, proposal.card == nil {
+        if needsCard {
             Gap()
             AccountChoices(accounts: cards, selection: $accountID)
-            Button { adding = proposal.bill.hint.map(Account.named(by:)) ?? Account(name: "", kind: .creditCard, createdAt: .now) } label: { NewAccountLabel() }
+            Button { adding = hint.map(Account.named(by:)) ?? Account(name: "", kind: .creditCard, createdAt: .now) } label: { NewAccountLabel() }
                 .foregroundStyle(.primary)
                 .accessibilityIdentifier("new-account")
         } else if cards.count > 1 {
@@ -123,11 +139,30 @@ struct BillEditor: View {
     }()
 
     private var proposal: BillProposal? { if case .proposal(let proposal) = subject { proposal } else { nil } }
+    /// The card as the bank's message wrote it.
+    private var hint: AccountHint? {
+        switch subject {
+        case .proposal(let proposal): proposal.bill.hint
+        case .read(let notice): notice.hint
+        case .saved, .new: nil
+        }
+    }
+
+    /// Nothing says yet which card it is for.
+    private var needsCard: Bool {
+        switch subject {
+        case .proposal(let proposal): proposal.card == nil
+        case .read(let notice): !cards.contains { $0.lastFour != nil && $0.lastFour == notice.hint.digits }
+        case .saved, .new: false
+        }
+    }
+
     private var earlier: [CardBill] { proposal?.earlier ?? [] }
 
     private var title: String {
         switch subject {
         case .proposal(let proposal): proposal.name
+        case .read(let notice): notice.hint.billTitle
         case .saved, .new: model.accounts.first { $0.id == accountID }.map { "\($0.name) bill" } ?? "Card bill"
         }
     }
@@ -163,6 +198,14 @@ struct BillEditor: View {
             accountID = id
             due = Self.calendar.date(byAdding: .day, value: 14, to: model.now) ?? model.now
             isFocused = true
+        case .read(let notice):
+            // The only card of that bank without a number can be this one.
+            let same = cards.filter { $0.issuer == notice.hint.issuer && $0.lastFour == nil }
+            accountID = (cards.first { $0.lastFour != nil && $0.lastFour == notice.hint.digits } ?? (same.count == 1 ? same[0] : nil))?.id
+            amountText = AmountInput.fieldText(for: notice.total)
+            minimumText = notice.minimum.map(AmountInput.fieldText) ?? ""
+            due = notice.dueAt
+            issued = notice.issuedAt
         }
     }
 
@@ -182,9 +225,9 @@ struct BillEditor: View {
         let id: CardBill.ID? = switch subject {
         case .proposal(let proposal): proposal.bill.id
         case .saved(let status): status.id
-        case .new: nil
+        case .new, .read: nil
         }
-        finish(others.isEmpty ? "Bill saved" : "\(others.count + 1) bills saved") {
+        finish(others.isEmpty ? "Bill saved" : "\(others.count + 1) bills saved", isSaving: true) {
             try await $0.saveBill(draft, replacing: id, alongWith: others, now: now)
         }
     }
@@ -194,8 +237,23 @@ struct BillEditor: View {
         finish(message) { try await $0.dismissBills(ids, now: now) }
     }
 
-    private func finish(_ message: String, _ change: @escaping @Sendable (LedgerStore) async throws -> LedgerUndo) {
-        Task { if await model.perform(message, { try await change($0) }) { dismiss() } }
+    private func finish(_ message: String, isSaving: Bool = false, _ change: @escaping @Sendable (LedgerStore) async throws -> LedgerUndo) {
+        Task {
+            guard await model.perform(message, { try await change($0) }) else { return }
+            if isSaving, mayOfferReminder {
+                UserDefaults.standard.set(true, forKey: Self.offeredKey)
+                offersReminder = true
+            } else {
+                flow.answered(or: dismiss)
+            }
+        }
+    }
+
+    private static let offeredKey = "offeredBillReminder"
+
+    /// Once, with the first bill that is still to come, and never about the sample.
+    private var mayOfferReminder: Bool {
+        !model.isDemo && due > model.now && model.dueReminder.reminder == nil && !UserDefaults.standard.bool(forKey: Self.offeredKey)
     }
 }
 

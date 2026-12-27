@@ -7,6 +7,7 @@ struct CompanionsView: View {
     var close: () -> Void
     @Environment(AppModel.self) private var app
     @State private var people: [CompanionSummary]?
+    @State private var hasFailed = false
 
     var body: some View {
         Page {
@@ -28,7 +29,8 @@ struct CompanionsView: View {
         .overlay {
             if people?.isEmpty == true { CatNote("Nobody here now", .friendsEmpty, width: 220).accessibilityIdentifier("companions-empty") }
         }
-        .navigationTitle("With")
+        .showsFailure($hasFailed, isBlank: people == nil) { await load() }
+        .navigationTitle("People you went with")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: app.journalRevision) { await load() }
     }
@@ -42,7 +44,7 @@ struct CompanionsView: View {
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "The names couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("The names", isBlank: people == nil)
         }
     }
 }
@@ -55,6 +57,7 @@ struct CompanionView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var page: CompanionPage?
     @State private var payments: [Visit.ID: VisitPayment] = [:]
+    @State private var hasFailed = false
     /// Everybody else, to make one of two names.
     @State private var others: [CompanionSummary] = []
     @State private var viewing: PhotoViewing?
@@ -73,7 +76,7 @@ struct CompanionView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let page {
                     heading(page)
-                    PhotoGrid(photos: page.rows.viewed(payments), viewing: $viewing, namespace: photos) { photo in
+                    PhotoGrid(photos: page.rows.viewed(app.showsAmountsOutsideMoney ? payments : [:]), viewing: $viewing, namespace: photos) { photo in
                         Button("Open the visit", systemImage: "text.below.photo") { open(photo.id) }
                     }
                     .padding(.vertical, Space.medium)
@@ -82,7 +85,10 @@ struct CompanionView: View {
                             close()
                             app.showPlace(item.place.id)
                         } label: {
-                            FigureRow(name: item.place.name, figure: "\(item.visitCount)", icon: item.place.category.symbol)
+                            HStack(spacing: Space.medium) {
+                                IconSlot(item.place.category.symbol, tint: item.place.category.tint)
+                                FigureRow(name: item.place.name, figure: "\(item.visitCount)")
+                            }
                         }
                         .buttonStyle(PressableStyle())
                         .accessibilityElement(children: .ignore)
@@ -100,6 +106,7 @@ struct CompanionView: View {
         }
         .followsPhotoViewer(viewing)
         .pageGround()
+        .showsFailure($hasFailed, isBlank: page == nil) { await load() }
         .navigationTitle(page?.companion.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         // The name is the heading.
@@ -141,7 +148,7 @@ struct CompanionView: View {
     private func heading(_ page: CompanionPage) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(page.companion.name).type(.display).shrinksToFit(.display, lines: 2)
-            Facts([Counted.visits(page.rows.count), page.firstVisitAt.map { "since \($0.formatted(.dateTime.month(.wide).year()))" }]).type(.sub)
+            Facts([Counted.visits(page.rows.count), (page.rows.last?.visit.shownStart).map { "since \($0.formatted(.dateTime.month(.wide).year()))" }]).type(.sub)
         }
         .padding(.top, Space.small)
         .accessibilityElement(children: .combine)
@@ -191,7 +198,7 @@ struct CompanionView: View {
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "These visits couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("These visits", isBlank: page == nil)
         }
     }
 

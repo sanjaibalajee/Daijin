@@ -109,7 +109,7 @@ final class TogetherFlowTests: XCTestCase {
         XCTAssertTrue(any("note-thanked").firstMatch.waitForExistence(timeout: 90))
     }
 
-    /// One friend, one line. The writer then sees that it waits, and nothing more.
+    /// One friend, one line. The writer then sees that it is there, and nothing more.
     func testLeavingANote() {
         opensSample(screen: "noteNew")
         let circle = app.buttons.matching(identifier: "friend-circle").firstMatch
@@ -126,7 +126,7 @@ final class TogetherFlowTests: XCTestCase {
         let row = app.buttons.matching(identifier: "note-left-row").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 90))
         reach(row)
-        XCTAssertTrue(row.label.contains("Waiting"), row.label)
+        XCTAssertTrue(row.label.contains("Left there"), row.label)
     }
 
     /// A line to a friend about their visit, and theirs back.

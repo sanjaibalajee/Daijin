@@ -8,6 +8,8 @@ struct TableVisitView: View {
     var photos: Namespace.ID
     /// The photo in front in the viewer, which this row follows.
     var viewed: Visit.ID?
+    /// Visits that came since the user last looked.
+    var new: Set<SharedVisit.ID> = []
     var openPerson: (SocialProfile) -> Void
     /// Opens the photo of one of them.
     var open: (FeedItem) -> Void
@@ -58,11 +60,13 @@ struct TableVisitView: View {
         return (own + friends.map(\.firstName)).formatted(.list(type: .and))
     }
 
+    private var isNew: Bool { group.items.contains { new.contains($0.id) } }
+
     @ViewBuilder
     private func header(_ time: String) -> some View {
         let label = HStack(spacing: Space.row) {
             PersonMarks(friends, side: 36)
-            WhoAndWhen(name: names, time: time)
+            WhoAndWhen(name: names, time: time, isNew: isNew)
         }
         .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
         .contentShape(.rect)
@@ -70,6 +74,7 @@ struct TableVisitView: View {
             Button { openPerson(friend) } label: { label }
                 .buttonStyle(PressableStyle())
                 .accessibilityLabel(names)
+                .accessibilityValue(isNew ? "New" : "")
                 .accessibilityHint("Opens their page")
                 .accessibilityIdentifier("table-people")
         } else {
@@ -80,6 +85,7 @@ struct TableVisitView: View {
             }
             .buttonStyle(PressableStyle())
             .accessibilityLabel(names)
+            .accessibilityValue(isNew ? "New" : "")
             .accessibilityHint("Opens one of their pages")
             .accessibilityIdentifier("table-people")
         }

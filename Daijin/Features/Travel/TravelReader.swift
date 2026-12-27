@@ -35,7 +35,7 @@ extension AppModel {
             journalChanged()
             return true
         } catch {
-            problem = "The trip couldn’t be changed. Unlock your iPhone and try again."
+            problem = "The trip couldn’t be changed. \(Self.tryAgain)"
             journalChanged()
             return false
         }

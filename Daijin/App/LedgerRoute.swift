@@ -5,13 +5,15 @@ import Foundation
 enum LedgerRoute: Hashable {
     /// What needs a look, from the first row of Money.
     case review
-    /// Every entry, with search and filters, from "Latest".
+    /// Every payment, with search and filters, from "Latest".
     case activity
     case entry(LedgerEntry.ID)
     case categories(SpendingPeriod)
     case merchants(SpendingPeriod)
     /// Money in and out over the periods up to this one.
     case history(SpendingPeriod)
+    /// What else there is to say about a period, behind Money's first page.
+    case more(SpendingPeriod)
     case card(Account.ID)
     /// The entries a number is made of.
     case evidence(Evidence)
@@ -43,7 +45,7 @@ struct Evidence: Hashable {
     static func spent(_ title: String, _ filter: LedgerFilter, heading: String = "Spent") -> Evidence {
         Evidence(title: title, groups: [
             Group(title: heading, part: .confirmed(filter)),
-            Group(title: "Awaiting confirmation", part: .awaiting(filter)),
+            Group(title: "Not counted yet", part: .awaiting(filter)),
         ])
     }
 
@@ -56,8 +58,8 @@ struct Evidence: Hashable {
         spent(day.start.formatted(.dateTime.weekday(.wide).day().month(.wide)), LedgerFilter(interval: day))
     }
 
-    static func awaiting(_ filter: LedgerFilter, title: String = "Awaiting confirmation") -> Evidence {
-        Evidence(title: title, groups: [Group(title: "Not counted yet", part: .awaiting(filter))])
+    static func awaiting(_ filter: LedgerFilter, title: String = "Not counted yet") -> Evidence {
+        Evidence(title: title, groups: [Group(title: filter.interval?.days ?? "Not counted yet", part: .awaiting(filter))])
     }
 
     static func change(_ change: SpendingChange) -> Evidence {
@@ -81,7 +83,7 @@ struct Evidence: Hashable {
             filter.interval = week.interval
             return [
                 Group(title: week.interval.days, part: .confirmed(filter)),
-                Group(title: "\(week.interval.days), awaiting", part: .awaiting(filter)),
+                Group(title: "\(week.interval.days), not counted yet", part: .awaiting(filter)),
             ]
         })
     }
@@ -89,7 +91,7 @@ struct Evidence: Hashable {
     static func moneyIn(_ interval: DateInterval) -> Evidence {
         Evidence(title: "Money in", groups: [
             Group(title: interval.days, part: .moneyIn(interval, isArriving: false)),
-            Group(title: "Awaiting confirmation", part: .moneyIn(interval, isArriving: true)),
+            Group(title: "Not counted yet", part: .moneyIn(interval, isArriving: true)),
         ])
     }
 
@@ -98,7 +100,7 @@ struct Evidence: Hashable {
     }
 
     static func inReview(_ interval: DateInterval) -> Evidence {
-        Evidence(title: "Undecided in Review", groups: [Group(title: interval.days, part: .inReview(interval))])
+        Evidence(title: "Waiting for you", groups: [Group(title: interval.days, part: .inReview(interval))])
     }
 
     static func unpriced(_ interval: DateInterval) -> Evidence {

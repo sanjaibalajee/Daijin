@@ -3,14 +3,14 @@ import MapKit
 import SwiftUI
 
 /// A place, over the map, at three heights. Low: its name, where and what it
-/// is, how often, and what was spent. Middle: "Want to go" and directions, the
+/// is, how often, what was spent, and the three things to do there. Middle: the
 /// photos, friends, the last visits. Full: every visit.
 ///
-/// The order is the same wherever there is something to show: why the cat picked
-/// it, what to do, what waits there, the photos, friends, the visits.
+/// The order is the same wherever there is something to show: what to do, why
+/// the cat picked it, what waits there, the photos, friends, the visits.
 ///
-/// A place the user has never been to shows its name, save and directions, and
-/// the friends who have been.
+/// A place the user has never been to shows its name, what to do, and the
+/// friends who have been.
 struct PlaceSheet: View {
     var map: MapModel
     @Environment(AppModel.self) private var app
@@ -52,6 +52,8 @@ private struct PlaceCard: View {
     @State private var friendVisits: [FeedItem] = []
     /// Counts the times the place was put on the list, for the hand to feel.
     @State private var saves = 0
+    /// What was tapped, until it is under way.
+    @State private var deed: PlaceDeed?
     @Namespace private var photos
 
     private static let recent = 3
@@ -63,7 +65,7 @@ private struct PlaceCard: View {
         self.map = map
         _friendsWent = State(initialValue: isFriends)
         let isPicked = map.catPick?.place == place.id
-        _detent = State(initialValue: isFriends || isPicked ? .medium : Self.low(hasFigures: wasVisited || place.isClosed))
+        _detent = State(initialValue: isFriends || isPicked ? .medium : Self.low(isVisited: wasVisited, isClosed: place.isClosed))
     }
 
     /// What one read of the two files found. Replaced as a whole.
@@ -82,12 +84,13 @@ private struct PlaceCard: View {
 
     /// The lowest height: the header and nothing more. Its size follows from
     /// the text size alone, so the sheet opens at it and never has to adjust.
-    private var low: PresentationDetent { Self.low(hasFigures: hasFigures, friendsWent: friendsWent) }
+    private var low: PresentationDetent { Self.low(isVisited: isVisited, isClosed: isClosed, friendsWent: friendsWent) }
 
-    private static func low(hasFigures: Bool, friendsWent: Bool = false) -> PresentationDetent {
-        hasFigures ? .custom(VisitedHeader.self) : friendsWent ? .custom(FriendsWentHeader.self) : .custom(UnvisitedHeader.self)
+    private static func low(isVisited: Bool, isClosed: Bool, friendsWent: Bool = false) -> PresentationDetent {
+        isClosed ? .custom(ClosedHeader.self) : isVisited ? .custom(VisitedHeader.self)
+            : friendsWent ? .custom(FriendsWentHeader.self) : .custom(UnvisitedHeader.self)
     }
-    private var lowHeight: CGFloat { PlaceHeader.height(isVisited: hasFigures, friendsWent: friendsWent, typeSize) }
+    private var lowHeight: CGFloat { PlaceHeader.height(hasFigures: hasFigures, isClosed: isClosed, friendsWent: friendsWent, typeSize) }
 
     /// How much of what follows the header shows: none at the lowest height,
     /// all of it a little above.
@@ -103,7 +106,7 @@ private struct PlaceCard: View {
     private var isVisited: Bool { loaded.map { !$0.visits.isEmpty } ?? wasVisited }
     /// Shut for good: nothing to go to any more, and all of it still there to look back on.
     private var isClosed: Bool { (loaded?.page?.place ?? place).isClosed }
-    /// The header ends with a line of figures, and not with the two buttons.
+    /// The header has a line of figures.
     private var hasFigures: Bool { isVisited || isClosed }
     /// The cat picked this place just now.
     private var pick: CatPick? { map.catPick.flatMap { $0.place == place.id ? $0 : nil } }
@@ -114,11 +117,10 @@ private struct PlaceCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: Space.medium) {
                     header
-                    // Never been: saving it and getting there is all there is to do.
-                    if !hasFigures {
+                    if !isClosed {
                         VStack(spacing: 0) {
-                            actions
-                            if friendsWent { BothBeenHere(place: place, isVisited: false) }
+                            PlaceActions(place: place) { deed = $0 }
+                            if friendsWent, !isVisited { BothBeenHere(place: place, isVisited: false) }
                         }
                     }
                 }
@@ -144,8 +146,7 @@ private struct PlaceCard: View {
                 }
                 if let loaded, isVisited {
                     VStack(alignment: .leading, spacing: 0) {
-                        if !isClosed { actions }
-                        PlaceWaiting(place: place).padding(.top, isClosed ? 0 : Space.small)
+                        PlaceWaiting(place: place)
                         pictures(loaded).padding(.top, Space.small)
                         BothBeenHere(place: place).padding(.top, Space.small)
                         PlaceBeginning(place: place, isClosed: isClosed)
@@ -177,6 +178,7 @@ private struct PlaceCard: View {
         .photoViewer($viewing, in: photos)
         .visitSheet($opened)
         .visitUndoBar()
+        .does($deed, at: place, page: loaded?.page, kind: details?.category, named: named, kept: { map.show($0) }) { saves += 1 }
         .task(id: LoadKey(journal: app.journalRevision, ledger: app.revision)) { await load() }
         .task { details = await AppleDetails.fetch(for: place) }
         .task(id: app.social.revision) { await lookForFriends() }
@@ -225,9 +227,12 @@ private struct PlaceCard: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 0) {
+                HStack(spacing: -Space.half) {
                     // Not before the journal has answered: what it offers depends on that.
-                    if let loaded { PlaceMenu(place: place, page: loaded.page) { await named() } }
+                    if let loaded {
+                        if !isClosed { bookmark(isSaved: loaded.page?.isSaved ?? false) }
+                        PlaceMenu(place: place, page: loaded.page) { deed = .anotherDay }
+                    }
                     Button { map.close() } label: { PlaceHeaderCircle(symbol: "xmark") }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Close")
@@ -267,7 +272,7 @@ private struct PlaceCard: View {
             Text(self.loaded == nil ? " " : count == 1 ? "1 visit" : "\(count) visits")
                 .accessibilityIdentifier(self.loaded == nil ? "place-loading" : "place-visits")
             // Only what the ledger counts. A visit nobody paid for here adds nothing.
-            if !loaded.payments.isEmpty {
+            if !loaded.payments.isEmpty, app.showsAmountsOutsideMoney {
                 if !typeSize.isAccessibilitySize { Text("·").foregroundStyle(Color.secondaryInk).accessibilityHidden(true) }
                 Text(spent(loaded.spent))
                     .monospacedDigit()
@@ -284,34 +289,16 @@ private struct PlaceCard: View {
         return "Spent here \(total.confirmed.formatted())\(awaiting)"
     }
 
-    // MARK: - Middle
-
-    private var actions: some View {
-        let isSaved = loaded?.page?.isSaved ?? false
-        // Side by side, or one above the other when the words are large.
-        let row = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: Space.small))
-            : AnyLayout(HStackLayout(spacing: Space.small))
-        return row {
-            Button { Task { await toggleSaved() } } label: {
-                Label("Want to go", systemImage: isSaved ? "bookmark.fill" : "bookmark")
-                    .swapsSymbol(isSaved)
-                    .frame(maxWidth: .infinity, minHeight: Row.target - 14)
-            }
+    private func bookmark(isSaved: Bool) -> some View {
+        Button { deed = .save } label: { PlaceHeaderCircle(symbol: isSaved ? "bookmark.fill" : "bookmark", tint: isSaved ? .sea : nil) }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Want to go")
             .accessibilityValue(isSaved ? "Saved" : "Not saved")
             .accessibilityAddTraits(isSaved ? .isSelected : [])
             .accessibilityIdentifier("place-save")
-            Button { MapDirections.open(place.coordinate, name: place.name) } label: {
-                Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond")
-                    .frame(maxWidth: .infinity, minHeight: Row.target - 14)
-            }
-            .accessibilityIdentifier("place-directions")
-        }
-        .buttonStyle(.quietCapsule)
-        .fontWeight(.medium)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
     }
+
+    // MARK: - Middle
 
     /// The first photo and the newest, where they are weeks apart. At full
     /// height, and for any other place, all of them.
@@ -352,8 +339,8 @@ private struct PlaceCard: View {
         loaded.visits.compactMap { visit in
             visit.moment.map {
                 ViewedPhoto(
-                    id: visit.id, moment: $0, place: place.name, time: visit.startedAt, note: visit.note,
-                    area: place.neighbourhood, amount: loaded.payments[visit.id]?.besideAPhoto
+                    id: visit.id, moment: $0, place: place.name, time: visit.shownStart, note: visit.note,
+                    area: place.neighbourhood, amount: app.showsAmountsOutsideMoney ? loaded.payments[visit.id]?.besideAPhoto : nil
                 )
             }
         }
@@ -382,7 +369,9 @@ private struct PlaceCard: View {
             }
             .frame(minHeight: Row.target)
             ForEach(shown) { visit in
-                let line = VisitLine(visit: visit, payment: loaded.payments[visit.id], now: app.now)
+                let line = VisitLine(
+                    visit: visit, start: visit.shownStart, payment: loaded.payments[visit.id], showsAmount: app.showsAmountsOutsideMoney, now: app.now
+                )
                 Button { opened = VisitRef(id: visit.id) } label: { line }
                     .buttonStyle(PressableStyle())
                     .accessibilityElement(children: .ignore)
@@ -433,15 +422,6 @@ private struct PlaceCard: View {
         }
     }
 
-    /// Puts the place on the "want to go" list, or takes it off, which the
-    /// friends who heard of it hear too. A starter place, a friend's, or one
-    /// found in search enters the journal here.
-    private func toggleSaved() async {
-        if loaded?.page?.isSaved == true { return await app.noLongerWantToGo(place.id) }
-        guard let place = await named() else { return }
-        if await app.wantToGo(place) { saves += 1 }
-    }
-
     /// The place as it enters the journal: never under a name that only stands
     /// in for the real one. Says so when that isn't known.
     private func named() async -> Place? {
@@ -474,39 +454,43 @@ enum PlaceHeader {
     /// Between the name and the line under it.
     static let lead: CGFloat = 2
 
-    static func height(isVisited: Bool, friendsWent: Bool = false, _ typeSize: DynamicTypeSize) -> CGFloat {
+    static func height(hasFigures: Bool, isClosed: Bool = false, friendsWent: Bool = false, _ typeSize: DynamicTypeSize) -> CGFloat {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
         func line(_ style: UIFont.TextStyle) -> CGFloat { ceil(UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).lineHeight) }
         let name = line(.largeTitle) + lead + line(.subheadline)
-        // Been there: how often and what was spent, side by side or stacked.
-        // Never been: the two buttons.
-        let rest = isVisited
-            ? Space.small + line(.body) * (typeSize.isAccessibilitySize ? 2 : 1)
-            : Space.medium + max(Row.target, line(.body) + 14) * (typeSize.isAccessibilitySize ? 2 : 1)
-                + (typeSize.isAccessibilitySize ? Space.small : 0)
+        // How often and what was spent, side by side or stacked.
+        let figures = hasFigures ? Space.small + line(.body) * (typeSize.isAccessibilitySize ? 2 : 1) : 0
+        let actions = isClosed ? 0 : Space.medium + PlaceActions.height(typeSize)
         // Large words wrap: "Asha and 2 friends have been here".
-        let friends = isVisited || !friendsWent ? 0 : Space.small + max(Row.target, line(.body) * (typeSize.isAccessibilitySize ? 3 : 1))
-        return top + name + rest + friends + bottom
+        let friends = hasFigures || !friendsWent ? 0 : Space.small + max(Row.target, line(.body) * (typeSize.isAccessibilitySize ? 3 : 1))
+        return top + name + figures + actions + friends + bottom
     }
 }
 
 private struct VisitedHeader: CustomPresentationDetent {
-    static func height(in context: Context) -> CGFloat? { PlaceHeader.height(isVisited: true, context.dynamicTypeSize) }
+    static func height(in context: Context) -> CGFloat? { PlaceHeader.height(hasFigures: true, context.dynamicTypeSize) }
+}
+
+private struct ClosedHeader: CustomPresentationDetent {
+    static func height(in context: Context) -> CGFloat? { PlaceHeader.height(hasFigures: true, isClosed: true, context.dynamicTypeSize) }
 }
 
 private struct UnvisitedHeader: CustomPresentationDetent {
-    static func height(in context: Context) -> CGFloat? { PlaceHeader.height(isVisited: false, context.dynamicTypeSize) }
+    static func height(in context: Context) -> CGFloat? { PlaceHeader.height(hasFigures: false, context.dynamicTypeSize) }
 }
 
 private struct FriendsWentHeader: CustomPresentationDetent {
-    static func height(in context: Context) -> CGFloat? { PlaceHeader.height(isVisited: false, friendsWent: true, context.dynamicTypeSize) }
+    static func height(in context: Context) -> CGFloat? { PlaceHeader.height(hasFigures: false, friendsWent: true, context.dynamicTypeSize) }
 }
 
 /// One visit: the day, what was had, and what it cost, with a check when a
 /// payment stands behind it. The row opens the visit's page.
 private struct VisitLine: View {
     var visit: Visit
+    /// By the clock there.
+    var start: Date
     var payment: VisitPayment?
+    var showsAmount: Bool
     var now: Date
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var dayWidth: CGFloat = 64
@@ -525,7 +509,7 @@ private struct VisitLine: View {
             if payment != nil {
                 HStack(spacing: Space.half) {
                     Image(systemName: "checkmark").font(TextRole.stamp.font).accessibilityHidden(true)
-                    if let amount = payment?.besideAPhoto { Text(amount).monospacedDigit() }
+                    if showsAmount, let amount = payment?.besideAPhoto { Text(amount).monospacedDigit() }
                 }
                 .type(.sub)
             }
@@ -538,13 +522,13 @@ private struct VisitLine: View {
     /// "13 Dec", with the year once it isn't this one.
     private var day: String {
         let format = Date.FormatStyle.dateTime.day().month(.abbreviated)
-        let isThisYear = Calendar.current.isDate(visit.startedAt, equalTo: now, toGranularity: .year)
-        return visit.startedAt.formatted(isThisYear ? format : format.year(.twoDigits))
+        let isThisYear = Calendar.current.isDate(start, equalTo: now, toGranularity: .year)
+        return start.formatted(isThisYear ? format : format.year(.twoDigits))
     }
 
     /// What VoiceOver says for the row, which is a button into the visit.
     var spoken: String {
-        [visit.startedAt.formatted(.dateTime.day().month(.wide).year()), visit.note, payment?.spoken]
+        [start.formatted(.dateTime.day().month(.wide).year()), visit.note, showsAmount ? payment?.spoken : payment.map { _ in "paid" }]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }

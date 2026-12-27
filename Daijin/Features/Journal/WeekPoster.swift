@@ -25,7 +25,7 @@ struct WeekPoster: View {
             let all = sheet.shared(puttingBack: chosen)
             let kept = all.count <= Self.most ? all : (0..<Self.most).map { all[$0 * all.count / Self.most] }
             photos = kept.map {
-                Photo(moment: $0.moment, place: $0.place ?? "", day: $0.startedAt.formatted(.dateTime.weekday(kept.count > 9 ? .abbreviated : .wide)))
+                Photo(moment: $0.moment, place: $0.place ?? "", day: $0.shownStart.formatted(.dateTime.weekday(kept.count > 9 ? .abbreviated : .wide)))
             }
         }
 

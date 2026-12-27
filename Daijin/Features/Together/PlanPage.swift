@@ -7,6 +7,7 @@ struct PlanPage: View {
     var id: SharedPlan.ID
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var photos: [SharedPlan.Option.ID: [ViewedPhoto]] = [:]
     @State private var viewing: PhotoViewing?
     @State private var spotShown: SharedSpot?
@@ -20,6 +21,9 @@ struct PlanPage: View {
     @State private var evening: Evening?
     @State private var hasLookedForEvening = false
     @State private var picks = 0
+    /// Places liked here, until the plan itself says so.
+    @State private var votes: Set<SharedPlan.Option.ID>?
+    @State private var answers = 0
     @Namespace private var photoSpace
 
     private struct Evening: Equatable {
@@ -52,6 +56,7 @@ struct PlanPage: View {
         .sheet(item: $invitation) { SharePlanView(invitation: $0) }
         .togetherSheet($changing)
         .sensoryFeedback(Haptic.stamp, trigger: picks)
+        .watchesFriends()
         .task(id: PhotosKey(plan?.options.map(\.spot) ?? [], app)) { await load(plan) }
     }
 
@@ -74,8 +79,9 @@ struct PlanPage: View {
                 } else {
                     places(plan)
                     PlanPeople(plan: plan, me: app.social.me?.session.userID)
-                    if plan.isWaiting, app.social.isOffline {
-                        Label("Waiting to be sent", systemImage: "clock").type(.sub).accessibilityIdentifier("plan-waiting")
+                    if plan.hasBlockedPerson, !plan.isMine, !plan.isPast { blocked(plan) }
+                    if plan.isWaiting {
+                        Label("Not sent yet", systemImage: "clock").type(.sub).accessibilityIdentifier("plan-waiting")
                     }
                     if let evening { SameTableSection(visit: evening.visit, place: evening.place) }
                     if !plan.isPast { rows(plan) }
@@ -98,7 +104,8 @@ struct PlanPage: View {
         return VStack(alignment: .leading, spacing: Space.medium) {
             ForEach(shown) { option in
                 PlanPlace(
-                    option: option, photos: photos[option.id] ?? [], isChosen: plan.place != nil, space: photoSpace,
+                    option: option, photos: photos[option.id] ?? [], isChosen: plan.place != nil, isLiked: votes?.contains(option.id) ?? option.isVotedByMe,
+                    space: photoSpace,
                     vote: plan.isPast ? nil : { vote(option, $0, in: plan) }
                 ) { photo in
                     viewing = PhotoViewing(photos: photos[option.id] ?? [], first: photo)
@@ -116,9 +123,20 @@ struct PlanPage: View {
 
     /// Liking a place says In as well: nobody votes for an evening they skip.
     private func vote(_ option: PlanItem.Option, _ isOn: Bool, in plan: PlanItem) {
-        var votes = plan.options.filter(\.isVotedByMe).map(\.id)
-        if isOn { votes.append(option.id) } else { votes.removeAll { $0 == option.id } }
-        Task { await app.social.answer(plan.id, .in, votes: votes) }
+        var liked = votes ?? Set(plan.options.filter(\.isVotedByMe).map(\.id))
+        if isOn { liked.insert(option.id) } else { liked.remove(option.id) }
+        votes = liked
+        say(.in, in: plan, votes: liked)
+    }
+
+    private func say(_ answer: SharedPlan.Answer, in plan: PlanItem, votes liked: Set<SharedPlan.Option.ID>) {
+        answers += 1
+        let mine = answers
+        Task {
+            await app.social.answer(plan.id, answer, votes: plan.options.map(\.id).filter(liked.contains))
+            // The last tap has its answer: from here on the plan is right.
+            if answers == mine { votes = nil }
+        }
     }
 
     // MARK: - Doing
@@ -142,8 +160,9 @@ struct PlanPage: View {
             }
         } else if !plan.isMine {
             PlanAnswers(answer: plan.myAnswer) { answer in
-                let votes = answer == .in ? plan.options.filter(\.isVotedByMe).map(\.id) : []
-                Task { await app.social.answer(plan.id, answer, votes: votes) }
+                let liked: Set<SharedPlan.Option.ID> = answer == .in ? votes ?? Set(plan.options.filter(\.isVotedByMe).map(\.id)) : []
+                votes = liked
+                say(answer, in: plan, votes: liked)
             }
         } else if plan.place == nil {
             WideButton("Choose the place") { isChoosing = true }
@@ -168,13 +187,32 @@ struct PlanPage: View {
         }
     }
 
+    /// Somebody the user blocked would sit at the same table.
+    private func blocked(_ plan: PlanItem) -> some View {
+        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small)) : AnyLayout(HStackLayout(spacing: Space.medium))
+        return row {
+            Label("Someone you blocked is in this plan", systemImage: "hand.raised")
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Leave") { isLeaving = true }
+                .buttonStyle(.quietCapsule)
+                .accessibilityIdentifier("plan-blocked-leave")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("plan-blocked")
+    }
+
     @ViewBuilder
     private func rows(_ plan: PlanItem) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let place = plan.place {
                 let facts = app.social.facts(SharedSpot(place.spot))
                 if let coordinate = facts.coordinate {
-                    row("arrow.triangle.turn.up.right.diamond", "Directions", "plan-directions") { MapDirections.open(coordinate, name: facts.name) }
+                    DirectionsButton(coordinate: coordinate, name: facts.name) {
+                        ActionRow(symbol: "arrow.triangle.turn.up.right.diamond", title: "Directions")
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityIdentifier("plan-directions")
                 }
                 if plan.myAnswer == .in {
                     row("calendar.badge.plus", "Add to Calendar", "plan-calendar") { event = PlanEvent(plan, at: facts, calendar: app.calendar) }
@@ -290,6 +328,8 @@ private struct PlanPlace: View {
     var option: PlanItem.Option
     var photos: [ViewedPhoto]
     var isChosen: Bool
+    /// The user's own vote.
+    var isLiked: Bool
     var space: Namespace.ID
     var vote: ((Bool) -> Void)?
     var openPhoto: (Visit.ID) -> Void
@@ -368,14 +408,14 @@ private struct PlanPlace: View {
             if let vote {
                 Button {
                     votes += 1
-                    vote(!option.isVotedByMe)
+                    vote(!isLiked)
                 } label: {
-                    Image(systemName: option.isVotedByMe ? "checkmark.circle.fill" : "circle")
+                    Image(systemName: isLiked ? "checkmark.circle.fill" : "circle")
                         .type(.title)
                         .fontWeight(.regular)
                         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                        .foregroundStyle(option.isVotedByMe ? Color.primary : Color.secondaryInk)
-                        .swapsSymbol(option.isVotedByMe)
+                        .foregroundStyle(isLiked ? Tint.leaf.color : Color.secondaryInk)
+                        .swapsSymbol(isLiked)
                         .frame(minWidth: Row.target, minHeight: Row.target, alignment: .trailing)
                         .contentShape(.rect)
                 }
@@ -384,7 +424,7 @@ private struct PlanPlace: View {
                 .accessibilityLabel("Vote for \(name)")
                 .accessibilityValue(option.voters.isEmpty ? "No votes" : "Voted for by \(PlanWords.list(option.voters.map(\.firstName)))")
                 .accessibilityHint("Also says that you’re in")
-                .accessibilityAddTraits(option.isVotedByMe ? .isSelected : [])
+                .accessibilityAddTraits(isLiked ? .isSelected : [])
                 .accessibilityIdentifier("plan-vote")
             }
         }
@@ -418,6 +458,10 @@ private struct PlanPeople: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.row) {
             ForEach(groups) { group in row(group).fades() }
+            // Whom the user hid. The table is larger than what they see here.
+            if plan.hiddenCount > 0 {
+                Text("And \(plan.hiddenCount) more").foregroundStyle(Color.secondaryInk).accessibilityIdentifier("plan-hidden-people")
+            }
         }
         .motion(Motion.arrive, value: plan.people.map(\.answer))
         .motion(Motion.arrive, value: plan.people.map(\.id))

@@ -72,6 +72,8 @@ actor SupabaseSocial: SocialBackend {
     private let functions: FunctionsClient
     private let network: URLSession
     private let log = Logger(subsystem: "Daijin", category: "Social")
+    /// Links signed ahead for pictures about to be asked for, each used once.
+    private var links: [String: (link: URL, until: Date)] = [:]
 
     /// `nil` when this build has no server.
     init?(bundle: Bundle = .main, defaults: UserDefaults = .standard) {
@@ -178,6 +180,7 @@ actor SupabaseSocial: SocialBackend {
     }
 
     func signOut() async throws {
+        links = [:]
         do {
             // Forgets the session here first, then tells the server.
             try await auth.signOut(scope: .local)
@@ -345,8 +348,10 @@ actor SupabaseSocial: SocialBackend {
         _ = try userID()
         try await attempt {
             // A link that works for a minute, for this one file. It holds a
-            // token, so it stays in this function.
-            let link = try await self.storage.from(SupabaseRows.bucket).createSignedURL(path: path, expiresIn: 60)
+            // token, so it stays in this actor.
+            let link = if let ready = self.takeLink(to: path) { ready } else {
+                try await self.storage.from(SupabaseRows.bucket).createSignedURL(path: path, expiresIn: Self.linkSeconds)
+            }
             let (arrived, response) = try await self.network.download(from: link)
             defer { try? FileManager.default.removeItem(at: arrived) }
             guard let status = (response as? HTTPURLResponse)?.statusCode else { throw SocialError.offline }
@@ -356,9 +361,29 @@ actor SupabaseSocial: SocialBackend {
 
             let files = FileManager.default
             try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if files.fileExists(atPath: file.path(percentEncoded: false)) { try files.removeItem(at: file) }
-            try files.moveItem(at: arrived, to: file)
+            // One that is there already has the same picture and may be on screen.
+            guard !files.fileExists(atPath: file.path(percentEncoded: false)) else { return }
+            do { try files.moveItem(at: arrived, to: file) } catch CocoaError.fileWriteFileExists {}
         }
+    }
+
+    /// Asks for all of these links at once. Whatever comes of it, `fetchPhoto`
+    /// signs the ones that are missing by itself.
+    func preparePhotos(at paths: [String]) async {
+        let now = Date.now
+        links = links.filter { $0.value.until > now }
+        let missing = paths.filter { links[$0] == nil }
+        guard missing.count > 1, (try? userID()) != nil else { return }
+        guard let signed = try? await storage.from(SupabaseRows.bucket).createSignedURLs(paths: missing, expiresIn: Self.linkSeconds) else { return }
+        // Ten seconds less than they last, so none ends on its way.
+        for case .success(let path, let link) in signed { links[path] = (link, now + Double(Self.linkSeconds) - 10) }
+    }
+
+    private static let linkSeconds = 60
+
+    private func takeLink(to path: String) -> URL? {
+        guard let ready = links.removeValue(forKey: path), ready.until > .now else { return nil }
+        return ready.link
     }
 
     // MARK: - People
@@ -366,7 +391,7 @@ actor SupabaseSocial: SocialBackend {
     func findProfiles(handlePrefix: String) async throws -> [SocialProfile] {
         var prefix = handlePrefix.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if prefix.hasPrefix("@") { prefix.removeFirst() }
-        guard prefix.count >= 2 else { return [] }
+        guard prefix.count >= 3 else { return [] }
         _ = try userID()
         return try await attempt {
             try SupabaseRows.profiles(
@@ -540,8 +565,8 @@ actor SupabaseSocial: SocialBackend {
         }
     }
 
-    /// Reduces any failure to what can be done about it. Only codes and status
-    /// numbers are read; the words that came with them go no further.
+    /// Reduces any failure to what can be done about it. Codes, status numbers
+    /// and the server's own word for a limit are read, and go no further.
     private func translated(_ error: any Error, _ kind: Attempt) -> SocialError {
         switch error {
         case let error as SocialError:
@@ -550,7 +575,7 @@ actor SupabaseSocial: SocialBackend {
             return switch kind {
             case .paw: SupabaseFailure.paw(code: error.code)
             case .visit: SupabaseFailure.visit(code: error.code)
-            case .plain, .signIn: SupabaseFailure.database(code: error.code)
+            case .plain, .signIn: SupabaseFailure.database(code: error.code, message: error.message)
             }
         case let error as StorageError:
             return SupabaseFailure.storage(status: error.statusCode, word: error.error)

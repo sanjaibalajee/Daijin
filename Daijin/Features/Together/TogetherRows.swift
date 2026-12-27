@@ -83,11 +83,12 @@ struct TogetherAbove: View {
 
     private static let most = 2
 
-    /// Also asked by the feed, which keeps no gap where there is nothing.
+    /// Also asked by the feed, which keeps no gap where there is nothing, and
+    /// which answers requests itself until there is a friend.
     static func lines(_ app: AppModel) -> TogetherLines {
         let social = app.social
         return TogetherLines(
-            requests: social.incoming, plans: social.plans, notes: social.notes, wants: social.sharedWants, read: social.keeper.read(inSample: app.isDemo)
+            requests: social.friends.isEmpty ? [] : social.incoming, plans: social.plans, notes: social.notes, wants: social.sharedWants, read: social.keeper.read(inSample: app.isDemo)
         )
     }
 
@@ -180,7 +181,7 @@ struct TogetherView: View {
                 GroupHeading("Plans")
                 ForEach(social.plans) { plan in
                     TogetherRow(
-                        person: app.face(of: plan), words: app.words(for: plan), state: plan.isWaiting ? "Waiting" : nil, isNew: plan.needsAnswer,
+                        person: app.face(of: plan), words: app.words(for: plan), state: plan.isWaiting ? "Not sent yet" : nil, isNew: plan.needsAnswer,
                         isOver: plan.isPast || plan.status == .cancelled || plan.myAnswer == .out, identifier: "plan-row"
                     ) { page = .plan(plan.id) }
                 }
@@ -197,7 +198,7 @@ struct TogetherView: View {
             if !notes.left.isEmpty {
                 GroupHeading("Left by you")
                 ForEach(notes.left) { note in
-                    TogetherRow(person: note.person, words: app.words(for: note), state: note.state == .thanked ? "Read" : "Waiting", identifier: "note-left-row") {
+                    TogetherRow(person: note.person, words: app.words(for: note), state: note.isWaiting ? "Not sent yet" : note.state == .thanked ? "Read" : "Left there", identifier: "note-left-row") {
                         page = .note(note.id)
                     }
                 }

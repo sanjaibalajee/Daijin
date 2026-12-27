@@ -1,11 +1,10 @@
-import DaijinCore
 import SwiftUI
 
 /// A stamp being pressed on: it comes down a little large and turned, and
 /// settles. Once, when it first shows. Under Reduce Motion it fades in; the
 /// hand feels it either way.
-struct StampLanding: View {
-    var kind: Stamp.Kind
+struct StampLanding<Mark: View>: View {
+    @ViewBuilder var mark: Mark
     @State private var lands = 0
     @State private var contacts = 0
     @State private var isThere = false
@@ -18,10 +17,10 @@ struct StampLanding: View {
     }
 
     /// A stamp lands like everything else that does.
-    private static let spring = Motion.landing
+    private static var spring: Spring { Motion.landing }
 
     var body: some View {
-        StampMark(kind: kind)
+        mark
             .keyframeAnimator(initialValue: Press(), trigger: lands) { content, press in
                 content
                     .scaleEffect(press.scale)

@@ -29,7 +29,7 @@ private struct MapScreen: View {
 
     private struct LoadKey: Equatable {
         var journal: Int
-        var ledger: Int
+        var day: Date
     }
 
     private struct FriendsKey: Equatable {
@@ -60,19 +60,24 @@ private struct MapScreen: View {
             case .place: PlaceSheet(map: map)
             case .round: RoundSheet(map: map)
             case .search:
-                PlacePicker(title: "Search", purpose: .look, city: map.city, town: map.town, known: map.known, onCatPick: { map.letTheCatPick() }) { map.show($0) }
+                PlacePicker(
+                    title: "Search", purpose: .look, city: map.city, town: map.town, known: map.known, near: map.centre,
+                    friends: map.friendPlaces, around: map.nearbyPins.map(\.place), onTown: { map.choose($0) }, onCatPick: { map.letTheCatPick() }
+                ) { map.show($0) }
                     .grows(from: .search)
+            case .town: TownFinder(chosen: map.town?.id) { map.live(in: $0) }
             case .profile: ProfileView(city: map.city, town: map.town).grows(from: .profile)
             }
         }
         .onChange(of: map.sheet) { map.sheetChanged() }
-        .task(id: LoadKey(journal: app.journalRevision, ledger: app.revision)) {
+        .task(id: LoadKey(journal: app.journalRevision, day: app.calendar.startOfDay(for: app.now))) {
             await map.load()
             showAsked()
             startAskedRound()
         }
         .task(id: RoundKey(journal: app.journalRevision, friends: app.social.revision, day: app.calendar.startOfDay(for: app.now), isOpening: app.social.phase == .opening)) {
             await app.round.load()
+            map.stickAgain()
             startAskedRound()
         }
         // Friends' news, on its own: the journal needn't be read again for it.
@@ -108,9 +113,9 @@ private struct MapScreen: View {
     /// Room for the top row of controls, and the bottom one above the tab bar.
     private func margins(in safeArea: EdgeInsets) -> EdgeInsets {
         EdgeInsets(
-            top: safeArea.top + Row.target + Space.medium,
+            top: safeArea.top + Row.target + Space.medium + (map.filters.count > 1 ? Row.target + Space.small : 0),
             leading: Space.page,
-            bottom: safeArea.bottom + MapChrome.captureSide + Space.medium,
+            bottom: safeArea.bottom + max(MapChrome.captureSide, map.footHeight) + Space.medium,
             trailing: Space.page
         )
     }
@@ -121,7 +126,7 @@ private struct MapScreen: View {
         case .allowed: map.locate()
         case .unknown:
             wantsLocation = true
-            app.locator.ask()
+            Task { await app.locator.askToBeFound() }
         case .refused: isLocationOff = true
         }
     }
@@ -159,6 +164,7 @@ private struct MapScreen: View {
         switch UserDefaults.standard.string(forKey: "mapSheet") {
         case "search": map.open(.search)
         case "profile": map.open(.profile)
+        case "town": map.open(.town)
         case "round":
             // With friends' visits in it, `-roundStop 2` stops along.
             Task {
@@ -175,7 +181,7 @@ private struct MapScreen: View {
 #if DEBUG
 /// Debug launch arguments for looking at a screen without tapping there:
 /// `-mapCity bengaluru` or an Indian town such as `Pune`, `-mapSpan 1500` (metres across), `-mapPlace "Kaapi Kadai"`,
-/// `-mapDetent medium|large`, `-mapPhoto 1`, `-mapSheet search|profile|round`, `-mapQuery text`,
+/// `-mapDetent medium|large`, `-mapPhoto 1`, `-mapSheet search|profile|round|town`, `-mapQuery text`,
 /// `-mapFriend 1` or a name (a place only friends have been to), `-mapCatPick 1` (the cat picks from
 /// Want to go), `-mapPairAt 0.4` (the first photo and the one a finger that far across would show).
 /// `-mapWasHere 1` (with `mapPlace`, asks when the user was there).

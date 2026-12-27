@@ -16,7 +16,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 base="$HOME/Library/Caches/Daijin-dev"
 out="${DAIJIN_OUT:-$base/$(basename "$root")}"
-derived="$HOME/Library/Developer/Xcode/DerivedData/Daijin-agents"
+# One for each checkout: sharing it makes every switch between them build all of it again.
+derived="$HOME/Library/Developer/Xcode/DerivedData/Daijin-dev-$(basename "$root")"
 bundle="com.sanjaibalajee.daijin"
 sim="${DAIJIN_SIM:-iPhone 17}"
 mkdir -p "$base" "$out"

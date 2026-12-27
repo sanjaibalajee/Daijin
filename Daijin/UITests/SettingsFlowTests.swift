@@ -1,7 +1,7 @@
 import XCTest
 
-/// Settings in groups: finding one by its words, the choices that live there,
-/// and a backup as far as the Files picker.
+/// Settings: finding one by its words, the choices that live there, a backup as
+/// far as the Files picker, and Money locked and put away.
 @MainActor
 final class SettingsFlowTests: XCTestCase {
     private var app: XCUIApplication!
@@ -22,7 +22,7 @@ final class SettingsFlowTests: XCTestCase {
         search.typeText("licences")
         let about = app.buttons["about"]
         XCTAssertTrue(about.waitForExistence(timeout: 90))
-        XCTAssertTrue(app.buttons["sources"].waitForNonExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["money"].waitForNonExistence(timeout: 30))
         capture("settings-search")
         about.tap()
         XCTAssertTrue(any("version").waitForExistence(timeout: 90))
@@ -33,26 +33,29 @@ final class SettingsFlowTests: XCTestCase {
         XCTAssertTrue(any("settings-none").waitForExistence(timeout: 90))
     }
 
-    /// The row says how it stands, also after the app was closed.
+    /// On from the start, and off for good once the user says so.
     func testQuietHoursAreKept() {
         openSettings()
         app.openSetting("quiet-hours")
         let toggle = app.switches["quiet-toggle"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 90))
-        XCTAssertEqual(toggle.value as? String, "0")
-        turn(toggle, to: "1")
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertTrue(any("quiet-start").exists)
         capture("quiet-hours")
+        turn(toggle, to: "0")
         app.terminate()
         app.launch()
         tap(app.buttons["settings"])
-        let row = app.buttons["quiet-hours"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 90))
-        XCTAssertFalse(row.label.contains("Off"), row.label)
+        app.openSetting("quiet-hours")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 90))
+        XCTAssertEqual(toggle.value as? String, "0")
+        XCTAssertFalse(any("quiet-start").exists)
     }
 
     func testWhoSeesWhatIsChosenByKindOfPlace() {
         openSettings(sample: true)
         app.openSetting("who-sees-what")
+        tap(any("audience-kinds"))
         let cafe = any("audience-cafe")
         XCTAssertTrue(cafe.waitForExistence(timeout: 90))
         capture("who-sees-what")
@@ -65,17 +68,21 @@ final class SettingsFlowTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [isChanged], timeout: 30), .completed, row.label)
     }
 
-    /// Money is only in it when asked for, and the page says what that means.
-    func testABackupSaysWhenItHoldsMoneyAndEndsInFiles() {
+    /// A password comes with it, typed twice, unless the user doesn't want one.
+    func testABackupHasAPasswordAndEndsInFiles() {
         openSettings()
         app.openSetting("backup")
+        capture("backup")
+        tap(app.buttons["backup-start"])
         let money = app.switches["backup-money"].firstMatch
         XCTAssertTrue(money.waitForExistence(timeout: 90))
-        XCTAssertEqual(money.value as? String, "0")
-        XCTAssertFalse(any("backup-money-note").exists)
-        turn(money, to: "1")
-        XCTAssertTrue(any("backup-money-note").waitForExistence(timeout: 30))
-        capture("backup")
+        turn(money, to: money.value as? String == "1" ? "0" : "1")
+        let password = app.switches["backup-password-toggle"].firstMatch
+        XCTAssertEqual(password.value as? String, "1")
+        XCTAssertFalse(app.buttons["backup-make"].isEnabled)
+        capture("backup-make")
+        turn(password, to: "0")
+        XCTAssertTrue(any("backup-password-note").label.contains("Anyone"), any("backup-password-note").label)
         tap(app.buttons["backup-make"])
         let save = app.buttons.matching(NSPredicate(format: "label IN {'Save', 'Move', 'Export'}")).firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 90))
@@ -85,8 +92,7 @@ final class SettingsFlowTests: XCTestCase {
     func testBringingBackShowsWhatIsInItFirst() {
         app.launchArguments += ["-restoreScreen", "contents"]
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         XCTAssertTrue(any("restore-contents").waitForExistence(timeout: 90))
         capture("restore")
         tap(app.buttons["restore-add"])
@@ -112,11 +118,32 @@ final class SettingsFlowTests: XCTestCase {
     func testTheReportIsShownAndHoldsNothingPrivate() {
         openSettings(sample: true)
         app.openSetting("report")
+        tap(any("report-facts"))
         let text = any("report-text")
         XCTAssertTrue(text.waitForExistence(timeout: 90))
         XCTAssertTrue(text.label.contains("Visits"), text.label)
         for word in ["₹", "Chennai", "Axis", "HSBC"] { XCTAssertFalse(text.label.contains(word), text.label) }
         capture("report")
+    }
+
+    /// Locked, its pages wait for the user. Put away, the tab is gone until it is switched on again.
+    func testMoneyIsLockedAndPutAway() {
+        app.launchEnvironment["DAIJIN_FAKE_LOCK"] = "yes"
+        openSettings()
+        app.openSetting("money")
+        turn(app.switches["money-lock-toggle"].firstMatch, to: "1")
+        capture("settings-money")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(any("money-locked").waitForExistence(timeout: 90))
+        tap(app.buttons["unlock-money"])
+        tap(app.buttons["settings"])
+        app.openSetting("money")
+        let shows = app.switches["show-money-toggle"].firstMatch
+        for _ in 0..<6 where !(shows.exists && shows.isHittable) { app.swipeUp(velocity: .slow) }
+        shows.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        tap(app.buttons["Put away"])
+        XCTAssertTrue(app.moneyTab.waitForNonExistence(timeout: 90))
     }
 
     // MARK: - Helpers
@@ -125,8 +152,7 @@ final class SettingsFlowTests: XCTestCase {
         if sample { app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1" }
         app.launch()
         if !sample {
-            tap(app.buttons["start-personal"], line: line)
-            tap(app.buttons["start-open"], line: line)
+            app.startOwn(line: line)
         }
         tap(app.buttons["settings"], line: line)
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 90), line: line)

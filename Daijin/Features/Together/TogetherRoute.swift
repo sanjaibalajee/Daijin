@@ -98,7 +98,7 @@ extension AppModel {
             all = visits.filter { visit in !visit.isDeleted && visit.placeID.map(here.contains) == true }
                 .sorted { $0.startedAt > $1.startedAt }
                 .compactMap { visit in
-                    visit.moment.map { ViewedPhoto(id: visit.id, moment: $0, place: facts.name, time: visit.startedAt, note: visit.note, area: facts.area) }
+                    visit.moment.map { ViewedPhoto(id: visit.id, moment: $0, place: facts.name, time: visit.shownStart, note: visit.note, area: facts.area) }
                 }
         }
         if let place = social.keepable(shared) { all += viewed(await social.friendVisits(at: place)) }

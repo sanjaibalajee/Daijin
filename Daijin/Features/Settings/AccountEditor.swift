@@ -73,6 +73,7 @@ struct AccountEditor: View {
             .onAppear(perform: prepare)
             .task { hasEntries = (try? await model.store?.accountHasEntries(account.id)) ?? true }
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 

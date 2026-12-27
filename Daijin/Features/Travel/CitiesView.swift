@@ -16,6 +16,7 @@ struct CitiesView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loaded: Loaded?
+    @State private var hasFailed = false
     @State private var viewing: PhotoViewing?
     @Namespace private var photos
 
@@ -75,6 +76,7 @@ struct CitiesView: View {
                 CatNote("No trips yet", .noTrips, width: 220).accessibilityElement(children: .combine).accessibilityIdentifier("trips-empty")
             }
         }
+        .showsFailure($hasFailed, isBlank: loaded == nil) { await load() }
         .navigationTitle(showing.name)
         .navigationBarTitleDisplayMode(.inline)
         // The two words are the heading.
@@ -164,10 +166,10 @@ struct CitiesView: View {
     private func load() async {
         guard let journal = app.journal else { return }
         do {
-            let travels = try await app.travels()
+            let records = try await journal.records(), travels = try await app.travels(records: records)
             let photographed = travels.towns.flatMap { $0.stops.filter(\.hasPhoto).map { Visit.ID($0.id) } }
-            let seen = Dictionary(try await journal.rows(of: photographed).viewed().map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
-            let stories = try await journal.stories(of: travels.trips)
+            let seen = Dictionary(try await journal.rows(of: photographed, records: records).viewed().map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
+            let stories = try await journal.stories(of: travels.trips, records: records)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             func strip(_ page: TownPage) -> CityStripContent {
                 CityStripContent(page, trips: travels.trips(to: page.id).count, photos: page.stops.compactMap { seen[$0.id] })
@@ -191,7 +193,7 @@ struct CitiesView: View {
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "Your cities couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("Your cities", isBlank: loaded == nil)
         }
     }
 }

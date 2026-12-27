@@ -2,15 +2,18 @@ import DaijinCore
 import SwiftUI
 
 /// Finds visits by what was had, the place, the area, who was there or the
-/// month. Before a word is typed it offers what the user has written most.
+/// month. Before a word is typed it offers the people, places and months there are,
+/// and what the user has written most.
 struct JournalSearchView: View {
     @Environment(AppModel.self) private var app
     @State private var typed: String
     @State private var search: JournalSearch?
     /// What was written most, worked out with the search.
     @State private var dishes: [Dish] = []
+    @State private var starters: [Starter] = []
     /// The newest photo of each.
     @State private var pictures: [Dish.ID: JournalRow] = [:]
+    @State private var hasFailed = false
     /// Counts questions. Only the last one may answer.
     @State private var turn = 0
     @State private var result: Result?
@@ -32,6 +35,14 @@ struct JournalSearchView: View {
         var found: JournalSearch.Found
         var payments: [Visit.ID: VisitPayment] = [:]
         var spent: String?
+    }
+
+    /// Something to look for with one tap: who was there, where, or a month.
+    private struct Starter: Identifiable, Equatable {
+        var words: String
+        var symbol: String
+        var tint: Tint
+        var id: String { symbol + words }
     }
 
     private struct Question: Equatable {
@@ -58,10 +69,11 @@ struct JournalSearchView: View {
         .overlay {
             if let result, result.found.rows.isEmpty {
                 CatNote("Nothing found", .magnifier).accessibilityIdentifier("search-empty")
-            } else if search != nil, typed.isEmpty, dishes.isEmpty {
+            } else if search != nil, typed.isEmpty, dishes.isEmpty, starters.isEmpty {
                 CatNote("Look for a dish, a place or a month", CatMotion.Clip.search).accessibilityIdentifier("search-start")
             }
         }
+        .showsFailure($hasFailed, isBlank: search == nil) { await load() }
         .navigationTitle("Search")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $typed, placement: .navigationBarDrawer(displayMode: .always), prompt: "Dish, place, person or month")
@@ -77,6 +89,23 @@ struct JournalSearchView: View {
 
     @ViewBuilder
     private var usual: some View {
+        if !starters.isEmpty {
+            WrappingRow(spacing: Space.small) {
+                ForEach(starters) { starter in
+                    Button {
+                        typed = starter.words
+                        isWriting = false
+                    } label: {
+                        Label(starter.words, systemImage: starter.symbol).lineLimit(1)
+                    }
+                    .buttonStyle(.quietCapsule(starter.tint))
+                    .padding(.vertical, Space.half)
+                    .accessibilityHint("Looks for it")
+                    .accessibilityIdentifier("search-starter")
+                }
+            }
+            .padding(.bottom, Space.medium)
+        }
         ForEach(dishes) { dish in
             Button {
                 typed = dish.name
@@ -88,7 +117,7 @@ struct JournalSearchView: View {
                         if let row = pictures[dish.id], let moment = row.visit.moment {
                             MomentPhoto(moment: moment, place: row.placeName, radius: Radius.thumbnail)
                         } else {
-                            IconSlot("fork.knife").foregroundStyle(Color.secondaryInk)
+                            IconSlot("fork.knife", tint: .honey)
                         }
                     }
                     .frame(width: 42, height: 56)
@@ -113,7 +142,8 @@ struct JournalSearchView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(result.found.title).type(.title).fixedSize(horizontal: false, vertical: true)
                 Facts([
-                    Counted.visits(rows.count), result.found.placeCount == 0 ? nil : Counted.places(result.found.placeCount), result.spent,
+                    Counted.visits(rows.count), result.found.placeCount == 0 ? nil : Counted.places(result.found.placeCount),
+                    app.showsAmountsOutsideMoney ? result.spent : nil,
                 ])
                 .type(.sub)
             }
@@ -121,7 +151,7 @@ struct JournalSearchView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("search-found")
-            PhotoGrid(photos: rows.viewed(result.payments), viewing: $viewing, namespace: photos) { photo in
+            PhotoGrid(photos: rows.viewed(app.showsAmountsOutsideMoney ? result.payments : [:]), viewing: $viewing, namespace: photos) { photo in
                 // A link does nothing inside a menu.
                 Button("Open the visit", systemImage: "text.below.photo") { open(photo.id) }
                 if rows.contains(where: { $0.id == photo.id && $0.place != nil }) {
@@ -142,10 +172,13 @@ struct JournalSearchView: View {
         guard let journal = app.journal else { return }
         do {
             await app.loadCatalogue()
-            let ready = try await journal.search(catalogue: app.catalogue, calendar: app.calendar)
+            let records = try await journal.records()
+            let ready = try await journal.search(catalogue: app.catalogue, calendar: app.calendar, records: records)
+            let people = try await journal.companions()
             let written = await Self.usual(in: ready)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             search = ready
+            starters = starters(people: people, records: records)
             dishes = written.map(\.dish)
             pictures = Dictionary(uniqueKeysWithValues: written.compactMap { usual in usual.row.map { (usual.dish.id, $0) } })
             // Asked again, with the visits as they are now.
@@ -153,8 +186,19 @@ struct JournalSearchView: View {
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "The journal couldn’t be searched. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("The journal", isBlank: search == nil)
         }
+    }
+
+    /// Three of each: who was there most, where most often, and the last months.
+    private func starters(people: [CompanionSummary], records: JournalRecords) -> [Starter] {
+        let counts = Dictionary(records.visits.compactMap(\.placeID).map { ($0, 1) }, uniquingKeysWith: +)
+        let often = records.places.filter { counts[$0.id, default: 0] > 1 }.sorted { counts[$0.id, default: 0] > counts[$1.id, default: 0] }
+        return people.prefix(3).map { Starter(words: $0.name, symbol: "person", tint: .rose) }
+            + often.prefix(3).map { Starter(words: $0.name, symbol: $0.category.symbol, tint: $0.category.tint) }
+            + records.months(calendar: app.calendar).prefix(3).map {
+                Starter(words: SpendingPeriod(.month, containing: $0.start, calendar: app.calendar).title, symbol: "calendar", tint: .sea)
+            }
     }
 
     private func ask() async {
@@ -176,7 +220,7 @@ struct JournalSearchView: View {
         } catch {
             guard !Task.isCancelled, self.turn == turn else { return }
             result = Result(found: found)
-            app.problem = "What these visits came to couldn’t be read. Unlock your iPhone and try again."
+            app.problem = "The payments of these visits couldn’t be read. \(AppModel.tryAgain)"
         }
     }
 

@@ -13,7 +13,6 @@ struct RepliesPage: View {
     @State private var thread: ReplyThread?
     @State private var hasLoaded = false
     @State private var text = ""
-    @State private var isSending = false
     @State private var sent = 0
     @State private var reported: Reported?
     @State private var viewing: PhotoViewing?
@@ -56,11 +55,14 @@ struct RepliesPage: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
-        .pageGround()
+        .refreshable { await app.social.refresh() }
+        // The answer comes in while the page is open.
+        .watchesFriends()
+        .pageGround(other.map { Tint(for: $0.displayName) })
         .navigationTitle(other?.firstName ?? "Replies")
         .navigationBarTitleDisplayMode(.inline)
         .hasClose { dismiss() }
-        .bottomAction { VStack(spacing: 0) { if canWrite { field } } }
+        .bottomAction(floats: true) { VStack(spacing: 0) { if canWrite { field } } }
         .photoViewer($viewing, in: photos)
         .sheet(item: $reported) { reported in
             if let other { ReportSheet(profile: other, line: .reply(reported.id)) }
@@ -114,6 +116,8 @@ struct RepliesPage: View {
                 }
                 ReplyLine(line: line, person: thread.person) {
                     Task { await app.social.removeReply(line.id) }
+                } retry: {
+                    Task { await app.social.retryReply(line.id) }
                 } report: {
                     reported = Reported(id: line.id)
                 }
@@ -137,54 +141,71 @@ struct RepliesPage: View {
                 Image(systemName: "arrow.up")
                     .fontWeight(.semibold)
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .foregroundStyle(line.isEmpty ? Color.secondaryInk : Color.ground)
+                    .foregroundStyle(line.isEmpty ? Color.secondaryInk : Color.onAccent)
                     .frame(width: 34, height: 34)
-                    .background(line.isEmpty ? Color.clear : Color.primary, in: .circle)
+                    .background(line.isEmpty ? Color.clear : Color.persimmon, in: .circle)
                     .frame(width: Row.target, height: Row.target)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .disabled(line.isEmpty || isSending)
+            .disabled(line.isEmpty)
             .motion(Motion.quick, value: line.isEmpty)
             .accessibilityLabel("Send")
             .accessibilityIdentifier("reply-send")
         }
-        .background(Color.surfaceRaised, in: .rect(cornerRadius: 24, style: .continuous))
+        .floatingSurface(in: .rect(cornerRadius: 24, style: .continuous))
     }
 
     private func send() {
         let words = line
-        guard !words.isEmpty, !isSending else { return }
-        isSending = true
-        // Back in the field if it isn't accepted.
+        guard !words.isEmpty else { return }
         text = ""
+        sent += 1
         Task {
-            let isSent = if let thread { await app.social.reply(words, in: thread) } else if let item { await app.social.reply(words, to: item) } else { false }
-            isSending = false
-            if isSent { sent += 1 } else if text.isEmpty { text = words }
+            var delivery: SocialModel.Delivery?
+            if let thread { delivery = await app.social.reply(words, in: thread) } else if let item { delivery = await app.social.reply(words, to: item) }
+            switch delivery {
+            // One the server refused stays above as not sent.
+            case .sent?, .waiting?, .failed(.refused)?: break
+            // Any other is gone from there. It goes back into the field, before what was typed since.
+            case .failed?, nil: text = text.isEmpty ? words : "\(words) \(text)"
+            }
         }
     }
 }
 
-/// One line: a friend's on the left with their picture, the user's own on the
-/// right in gray.
+/// One line in a bubble: a friend's on the left with their picture and in their
+/// color, the user's own on the right.
 private struct ReplyLine: View {
     var line: ReplyThread.Line
     var person: SocialProfile
     var remove: () -> Void
+    var retry: () -> Void
     var report: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.small) {
             if line.isMine { Spacer(minLength: Space.extraLarge) } else { PersonMark(person.displayName, picture: person.avatarPath, side: 28) }
-            VStack(alignment: line.isMine ? .trailing : .leading, spacing: 2) {
+            VStack(alignment: line.isMine ? .trailing : .leading, spacing: Space.half) {
                 Text(line.text)
-                    .foregroundStyle(line.isMine ? Color.secondaryInk : Color.primary)
-                    .multilineTextAlignment(line.isMine ? .trailing : .leading)
+                    .foregroundStyle(line.isMine ? Color.onAccent : Color.primary)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                if line.isWaiting { Label("Waiting to be sent", systemImage: "clock").type(.stamp).foregroundStyle(Color.secondaryInk) }
+                    .padding(.horizontal, Space.medium)
+                    .padding(.vertical, 10)
+                    .background(line.isMine ? Color.persimmon : Tint(for: person.displayName).soft, in: .rect(cornerRadius: Radius.photo, style: .continuous))
+                    .opacity(line.isNotSent ? 0.6 : 1)
+                if line.isWaiting {
+                    Label("Not sent yet", systemImage: "clock").type(.stamp).foregroundStyle(Color.secondaryInk)
+                } else if line.isNotSent {
+                    Label("Not sent", systemImage: "exclamationmark.circle").type(.stamp).foregroundStyle(Color.secondaryInk)
+                    HStack(spacing: Space.small) {
+                        Button("Try again", action: retry).buttonStyle(.quietCapsule).accessibilityIdentifier("reply-retry")
+                        Button("Delete", role: .destructive, action: remove).buttonStyle(.quietCapsule).accessibilityIdentifier("reply-not-sent-delete")
+                    }
+                    .font(TextRole.sub.font)
+                }
             }
-            .padding(.vertical, Space.half)
             if !line.isMine { Spacer(minLength: Space.extraLarge) }
         }
         .contentShape(.rect)
@@ -196,9 +217,9 @@ private struct ReplyLine: View {
                 Button("Report", systemImage: "flag", action: report).accessibilityIdentifier("reply-report")
             }
         }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: line.isNotSent ? .contain : .ignore)
         .accessibilityLabel("\(line.isMine ? "You" : person.firstName): \(line.text)")
-        .accessibilityValue(line.isWaiting ? "Waiting to be sent" : "")
+        .accessibilityValue(line.isWaiting ? "Not sent yet" : line.isNotSent ? "Not sent" : "")
         .accessibilityAction(named: "Copy", copy)
         .accessibilityAction(named: line.isMine ? "Delete" : "Report") { if line.isMine { remove() } else { report() } }
         .accessibilityIdentifier(line.isMine ? "reply-mine" : "reply-theirs")
@@ -210,7 +231,7 @@ private struct ReplyLine: View {
 /// A small dot for what wasn't looked at yet. Beside it VoiceOver has the words.
 struct NewDot: View {
     var body: some View {
-        Circle().fill(.primary).frame(width: 8, height: 8).accessibilityHidden(true)
+        Circle().fill(Color.persimmon).frame(width: 8, height: 8).accessibilityHidden(true)
     }
 }
 

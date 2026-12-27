@@ -31,7 +31,7 @@ struct TravelsPage: View {
                 FittingRows(items: year.trips) { trip in
                     Button { open(.trip(trip.id)) } label: {
                         // The dates say which, where two trips went to one town.
-                        PlaceLine(symbol: "suitcase", name: trip.name, detail: trip.facts.first, isStacked: true)
+                        PlaceLine(symbol: "suitcase", name: trip.name, detail: trip.facts.first, isStacked: true, tint: .sea)
                     }
                     .buttonStyle(PressableStyle())
                     .accessibilityHint("Opens the trip")

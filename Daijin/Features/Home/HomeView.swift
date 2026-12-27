@@ -1,56 +1,26 @@
 import DaijinCore
 import SwiftUI
 
-/// The Money tab. A week or a month: how much, on what, how it was paid, and
-/// what came in. Review and Activity open from here.
+/// The Money tab. One answer at the top, what this week or month went on, the
+/// cards and the last payments. Everything else is one page further.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var sheet: Sheet?
+    /// Kept while it is read: the file goes with it.
+    @State private var statement: OpenedStatement?
 
     private enum Sheet: String, Identifiable {
-        case settings, limit, budget, sources
+        case settings, budget, sources, add, statement
         var id: Self { self }
     }
 
     var body: some View {
         @Bindable var model = model
         NavigationStack(path: $model.moneyPath) {
-            ScrollView {
-                if let report = model.report {
-                    let isCurrent = report.period.contains(model.now)
-                    VStack(alignment: .leading, spacing: Space.extraLarge) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ReviewLink(count: model.reviewItems.count)
-                            if isCurrent { bills(urgent: true) }
-                            PeriodControl(period: report.period)
-                            SpentSoFar(report: report) { sheet = .budget }
-                        }
-                        if awaitsFirstPayment(report) {
-                            Button { sheet = .sources } label: {
-                                ActionRow(symbol: "arrow.down.circle", title: "Add payments by themselves")
-                            }
-                            .buttonStyle(PressableStyle())
-                            .accessibilityHint("Shows where payments can come from")
-                            .accessibilityIdentifier("first-source")
-                        } else {
-                            PeriodFigures(report: report) { sheet = .limit }
-                        }
-                        // Limits and bills are about today, not about a past period.
-                        if isCurrent, !model.cards.isEmpty {
-                            HomeSection("Cards") {
-                                bills(urgent: false)
-                                CardsRow(cards: model.cards, report: report).padding(.top, Space.half)
-                            }
-                        }
-                        HomeSections(report: report)
-                    }
-                    .padding(.horizontal, Space.page)
-                    .padding(.vertical, Space.small)
-                    .frame(maxWidth: 640)
-                    .frame(maxWidth: .infinity)
-                }
+            Group {
+                if model.isMoneyOn { month } else { MoneyIntro() }
             }
-            .pageGround()
+            .lockedByMoney()
             .navigationTitle("Money")
             .navigationBarTitleDisplayMode(.inline)
             .marksSample(model.isDemo)
@@ -59,20 +29,27 @@ struct HomeView: View {
                     Button("Settings", systemImage: "gearshape") { sheet = .settings }
                         .accessibilityIdentifier("settings")
                 }
-                ToolbarItem(placement: .topBarTrailing) { AddEntryButton() }
+                if model.isMoneyOn, !model.isMoneyLocked {
+                    ToolbarItem(placement: .topBarTrailing) { AddEntryButton() }
+                }
             }
-            .ledgerBottomBar()
             .ledgerDestinations()
         }
-        .sheet(item: $sheet) { sheet in
+        .sheet(item: $sheet, onDismiss: { statement = nil }) { sheet in
             switch sheet {
-            case .settings: SettingsView()
-            case .limit: LimitEditor()
+            case .settings: SettingsView(opensOn: .money)
             case .budget: BudgetEditor()
             case .sources: SourcesSheet()
+            case .add: EntryEditor(mode: .add)
+            case .statement: StatementImportSheet()
             }
         }
         .onChange(of: model.wantsWeek || model.wantsBills, initial: true) { openReminder() }
+        .onChange(of: model.statementToOpen?.id, initial: true) { openStatement() }
+        .onChange(of: model.statements.step == nil) { _, isClosed in
+            if isClosed, sheet == .statement { sheet = nil }
+        }
+        .onChange(of: model.wantsEntry, initial: true) { openEntry() }
         #if DEBUG
         .modifier(MoneyDebugPages())
         .onAppear {
@@ -81,6 +58,63 @@ struct HomeView: View {
             sheet = .settings
         }
         #endif
+    }
+
+    private var month: some View {
+        ScrollView {
+            if let report = model.report {
+                let isCurrent = report.period.contains(model.now)
+                VStack(alignment: .leading, spacing: Space.extraLarge) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ReviewLink(count: model.reviewItems.count)
+                        if isCurrent { bills(urgent: true) }
+                        PeriodControl(period: report.period)
+                        MoneyAnswerView(report: report) { sheet = .budget }
+                    }
+                    if awaitsFirstPayment(report) {
+                        FirstSource { sheet = .sources }
+                    } else {
+                        PeriodFigures(report: report)
+                        WentOn(report: report)
+                    }
+                    // Limits and bills are about today, not about a past period.
+                    if isCurrent, !model.cards.isEmpty {
+                        HomeSection("Cards") {
+                            bills(urgent: false)
+                            CardsRow(cards: model.cards, report: report).padding(.top, Space.half)
+                        }
+                    }
+                    // Always there: it is the way to Activity, which has every payment.
+                    HomeSection("Latest", all: .activity, id: "activity") {
+                        ForEach(report.recent) { row in
+                            NavigationLink(value: LedgerRoute.entry(row.id)) { EntryRowView(row: row, showsDate: true) }
+                        }
+                    }
+                    if !awaitsFirstPayment(report) {
+                        NavigationLink(value: LedgerRoute.more(report.period)) {
+                            HStack(spacing: Space.medium) {
+                                IconSlot("chart.bar.xaxis", tint: .leaf)
+                                Text("More about \(report.period.name(now: model.now, calendar: model.calendar))")
+                                Spacer(minLength: Space.medium)
+                                Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(Color.secondaryInk).accessibilityHidden(true)
+                            }
+                            .frame(minHeight: Row.height)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityHint("Ways of paying, money in, shops and habits")
+                        .accessibilityIdentifier("more")
+                    }
+                }
+                .padding(.horizontal, Space.page)
+                .padding(.vertical, Space.small)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .refreshable { await checkMail() }
+        .pageGround()
+        .ledgerBottomBar()
     }
 
     /// Nothing here yet and nothing that brings it: a flat line would only look broken.
@@ -98,6 +132,12 @@ struct HomeView: View {
         ForEach(urgent ? soon : soon.isEmpty ? Array(unpaid.prefix(1)) : []) { standing in
             if let bill = standing.bill { NextBillRow(standing: standing, bill: bill) }
         }
+    }
+
+    /// Asks Gmail for what is new, then reads the ledger again.
+    private func checkMail() async {
+        if !model.isDemo, model.gmail.summary?.connection.hasImported == true { await model.gmail.refreshAndWait() }
+        await model.refresh()
     }
 
     /// Someone tapped a reminder, which is about their own week or their own bill.
@@ -119,6 +159,42 @@ struct HomeView: View {
             await model.show(SpendingPeriod(unit ?? model.report?.period.unit ?? .month, containing: model.now, calendar: model.calendar))
         }
     }
+
+    /// A statement opened from Mail or Files is read at once, and shown.
+    private func openStatement() {
+        guard let file = model.statementToOpen else { return }
+        model.statementToOpen = nil
+        statement = file
+        Task {
+            await model.statements.open(file.url)
+            // An unreadable file has already said so.
+            if model.statements.step == nil { statement = nil } else { sheet = .statement }
+        }
+    }
+
+    private func openEntry() {
+        guard model.wantsEntry else { return }
+        model.wantsEntry = false
+        sheet = .add
+    }
+}
+
+/// Before the first payment: the cat, one line and the one way on.
+private struct FirstSource: View {
+    var connect: () -> Void
+
+    var body: some View {
+        VStack(spacing: Space.large) {
+            CatNote("Your bank’s emails, Apple Pay or a statement can fill this page for you.", .wallet)
+            Button(action: connect) { WideLabel("Add payments by themselves") }
+                .prominentAction()
+                .buttonBorderShape(.capsule)
+                .accessibilityHint("Shows where payments can come from")
+                .accessibilityIdentifier("first-source")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, Space.large)
+    }
 }
 
 // MARK: - Review
@@ -130,7 +206,14 @@ private struct ReviewLink: View {
     var body: some View {
         if count > 0 {
             NavigationLink(value: LedgerRoute.review) {
-                FigureRow(name: "Review", figure: "\(count)", icon: "tray")
+                HStack(spacing: Space.medium) {
+                    IconSlot("tray", tint: .persimmon)
+                    Text(count == 1 ? "1 to look at" : "\(count) to look at").rollsDigits(count)
+                    Spacer(minLength: Space.medium)
+                    Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(Color.secondaryInk)
+                }
+                .frame(minHeight: Row.height)
+                .contentShape(.rect)
             }
             .buttonStyle(PressableStyle())
             .accessibilityElement(children: .ignore)
@@ -143,64 +226,65 @@ private struct ReviewLink: View {
 
 // MARK: - Period
 
-/// Week or month, the steps through them, and which one this is.
+/// Which week or month this is, the steps through them, and the choice of the two.
 private struct PeriodControl: View {
     var period: SpendingPeriod
     @Environment(AppModel.self) private var model
+    @Namespace private var glass
 
     private var isCurrent: Bool { period.contains(model.now) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 0) {
-                    units
-                    Spacer(minLength: Space.medium)
-                    steps
-                }
-                // The largest text needs a line for each.
-                VStack(alignment: .leading, spacing: 0) {
-                    units
-                    steps
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                steps
+                Spacer(minLength: Space.small)
+                units
             }
+            // The largest text needs a line for each.
+            VStack(alignment: .leading, spacing: Space.half) {
+                units
+                steps
+            }
+        }
+        .sensoryFeedback(Haptic.selection, trigger: period)
+    }
+
+    private var steps: some View {
+        HStack(spacing: 0) {
+            Button("Earlier", systemImage: "chevron.left") { show(period.previous(model.calendar)) }
+                .buttonStyle(StepStyle(alignment: .leading))
+                .accessibilityIdentifier("earlier")
             Button { show(SpendingPeriod(period.unit, containing: model.now, calendar: model.calendar)) } label: {
                 Text(period.title)
                     .fontWeight(.semibold)
                     .foregroundStyle(.primary)
-                    .multilineTextAlignment(.leading)
                     .contentTransition(.opacity)
-                    .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
+                    .frame(minHeight: Row.target)
                     .contentShape(.rect)
             }
             .buttonStyle(TitleStyle())
             .disabled(isCurrent)
             .accessibilityHint(isCurrent ? "" : "Returns to now")
             .accessibilityIdentifier("period")
-        }
-        .sensoryFeedback(Haptic.selection, trigger: period)
-    }
-
-    private var units: some View {
-        HStack(spacing: Space.medium) {
-            unit(.week, "Week")
-            unit(.month, "Month")
-        }
-    }
-
-    private var steps: some View {
-        HStack(spacing: 0) {
-            Button("Earlier", systemImage: "chevron.left") { show(period.previous(model.calendar)) }
-                .buttonStyle(StepStyle())
-                .accessibilityIdentifier("earlier")
             Button("Later", systemImage: "chevron.right") { show(period.next(model.calendar)) }
-                .buttonStyle(StepStyle())
+                .buttonStyle(StepStyle(alignment: .trailing))
                 .disabled(isCurrent)
                 .accessibilityIdentifier("later")
         }
     }
 
-    /// Two words, the chosen one in ink. Switching keeps to the same days as far as it can.
+    private var units: some View {
+        HStack(spacing: 0) {
+            unit(.week, "Week")
+            unit(.month, "Month")
+        }
+        .floatingSurface(isInteractive: true)
+        .motion(Motion.quick, value: period.unit)
+    }
+
+    /// Two words, the chosen one on the page's color. Switching keeps to the same
+    /// days as far as it can.
     private func unit(_ unit: SpendingPeriod.Unit, _ title: String) -> some View {
         let isChosen = period.unit == unit
         return Button {
@@ -209,10 +293,17 @@ private struct PeriodControl: View {
             Task { await model.show(other, remembersUnit: true) }
         } label: {
             Text(title)
+                .font(TextRole.sub.font)
                 .fontWeight(isChosen ? .semibold : .regular)
                 .foregroundStyle(isChosen ? Color.primary : Color.secondaryInk)
+                .padding(.horizontal, Space.medium)
                 .frame(minHeight: Row.target)
-                .contentShape(.rect)
+                .background {
+                    if isChosen {
+                        Capsule().fill(Tint.leaf.color.opacity(0.24)).padding(Space.half).matchedGeometryEffect(id: "unit", in: glass)
+                    }
+                }
+                .contentShape(.capsule)
         }
         .buttonStyle(TitleStyle())
         .accessibilityAddTraits(isChosen ? .isSelected : [])
@@ -221,8 +312,9 @@ private struct PeriodControl: View {
     private func show(_ period: SpendingPeriod) { Task { await model.show(period) } }
 }
 
-/// An arrow with room around it for a finger. The pair stands at the page's edge.
+/// An arrow with room around it for a finger. The first one stands at the page's edge.
 private struct StepStyle: ButtonStyle {
+    var alignment: Alignment
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -230,8 +322,8 @@ private struct StepStyle: ButtonStyle {
             .labelStyle(.iconOnly)
             .foregroundStyle(.primary)
             .opacity(!isEnabled ? 0.25 : configuration.isPressed ? 0.5 : 1)
-            .frame(minWidth: Row.target, minHeight: Row.target, alignment: .trailing)
-            .contentShape(.rect)
+            .frame(minWidth: alignment == .leading ? 32 : Row.target, minHeight: Row.target, alignment: alignment == .leading ? .leading : .center)
+            .contentShape(Rectangle().inset(by: alignment == .leading ? -6 : 0))
     }
 }
 
@@ -242,104 +334,14 @@ private struct TitleStyle: ButtonStyle {
     }
 }
 
-// MARK: - Total
-
-/// The number that matters, with the cat looking over the line below it. A
-/// sideways swipe steps through time.
-private struct SpentSoFar: View {
-    var report: SpendingReport
-    var editBudget: () -> Void
-    @Environment(AppModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    private var period: SpendingPeriod { report.period }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            NavigationLink(value: LedgerRoute.evidence(.spent(period.title, LedgerFilter(interval: period.interval)))) {
-                HeroAmount(money: report.total.confirmed)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(PressableStyle())
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Spent, \(period.title), \(report.total.confirmed.formatted())")
-            .accessibilityHint("Shows the purchases")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("period-total")
-
-            // The cat shares these lines, so it can never cover the number. The
-            // largest text sizes need the whole width.
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if period.unit == .month {
-                        budget
-                        if let perDay { line(perDay).accessibilityIdentifier("budget-day") }
-                    }
-                    if !report.total.awaiting.isZero { awaiting }
-                    GapNotes(gaps: report.gaps, period: period.interval)
-                }
-                Spacer(minLength: 0)
-                if !typeSize.isAccessibilitySize {
-                    CatView(pose: .peek)
-                        .frame(width: Self.catWidth)
-                        .padding(.bottom, -Self.catWidth * CatView.pawShare)
-                }
-            }
-            .zIndex(1)
-        }
-        .stepsThroughTime(from: period)
-    }
-
-    private static let catWidth: CGFloat = 64
-
-    @ViewBuilder
-    private var budget: some View {
-        if period.contains(model.now) {
-            Button(action: editBudget) { line(budgetText ?? "Set a budget") }
-                .buttonStyle(PressableStyle())
-                .accessibilityIdentifier("budget")
-        } else if let budgetText {
-            line(budgetText).accessibilityIdentifier("budget")
-        }
-    }
-
-    private var budgetText: String? {
-        guard let budget = report.budget else { return nil }
-        let left = budget.remaining
-        return "of \(budget.amount.formatted()), \(left.magnitude.formatted()) \(left.isNegative ? "over" : budget.pace == nil ? "under" : "left")"
-    }
-
-    /// "₹2,388 a day for 8 days": what is left, over the days left with today. Gone when nothing is.
-    private var perDay: String? {
-        guard period.contains(model.now), let left = report.budget?.remaining, left.minorUnits > 0 else { return nil }
-        let today = model.calendar.startOfDay(for: model.now)
-        guard let days = model.calendar.dateComponents([.day], from: today, to: period.interval.end).day, days > 1 else { return nil }
-        // Whole rupees, and never more than there is.
-        let rupees = left.minorUnits / 100 / Int64(days)
-        return rupees > 0 ? "\(Money.inr(paise: rupees * 100).formatted()) a day for \(days) days" : nil
-    }
-
-    private var awaiting: some View {
-        NavigationLink(value: LedgerRoute.evidence(.awaiting(LedgerFilter(interval: period.interval)))) {
-            line("\(report.total.awaiting.formatted()) not counted yet", symbol: "clock")
-        }
-        .buttonStyle(PressableStyle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(report.total.awaiting.formatted()) not in the total yet")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("awaiting")
-    }
-
-    private func line(_ text: String, symbol: String? = nil) -> some View {
-        HStack(spacing: Space.half) {
-            if let symbol { Image(systemName: symbol).imageScale(.small) }
-            Text(text).monospacedDigit().rollsDigits(text)
-        }
-        .foregroundStyle(Color.secondaryInk)
-        .frame(minHeight: Row.target)
-        .contentShape(.rect)
+extension SpendingPeriod {
+    /// "December", "this week", or a past week by its days.
+    func name(now: Date, calendar: Calendar) -> String {
+        unit == .week && contains(now) ? "this week" : title
     }
 }
+
+// MARK: - Swipe
 
 /// A sideways swipe shows the period before or after.
 private struct StepsThroughTime: ViewModifier {
@@ -355,15 +357,15 @@ private struct StepsThroughTime: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func stepsThroughTime(from period: SpendingPeriod) -> some View { modifier(StepsThroughTime(period: period)) }
 }
 
 // MARK: - Chart
 
+/// How the days added up, and the day a finger is on.
 private struct PeriodFigures: View {
     var report: SpendingReport
-    var editLimit: () -> Void
     @Environment(AppModel.self) private var model
     @State private var picked: Picked?
 
@@ -393,114 +395,35 @@ private struct PeriodFigures: View {
                     )
                 }
                 .accessibilityIdentifier("picked-day")
-            } else if let budget = report.budget, let over = budget.overPace {
-                FigureRow(
-                    name: budget.daysLeft == 1 ? "Last day" : "\(budget.daysLeft) days left",
-                    figure: over.isZero ? "On an even pace" : "\(over.magnitude.formatted()) \(over.isNegative ? "under" : "over") an even pace"
-                )
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("pace")
             }
-            if let comparison = report.comparison {
-                NavigationLink(value: LedgerRoute.evidence(.comparison(comparison, title: period.title))) {
-                    FigureRow(name: comparisonName, figure: comparison.previous.formatted())
-                }
-                .accessibilityIdentifier("comparison")
-            }
-            if let change = report.change {
-                NavigationLink(value: LedgerRoute.evidence(.change(change))) {
-                    FigureRow(
-                        name: change.category.name, figure: change.difference.magnitude.formatted(),
-                        symbol: change.isIncrease ? "arrow.up" : "arrow.down"
-                    )
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(spoken(change))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("change-card")
-            }
-            if period.unit == .week, period.contains(model.now) {
-                Button(action: editLimit) {
-                    FigureRow(
-                        name: "Weekly limit",
-                        figure: model.today?.limit.map { $0.spent.figure(of: $0.limit) } ?? "Off"
-                    )
-                }
-                .accessibilityIdentifier("limit-card")
-            }
+            // Only for whoever set one: the budget already has its share of the week above.
+            if period.unit == .week, period.contains(model.now), model.today?.limit != nil { WeeklyLimitRow() }
         }
         .buttonStyle(PressableStyle())
     }
 
     private func end(of day: Date) -> Date { model.calendar.date(byAdding: .day, value: 1, to: day) ?? day + 86_400 }
-
-    private var comparisonName: String {
-        let before = period.previous(model.calendar), isCurrent = period.contains(model.now)
-        return switch period.unit {
-        case .week: isCurrent ? "Last week by now" : "The week before"
-        case .month: isCurrent ? "\(before.title) by now" : before.title
-        }
-    }
-
-    private func spoken(_ change: SpendingChange) -> String {
-        "\(change.category.name) is \(change.isIncrease ? "up" : "down") \(change.difference.magnitude.formatted()) on the same days of the \(period.unit == .week ? "week" : "month") before"
-    }
 }
 
 // MARK: - Sections
 
-private struct HomeSections: View {
+/// The categories, each in its color: once side by side, then one by one.
+private struct WentOn: View {
     var report: SpendingReport
 
-    private var period: SpendingPeriod { report.period }
+    private static let few = 5
 
     var body: some View {
         if !report.categories.isEmpty || !report.undecided.isZero {
-            HomeSection("Categories", all: report.categories.count > Self.few ? .categories(period) : nil, id: "categories") {
+            HomeSection("What it went on", all: report.categories.count > Self.few ? .categories(report.period) : nil, id: "categories") {
+                if report.categories.contains(where: { $0.total.confirmed.minorUnits > 0 }) {
+                    CategoriesBar(parts: report.categories).padding(.vertical, Space.small)
+                }
                 ForEach(report.categories.prefix(Self.few)) { CategoryRow(part: $0, report: report) }
                 if !report.undecided.isZero { UndecidedRow(report: report) }
             }
         }
-        if !report.ways.isEmpty {
-            HomeSection("Paid with") {
-                if report.ways.contains(where: { $0.total.confirmed.minorUnits > 0 }) {
-                    PartsBar(parts: report.ways).padding(.vertical, Space.small)
-                }
-                ForEach(report.ways) { WayRow(part: $0, period: period) }
-            }
-        }
-        if report.accounts.count > 1 {
-            HomeSection("Cards and accounts") {
-                let most = report.accounts.map(\.total.confirmed).max { $0.minorUnits < $1.minorUnits } ?? .zero
-                ForEach(report.accounts) { part in
-                    let filter = LedgerFilter(interval: period.interval, accountID: part.account.id)
-                    NavigationLink(value: LedgerRoute.evidence(.part(part.account.fullName, of: period.interval, filter))) {
-                        BarRow(name: part.account.fullName, figure: part.total.figure, icon: part.account.symbol, part: part.total.confirmed, whole: most)
-                    }
-                    .accessibilityIdentifier("account-row")
-                }
-            }
-        }
-        if report.flow.hasMoneyIn || !report.flow.cardBills.isZero || report.total != .zero {
-            HomeSection("Money", all: .history(period), allName: "History", id: "history") { FlowRows(flow: report.flow, period: period) }
-        }
-        if let habits = report.habits {
-            HomeSection("Habits") { HabitRows(habits: habits, period: period) }
-        }
-        if !report.merchants.isEmpty {
-            HomeSection("Merchants", all: .merchants(period), id: "merchants") {
-                ForEach(report.merchants.prefix(Self.few)) { MerchantLink(merchant: $0, period: period) }
-            }
-        }
-        // Always there: it is the way to Activity, which has every entry.
-        HomeSection("Latest", all: .activity, id: "activity") {
-            ForEach(report.recent) { row in
-                NavigationLink(value: LedgerRoute.entry(row.id)) { EntryRowView(row: row, showsDate: true) }
-            }
-        }
     }
-
-    private static let few = 5
 }
 
 /// A short heading, its rows, and the way to the rest of them.

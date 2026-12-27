@@ -3,7 +3,7 @@ import Foundation
 import Observation
 @preconcurrency import UserNotifications
 
-/// "Today’s pick: Vidyarthi Bhavan", once a day at a time the user chose. Off
+/// "The cat’s pick: Vidyarthi Bhavan", once a day at a time the user chose. Off
 /// until they turn it on. It is worked out on the iPhone a week ahead, and
 /// after a week without the app it goes quiet by itself.
 @Observable
@@ -22,22 +22,25 @@ final class PickReminder: ReminderDelivery {
     @ObservationIgnored private var coming: [(day: Date, name: String)] = []
     @ObservationIgnored private var calendar = Calendar.autoupdatingCurrent
     @ObservationIgnored private var last: Task<Void, Never>?
-    private static let key = "pickReminder"
+    private static let key = "pickReminder", wishKey = "pickReminderWish"
     private nonisolated static let prefix = "daily-pick-"
     private static let identifiers = (0..<PickPlan.length).map { prefix + String($0) }
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
         setting = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Setting.self, from: $0) } ?? Setting()
+        isBlocked = defaults.bool(forKey: Self.wishKey)
     }
 
     func turn(on isOn: Bool) async {
         if isOn {
             isBlocked = await !requestPermission()
-            guard !isBlocked else { return }
+            // Remembered all the same, so allowing it in iOS is enough.
+            guard !isBlocked else { return defaults.set(true, forKey: Self.wishKey) }
         } else {
             isBlocked = false
         }
+        defaults.removeObject(forKey: Self.wishKey)
         setting.isOn = isOn
         await keep()
     }
@@ -47,6 +50,7 @@ final class PickReminder: ReminderDelivery {
     func recheck() async {
         guard isBlocked, await !isDenied() else { return }
         isBlocked = false
+        defaults.removeObject(forKey: Self.wishKey)
         setting.isOn = true
         await keep()
     }
@@ -71,7 +75,9 @@ final class PickReminder: ReminderDelivery {
     func forget() {
         setting = Setting()
         coming = []
+        isBlocked = false
         defaults.removeObject(forKey: Self.key)
+        defaults.removeObject(forKey: Self.wishKey)
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: Self.identifiers)
         clearDelivered()
     }
@@ -101,7 +107,7 @@ final class PickReminder: ReminderDelivery {
             let content = UNMutableNotificationContent()
             content.title = "Daijin"
             // A place nobody has been to yet, so it gives nothing away.
-            content.body = "Today’s pick: \(pick.name)"
+            content.body = "The cat’s pick: \(pick.name)"
             content.sound = .default
             var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: time)
             parts.timeZone = calendar.timeZone

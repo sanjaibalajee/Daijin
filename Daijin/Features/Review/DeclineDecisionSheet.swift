@@ -7,6 +7,7 @@ struct DeclineDecisionSheet: View {
     var row: EntryRow
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.reviewFlow) private var flow
 
     var body: some View {
         NavigationStack {
@@ -14,7 +15,7 @@ struct DeclineDecisionSheet: View {
                 .navigationTitle("Did this go through?")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
+                    ToolbarItem(placement: .topBarTrailing) { Button("Later") { flow.later(or: dismiss) } }
                 }
                 .bottomAction {
                     VStack(spacing: Space.small) {
@@ -23,6 +24,7 @@ struct DeclineDecisionSheet: View {
                     }
                 }
         }
+        .lockedByMoney()
         .presentsProblems()
     }
 
@@ -32,7 +34,7 @@ struct DeclineDecisionSheet: View {
             let saved = await model.perform(wentThrough ? "Counted" : "Not counted") {
                 try await $0.settleDecline(id, wentThrough: wentThrough)
             }
-            if saved { dismiss() }
+            if saved { flow.answered(or: dismiss) }
         }
     }
 }

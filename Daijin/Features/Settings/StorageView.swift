@@ -25,14 +25,9 @@ struct StorageView: View {
                 .disabled(isClearing || friends ?? 0 == 0)
                 .accessibilityHint("Each comes back when you look at it")
                 .accessibilityIdentifier("storage-clear")
-                Gap()
-                Toggle("Full-size photos over Wi-Fi only", isOn: Bindable(model.preferences).savesData)
-                    .tint(Color.secondaryInk)
-                    .accessibilityHint("Elsewhere friends’ photos come small")
-                    .accessibilityIdentifier("storage-wifi")
             }
         }
-        .navigationTitle("Photo storage")
+        .navigationTitle(Setting.storage.name)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }

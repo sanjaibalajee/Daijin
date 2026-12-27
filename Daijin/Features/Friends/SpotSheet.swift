@@ -50,7 +50,7 @@ struct SpotSheet: View {
                         .disabled(!isSaved && !facts.isNamed)
                         .accessibilityValue(isSaved ? "Saved" : "Not saved")
                         .accessibilityIdentifier("spot-save")
-                        Button { MapDirections.open(coordinate, name: facts.name) } label: {
+                        DirectionsButton(coordinate: coordinate, name: facts.name) {
                             Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond")
                                 .frame(maxWidth: .infinity, minHeight: Row.target - 14)
                         }

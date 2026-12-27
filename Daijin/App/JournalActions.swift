@@ -21,7 +21,7 @@ extension AppModel {
     /// When it was. Never later than now.
     @discardableResult
     func setStart(_ date: Date, for id: Visit.ID) async -> Bool {
-        let latest = now
+        let latest = clock
         return await changeJournal { journal, _ in try await journal.setStart(date, for: id, latest: latest) }
     }
 
@@ -73,7 +73,7 @@ extension AppModel {
     @discardableResult
     func wasHere(_ place: Place, at date: Date) async -> Bool {
         var added: JournalStore.AddedByHand?
-        let latest = now
+        let latest = clock
         let saved = await changeJournal { journal, _ in added = try await journal.addByHand(at: place, startedAt: date, latest: latest) }
         guard saved, let added else { return false }
         guard added.undo != nil else {
@@ -105,15 +105,18 @@ extension AppModel {
     }
 
     /// Puts the user's own photo into the iPhone's Photos. Never a friend's.
-    func saveToPhotos(_ moment: Moment) async {
-        guard !moment.isSample, let file = moments.photoURL(of: moment) else { return }
+    @discardableResult
+    func saveToPhotos(_ moment: Moment) async -> Bool {
+        guard !moment.isSample, let file = moments.photoURL(of: moment) else { return false }
         do {
             try await PhotosApp.add(file, takenAt: moment.takenAt)
             visitOffer.saves += 1
             // An Undo that is still offered matters more than being told.
-            if visitOffer.toast?.undo == nil { offer(VisitOffer.Toast(message: "Saved to Photos", undo: nil, ledger: ledger)) }
+            if visitOffer.toast?.canUndo != true { offer(VisitOffer.Toast(message: "Saved to Photos", undo: nil, ledger: ledger)) }
+            return true
         } catch {
             problem = PhotosApp.words(for: error, saving: "photo")
+            return false
         }
     }
 
@@ -135,7 +138,7 @@ extension AppModel {
     /// the journal here, and its visits stay as they are either way.
     @discardableResult
     func setClosed(_ isClosed: Bool, _ place: Place) async -> Bool {
-        let now = now
+        let now = clock
         return await changeJournal { journal, _ in
             if isClosed { try await journal.closePlace(place, now: now) } else { try await journal.reopenPlace(place.id) }
         }
@@ -191,6 +194,62 @@ extension AppModel {
         return true
     }
 
+    /// The payment was no visit: a tiffin, a canteen, somebody's treat. It stays in
+    /// Money, and the Journal no longer asks where it was.
+    @discardableResult
+    func setNotVisit(_ payment: EatingOutPayment) async -> Bool {
+        await perform("Not a visit") { try await $0.setNotVisit(payment.entryID) }
+    }
+
+    /// The same for everything paid at this shop, from now on too.
+    @discardableResult
+    func neverVisit(shopOf payment: EatingOutPayment) async -> Bool {
+        await perform("\(payment.merchantName) is never a visit") { try await $0.neverVisit(shopOf: payment.entryID) }
+    }
+
+    // MARK: - Want to go
+
+    /// Takes a place off "Want to go" and offers to put it back. A friend who heard
+    /// of the wish is told once that offer has ended.
+    func takeOffWantToGo(_ place: Place) async {
+        guard await changeJournal({ journal, _ in try await journal.unsavePlace(place.id) }) else { return }
+        visitOffer.saves += 1
+        offer(VisitOffer.Toast(message: "Taken off your list", undo: nil, ledger: ledger, putBack: { [weak self] in
+            await self?.changeJournal { journal, _ in try await journal.savePlace(place.id) }
+        }, ended: { [weak self] in
+            await self?.social.withdrawWants(at: place)
+        }))
+    }
+
+    // MARK: - Recently deleted
+
+    /// Brings back a visit from the last thirty days. Friends lost it, so it is
+    /// "Only me" until the user shares it again.
+    @discardableResult
+    func restoreVisit(_ id: Visit.ID) async -> Bool {
+        endVisitOffer()
+        let now = clock
+        guard await changeJournal({ journal, _ in try await journal.restoreDeletedVisit(id, now: now) }) else { return false }
+        visitOffer.saves += 1
+        offer(VisitOffer.Toast(message: "Back in your journal, only for you", undo: nil, ledger: ledger))
+        // Its payment may have become a visit by itself meanwhile.
+        if !isDemo { await keepJournal() }
+        return true
+    }
+
+    /// Removes deleted visits and their photos now instead of after thirty days.
+    @discardableResult
+    func deleteForGood(_ ids: [Visit.ID]) async -> Bool {
+        endVisitOffer()
+        let moments = moments, now = clock
+        return await changeJournal { journal, _ in
+            let names = try await journal.deleteForGood(ids, now: now)
+            // Whatever stays on disk now is taken by the next sweep.
+            guard !names.isEmpty, (try? await moments.remove(names)) != nil else { return }
+            try await journal.didSweep(names)
+        }
+    }
+
     // MARK: - Delete and undo
 
     /// Takes a visit off every screen and offers to bring it back. Its photo
@@ -211,10 +270,12 @@ extension AppModel {
     /// Shows a message about a visit and sees to it that it goes again. The
     /// time runs here and not in a screen: one that is left would never end it.
     private func offer(_ toast: VisitOffer.Toast) {
+        // The one before it is over now.
+        if let last = visitOffer.toast?.ended { Task { await last() } }
         visitOffer.toast = toast
         visitOffer.ending?.cancel()
         // With VoiceOver, Undo has to be reached first.
-        let time: Duration = toast.undo == nil ? .seconds(3) : UIAccessibility.isVoiceOverRunning ? .seconds(120) : .seconds(7)
+        let time: Duration = !toast.canUndo ? .seconds(3) : UIAccessibility.isVoiceOverRunning ? .seconds(120) : .seconds(7)
         visitOffer.ending = Task { [weak self] in
             do { try await Task.sleep(for: time) } catch { return }
             self?.dismissVisitToast(toast.id)
@@ -228,9 +289,11 @@ extension AppModel {
 
     func undo(_ toast: VisitOffer.Toast) async {
         // The offer goes at once, so a second tap finds nothing to undo.
-        guard let undo = toast.undo, visitOffer.toast?.id == toast.id else { return }
+        guard toast.canUndo, visitOffer.toast?.id == toast.id else { return }
         visitOffer.toast = nil
         guard toast.ledger == ledger, let journal else { return }
+        if let putBack = toast.putBack { return await putBack() }
+        guard let undo = toast.undo else { return }
         do {
             try await journal.undo(undo)
             journalChanged()
@@ -247,18 +310,45 @@ extension AppModel {
 
     func dismissVisitToast(_ id: VisitOffer.Toast.ID) {
         guard visitOffer.toast?.id == id else { return }
+        let ended = visitOffer.toast?.ended
         visitOffer.toast = nil
         visitOffer.ending?.cancel()
+        if let ended { Task { await ended() } }
         // Friends kept the visit for as long as it could come back.
         social.journalChanged()
     }
 
     // MARK: - Shared
 
-    private static let journalProblem = "Your journal couldn’t be changed. Unlock your iPhone and try again. Nothing was changed."
+    private static var journalProblem: String { "Your journal couldn’t be changed. \(tryAgain) Nothing was changed." }
+
+    /// What may help after a file couldn't be read or written. Being locked is a
+    /// reason only while the iPhone is.
+    static var tryAgain: String {
+        UIApplication.shared.isProtectedDataAvailable ? "Try again." : "Unlock your iPhone and try again."
+    }
+
+    /// A page couldn't read what it shows. A page with nothing on it says so itself
+    /// (`showsFailure`), for which this returns `true`. Over what is there already it is an alert.
+    func couldNotLoad(_ what: String, isBlank: Bool) -> Bool {
+        if !isBlank { problem = "\(what) couldn’t be loaded. \(Self.tryAgain)" }
+        return isBlank
+    }
+
+    /// When a visit was, in a list: "Today, 9:14 AM", by the clock where it was.
+    func visitTime(_ visit: Visit) -> String { photoTime(visit.shownStart) }
+
+    /// The user's towns and trips, from visits and places a page has read already.
+    func travels(records: JournalRecords) async throws -> Travels {
+        guard let journal else { return .none }
+        await loadAtlas()
+        // The sample person lives where the sample says, not where the user does.
+        return try await journal.travels(atlas: atlas, homes: isDemo ? [] : homeTowns.compactMap(atlas.town), calendar: calendar, records: records)
+    }
 
     /// One change to the journal on screen and the ledger beside it. Returns
     /// whether it was saved, and says why when it wasn't.
+    @discardableResult
     private func changeJournal(_ change: (JournalStore, LedgerStore) async throws -> Void) async -> Bool {
         guard let journal, let store, journal.kind == store.kind else { return false }
         do {
@@ -275,6 +365,19 @@ extension AppModel {
     }
 }
 
+extension Visit {
+    /// When it began, as a moment that prints here what the clock there showed.
+    var shownStart: Date { localStart(in: .autoupdatingCurrent) }
+}
+
+extension SharePhoto {
+    /// The same for a photo on a picture to share.
+    var shownStart: Date {
+        guard let timeZone else { return startedAt }
+        return startedAt + Double(timeZone.secondsFromGMT(for: startedAt) - TimeZone.autoupdatingCurrent.secondsFromGMT(for: startedAt))
+    }
+}
+
 /// The message after a visit was deleted or added, or lost its photo, and the way back. `AppModel` holds
 /// the only one, so it shows wherever the user ends up.
 @Observable
@@ -284,6 +387,12 @@ final class VisitOffer {
         let message: String
         let undo: JournalUndo?
         let ledger: LedgerKind
+        /// The way back for what isn't a visit, such as a place taken off a list.
+        var putBack: (() async -> Void)?
+        /// What waited for the message to end without an Undo.
+        var ended: (() async -> Void)?
+
+        var canUndo: Bool { undo != nil || putBack != nil }
     }
 
     fileprivate(set) var toast: Toast?

@@ -9,10 +9,11 @@ struct NextBillRow: View {
 
     var body: some View {
         NavigationLink(value: LedgerRoute.card(standing.id)) {
-            FigureRow(
-                name: "\(standing.account.name) bill", figure: bill.figure(now: model.now),
-                icon: bill.isUrgent(now: model.now, reminder: model.dueReminder.reminder) ? "exclamationmark.circle" : "calendar"
-            )
+            let isUrgent = bill.isUrgent(now: model.now, reminder: model.dueReminder.reminder)
+            HStack(spacing: Space.medium) {
+                IconSlot(isUrgent ? "exclamationmark" : "calendar", tint: isUrgent ? .persimmon : .leaf)
+                FigureRow(name: "\(standing.account.name) bill", figure: bill.figure(now: model.now))
+            }
         }
         .buttonStyle(PressableStyle())
         .accessibilityElement(children: .combine)
@@ -30,7 +31,7 @@ struct CardsRow: View {
             HStack(alignment: .top, spacing: Space.medium) {
                 ForEach(cards) { card in
                     NavigationLink(value: LedgerRoute.card(card.id)) {
-                        CardTile(standing: card, look: cards.look(of: card.id), spent: spent(on: card))
+                        CardTile(standing: card, look: cards.look(of: card.account), spent: spent(on: card))
                     }
                     .buttonStyle(PressableStyle())
                     // The next card shows at the edge, so nobody has to guess it's there.
@@ -62,7 +63,7 @@ private struct CardTile: View {
             if let spent { CompactRow(name: "Spent", figure: spent.figure) }
             if let used = standing.used, let limit = standing.limit {
                 CompactRow(name: standing.usedName, figure: "\(used.formatted()) of \(limit.amount.formatted())")
-                ThinBar(used, of: limit.amount).padding(.bottom, Space.half)
+                ThinBar(used, of: limit.amount, tint: standing.limitTint).padding(.bottom, Space.half)
             } else if let limit = standing.limit {
                 CompactRow(name: standing.sharing.isEmpty ? "Limit" : "Limit for \(standing.sharing.count + 1) cards", figure: limit.amount.formatted())
             }
@@ -110,6 +111,12 @@ private struct CompactRow: View {
 }
 
 extension CardStanding {
+    /// Green with room left, persimmon once four fifths are used. The figures beside it say the same.
+    var limitTint: Tint {
+        guard let used, let limit, limit.amount.minorUnits > 0 else { return .leaf }
+        return used.minorUnits >= limit.amount.minorUnits / 5 * 4 ? .persimmon : .leaf
+    }
+
     /// The bank's figure always comes with the day it is from. One limit can be for
     /// several cards, and so is what is used of it.
     var usedName: String {

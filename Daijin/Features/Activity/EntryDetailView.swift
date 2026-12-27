@@ -1,6 +1,7 @@
 import DaijinCore
 import SwiftUI
 
+/// One payment: how much, the visit it paid for, what it was, and what says so.
 struct EntryDetailView: View {
     var entryID: LedgerEntry.ID
     @Environment(AppModel.self) private var model
@@ -8,6 +9,7 @@ struct EntryDetailView: View {
     @State private var detail: EntryDetail?
     @State private var isEditing = false
     @State private var isCategorizing = false
+    @State private var isSplitting = false
     /// The visit this paid for, when there is one.
     @State private var visit: PaidVisit?
     @State private var opened: VisitRef?
@@ -99,7 +101,10 @@ struct EntryDetailView: View {
             Button {
                 isCategorizing = true
             } label: {
-                FigureRow(name: "Category", figure: detail.row.category?.name ?? "Choose", symbol: detail.row.category?.outline)
+                HStack(spacing: Space.medium) {
+                    FigureRow(name: "Category", figure: detail.row.category?.name ?? "Choose")
+                    if let category = detail.row.category { TintedSymbol(symbol: category.outline, tint: category.tint).accessibilityHidden(true) }
+                }
             }
             .foregroundStyle(.primary)
             .accessibilityHint(categoryReason(detail) ?? "")
@@ -118,7 +123,8 @@ struct EntryDetailView: View {
         FigureRow(name: title, figure: value).accessibilityElement(children: .combine)
     }
 
-    /// Every record behind this entry. Swipe one away if it is another purchase.
+    /// Every message behind this payment. Where there are two, they can be two payments.
+    @ViewBuilder
     private func evidence(_ detail: EntryDetail) -> some View {
         ForEach(detail.observations) { observation in
             EvidenceRow(observation: observation, amount: detail.row.entry.amount)
@@ -132,17 +138,27 @@ struct EntryDetailView: View {
                     if canSplit(detail) { splitButton(observation) }
                 }
         }
+        if canSplit(detail) {
+            Button("These are two payments", systemImage: "arrow.triangle.branch") { isSplitting = true }
+                .accessibilityIdentifier("split-entry")
+                .confirmationDialog("Which one is a payment of its own?", isPresented: $isSplitting, titleVisibility: .visible) {
+                    ForEach(detail.observations) { observation in
+                        Button("\(observation.source.title), \(observation.amount.magnitude.formatted())") { split(observation) }
+                    }
+                }
+        }
     }
 
     private func splitButton(_ observation: PaymentObservation) -> some View {
-        Button("Separate", systemImage: "arrow.triangle.branch") {
-            Task {
-                await model.perform("Separated into its own purchase") { store in
-                    try await store.split(observation.id).undo
-                }
+        Button("Separate", systemImage: "arrow.triangle.branch") { split(observation) }.tint(.gray)
+    }
+
+    private func split(_ observation: PaymentObservation) {
+        Task {
+            await model.perform("Now two payments") { store in
+                try await store.split(observation.id).undo
             }
         }
-        .tint(.gray)
     }
 
     private func related(_ detail: EntryDetail) -> some View {
@@ -158,48 +174,85 @@ struct EntryDetailView: View {
         }
     }
 
+    /// Confirming is the one thing worth a button of its own. What it was is one row,
+    /// with only the answers that are possible behind it.
     @ViewBuilder
     private func actions(_ detail: EntryDetail) -> some View {
         let entry = detail.row.entry
-        Group {
-            if entry.lifecycle == .provisional {
-                action("Confirm", "checkmark.circle", done: "Confirmed") { try await $0.confirm(entry.id) }
-            }
-            if entry.kind == .unresolved || entry.kind.isMovement && detail.row.canBecome(.purchase) {
-                action("Count as spending", "bag", done: "Counted as spending") {
-                    try await $0.markAsSpending(entry.id, categoryID: nil)
+        if entry.lifecycle == .provisional {
+            Button { perform("Confirmed") { try await $0.confirm(entry.id) } } label: { WideLabel("Yes, count it") }
+                .prominentAction()
+                .buttonBorderShape(.capsule)
+                .padding(.vertical, Space.small)
+                .accessibilityIdentifier("confirm-entry")
+        }
+        let answers = Answer.allCases.filter { $0.isOffered(for: detail.row) }
+        if !answers.isEmpty {
+            Menu {
+                ForEach(answers, id: \.self) { answer in
+                    Button(answer.title, systemImage: answer.symbol) { settle(entry.id, as: answer) }
                 }
+            } label: {
+                FigureRow(name: "What was this?", figure: detail.row.whatItWas, symbol: "chevron.up.chevron.down")
             }
-            if [.unresolved, .purchase, .income, .refund].contains(entry.kind), detail.row.canBecome(.ownTransfer) {
-                action("My own transfer", "arrow.left.arrow.right", done: "Marked as your own transfer") {
-                    try await $0.markAsOwnTransfer(entry.id)
-                }
+            .foregroundStyle(.primary)
+            .accessibilityIdentifier("what-was-this")
+        }
+        Button("Delete", systemImage: "trash", role: .destructive, action: delete)
+            .foregroundStyle(.red)
+            .accessibilityIdentifier("delete-entry")
+    }
+
+    /// What a payment can turn out to be.
+    private enum Answer: CaseIterable {
+        case spending, ownTransfer, cardBill, moneyIn, refund
+
+        var title: String {
+            switch self {
+            case .spending: "Spending"
+            case .ownTransfer: "Moved between my accounts"
+            case .cardBill: "Card bill"
+            case .moneyIn: "Money in"
+            case .refund: "Refund"
             }
+        }
+
+        var symbol: String {
+            switch self {
+            case .spending: "bag"
+            case .ownTransfer: "arrow.left.arrow.right"
+            case .cardBill: "creditcard"
+            case .moneyIn: "arrow.down.left"
+            case .refund: "arrow.uturn.backward"
+            }
+        }
+
+        /// Never what it already is, nor what its account can't have.
+        func isOffered(for row: EntryRow) -> Bool {
+            let kind = row.entry.kind
+            return switch self {
+            case .spending: kind == .unresolved || kind.isMovement && row.canBecome(.purchase)
+            case .ownTransfer: [.unresolved, .purchase, .income, .refund].contains(kind) && row.canBecome(.ownTransfer)
             // A statement can call a card payment a credit, and the other way round.
-            if [.refund, .unresolved, .purchase].contains(entry.kind), detail.row.canBecome(.cardRepayment) {
-                action("Card bill", "creditcard", done: "Marked as a card bill") { try await $0.markAsCardBill(entry.id) }
+            case .cardBill: [.refund, .unresolved, .purchase].contains(kind) && row.canBecome(.cardRepayment)
+            case .moneyIn: [.ownTransfer, .refund, .unresolved].contains(kind) && row.canBecome(.income)
+            case .refund: [.cardRepayment, .income, .unresolved].contains(kind) && row.canBecome(.refund)
             }
-            if [.ownTransfer, .refund, .unresolved].contains(entry.kind), detail.row.canBecome(.income) {
-                action("Money in", "arrow.down.left", done: "Marked as money in") { try await $0.markAsMoneyIn(entry.id) }
-            }
-            if [.cardRepayment, .income, .unresolved].contains(entry.kind), detail.row.canBecome(.refund) {
-                action("Refund", "arrow.uturn.backward", done: "Marked as a refund") { try await $0.markAsRefund(entry.id) }
-            }
-            Button("Delete", systemImage: "trash", role: .destructive, action: delete)
-                .foregroundStyle(.red)
-                .accessibilityIdentifier("delete-entry")
         }
     }
 
-    private func action(
-        _ title: String,
-        _ symbol: String,
-        done: String,
-        _ change: @escaping @Sendable (LedgerStore) async throws -> LedgerChange
-    ) -> some View {
-        Button(title, systemImage: symbol) {
-            Task { await model.perform(done) { try await change($0).undo } }
+    private func settle(_ id: LedgerEntry.ID, as answer: Answer) {
+        switch answer {
+        case .spending: perform("Counted as spending") { try await $0.markAsSpending(id, categoryID: nil) }
+        case .ownTransfer: perform("Moved between your accounts") { try await $0.markAsOwnTransfer(id) }
+        case .cardBill: perform("Marked as a card bill") { try await $0.markAsCardBill(id) }
+        case .moneyIn: perform("Marked as money in") { try await $0.markAsMoneyIn(id) }
+        case .refund: perform("Marked as a refund") { try await $0.markAsRefund(id) }
         }
+    }
+
+    private func perform(_ done: String, _ change: @escaping @Sendable (LedgerStore) async throws -> LedgerChange) {
+        Task { await model.perform(done) { try await change($0).undo } }
     }
 
     // MARK: - Wording
@@ -236,13 +289,13 @@ struct EntryDetailView: View {
             // Merged, deleted or undone elsewhere.
             dismiss()
         } catch {
-            model.problem = "This entry couldn’t be loaded. Go back and try again."
+            model.problem = "This payment couldn’t be loaded. Go back and try again."
         }
     }
 
     private func loadVisit() async {
         guard let store = model.store, let journal = model.journal else { return }
-        guard let link = try? await store.visitLinks().first(where: { $0.entryID == entryID }),
+        guard let link = try? await store.visitLinks(of: entryID).first,
               let found = try? await journal.visit(link.visitID), !found.isDeleted else { return visit = nil }
         var place: Place?
         if let id = found.placeID { place = try? await journal.place(id) }
@@ -261,7 +314,7 @@ struct EntryDetailView: View {
 
 private struct EvidenceRow: View {
     var observation: PaymentObservation
-    /// What the entry counts as.
+    /// What the payment counts as.
     var amount: Money
 
     var body: some View {
@@ -278,17 +331,30 @@ private struct EvidenceRow: View {
 }
 
 extension EntryRow {
+    /// One word for what it is now.
+    var whatItWas: String {
+        switch entry.kind {
+        case .purchase: "Spending"
+        case .fee: "A fee"
+        case .refund: "Refund"
+        case .cardRepayment: "Card bill"
+        case .ownTransfer: "Between my accounts"
+        case .income: "Money in"
+        case .unresolved: "Choose"
+        }
+    }
+
     /// A few words on how this entry affects the spending total.
     var explanation: String {
         switch (entry.lifecycle, entry.kind) {
         case (.failed, _): "Failed, not counted"
         case (.scheduled, _): "Upcoming, not counted yet"
         case (_, .cardRepayment): "Card bill, not spending"
-        case (_, .ownTransfer): "Own transfer, not spending"
+        case (_, .ownTransfer): "Moved between your accounts, not spending"
         case (_, .income): "Money in"
         case (_, .unresolved): "Spending or transfer?"
         case (.provisional, .refund): "Refund on its way"
-        case (.provisional, _): "Awaiting, not counted yet"
+        case (.provisional, _): "Not counted yet"
         case (_, .refund): "Refund"
         case (.posted, _): "On your statement"
         case (.confirmed, _): "Counted"

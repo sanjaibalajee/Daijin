@@ -38,16 +38,11 @@ enum Motion {
 
 /// What the hand feels. Always through `sensoryFeedback`.
 enum Haptic {
-    /// One of the kinds below. A type of its own, so that every one of them
-    /// goes through the `sensoryFeedback` that asks `isOn`.
+    /// One of the kinds below, and nothing else.
     struct Feel {
         fileprivate var feedback: SensoryFeedback
         fileprivate init(_ feedback: SensoryFeedback) { self.feedback = feedback }
-        fileprivate var now: SensoryFeedback? { Haptic.isOn ? feedback : nil }
     }
-
-    /// Switched off in Settings. Set by `Preferences`.
-    static var isOn = true
 
     /// A pin, a period or a day on a chart was picked.
     static var selection: Feel { Feel(.selection) }
@@ -67,13 +62,13 @@ enum Haptic {
 extension View {
     /// Felt when `trigger` changes, unless the user switched that off.
     func sensoryFeedback(_ feel: Haptic.Feel, trigger: some Equatable) -> some View {
-        sensoryFeedback(trigger: trigger) { _, _ in feel.now }
+        sensoryFeedback(trigger: trigger) { _, _ in feel.feedback }
     }
 
     func sensoryFeedback<Value: Equatable>(
         _ feel: Haptic.Feel, trigger: Value, condition: @escaping (_ old: Value, _ new: Value) -> Bool
     ) -> some View {
-        sensoryFeedback(trigger: trigger) { condition($0, $1) ? feel.now : nil }
+        sensoryFeedback(trigger: trigger) { condition($0, $1) ? feel.feedback : nil }
     }
 
     /// Animates changes of `value` with a token, or with `fade` under Reduce Motion.

@@ -4,9 +4,14 @@ Daijin is a privacy-first iPhone map journal and spending tracker for India (INR
 
 ## Verification commands
 
-- Build & test core domain package: `swift test --package-path Packages/DaijinCore`
-- Run one test suite or test: `swift test --package-path Packages/DaijinCore --filter MoneyTests`
-- Build package only: `swift build --package-path Packages/DaijinCore`
+One script does the heavy jobs, one at a time on this Mac whichever checkout asks, and prints only what matters:
+
+- `scripts/daijin core [filter]`: DaijinCore's tests, all or one suite (`scripts/daijin core MoneyTests`)
+- `scripts/daijin app`: compiles the app
+- `scripts/daijin ui MapFlowTests[/testName] ...`: screen tests in the simulator
+- `scripts/daijin shot name -startTab money`: a picture of the sample at a screen (launch arguments: `Daijin/README.md`)
+- `scripts/daijin sql`: the server's rules and functions
+- `scripts/daijin space`: what can be deleted when the disk is full
 - Check installed Apple SDKs: `xcodebuild -showsdks`
 - Re-verify research probes (only when changing `research/`): `bash research/mail/run.sh`
 
@@ -21,7 +26,9 @@ Daijin is a privacy-first iPhone map journal and spending tracker for India (INR
 - **Past visits only**: Never share or upload live location.
 - **Minimum OS**: Target **iOS 18.0+** (Swift 6 strict concurrency). Gate iOS 26+ Liquid Glass and newer APIs behind `#available(iOS 26, *)` with clean native iOS 18 fallbacks.
 
-## Pull requests
+## Commits and pull requests
+
+- No co-author line, for people or for tools.
 
 - Every PR must use [`.github/pull_request_template.md`](.github/pull_request_template.md) with every section filled in: What, Issue or feature, Tested, Harness and model. Keep it short. The `PR structure` check enforces it.
 

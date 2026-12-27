@@ -16,6 +16,12 @@ final class PlaceAnnotation: NSObject, MKAnnotation {
         coordinate = pin.place.coordinate.location
         title = pin.place.name
     }
+
+    /// The map reads the spot and the name once, so a place that was moved or
+    /// renamed needs an annotation of its own.
+    func stands(for pin: Pin) -> Bool {
+        self.pin.place.coordinate == pin.place.coordinate && self.pin.place.name == pin.place.name
+    }
 }
 
 /// What every pin on the map shares: a mark, drawn by `PinArt` as a plain
@@ -196,10 +202,10 @@ final class PlacePinView: MarkView {
     override func refresh() {
         guard let place = annotation as? PlaceAnnotation else { return }
         let pin = place.pin, isChosen = place.isChosen
-        let isStarter = pin.kind == .starter, isFriends = pin.kind == .friend, isClosed = pin.kind == .closed
+        let isStarter = pin.group == .starter, isFriends = pin.kind == .friend, isClosed = pin.kind == .closed
         // The selected pin stands alone. Starter places gather among themselves,
         // and so do friends': a number on the map is never of both.
-        let group: String? = isChosen || pin.kind == .found ? nil : isStarter ? "starter" : isFriends ? "friends" : "own"
+        let group = isChosen ? nil : pin.group?.rawValue
         // A starter place yields to everything else, and a friend's to the user's own.
         let priority: MKFeatureDisplayPriority = isChosen ? .required : isStarter
             ? MKFeatureDisplayPriority(rawValue: MKFeatureDisplayPriority.defaultLow.rawValue - 100 + Float(min(max(pin.fame, 0), 100)))
@@ -232,11 +238,12 @@ final class ClusterPinView: MarkView {
         ((annotation as? MKClusterAnnotation)?.memberAnnotations ?? []).compactMap { $0 as? PlaceAnnotation }
     }
 
-    /// Starter places that would overlap close up, where each has a name. The
-    /// best known one is drawn, and stands for the rest until the map is closer.
+    /// Starter places that would overlap where they have a symbol. The best known
+    /// one is drawn, and stands for the rest until the map is closer.
     var lead: PlaceAnnotation? {
         let members = members
-        guard tier == .street, members.allSatisfy({ $0.pin.kind == .starter }) else { return nil }
+        guard members.allSatisfy({ $0.pin.group == .starter }),
+              tier == .street || tier == .neighbourhood && members.contains(where: { $0.pin.isNotable }) else { return nil }
         return members.max { ($0.pin.fame, $1.pin.place.name) < ($1.pin.fame, $0.pin.place.name) }
     }
 
@@ -250,12 +257,12 @@ final class ClusterPinView: MarkView {
         guard !pins.isEmpty else { return }
         // The map gives a cluster the priority of its members, so a cluster of
         // starter places yields like they do. Nothing to set here.
-        let isStarter = pins.allSatisfy { $0.kind == .starter }
+        let isStarter = pins.allSatisfy { $0.group == .starter }
         let isFriends = pins.allSatisfy { $0.kind == .friend }
         let depth: MKAnnotationViewZPriority = isStarter ? .min : isFriends ? .friends : .defaultUnselected
         if zPriority != depth { zPriority = depth }
         if let lead = lead?.pin {
-            show(PinLook(lead, tier: tier, isChosen: false), name: lead.place.name, isQuiet: true)
+            show(PinLook(lead, tier: tier, isChosen: false), name: tier == .street ? lead.place.name : nil, isQuiet: true)
             accessibilityLabel = lead.spoken
             accessibilityHint = nil
             accessibilityIdentifier = "pin"
@@ -263,9 +270,10 @@ final class ClusterPinView: MarkView {
         }
         show(PinLook(cluster: pins, tier: tier), name: nil, isQuiet: isStarter)
         let name = newest?.pin.place.name
+        let waits = pins.lazy.compactMap(\.sticker).first.map { ", \($0.words)" } ?? ""
         accessibilityLabel = isStarter || name == nil
             ? "\(pins.count) places"
-            : "\(pins.count) places\(isFriends ? " where friends have been" : ""), \(name ?? "") and \(pins.count - 1) more"
+            : "\(pins.count) places\(isFriends ? " where friends have been" : ""), \(name ?? "") and \(pins.count - 1) more\(waits)"
         accessibilityHint = "Zooms in"
         accessibilityIdentifier = "pin-cluster"
     }

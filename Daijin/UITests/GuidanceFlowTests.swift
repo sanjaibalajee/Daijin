@@ -28,12 +28,6 @@ final class GuidanceFlowTests: XCTestCase {
         capture("undecided")
         back()
 
-        scroll(to: app.buttons["comparison"])
-        app.buttons["comparison"].tap()
-        XCTAssertTrue(app.staticTexts["₹4,554.68"].waitForExistence(timeout: 90))
-        capture("comparison-evidence")
-        back()
-
         let category = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'category-'")).firstMatch
         scroll(to: category)
         let figure = amounts(in: category.label).last!
@@ -41,10 +35,16 @@ final class GuidanceFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[figure].waitForExistence(timeout: 90), "Expected \(figure)")
         back()
 
+        app.openMore()
+        tap(app.buttons["comparison"])
+        XCTAssertTrue(app.staticTexts["₹4,554.68"].waitForExistence(timeout: 90))
+        capture("comparison-evidence")
+        back()
+
         scroll(to: app.buttons["merchants"])
         capture("spending-week-lower")
         app.buttons["merchants"].tap()
-        XCTAssertTrue(app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH 'Merchants'")).firstMatch.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH 'Shops'")).firstMatch.waitForExistence(timeout: 90))
         let merchant = app.buttons.matching(identifier: "merchant-row").firstMatch
         XCTAssertTrue(merchant.waitForExistence(timeout: 90))
         capture("merchants")
@@ -57,6 +57,7 @@ final class GuidanceFlowTests: XCTestCase {
     /// A target shows only once the user sets one, next to what was spent.
     func testATargetIsSetByTheUserAndShownInTheWeek() {
         startDemo()
+        app.openMore()
         tap(app.buttons["limit-card"])
         XCTAssertTrue(app.staticTexts["Spent"].waitForExistence(timeout: 90))
         capture("limit-form")
@@ -81,6 +82,7 @@ final class GuidanceFlowTests: XCTestCase {
         capture("targets-on")
         app.navigationBars.buttons.firstMatch.tap()
         tap(app.buttons["Cancel"])
+        back()
         let row = app.buttons["category-cafes"]
         scroll(to: row)
         XCTAssertTrue(row.label.contains("of ₹1,000"), row.label)
@@ -195,8 +197,7 @@ final class GuidanceFlowTests: XCTestCase {
     private func turnOnReminder() {
         app.launchEnvironment["DAIJIN_NUDGE_SOON"] = "1"
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.buttons["add-entry"])
         tap(app.textFields["amount"])
         app.textFields["amount"].typeText("123")

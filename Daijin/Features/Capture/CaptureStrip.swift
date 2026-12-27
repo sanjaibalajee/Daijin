@@ -17,7 +17,7 @@ struct CaptureStrip: View {
                 Button { app.startCapture() } label: {
                     HStack(spacing: 0) {
                         Text("Take your photo").fontWeight(.semibold)
-                        Text(" · \(TimeLeft.minutes(left)) min").foregroundStyle(Color.secondaryInk).monospacedDigit()
+                        Text(" · \(TimeLeft.minutes(left)) min").monospacedDigit()
                     }
                     .font(TextRole.sub.font)
                     .lineLimit(1)
@@ -43,7 +43,7 @@ struct CaptureStrip: View {
                 .accessibilityLabel("Not now")
                 .accessibilityIdentifier("capture-strip-dismiss")
             }
-            .floatingSurface(isInteractive: true)
+            .floatingSurface(isInteractive: true, tint: .persimmon)
         }
         // The cat has its paws on the strip's upper edge, clear of the map's own
         // mark at the leading side.

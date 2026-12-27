@@ -37,6 +37,7 @@ struct CategoriesView: View {
                         ToolbarItem(placement: .confirmationAction) { Button("Done") { isEditingTargets = false } }
                     }
             }
+            .lockedByMoney()
             .presentsProblems()
         }
         .ledgerBottomBar()
@@ -51,13 +52,17 @@ struct BarRow: View {
     var name: String
     var figure: String
     var icon: String?
+    /// The color of the kind of thing it is, on its icon and its bar.
+    var tint: Tint?
     var part: Money
     var whole: Money
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: Space.medium) {
-            if let icon, !typeSize.isAccessibilitySize { IconSlot(icon) }
+            if let icon, !typeSize.isAccessibilitySize {
+                if let tint { IconSlot(icon, tint: tint) } else { IconSlot(icon) }
+            }
             VStack(alignment: .leading, spacing: Space.small) {
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.half))
@@ -70,7 +75,7 @@ struct BarRow: View {
                         .rollsDigits(figure)
                         .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
                 }
-                ThinBar(part, of: whole)
+                ThinBar(part, of: whole, tint: tint)
             }
         }
         .multilineTextAlignment(.leading)
@@ -91,7 +96,8 @@ struct CategoryRow: View {
         )
         NavigationLink(value: LedgerRoute.evidence(.part(name, of: report.period.interval, filter))) {
             BarRow(
-                name: name, figure: figure, icon: part.category?.outline ?? "circle.dashed", part: part.total.confirmed,
+                name: name, figure: figure, icon: part.category?.outline ?? "circle.dashed",
+                tint: SpendingCategory.tint(of: part.category?.id), part: part.total.confirmed,
                 whole: report.categories.first?.total.confirmed ?? .zero
             )
         }
@@ -112,7 +118,7 @@ struct UndecidedRow: View {
     var body: some View {
         let filter = LedgerFilter(interval: report.period.interval, isDecided: false)
         NavigationLink(value: LedgerRoute.evidence(.awaiting(filter, title: "Spending or transfer?"))) {
-            FigureRow(name: "Spending or transfer?", figure: "\(report.undecided.formatted()) awaiting", icon: "person")
+            FigureRow(name: "Spending or transfer?", figure: "\(report.undecided.formatted()) not counted yet", icon: "person")
         }
         .accessibilityIdentifier("undecided")
     }
@@ -203,15 +209,15 @@ struct MerchantLink: View {
 }
 
 extension SpendingTotal {
-    /// What still awaits is said on a line of its own, and never added in.
+    /// What isn't counted yet is said on a line of its own, and never added in.
     var figure: String {
         if awaiting.isZero { return confirmed.formatted() }
-        return confirmed.isZero ? "\(awaiting.formatted()) awaiting" : "\(confirmed.formatted())\n\(awaiting.formatted()) awaiting"
+        return confirmed.isZero ? "\(awaiting.formatted()) not counted yet" : "\(confirmed.formatted())\n\(awaiting.formatted()) not counted yet"
     }
 
     /// The same against a target or a limit.
     func figure(of most: Money) -> String {
-        "\(confirmed.formatted()) of \(most.formatted())" + (awaiting.isZero ? "" : "\n\(awaiting.formatted()) awaiting")
+        "\(confirmed.formatted()) of \(most.formatted())" + (awaiting.isZero ? "" : "\n\(awaiting.formatted()) not counted yet")
     }
 }
 
@@ -230,8 +236,8 @@ struct HistoryView: View {
             VStack(alignment: .leading, spacing: Space.extraLarge) {
                 if history.contains(where: { $0.flow.hasMoneyIn }) {
                     HStack(spacing: Space.large) {
-                        key("In") { RoundedRectangle(cornerRadius: Radius.bar).strokeBorder(Color.primary, lineWidth: 1.5) }
-                        key("Out") { RoundedRectangle(cornerRadius: Radius.bar).fill(Color.primary) }
+                        key("In") { RoundedRectangle(cornerRadius: Radius.bar).strokeBorder(Tint.leaf.color, lineWidth: 1.5) }
+                        key("Out") { RoundedRectangle(cornerRadius: Radius.bar).fill(Tint.sea.color) }
                     }
                     .accessibilityHidden(true)
                 }
@@ -281,9 +287,9 @@ struct HistoryView: View {
     }
 }
 
-// MARK: - Merchants
+// MARK: - Shops
 
-/// How often and how much at each merchant, with what isn't a habit kept apart.
+/// How often and how much at each shop, with what isn't a habit kept apart.
 struct MerchantsView: View {
     var period: SpendingPeriod
     @Environment(AppModel.self) private var model
@@ -314,7 +320,7 @@ struct MerchantsView: View {
             }
         }
         .fadesIn(once: report != nil)
-        .navigationTitle("Merchants, \(period.title)")
+        .navigationTitle("Shops, \(period.title)")
         .navigationBarTitleDisplayMode(.inline)
         .ledgerBottomBar()
         .task(id: model.revision) { report = await model.loadReport(for: period) }
@@ -325,7 +331,7 @@ struct MerchantsView: View {
         case .habit: "Everyday"
         case .oneOff: "Unusually large"
         case .commitment: "Rent, bills and yearly"
-        case .unnamed: "Merchant not known"
+        case .unnamed: "Shop not known"
         }
     }
 }

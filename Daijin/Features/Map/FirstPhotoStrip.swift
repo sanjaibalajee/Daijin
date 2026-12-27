@@ -17,7 +17,7 @@ struct FirstPhotoStrip: View {
             .padding(.trailing, Space.medium)
             .frame(minHeight: Row.target)
             .contentShape(.capsule)
-            .floatingSurface(isInteractive: true)
+            .floatingSurface(isInteractive: true, tint: .persimmon)
         }
         .buttonStyle(.plain)
         .accessibilityShowsLargeContentViewer { Text("Take your first photo") }

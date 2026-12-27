@@ -10,6 +10,7 @@ struct WantToGoView: View {
     var close: () -> Void
     @Environment(AppModel.self) private var app
     @State private var places: [Place]?
+    @State private var hasFailed = false
     @State private var isSending = false
 
     var body: some View {
@@ -19,12 +20,17 @@ struct WantToGoView: View {
                     close()
                     app.showPlace(place.id)
                 } label: {
-                    PlaceLine(symbol: place.category.symbol, name: place.name, detail: place.neighbourhood)
+                    PlaceLine(symbol: place.category.symbol, name: place.name, detail: place.neighbourhood, tint: place.category.tint)
                 }
                 .buttonStyle(PressableStyle())
                 .swipeActions {
-                    Button("Remove", role: .destructive) { remove(place) }.tint(.red)
+                    Button("Remove", systemImage: "bookmark.slash") { remove(place) }.tint(Color.secondaryInk)
                 }
+                .contextMenu {
+                    Button("Take off the list", systemImage: "bookmark.slash") { remove(place) }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAction(named: "Take off the list") { remove(place) }
                 .accessibilityHint("Shows the place on the map")
                 .accessibilityIdentifier("saved-place")
             }
@@ -59,6 +65,7 @@ struct WantToGoView: View {
                 }
             }
         }
+        .showsFailure($hasFailed, isBlank: places == nil) { await load() }
         .sheet(isPresented: $isSending) { SendWantedView() }
         .navigationTitle("Want to go")
         .navigationBarTitleDisplayMode(.inline)
@@ -74,12 +81,11 @@ struct WantToGoView: View {
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "Your saved places couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("Your saved places", isBlank: places == nil)
         }
     }
 
     private func remove(_ place: Place) {
-        // Also tells a friend who heard of it.
-        Task { await app.noLongerWantToGo(place.id) }
+        Task { await app.takeOffWantToGo(place) }
     }
 }

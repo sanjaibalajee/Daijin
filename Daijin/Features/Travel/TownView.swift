@@ -9,6 +9,7 @@ struct TownView: View {
     var close: () -> Void = {}
     @Environment(AppModel.self) private var app
     @State private var loaded: Loaded?
+    @State private var hasFailed = false
     @State private var friends: [Traveller] = []
     @State private var viewing: PhotoViewing?
     @Namespace private var photos
@@ -73,12 +74,14 @@ struct TownView: View {
             .frame(maxWidth: .infinity)
         }
         .followsPhotoViewer(viewing)
-        .pageGround()
+        // In the ink of its stamp.
+        .pageGround(StampArt(id).ink)
         .overlay {
             if let loaded, loaded.page == nil {
                 CatNote("Nothing here any more", .emptyBox).accessibilityIdentifier("town-empty")
             }
         }
+        .showsFailure($hasFailed, isBlank: loaded == nil) { await load() }
         .navigationTitle(loaded?.page?.town.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         // The name is the heading.
@@ -106,7 +109,7 @@ struct TownView: View {
                 Facts([Counted.places(page.placeCount), Counted.visits(page.visitCount), "since \(TravelWords.month(page.firstAt))"]).type(.sub)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            TownStamp(town: page.id, width: 76)
+            InkStamp(art: StampArt(page.id), width: 84)
         }
         .padding(.horizontal, Space.page)
         .padding(.bottom, Space.medium)
@@ -124,7 +127,10 @@ struct TownView: View {
 
     private func place(_ seen: Seen) -> some View {
         Button { show(seen.id) } label: {
-            FigureRow(name: seen.place.name, figure: "\(seen.visitCount)", icon: seen.place.category.symbol)
+            HStack(spacing: Space.medium) {
+                IconSlot(seen.place.category.symbol, tint: seen.place.category.tint)
+                FigureRow(name: seen.place.name, figure: "\(seen.visitCount)")
+            }
         }
         .buttonStyle(PressableStyle())
         .accessibilityElement(children: .ignore)
@@ -173,21 +179,21 @@ struct TownView: View {
     private func load() async {
         guard let journal = app.journal else { return }
         do {
-            let travels = try await app.travels()
+            let records = try await journal.records(), travels = try await app.travels(records: records)
             var next = Loaded(page: travels.towns.first { $0.id == id })
             if let page = next.page {
-                let rows = try await journal.rows(of: page.stops.map { Visit.ID($0.id) })
+                let rows = try await journal.rows(of: page.stops.map { Visit.ID($0.id) }, records: records)
                 next.photos = rows.viewed()
                 next.places = Dictionary(grouping: rows.compactMap(\.place), by: \.id).values.map { Seen(place: $0[0], visitCount: $0.count) }
                     .sorted { ($1.visitCount, $0.place.name) < ($0.visitCount, $1.place.name) }
-                next.trips = try await journal.stories(of: travels.trips(to: id)).map(TripSpreadContent.init)
+                next.trips = try await journal.stories(of: travels.trips(to: id), records: records).map(TripSpreadContent.init)
             }
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             loaded = next
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "The town couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("The town", isBlank: loaded == nil)
         }
     }
 

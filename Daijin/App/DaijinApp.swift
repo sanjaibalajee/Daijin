@@ -62,6 +62,7 @@ struct DaijinApp: App {
         .backgroundTask(.appRefresh(FriendNotices.task)) {
             // Asked for again first: each request is good for one look.
             await model.social.notices.schedule()
+            await model.capture.refresh()
             await model.social.refreshInBackground()
         }
     }

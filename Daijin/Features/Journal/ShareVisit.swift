@@ -5,31 +5,19 @@ import SwiftUI
 /// leaves before the user has seen the picture. It works for an "Only me"
 /// visit too: that keeps it from friends, not from the user's own hands.
 ///
-/// For any screen with a visit that has a photo. Not for a friend's.
+/// A round control over a photo. Not for a friend's.
 struct ShareVisitButton: View {
-    enum Look {
-        /// A row on a page.
-        case row
-        /// A round control over a photo or a map.
-        case floating
-    }
-
     var visitID: Visit.ID
-    var look = Look.row
     @State private var sharing: VisitRef?
 
     var body: some View {
         Button { sharing = VisitRef(id: visitID) } label: {
-            switch look {
-            case .row: ActionRow(symbol: "square.and.arrow.up", title: "Share a picture")
-            case .floating:
-                Image(systemName: "square.and.arrow.up")
-                    .type(.body)
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .frame(width: Row.target, height: Row.target)
-                    .contentShape(.circle)
-                    .floatingSurface(in: .circle, isInteractive: true)
-            }
+            Image(systemName: "square.and.arrow.up")
+                .type(.body)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: Row.target, height: Row.target)
+                .contentShape(.circle)
+                .floatingSurface(in: .circle, isInteractive: true)
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel("Share a picture")
@@ -141,7 +129,7 @@ struct ShareVisitView: View {
             }
             let said = VisitPicture(
                 place: place, note: visit.note, area: AreaFinder(catalogue: app.catalogue, places: places).area(of: place),
-                startedAt: visit.startedAt, calendar: app.calendar
+                startedAt: visit.shownStart, calendar: app.calendar
             )
             words = said
             // As sharp as the largest picture draws it.

@@ -1,24 +1,31 @@
 import DaijinCore
 import SwiftUI
 
-/// What needs a look. Opens from the first row of Money.
+/// What needs a look. Opens from the first row of Money, and goes through all of it
+/// one question at a time.
 struct ReviewView: View {
     @Environment(AppModel.self) private var model
-    @State private var deciding: ReviewItem?
-    @State private var isSettlingPeople = false
+    @State private var run: Run?
+
+    private struct Run: Identifiable {
+        let id = UUID()
+        var steps: [ReviewRun.Step]
+    }
 
     var body: some View {
         Page {
             if people.count >= Self.several {
-                Button { isSettlingPeople = true } label: {
-                    ReviewLine(symbol: "person.2", title: "\(people.count) payments to people", figure: total(people))
+                Button { start(with: "people") } label: {
+                    ReviewLine(
+                        symbol: "person.2", tint: .sea, title: "\(people.count) payments to people",
+                        question: "Spending, or between your own accounts?", figure: total(people)
+                    )
                 }
                 .foregroundStyle(.primary)
-                .accessibilityHint("Spending, or transfers of your own?")
                 .accessibilityIdentifier("people")
             }
             ForEach(items) { item in
-                Button { deciding = item } label: { ReviewRow(item: item) }
+                Button { start(with: item.id) } label: { ReviewRow(item: item) }
                     .foregroundStyle(.primary)
                     .accessibilityIdentifier("review-item")
             }
@@ -31,9 +38,21 @@ struct ReviewView: View {
         }
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
+        .asks(steps.count > 1) {
+            WideButton("Go through them") { start() }.accessibilityIdentifier("review-start")
+        }
         .ledgerBottomBar()
-        .sheet(isPresented: $isSettlingPeople) { PeopleDecisionSheet() }
-        .sheet(item: $deciding) { ReviewDecision(item: $0) }
+        .sheet(item: $run) { ReviewRun(steps: $0.steps) }
+    }
+
+    /// All questions, beginning with the one that was tapped.
+    private func start(with id: String? = nil) {
+        let steps = steps, first = steps.firstIndex { $0.id == id } ?? 0
+        run = Run(steps: Array(steps[first...]) + steps[..<first])
+    }
+
+    private var steps: [ReviewRun.Step] {
+        (people.count >= Self.several ? [ReviewRun.Step.people] : []) + items.map { ReviewRun.Step.item($0) }
     }
 }
 
@@ -95,7 +114,10 @@ extension [ReviewItem] {
 
 private struct ReviewLine: View {
     var symbol: String
+    var tint: Tint
     var title: String
+    /// What Daijin wants to know about it.
+    var question: String
     /// `nil` when nobody knows how much.
     var figure: Money?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -105,8 +127,12 @@ private struct ReviewLine: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small))
             : AnyLayout(HStackLayout(spacing: Space.medium))
         layout {
-            IconSlot(symbol, alignment: typeSize.isAccessibilitySize ? .leading : .center)
-            Text(title).frame(maxWidth: .infinity, alignment: .leading)
+            IconSlot(symbol, tint: tint)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                Text(question).type(.sub)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let figure {
                 AmountText(money: figure).foregroundStyle(Color.secondaryInk)
             } else {
@@ -114,7 +140,7 @@ private struct ReviewLine: View {
             }
         }
         .multilineTextAlignment(.leading)
-        .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
+        .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : Space.small)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
@@ -124,7 +150,17 @@ private struct ReviewRow: View {
     var item: ReviewItem
 
     var body: some View {
-        ReviewLine(symbol: symbol, title: title, figure: item.isMissingAmount ? nil : item.figure).accessibilityHint(question)
+        ReviewLine(symbol: symbol, tint: tint, title: title, question: question, figure: item.isMissingAmount ? nil : item.figure)
+    }
+
+    private var tint: Tint {
+        switch item {
+        case .unknownMerchant: .rose
+        case .unidentifiedPayment, .possibleTransfer: .sea
+        case .possibleDuplicate, .statementRow: .iris
+        case .cardBill, .cardLimit, .unknownAccount: .leaf
+        case .alertsToCheck, .unmatchedTaps, .draft, .declined: .honey
+        }
     }
 
     private var symbol: String {
@@ -162,21 +198,21 @@ private struct ReviewRow: View {
     private var question: String {
         switch item {
         case .unknownMerchant(let group):
-            group.rows.count == 1 ? "1 purchase needs a category" : "\(group.rows.count) purchases need a category"
-        case .unidentifiedPayment: "Spending, or a transfer of your own?"
-        case .possibleDuplicate: "Two records with the same amount, close together"
+            group.rows.count == 1 ? "What was it for?" : "What are these \(group.rows.count) for?"
+        case .unidentifiedPayment: "Spending, or between your own accounts?"
+        case .possibleDuplicate: "The same amount twice, close together"
         case .alertsToCheck(let group):
-            group.rows.count == 1 ? "Check that Daijin read 1 payment correctly" : "Check that Daijin read \(group.rows.count) payments correctly"
-        case .draft: "Tap to add how much it was"
-        case .declined: "The bank says this was declined"
-        case .statementRow: "A statement row that may be a purchase you already have"
+            group.rows.count == 1 ? "Did Daijin read this right?" : "Did Daijin read these \(group.rows.count) right?"
+        case .draft: "How much was it?"
+        case .declined: "Your bank says it didn’t go through"
+        case .statementRow: "From your statement. Do you have it already?"
         case .possibleTransfer: "Did this pay your card?"
-        case .cardBill: "A bill your bank emailed about. It isn’t saved yet"
-        case .cardLimit(let proposal): proposal.current == nil ? "The limit your bank printed. It isn’t saved yet" : "Your bank printed another limit"
+        case .cardBill: "Your bank emailed this bill. Save it?"
+        case .cardLimit(let proposal): proposal.current == nil ? "Your bank wrote this limit. Save it?" : "Your bank wrote another limit"
         case .unmatchedTaps(let group):
             group.rows.count == 1 ? "No bank has confirmed this tap" : "No bank has confirmed these \(group.rows.count) taps"
         case .unknownAccount(let group):
-            group.payments.count == 1 ? "1 payment needs an account" : "\(group.payments.count) payments need an account"
+            group.payments.count == 1 ? "Which account is this?" : "Which account are these \(group.payments.count) from?"
         }
     }
 }

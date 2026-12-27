@@ -57,20 +57,19 @@ struct PlaceBeginning: View {
         VStack(alignment: .leading, spacing: 0) {
             if !isClosed, app.social.phase == .ready, !app.social.friends.isEmpty {
                 WrappingRow {
-                    begin("Make a plan", "calendar.badge.plus", "place-make-plan") { page = .newPlan(PlanStart(spots: [TogetherPlace(place)])) }
-                    begin("Leave a note", "envelope", "place-leave-note") { page = .newNote(TogetherPlace(place)) }
+                    begin("Leave a note", "envelope", .rose, "place-leave-note") { page = .newNote(TogetherPlace(place)) }
+                    begin("Make a plan", "calendar.badge.plus", .leaf, "place-make-plan") { page = .newPlan(PlanStart(spots: [TogetherPlace(place)])) }
                 }
+                .padding(.vertical, Space.half)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .togetherSheet($page)
     }
 
-    private func begin(_ title: String, _ symbol: String, _ identifier: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) {
-            Label(title, systemImage: symbol).foregroundStyle(Color.secondaryInk).frame(minHeight: Row.target).contentShape(.rect)
-        }
-        .buttonStyle(PressableStyle())
-        .accessibilityIdentifier(identifier)
+    private func begin(_ title: String, _ symbol: String, _ tint: Tint, _ identifier: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { Label(title, systemImage: symbol).fontWeight(.semibold) }
+            .buttonStyle(.quietCapsule(tint))
+            .accessibilityIdentifier(identifier)
     }
 }

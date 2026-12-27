@@ -5,6 +5,7 @@ import WidgetKit
 struct DaijinWidgets: WidgetBundle {
     var body: some Widget {
         VisitWidget()
+        PhotoWaitWidget()
         TakePhotoControl()
     }
 }

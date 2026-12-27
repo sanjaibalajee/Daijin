@@ -35,6 +35,8 @@ struct GmailView: View {
             promise("iphone", "Reads them on this iPhone, nowhere else")
             promise("indianrupeesign", "Keeps payments, card limits and bills, not the email")
             promise("lock", "Never sends, changes or deletes mail")
+            promise("arrow.clockwise", "Looks again by itself when you open Daijin")
+            promise("externaldrive", "Your iPhone’s own backup leaves payments out from then on. Make one in Daijin instead")
             Gap()
             Text(gmail.wasReadingRefused
                 ? "Daijin wasn’t allowed to read mail. Try again and tick the box on Google’s page."

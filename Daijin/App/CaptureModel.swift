@@ -5,7 +5,8 @@ import SwiftUI
 import UIKit
 
 /// Capture as the rest of the app sees it: the half hour after a payment (the
-/// strip and the optional reminder), and the camera screen while it is up.
+/// strip, the Lock Screen and the optional reminder), and the camera screen
+/// while it is up.
 ///
 /// A window belongs to the user's own journal. It is opened by an automation,
 /// possibly on a locked iPhone, so nothing here needs the ledger.
@@ -16,7 +17,9 @@ final class CaptureModel {
     /// A made-up window, for looking at the strip in a debug build.
     var debugWindow: CaptureWindow?
     /// The camera screen. `nil` while it is closed.
-    var session: CaptureSession?
+    var session: CaptureSession? {
+        didSet { if (session == nil) != (oldValue == nil) { CaptureOrientation.isHeld = session != nil } }
+    }
     /// "Take your photo" as a notification. Off until the user turns it on.
     private(set) var reminderIsOn: Bool
     /// iOS doesn't let Daijin notify, although the user wants it to.
@@ -33,15 +36,30 @@ final class CaptureModel {
     @ObservationIgnored private var expiry: Task<Void, Never>?
     /// The photo notice was tapped while something half typed was open.
     @ObservationIgnored private var waiting: Task<Void, Never>?
+    /// The photo that was taken and not kept yet, on disk.
+    @ObservationIgnored private(set) lazy var drafts = app.map {
+        DraftShelf(journalDirectory: $0.moments.directory.deletingLastPathComponent())
+    }
+    /// Whether this launch has looked for a photo that Daijin was closed over.
+    @ObservationIgnored private var hasLookedForDraft = false
+    /// The half hour may stand on the Lock Screen. Not in tests.
+    @ObservationIgnored private let usesLockScreen: Bool
 
     private static let reminderKey = "captureReminder"
+    private static let offeredKey = "captureReminderOffered"
     private static let billLineKey = "captureBillLineShown"
     private static let askedKey = "captureAsked"
+    private static let notNowKey = "captureNotNow"
+    private static let onLockScreenKey = "captureOnLockScreen"
 
-    init(defaults: UserDefaults, camera: CameraChoice, nearby: any NearbyPlaces, prompts: any CapturePrompts = NotificationCapturePrompts()) {
+    init(
+        defaults: UserDefaults, camera: CameraChoice, nearby: any NearbyPlaces, prompts: any CapturePrompts = NotificationCapturePrompts(),
+        usesLockScreen: Bool = false
+    ) {
         self.defaults = defaults
         self.nearby = nearby
         self.prompts = prompts
+        self.usesLockScreen = usesLockScreen
         cameraChoice = camera
         reminderIsOn = defaults.bool(forKey: Self.reminderKey)
     }
@@ -67,14 +85,16 @@ final class CaptureModel {
         let newest = open.first
         if window != newest { window = newest }
         expiry?.cancel()
-        guard let newest else {
+        await showOnLockScreen(newest, from: journal)
+        if let newest {
+            expiry = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(1, newest.remaining(at: .now) + 0.5)))
+                if !Task.isCancelled { await self?.refresh() }
+            }
+        } else {
             prompts.clearDelivered()
-            return
         }
-        expiry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(max(1, newest.remaining(at: .now) + 0.5)))
-            if !Task.isCancelled { await self?.refresh() }
-        }
+        await reopenDraft()
     }
 
     /// The user doesn't want to take this photo.
@@ -83,9 +103,60 @@ final class CaptureModel {
             debugWindow = nil
             return
         }
-        guard let app, let window, let journal = try? await app.openJournal().personal else { return }
-        try? await journal.closeWindow(window.sourceItemID)
+        if let window { await notNow(window.sourceItemID) }
+    }
+
+    /// The same from the notification or the Lock Screen, for the payment it was
+    /// about. A shop that was never photographed and is told so a second time
+    /// isn't asked about again, until the user takes that back in Settings.
+    func notNow(_ windowID: String) async {
+        guard let app, let journal = try? await app.openJournal().personal, let window = try? await journal.window(windowID) else { return }
+        prompts.clearDelivered()
+        if let shop = window.merchantKey, window.isOpen(at: .now), (try? await journal.isShopRemembered(shop)) == false {
+            let times = (timesNotNow[shop] ?? 0) + 1
+            if times >= 2, (try? await journal.neverAsk(at: shop.capitalized)) == true {
+                timesNotNow[shop] = nil
+            } else {
+                timesNotNow[shop] = times
+            }
+        }
+        try? await journal.closeWindow(windowID)
         await refresh()
+    }
+
+    /// "Not a place to eat": this shop is never asked about again.
+    func neverAsk(after windowID: String) async {
+        guard let app, let journal = try? await app.openJournal().personal, let window = try? await journal.window(windowID) else { return }
+        prompts.clearDelivered()
+        if let shop = window.merchantKey { _ = try? await journal.neverAsk(at: shop.capitalized) }
+        try? await journal.closeWindow(windowID)
+        await refresh()
+    }
+
+    /// A photo was taken after paying at this shop, the best sign that it is a place to eat.
+    func photographed(_ shop: String, in journal: JournalStore) async {
+        timesNotNow[shop] = nil
+        try? await journal.askAgain(at: shop)
+    }
+
+    /// How often each shop was told "Not now".
+    private var timesNotNow: [String: Int] {
+        get { defaults.dictionary(forKey: Self.notNowKey) as? [String: Int] ?? [:] }
+        set { if newValue.isEmpty { defaults.removeObject(forKey: Self.notNowKey) } else { defaults.set(newValue, forKey: Self.notNowKey) } }
+    }
+
+    /// Puts a window on the Lock Screen, once: swiped away there, it stays away.
+    /// Without a window whatever stands there goes.
+    private func showOnLockScreen(_ window: CaptureWindow?, from journal: JournalStore) async {
+        guard usesLockScreen else { return }
+        guard let window else { return await PhotoWaitActivity.end() }
+        guard defaults.string(forKey: Self.onLockScreenKey) != window.sourceItemID else { return }
+        defaults.set(window.sourceItemID, forKey: Self.onLockScreenKey)
+        var name = window.merchantKey?.capitalized
+        // By the name the user knows it under, where the shop is one place.
+        if let shop = window.merchantKey, let places = try? await journal.rememberedShops().places(for: shop), places.count == 1,
+           let place = try? await journal.place(places[0]) { name = place.name }
+        await PhotoWaitActivity.begin(for: window, at: name)
     }
 
     /// A tap or a bank's message reported a payment. Opens its window, and
@@ -107,6 +178,10 @@ final class CaptureModel {
                       try await journal.isShopRemembered(report.merchantKey)
                 else { return }
             }
+            let shop = report.merchantKey.isEmpty ? nil : report.merchantKey
+            if let shop, try await journal.isQuiet(shop) { return }
+            // Photographed first and paid for after: `JournalKeeper` ties the two.
+            if try await journal.recentPhoto(near: coordinate, shop: shop, before: report.paidAt) != nil { return }
             if await hasPhoto(report.sourceItemID, in: journal) { return }
             let opening = try await journal.openWindow(report.window(coordinate: coordinate, accuracy: accuracy), now: now)
             if let coordinate {
@@ -137,6 +212,11 @@ final class CaptureModel {
         let now = Date.now
         guard let newest = try? await journal.openWindows(at: now).first(where: { now.timeIntervalSince($0.openedAt) < 300 }) else { return }
         _ = try? await journal.noteWhere(coordinate, accuracy: accuracy, forWindow: newest.sourceItemID)
+        // Now that it is known where: the photo of this table may be there already.
+        if (try? await journal.recentPhoto(near: coordinate, shop: newest.merchantKey, before: newest.openedAt)) != nil {
+            try? await journal.closeWindow(newest.sourceItemID)
+            prompts.clearDelivered()
+        }
         await refresh()
     }
 
@@ -179,6 +259,28 @@ final class CaptureModel {
     private func noteAsked(about report: CaptureReport) {
         guard !report.merchantKey.isEmpty else { return }
         asked = asked.filter { abs($0.at.timeIntervalSinceNow) < 2 * CaptureWindow.length } + [Asked(shop: report.merchantKey, at: report.paidAt)]
+    }
+
+    // MARK: - A photo that wasn't kept
+
+    /// The one on disk, ready to be shown.
+    func lastLeft() async -> CaptureSession.Last? {
+        guard let found = await drafts?.newest(), let image = await CaptureSession.picture(of: found.photo) else { return nil }
+        return CaptureSession.Last(draft: found.draft, photo: found.photo, image: image)
+    }
+
+    /// Daijin was closed while a photo was being looked at, by iOS or by itself.
+    /// It is on screen again, once after a launch and over nothing else.
+    private func reopenDraft() async {
+        guard !hasLookedForDraft, let app, app.phase == .ready, app.ledger == .personal, UIApplication.shared.applicationState == .active else { return }
+        hasLookedForDraft = true
+        guard session == nil, FrontScreen.covered == nil, let last = await lastLeft(), !last.draft.wasLeft else { return }
+        var visit: Visit?
+        if let id = last.draft.visit { visit = try? await app.openJournal().personal.visit(id) }
+        guard session == nil, FrontScreen.covered == nil else { return }
+        let session = CaptureSession(model: self, app: app, kind: .personal, window: nil, visit: visit?.isDeleted == false ? visit : nil)
+        session.take(up: last)
+        open(session, isAnimated: true)
     }
 
     // MARK: - The camera
@@ -272,10 +374,12 @@ final class CaptureModel {
         session = nil
     }
 
-    /// The window was answered: nothing asks for it any more.
+    /// A photo was kept. If it answered the window, nothing asks for it any
+    /// more. A payment made somewhere else goes on waiting.
     func windowUsed() async {
-        prompts.clearDelivered()
+        let before = window
         await refresh()
+        if window != before { prompts.clearDelivered() }
     }
 
     /// Whether the line about a bill in the photo has been shown. Once is enough.
@@ -296,12 +400,36 @@ final class CaptureModel {
             reminderIsBlocked = await !prompts.requestPermission()
             reminderIsOn = true
         } else {
+            // Whoever switches it off knows of it.
+            defaults.set(true, forKey: Self.offeredKey)
             reminderIsOn = false
             reminderIsBlocked = false
             prompts.clearDelivered()
         }
         defaults.set(reminderIsOn, forKey: Self.reminderKey)
     }
+
+    enum Offer {
+        case reminder
+        /// The reminder is on, and nothing tells Daijin of a payment yet.
+        case source
+    }
+
+    /// What to offer after a photo. Once, and `nil` for whoever has both.
+    func offer() async -> Offer? {
+        guard !defaults.bool(forKey: Self.offeredKey) else { return nil }
+        guard reminderIsOn else { return .reminder }
+        return await hearsNothing() ? .source : nil
+    }
+
+    /// Whether no payment would ever set the reminder off.
+    func hearsNothing() async -> Bool {
+        guard let app, let store = app.personalStore, let sources = try? await app.connectedSources(of: store) else { return false }
+        return sources.isEmpty
+    }
+
+    /// It was offered. Settings has it from now on.
+    func reminderOffered() { defaults.set(true, forKey: Self.offeredKey) }
 
     /// It may have been allowed, or switched off, in the iPhone's settings.
     /// What the user chose here stays.
@@ -319,6 +447,10 @@ final class CaptureModel {
         reminderIsOn = false
         reminderIsBlocked = false
         prompts.clearDelivered()
-        for key in [Self.reminderKey, Self.billLineKey, Self.askedKey] { defaults.removeObject(forKey: key) }
+        drafts?.remove()
+        if usesLockScreen { Task { await PhotoWaitActivity.end() } }
+        for key in [Self.reminderKey, Self.offeredKey, Self.billLineKey, Self.askedKey, Self.notNowKey, Self.onLockScreenKey] {
+            defaults.removeObject(forKey: key)
+        }
     }
 }

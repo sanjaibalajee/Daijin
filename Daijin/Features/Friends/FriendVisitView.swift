@@ -7,6 +7,8 @@ import SwiftUI
 struct FriendVisitView: View {
     var item: FeedItem
     var photos: Namespace.ID
+    /// It came since the user last looked.
+    var isNew = false
     var openAuthor: () -> Void
     /// Opens the photo.
     var open: () -> Void
@@ -22,13 +24,14 @@ struct FriendVisitView: View {
                 Button(action: openAuthor) {
                     HStack(spacing: Space.row) {
                         PersonMark(item.author.displayName, picture: item.author.avatarPath, side: 36)
-                        WhoAndWhen(name: item.author.displayName, time: time)
+                        WhoAndWhen(name: item.author.displayName, time: time, isNew: isNew)
                     }
                     .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
                 }
                 .buttonStyle(PressableStyle())
                 // The time is said with the visit.
                 .accessibilityLabel(item.author.displayName)
+                .accessibilityValue(isNew ? "New" : "")
                 .accessibilityHint("Opens their page")
                 .accessibilityIdentifier("visit-author")
                 PersonMenu(profile: item.author, visit: item.visit, spot: TogetherPlace(item))
@@ -66,11 +69,15 @@ struct FriendVisitView: View {
 struct WhoAndWhen: View {
     var name: String
     var time: String
+    var isNew = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(name).fontWeight(.semibold)
-            Text(time).type(.sub).contentTransition(.opacity)
+            HStack(alignment: .firstTextBaseline, spacing: Space.half) {
+                if isNew { Text("New").font(TextRole.sub.font).fontWeight(.semibold).foregroundStyle(Color.persimmon).fades() }
+                Text(isNew ? "· \(time)" : time).type(.sub).contentTransition(.opacity)
+            }
         }
         .multilineTextAlignment(.leading)
     }

@@ -1,81 +1,101 @@
 import AVFoundation
 import DaijinCore
+import PhotosUI
 import SwiftUI
 import Vision
 import VisionKit
 
-/// Reads the code on a friend's screen. Black in both modes, like the camera.
-/// Only an invitation is taken; what any other code says goes nowhere.
-struct ScanView: View {
-    /// The invitation that was read. The scanner closes itself.
+/// Reads the code on a friend's screen, or in a picture somebody was sent.
+/// Only an invitation is taken; what any other code says goes nowhere, and a
+/// picture is read on this iPhone and not kept.
+struct ScanPane: View {
     var onRead: (FriendInvite) -> Void
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @State private var camera = Camera.starting
     @State private var words = Self.ask
     @State private var isDone = false
     @State private var misses = 0
+    @State private var reads = 0
+    @State private var picked: PhotosPickerItem?
 
     private enum Camera { case starting, ready, refused, unsupported }
 
     private static let ask = "Point at a friend’s code"
 
     var body: some View {
-        ZStack {
-            switch camera {
-            case .starting: EmptyView()
-            case .ready: CodeScanner(onRead: read) { camera = .unsupported }.ignoresSafeArea().accessibilityHidden(true)
-            case .refused:
-                wayOut("The camera is off for Daijin") {
-                    Button {
-                        if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
-                    } label: {
-                        Text("Open Settings").fontWeight(.semibold).padding(.horizontal, Space.medium).frame(minHeight: Row.target)
+        VStack(spacing: Space.medium) {
+            ZStack {
+                switch camera {
+                case .starting: Color.clear
+                case .ready:
+                    CodeScanner(onRead: read) { camera = .unsupported }
+                        .background(Color.black)
+                        .clipShape(.rect(cornerRadius: Radius.photo, style: .continuous))
+                        .accessibilityHidden(true)
+                case .refused:
+                    wayOut("The camera is off for Daijin") {
+                        Button {
+                            if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+                        } label: {
+                            Text("Open Settings").fontWeight(.semibold).padding(.horizontal, Space.medium).frame(minHeight: Row.target)
+                        }
+                        .prominentAction()
+                        .buttonBorderShape(.capsule)
                     }
-                    .prominentAction(.white, ink: .black)
-                    .buttonBorderShape(.capsule)
+                    .accessibilityIdentifier("scan-refused")
+                case .unsupported:
+                    // Its Camera app opens the same code in Daijin.
+                    wayOut("Codes can’t be read here. Use the Camera app instead.") { EmptyView() }.accessibilityIdentifier("scan-unsupported")
                 }
-                .accessibilityIdentifier("scan-refused")
-            case .unsupported:
-                // Its Camera app opens the same code in Daijin.
-                wayOut("Codes can’t be read here. Use the Camera app instead.") { EmptyView() }.accessibilityIdentifier("scan-unsupported")
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { Color.black.ignoresSafeArea() }
-        .overlay(alignment: .topLeading) {
-            GlassCircle("Close", symbol: "xmark") { dismiss() }
-                .padding(.horizontal, Space.page)
-                .padding(.top, Space.small)
-                .accessibilityIdentifier("scan-close")
-        }
-        .overlay(alignment: .bottom) {
-            if camera == .ready {
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Under the picture, and without one only what was wrong with a photo.
+            if camera == .ready || words != Self.ask {
                 Text(words)
+                    .fontWeight(.semibold)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, Space.medium)
-                    .frame(minHeight: Row.target)
-                    .floatingSurface()
-                    .padding(Space.page)
+                    .contentTransition(.opacity)
                     .accessibilityIdentifier("scan-words")
             }
         }
-        .environment(\.colorScheme, .dark)
-        .preferredColorScheme(.dark)
-        .tint(.white)
+        .padding(.horizontal, Space.page)
+        .padding(.top, Space.small)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+        .motion(Motion.fade, value: words)
+        .bottomAction {
+            PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .compatible) {
+                Text("Choose a photo").frame(maxWidth: .infinity, minHeight: Row.target).contentShape(.rect)
+            }
+            .accessibilityHint("Reads a code from a picture you were sent")
+            .accessibilityIdentifier("scan-photo")
+        }
         .sensoryFeedback(Haptic.selection, trigger: misses)
+        .sensoryFeedback(Haptic.saved, trigger: reads)
         .task { await prepare() }
         // Back from the iPhone's settings.
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, camera == .refused { Task { await prepare() } }
+        }
+        .onChange(of: picked) { _, item in
+            guard let item else { return }
+            // The same one can be chosen again.
+            picked = nil
+            Task { await look(in: item) }
         }
         // The words go back once the other code was put away.
         .task(id: misses) {
             guard misses > 0 else { return }
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             words = Self.ask
+        }
+        // Whoever the code led to may be nobody. Then the next one is read.
+        .task(id: reads) {
+            guard reads > 0 else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            isDone = false
         }
     }
 
@@ -107,7 +127,9 @@ struct ScanView: View {
         guard DataScannerViewController.isSupported else { return camera = .unsupported }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: camera = .ready
-        case .notDetermined: camera = await AVCaptureDevice.requestAccess(for: .video) ? .ready : .refused
+        case .notDetermined:
+            let isAllowed = await SystemQuestion.during { await AVCaptureDevice.requestAccess(for: .video) }
+            camera = isAllowed ? .ready : .refused
         default: camera = .refused
         }
     }
@@ -117,11 +139,28 @@ struct ScanView: View {
         switch ScannedCode(text, host: FriendInvite.hostOfThisBuild, own: app.social.handle) {
         case .invite(let invite):
             isDone = true
+            reads += 1
             onRead(invite)
-            dismiss()
         case .own: say("That’s your own code")
         case .other: say("That isn’t a Daijin code")
         }
+    }
+
+    private func look(in item: PhotosPickerItem) async {
+        guard let data = try? await item.loadTransferable(type: Data.self) else { return say("That photo couldn’t be opened") }
+        let codes = await Self.codes(in: data)
+        // Among several the invitation is the one that counts.
+        let invitation = codes.first { ScannedCode($0, host: FriendInvite.hostOfThisBuild, own: app.social.handle) != .other }
+        guard let code = invitation ?? codes.first else { return say("There’s no code in that photo") }
+        read(code)
+    }
+
+    @concurrent
+    private nonisolated static func codes(in data: Data) async -> [String] {
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.qr]
+        try? VNImageRequestHandler(data: data).perform([request])
+        return (request.results ?? []).compactMap(\.payloadStringValue)
     }
 
     private func say(_ line: String) {
@@ -179,30 +218,8 @@ private struct CodeScanner: UIViewControllerRepresentable {
     }
 }
 
-extension View {
-    /// The scanner over a page. A code it reads goes the way of an invite link that was opened.
-    func scansInvites(_ isOpen: Binding<Bool>) -> some View { modifier(ScansInvites(isOpen: isOpen)) }
-}
-
-private struct ScansInvites: ViewModifier {
-    @Binding var isOpen: Bool
-    @Environment(AppModel.self) private var app
-    @State private var invite: FriendInvite?
-
-    func body(content: Content) -> some View {
-        content.fullScreenCover(isPresented: $isOpen, onDismiss: take) { ScanView { invite = $0 } }
-    }
-
-    /// Only once the scanner is gone: a page can't come up under it.
-    private func take() {
-        guard let read = invite else { return }
-        invite = nil
-        app.social.take(read)
-    }
-}
-
 #if DEBUG
-/// `-friendsScreen scan` opens the scanner over the invite page. `-scanShows refused` or
+/// `-friendsScreen scan` opens the scanner. `-scanShows refused` or
 /// `unsupported` shows it that way, and any other text is read as if it stood in a code:
 /// `-scanShows daijin://add/nikhil`.
 enum ScanDebug {

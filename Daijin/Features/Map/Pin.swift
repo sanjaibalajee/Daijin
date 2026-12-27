@@ -4,13 +4,14 @@ import MapKit
 /// One place as the map draws it.
 struct Pin: Identifiable, Hashable {
     enum Kind: Hashable {
-        /// Been there: its newest photo, or a hollow dot without one.
+        /// Been there: its newest photo, or its symbol in full color without one.
         case visited
         /// On the "want to go" list and not visited yet.
         case saved
         /// Friends have been there and the user hasn't. Quieter than the user's own.
         case friend
-        /// A starter place the user has no history with. Yields to everything else.
+        /// A starter place, or one of Apple's around here, that the user has no
+        /// history with. Yields to everything else.
         case starter
         /// Just found in search, and in no list yet.
         case found
@@ -27,10 +28,51 @@ struct Pin: Identifiable, Hashable {
     /// How well known a starter place is, 0 to 100. Where two would overlap,
     /// the better known one is drawn.
     var fame: Double = 0
+    /// Among the best known around: it shows its symbol from farther away than the rest.
+    var isNotable = false
+    /// On the "want to go" list, whether or not the user has been there before.
+    var isSaved = false
+    /// What waits at the place, in its corner.
+    var sticker: Sticker?
     /// The friends who went, by first name, the one there last first.
     var people: [String] = []
     /// `false` while only Apple knows what a friend's place is called.
     var isNamed = true
+
+    enum Sticker: Hashable {
+        /// A friend left a note there, which going there opens.
+        case note
+        /// The cat's pick of today.
+        case pick
+
+        var symbol: String {
+            switch self {
+            case .note: "envelope.fill"
+            case .pick: "pawprint.fill"
+            }
+        }
+
+        var words: String {
+            switch self {
+            case .note: "a note waits here"
+            case .pick: "the cat’s pick today"
+            }
+        }
+    }
+
+    /// Pins gather only with others of their group. One with a sticker is never lost among starter places.
+    enum Group: String {
+        case own, friends, starter
+    }
+
+    var group: Group? {
+        switch kind {
+        case .found: nil
+        case .starter: sticker == nil ? .starter : .own
+        case .friend: .friends
+        case .visited, .saved, .closed: .own
+        }
+    }
 
     var id: Place.ID { place.id }
     /// The user has been there. A friend's pin counts the friends' visits.
@@ -46,12 +88,14 @@ struct Pin: Identifiable, Hashable {
         visitCount = pin.visitCount
         lastVisitAt = pin.lastVisitAt
         thumbName = pin.thumbName
+        isSaved = pin.isSaved
     }
 
-    init(_ place: Place, kind: Kind, fame: Double = 0) {
+    init(_ place: Place, kind: Kind, fame: Double = 0, isNotable: Bool = false) {
         self.place = place
         self.kind = place.isClosed ? .closed : kind
         self.fame = fame
+        self.isNotable = isNotable
     }
 
     init(_ place: Place, spot: FriendSpot, isNamed: Bool) {
@@ -75,7 +119,63 @@ struct Pin: Identifiable, Hashable {
         case .friend: "\(people.formatted(.list(type: .and))) \(people.count == 1 ? "has" : "have") been here"
         case .starter, .found: place.category == .other ? nil : place.category.name
         }
-        return [place.name, what, place.neighbourhood].compactMap { $0 }.joined(separator: ", ")
+        return [place.name, what, place.neighbourhood, sticker?.words].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// One kind of pin to look for. The chip that asks for it wears the pin's own
+/// symbol and color, so the row is also what explains the map.
+enum MapFilter: String, CaseIterable, Identifiable {
+    case been, want, friends, cafes, restaurants, dessert, bars
+
+    var id: Self { self }
+
+    var name: String {
+        switch self {
+        case .been: "Been"
+        case .want: "Want to go"
+        case .friends: "Friends"
+        case .cafes: "Cafés"
+        case .restaurants: "Restaurants"
+        case .dessert: "Dessert"
+        case .bars: "Bars"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .been: "checkmark"
+        case .want: "bookmark.fill"
+        case .friends: "person.2.fill"
+        case .cafes: PlaceCategory.cafe.symbol
+        case .restaurants: PlaceCategory.restaurant.symbol
+        case .dessert: PlaceCategory.dessert.symbol
+        case .bars: PlaceCategory.bar.symbol
+        }
+    }
+
+    var tint: Tint {
+        switch self {
+        case .been: .persimmon
+        case .want: .sea
+        case .friends: .honey
+        case .cafes: PlaceCategory.cafe.tint
+        case .restaurants: PlaceCategory.restaurant.tint
+        case .dessert: PlaceCategory.dessert.tint
+        case .bars: PlaceCategory.bar.tint
+        }
+    }
+
+    func matches(_ pin: Pin) -> Bool {
+        switch self {
+        case .been: pin.isVisited
+        case .want: pin.isSaved
+        case .friends: pin.kind == .friend
+        case .cafes: [.cafe, .bakery].contains(pin.place.category)
+        case .restaurants: pin.place.category == .restaurant
+        case .dessert: pin.place.category == .dessert
+        case .bars: [.bar, .brewery].contains(pin.place.category)
+        }
     }
 }
 

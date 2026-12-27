@@ -21,6 +21,7 @@ final class FriendNotices: ReminderDelivery {
     private static let onKey = "social.notices"
     private static let toldKey = "social.told"
     private static let bellsKey = "social.bells"
+    private static let waitingKey = "social.hasWaiting"
 
     private(set) var isOn: Bool
     /// iOS doesn't let Daijin notify, although the user wants it to.
@@ -41,6 +42,12 @@ final class FriendNotices: ReminderDelivery {
 
     /// There is something to look for in the background.
     var isListening: Bool { isOn || !bells.isEmpty }
+
+    /// Something of the user's still has to be sent. Kept, for a start in the background.
+    var hasWaiting: Bool {
+        get { defaults.bool(forKey: Self.waitingKey) }
+        set { if newValue != hasWaiting { defaults.set(newValue, forKey: Self.waitingKey) } }
+    }
 
     func set(_ wanted: Bool) async {
         if wanted {
@@ -102,7 +109,7 @@ final class FriendNotices: ReminderDelivery {
         isOn = false
         waitsForPermission = false
         bells = []
-        for key in [Self.onKey, Self.toldKey, Self.bellsKey] { defaults.removeObject(forKey: key) }
+        for key in [Self.onKey, Self.toldKey, Self.bellsKey, Self.waitingKey] { defaults.removeObject(forKey: key) }
         forgetScheduled()
         clearDelivered()
     }
@@ -113,7 +120,7 @@ final class FriendNotices: ReminderDelivery {
 
     /// Asks iOS for a moment later on. It decides when, and whether.
     func schedule() {
-        guard isListening else { return }
+        guard isListening || hasWaiting else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.task)
         request.earliestBeginDate = .now + 45 * 60
         try? BGTaskScheduler.shared.submit(request)

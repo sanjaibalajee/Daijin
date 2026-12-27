@@ -13,6 +13,7 @@ struct TripView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loaded: Loaded?
+    @State private var hasFailed = false
     @State private var friends: [Traveller] = []
     @State private var viewing: PhotoViewing?
     @State private var sheet: Sheet?
@@ -88,6 +89,7 @@ struct TripView: View {
                 CatNote("This trip isn’t there any more", .emptyBox).accessibilityIdentifier("trip-empty")
             }
         }
+        .showsFailure($hasFailed, isBlank: loaded == nil) { await load() }
         .navigationTitle(loaded?.story?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         // The name is the heading.
@@ -191,11 +193,11 @@ struct TripView: View {
     /// that stands behind no visit isn't in it, so it says whose cost it is.
     @ViewBuilder
     private var cost: some View {
-        if let spent = loaded?.spent, spent.confirmed.minorUnits > 0 || spent.awaiting.minorUnits > 0 {
+        if app.showsAmountsOutsideMoney, let spent = loaded?.spent, spent.confirmed.minorUnits > 0 || spent.awaiting.minorUnits > 0 {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Your visits cost").type(.sub)
                 if spent.confirmed.minorUnits > 0 { Text(spent.confirmed.formatted()).type(.title).monospacedDigit() }
-                if spent.awaiting.minorUnits > 0 { Text("\(spent.awaiting.formatted()) awaiting").type(.sub).monospacedDigit() }
+                if spent.awaiting.minorUnits > 0 { Text("\(spent.awaiting.formatted()) not counted yet").type(.sub).monospacedDigit() }
             }
             .padding(.top, Space.extraLarge)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -216,12 +218,12 @@ struct TripView: View {
     private func load() async {
         guard let journal = app.journal, let ledger = app.store else { return }
         do {
-            let travels = try await app.travels(), trips = travels.trips
+            let records = try await journal.records(), travels = try await app.travels(records: records), trips = travels.trips
             // Since the page was opened an earlier visit may have become the first.
             let known = loaded?.story.map { Set($0.trip.stops.map(\.id)) } ?? []
             let trip = trips.first { $0.id == id } ?? trips.first { $0.stops.contains { $0.id == id || known.contains($0.id) } }
             var next = Loaded()
-            if let trip, let story = try await journal.stories(of: [trip]).first {
+            if let trip, let story = try await journal.stories(of: [trip], records: records).first {
                 next.story = story
                 next.spent = try await ledger.visitSpending(for: story.visitIDs)
             }
@@ -230,7 +232,7 @@ struct TripView: View {
             withAnimation(isFirst ? nil : Motion.gentle(Motion.move)) { loaded = next }
             guard let story = next.story else { return }
             // Only the one the Journal offers. An older one needn't be written down.
-            if !story.look.isSeen, travels.justBack(on: app.now)?.id == story.id { await app.sawTrip(story.trip) }
+            if !story.look.isSeen, travels.justBack(on: app.clock)?.id == story.id { await app.sawTrip(story.trip) }
             #if DEBUG
             if isFirst {
                 switch TravelDebug.takesSheet() {
@@ -243,7 +245,7 @@ struct TripView: View {
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "The trip couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("The trip", isBlank: loaded == nil)
         }
     }
 
@@ -267,7 +269,7 @@ extension FriendTravels {
         let calendar = Calendar.current
         return trip.days.contains { day in
             day.towns.contains { town in
-                travels.towns.first { $0.id == town.id }?.stops.contains { calendar.isDate($0.at, inSameDayAs: day.date) } ?? false
+                travels.towns.first { $0.id == town.id }?.stops.contains { calendar.isDate($0.clock, inSameDayAs: day.date) } ?? false
             }
         }
     }
@@ -376,8 +378,8 @@ struct TripDayView: View {
 
     private func line(_ entry: TripStory.Entry) -> some View {
         NavigationLink { VisitPage(visitID: entry.id) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
-                IconSlot(entry.row.place?.category.symbol ?? "mappin").foregroundStyle(Color.secondaryInk)
+            HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: Space.medium) {
+                IconSlot(entry.row.place?.category.symbol ?? "mappin", tint: entry.row.place?.category.tint ?? .stone)
                 TripCaption(entry: entry)
             }
             .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
@@ -397,7 +399,7 @@ private struct TripCaption: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(entry.row.placeName).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
             if !told.isEmpty { Text(told).type(.sub).fixedSize(horizontal: false, vertical: true) }
-            Text(entry.row.visit.startedAt.formatted(date: .omitted, time: .shortened)).type(.sub).monospacedDigit()
+            Text(entry.row.visit.shownStart.formatted(date: .omitted, time: .shortened)).type(.sub).monospacedDigit()
         }
         .multilineTextAlignment(.leading)
         .accessibilityElement(children: .combine)

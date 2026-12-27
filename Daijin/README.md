@@ -10,12 +10,13 @@ Native SwiftUI iPhone application for **Daijin** (repository slug: `expense27`).
 Open `Daijin.xcodeproj` and run the `Daijin` scheme, or:
 
 ```sh
-xcodebuild -project Daijin/Daijin.xcodeproj -scheme Daijin \
-  -destination 'platform=iOS Simulator,name=iPhone 17' build
+scripts/daijin app                                  # compiles, prints errors and warnings
+scripts/daijin ui MapFlowTests                      # screen tests, one class or Class/test
+scripts/daijin shot money -startTab money           # a picture of the sample at a screen
 ```
 
-`test` instead of `build` runs `UITests/`, which drives the real app against a
-throwaway ledger folder. On a small Mac, add `-jobs 2` and keep one simulator booted.
+It does one heavy job at a time on this Mac, whichever checkout asks. `UITests/` drive the real app against a
+throwaway ledger folder.
 The app skips animations then, and screenshots replace video, which makes the tests much faster.
 
 The app opens on the map. Debug builds accept the launch argument `-startTab journal` or `-startTab money` to open on
@@ -37,17 +38,18 @@ camera, so it always gets the pretend one, as every test ledger does.
 Friends screens open with `-startTab friends` and `-friendsScreen people` (or `search` with `-friendsQuery text`, `person`,
 `stranger`, `personCities`, `personMap`, `personTrip`, `personTown`, `own`, `friendSearch`, `muted`, `account`, `edit`, `shares`, `close`, `suspended`, `hidden`, `hiddenPerson`, `signInLinks`, `scan` (with `-scanShows refused`), `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`). The sample ledger is signed in to
 a pretend server. `DAIJIN_FAKE_FRIENDS=1` gives a test ledger of the user's own one too, signed out, and
-`DAIJIN_FAKE_FRIENDS=visits` also puts four made-up visits in its journal (`refused`: the first with a word no server takes). There `-friendsStep adult` (or `agreement`, `name`,
+`DAIJIN_FAKE_FRIENDS=visits` also puts four made-up visits in its journal (`refused`: the first with a word no server takes). There `-friendsStep agreement` (or `name`,
 `earlier`) signs in and stops at that step. No Apple sheet appears and nothing leaves the Mac.
 
 The Journal has its own: `-journalLayout grid`, `-journalBack 2` (months before now), `-journalVisit "Pasta"` (opens the page
 of the first visit in that month whose place or note says so), `-journalSheet recap`, `photo`, `unplaced`, or `payment` and
 `place` on a visit's page, `-journalEnd 1` (both start scrolled to their end), `-recapPage 3`, and `-profilePage stamps` or
 `saved` together with `-mapSheet profile`. `-mapPlace "…" -mapWasHere 1` is "I was here", `-journalSheet removephoto` asks about a visit's
-photo, `-startScreen places` or `town` (with `-startTown Pune`) is the first start, and `-widgetShows memories` or `friend` is what the widget in
+photo, `-startScreen town`, `places` or `reminder` (with `-startTown Pune`) is the first start, and `-widgetShows memories` or `friend` is what the widget in
 Settings is about.
 
-Money: `-startTab money -moneyPage entry` (or `card`, `categories`, `merchants`, `history`, `day`), or a sheet: `limit`, `budget`,
+Money: `-moneyPart on` (or `hidden`, `undecided`, which shows how it introduces itself), `-showsAmounts 1` for amounts on the map
+and in the Journal, `DAIJIN_FAKE_LOCK=yes` (or `no`, `nopasscode`) for a pretend Face ID, `-startTab money -moneyPage entry` (or `card`, `categories`, `merchants`, `history`, `day`), or a sheet: `limit`, `budget`,
 `add`, `edit`, `paste`, `bill`, `cardlimit`, and `decision` with `-moneyItem 0` (which question of Review).
 
 Together and the second round: `-startTab friends -friendsScreen plan` (or `planNew`, `plans`, `note`, `noteNew`, `noteOpen`, `reply`,
@@ -150,9 +152,9 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   corners, row sizes; `Origin.swift`: the camera, search and profile grow out of their buttons), the card-free `Page`, the cat, Liquid Glass controls, reusable rows, and what every tab shows a visit
   with: `MomentPhoto`, the black `PhotoViewer` with its zoom transition, the stamps (`StampMark`), and `visitUndoBar()`,
   "Visit deleted" with its Undo
-- `Features/Map/` — The city, muted, with Apple's own places hidden. `MapCanvas` owns the `MKMapView`, `PinArt` draws every pin
+- `Features/Map/` — The town with pins in the ink of their kind, and chips to filter them. `MapCanvas` owns the `MKMapView`, `PinArt` draws every pin
   as a plain image, `MapModel` decides what is shown, `MapChrome` is the glass on top (city, search, profile, locate, capture,
-  the week or the capture strip). `PlaceSheet` is a place at three heights
+  and one card at a time, `NowItem`). `PlaceSheet` is a place at three heights
 - `Features/Places/` — `PlacePicker`, the one search for places: over the map, for a photo, for a visit and for a payment without
   a place. `AddPlacePage` adds one that no list knows, and looks over one of Apple's before it is kept. `AppleSearch` asks Apple
 - `Features/Capture/` — The black camera screen (`CaptureView`: viewfinder, shutter with its ring, flip, flash, and the stamp
@@ -171,7 +173,7 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   account with "What friends see", reporting and blocking. `BothBeenHere` stands on a place's sheet and `SharingLine` on a visit's page
 - `Features/Activity/` — Unified ledger list, search/filters, transaction evidence & split controls. Opens from "Latest" on Money
 - `Features/Review/` — Unknown merchants, possible duplicates, transfers/refunds, card bills and limits, and all payments to people at once. Opens from the first row of Money, and the Money tab carries its count
-- `Features/Settings/` — One searchable list in groups (`Setting.swift`): notifications and quiet hours, who sees what, look, storage,
+- `Features/Settings/` — One searchable list in few groups (`Setting.swift`): notifications and quiet hours, who sees what, look, storage,
   backup (`.daijinbackup`, made and read by `DaijinCore/Backup`), help, accounts, sources, Gmail connection and preview, the sources that use Shortcuts, statements, remembered merchants, demo, export/erase
 - `Features/GetStarted/`, `Features/Editor/` — First launch; add and edit sheet
 - `Intents/` — “Record Wallet tap”, “Add tap location”, “Add Wallet notification”, “Add bank app notification”, “Add bank SMS” and “Add bank email”, which the user's Shortcuts automations run, and sample actions that add nothing
@@ -203,7 +205,8 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   brings the map forward with that place's sheet open, and `AppModel.visitAdded(at:)` reloads the journal's screens and has
   that place's pin land with the cat.
 - The camera is a full-screen cover on `RootView`, shown while `AppModel.capture.session` is set. A `CaptureSession` holds
-  the photo in memory from the shutter to `Keep`. Only `Keep` writes: `MomentFiles.write` makes `<id>.heic` (2,048 pixels on
+  the photo, and `DraftShelf` a copy on disk from the shutter to `Keep`, so a crash or `Retake` loses nothing. A draft is no
+  visit and is offered again at the camera. Only `Keep` writes to the journal: `MomentFiles.write` makes `<id>.heic` (2,048 pixels on
   the long edge) and `<id>.thumb.heic` (400) from the pixels alone, each under a temporary name and then moved into place,
   so no location or device data reaches a file. Then the visit's row is added with the file's SHA-256, and the fix in the
   row only. `JournalKeeper` runs, the cover closes and the pin lands. A first or fifth visit shows its stamp landing first.
@@ -219,7 +222,7 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - A payment opens a `CaptureWindow` in the user's own journal, keyed by the tap's or the message's own ID
   (`CaptureModel.paymentReported`): every Apple Pay tap unless the shop is known for something else, and a bank message only
   for a shop the user has placed before, paid at within the last half hour by the bank's clock. While it is open the map shows
-  `CaptureStrip` instead of the week, and the shutter's ring runs down. A second report of the same payment shares the window
+  `CaptureStrip`, the Lock Screen a Live Activity (`PhotoWait`, without an amount), and the shutter's ring runs down. A second report of the same payment shares the window
   and asks for nothing, and the same shop within half an hour is asked about once. A payment `JournalKeeper` has already tied
   to a photo taken before it asks for nothing either.
 - Settings > Photo reminder is off until the user turns it on, which is when iOS asks about notifications. Then the first
@@ -228,8 +231,8 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - “Record Wallet tap” takes an optional Location. The ready Apple Pay shortcut records the tap first and only then runs Get
   Current Location and “Add tap location”, because Shortcuts stops at an action that fails and a location is not always to be
   had. A tap recorded without one gets its place from the shutter.
-- Photo files follow the journal's order: rows first, then files. A deleted visit's files stay until the next launch, when
-  `AppModel` sweeps what the user's own journal discarded (`filesToSweep`, remove, `didSweep`), and any photo file over an hour
+- Photo files follow the journal's order: rows first, then files. A deleted visit is in "Recently deleted" for 30 days and
+  can come back whole. After that, a little while after launch, `AppModel` sweeps what the user's own journal discarded (`filesToSweep`, remove, `didSweep`), and any photo file over an hour
   old that no visit names, such as one written just before the app ended (`removeStrays`). Clearing the sample and erasing
   remove the files the journals name as they empty.
 - Apple's search is asked for what the user types and nothing else. A payment's shop name is a `hint`: compared with names on
@@ -247,6 +250,8 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   amount the ledger's `visitSpending`. The picture on its last page is made from `RecapPoster.Content`, which has a title,
   counts and photos and no amount. It is handed to the share sheet as a file in the temporary folder, which is removed when
   the recap closes. The cost page counts visits only: an eating-out payment without a place is on Money and not in it.
+- Money can be locked (`MoneyLock`, `.lockedByMoney()`) and put away (`Preferences.money`). Outside Money an amount shows only
+  when `AppModel.showsAmountsOutsideMoney`. `SwitcherCover` hides every page from the app switcher.
 - `AppModel.tab` is the tab in front and `AppModel.moneyPath` what Money has pushed. A reminder, or "Open Review" in a
   source's settings, changes those two and nothing else.
 - `SpendingLedger.lines(matching:)` in `DaijinCore` is the only definition of spending. Views only add up lines and days that came from it.

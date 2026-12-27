@@ -14,8 +14,22 @@ extension XCUIApplication {
     // of these is the first one with that name.
     var mapTab: XCUIElement { tabBars.buttons["Map"].firstMatch }
     var journalTab: XCUIElement { tabBars.buttons["Journal"].firstMatch }
+    /// The month's name, which is a menu once there is another month.
+    var journalMonth: XCUIElement { descendants(matching: .any).matching(identifier: "journal-month").firstMatch }
     /// Carries the number of things waiting in Review.
     var moneyTab: XCUIElement { tabBars.buttons["Money"].firstMatch }
+
+    /// Through the first launch, to a map of the user's own with nothing on it.
+    func startOwn(in city: String = "Chennai", file: StaticString = #filePath, line: UInt = #line) {
+        let steps = [
+            buttons["start-personal"], buttons.matching(NSPredicate(format: "identifier == 'start-city' AND label == %@", city)).firstMatch,
+            buttons["start-next"], buttons["start-open"],
+        ]
+        for step in steps {
+            XCTAssertTrue(step.waitForExistence(timeout: 90), "Missing \(step)", file: file, line: line)
+            step.tap()
+        }
+    }
 
     /// Whether the tab with that name is the one in front.
     func hasInFront(_ tab: String) -> Bool {
@@ -45,7 +59,37 @@ extension XCUIApplication {
         row.tap()
     }
 
-    /// Activity, from "Latest" at the end of Money.
+    /// "More about …", at the end of Money: how it was paid, what came in, shops and habits.
+    func openMore(file: StaticString = #filePath, line: UInt = #line) {
+        let more = buttons["more"]
+        _ = more.waitForExistence(timeout: 90)
+        for _ in 0..<12 where !(more.exists && more.isHittable) { swipeUp() }
+        XCTAssertTrue(more.exists && more.isHittable, "Can't reach the rest of Money", file: file, line: line)
+        more.tap()
+        XCTAssertTrue(more.waitForNonExistence(timeout: 90), "The rest of Money didn't open", file: file, line: line)
+    }
+
+    /// Answers the question of Review in front, and closes Review once the answer is in.
+    func answerAndLeaveReview(_ answer: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let place = staticTexts["review-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 90), "No question of Review is open", file: file, line: line)
+        let before = place.label
+        XCTAssertTrue(answer.waitForExistence(timeout: 90), "Missing \(answer)", file: file, line: line)
+        answer.tap()
+        let isAnswered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", before), object: place)
+        XCTAssertEqual(XCTWaiter.wait(for: [isAnswered], timeout: 90), .completed, "The answer didn't go through", file: file, line: line)
+        leaveReview(file: file, line: line)
+    }
+
+    /// Ends going through Review, wherever it is.
+    func leaveReview(file: StaticString = #filePath, line: UInt = #line) {
+        let done = buttons["review-done"], close = buttons["review-close"]
+        _ = close.waitForExistence(timeout: 5)
+        (done.exists ? done : close).tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 90) && done.waitForNonExistence(timeout: 90), "Review didn't close", file: file, line: line)
+    }
+
+    /// Activity, from "Latest" on Money.
     func openActivity(file: StaticString = #filePath, line: UInt = #line) {
         openMoney(file: file, line: line)
         let all = buttons["activity"]
@@ -56,9 +100,36 @@ extension XCUIApplication {
         XCTAssertTrue(navigationBars["Activity"].waitForExistence(timeout: 90), "Activity didn't open", file: file, line: line)
     }
 
-    /// One row of Settings, which is already open. Most are further down than one screen.
+    /// One setting, with Settings open at its first page: through the page it is on,
+    /// where it isn't on the first. A switch on that page is then in sight.
     func openSetting(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+        // From Money it opens at Money's own settings, with the first page one step back.
+        if !searchFields.firstMatch.waitForExistence(timeout: 10), navigationBars.buttons["Settings"].exists { navigationBars.buttons["Settings"].tap() }
         XCTAssertTrue(searchFields.firstMatch.waitForExistence(timeout: 90), "Settings isn't open", file: file, line: line)
+        // Only a switch, no page of its own.
+        let switches = ["photo-reminder", "pick-reminder", "weekly-reminder", "bill-reminder", "quiet-hours"]
+        let pages = [
+            "reminders": ["friend-notices", "quiet-shops"],
+            "privacy": ["who-sees-what", "what-leaves"],
+            "money": ["sources", "accounts", "budget", "merchants", "shops-without-visits"],
+            "friends": ["close-friends", "muted"],
+            "backup": ["restore", "export", "storage", "erase"],
+            "help": ["report", "open-demo", "about"],
+        ]
+        if switches.contains(identifier) { return openRow("reminders", file: file, line: line) }
+        if let page = pages.first(where: { $0.value.contains(identifier) })?.key { openRow(page, file: file, line: line) }
+        openRow(identifier, file: file, line: line)
+    }
+
+    /// One way for payments to come in, with "Where payments come from" open. Some wait behind "More ways".
+    func openSource(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+        let row = buttons[identifier].firstMatch, more = descendants(matching: .any)["more-ways"].firstMatch
+        if !row.waitForExistence(timeout: 5), more.exists { more.tap() }
+        openRow(identifier, file: file, line: line)
+    }
+
+    /// Most are further down than one screen.
+    private func openRow(_ identifier: String, file: StaticString, line: UInt) {
         let row = buttons[identifier].firstMatch
         _ = row.waitForExistence(timeout: 5)
         for _ in 0..<14 where !(row.exists && row.isHittable) { swipeUp(velocity: .slow) }

@@ -11,6 +11,8 @@ struct FriendsAccountView: View {
     @State private var isWorking = false
     /// Friends see this many earlier visits, and would lose them.
     @State private var taking: Int?
+    /// Visits from before joining that friends could see and don't.
+    @State private var earlierCount = 0
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -54,6 +56,11 @@ struct FriendsAccountView: View {
             .disabled(isWorking)
             .airy()
             .accessibilityIdentifier("account-earlier")
+            // Not all of them, but these.
+            if social.me?.sharingSince != nil, earlierCount > 0 {
+                NavigationLink(value: FriendsRoute.earlier) { count("Pick earlier visits to share", earlierCount) }
+                    .accessibilityIdentifier("account-pick-earlier")
+            }
             Toggle("Found by search", isOn: Binding {
                 social.me?.isFindable != false
             } set: { isFindable in
@@ -90,32 +97,35 @@ struct FriendsAccountView: View {
                 .accessibilityIdentifier("account-blocked")
             Gap()
             Button("Sign out") { isSigningOut = true }
+                .disabled(social.isDeletingAccount)
                 .accessibilityIdentifier("sign-out")
                 .confirmationDialog("Sign out of Friends?", isPresented: $isSigningOut, titleVisibility: .visible) {
                     Button("Sign out") { Task { await social.signOut() } }
                 } message: {
                     Text("Friends’ visits leave this iPhone. What you shared stays with them. Your journal and your money don’t change.")
                 }
-            Button("Delete account", role: .destructive) { isDeleting = true }
-                .foregroundStyle(.red)
-                .disabled(isWorking)
-                .accessibilityIdentifier("delete-account")
-                .confirmationDialog("Delete your account?", isPresented: $isDeleting, titleVisibility: .visible) {
-                    Button("Delete account", role: .destructive) {
-                        isWorking = true
-                        Task {
-                            await social.deleteAccount()
-                            isWorking = false
-                        }
-                    }
-                } message: {
-                    Text("Removes your name and handle, your friends, your paws, and every visit and photo you shared. Your journal and your money stay on this iPhone. This can’t be undone.")
+            Button(role: .destructive) { isDeleting = true } label: {
+                HStack(spacing: Space.row) {
+                    Text(social.isDeletingAccount ? "Deleting your account" : "Delete account").contentTransition(.opacity)
+                    if social.isDeletingAccount { ProgressView().fades() }
                 }
+            }
+            .foregroundStyle(.red)
+            .motion(Motion.fade, value: social.isDeletingAccount)
+            .disabled(isWorking || social.isDeletingAccount)
+            .accessibilityIdentifier("delete-account")
+            .confirmationDialog("Delete your account?", isPresented: $isDeleting, titleVisibility: .visible) {
+                Button("Delete account", role: .destructive) { Task { await social.deleteAccount() } }
+            } message: {
+                Text("Removes your name and handle, your friends, your paws, and every visit and photo you shared. Your journal and your money stay on this iPhone. Nobody can take your handle for 90 days, not even you. This can’t be undone.")
+            }
         }
         .navigationTitle("Account")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $isEditing) { ProfileEditor(name: social.displayName, handle: social.handle, about: social.me?.about ?? "") }
         .task { await social.refreshBlocked() }
+        .task(id: social.revision) { earlierCount = await social.earlierVisits().count }
+        .motion(Motion.fade, value: earlierCount > 0)
         .followsNoticePermission()
         #if DEBUG
         .task { if FriendsDebug.screen == "edit" { isEditing = true } }

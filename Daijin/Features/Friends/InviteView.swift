@@ -27,10 +27,10 @@ struct InviteCard: View {
                     }
                 }
                 .frame(maxWidth: 400)
-            .accessibilityElement()
-            .accessibilityLabel("Your code. A friend’s camera opens you in Daijin.")
-            .accessibilityAddTraits(.isImage)
-            .accessibilityIdentifier("invite-code")
+                .accessibilityElement()
+                .accessibilityLabel("Your code. A friend’s camera opens you in Daijin.")
+                .accessibilityAddTraits(.isImage)
+                .accessibilityIdentifier("invite-code")
             Text("@\(handle)").type(.display).shrinksToFit(.display).accessibilityIdentifier("invite-handle")
         }
         .task(id: handle) { code = Self.code(for: handle) }
@@ -39,7 +39,8 @@ struct InviteCard: View {
     static func code(for handle: String) -> UIImage? {
         guard let invite = FriendInvite(handle: handle) else { return nil }
         let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(invite.url.absoluteString.utf8)
+        // Read by an iPhone without Daijin, a web address still leads somewhere.
+        filter.message = Data((invite.webURL(host: FriendInvite.hostOfThisBuild) ?? invite.url).absoluteString.utf8)
         filter.correctionLevel = "M"
         guard let small = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 12, y: 12)),
               let drawn = CIContext().createCGImage(small, from: small.extent) else { return nil }
@@ -47,61 +48,83 @@ struct InviteCard: View {
     }
 }
 
-/// The code on a page of its own, from People, and the way to read a friend's.
-struct InvitePage: View {
-    @State private var isScanning = false
+/// Two people at one table: one shows the code and the other reads it. Whoever
+/// asked meanwhile is answered right here.
+struct AddFriendPage: View {
+    private enum Side: String, CaseIterable, Identifiable {
+        case code = "My code", scan = "Scan"
+
+        var id: Self { self }
+    }
+
+    @Environment(AppModel.self) private var app
+    @State private var side = Side.code
 
     var body: some View {
-        CenteredPage { InviteCard().padding(Space.page) }
-            .pageGround()
-            .navigationTitle("Invite")
-            .navigationBarTitleDisplayMode(.inline)
-            .bottomAction {
-                VStack(spacing: Space.small) {
-                    InviteLink()
-                    QuietButton("Scan a code") { isScanning = true }.accessibilityIdentifier("invite-scan")
-                }
-                .padding(.bottom, Space.small)
+        VStack(spacing: 0) {
+            Picker("My code, or scan a friend’s", selection: $side) {
+                ForEach(Side.allCases) { Text($0.rawValue).tag($0) }
             }
-            .scansInvites($isScanning)
-            #if DEBUG
-            .onAppear { if ScanDebug.takeOpening() { isScanning = true } }
-            #endif
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 400)
+            .padding(.horizontal, Space.page)
+            .padding(.vertical, Space.small)
+            .accessibilityIdentifier("invite-side")
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(app.social.incoming) { RequestRow(profile: $0.profile).fades() }
+            }
+            .padding(.horizontal, Space.page)
+            .motion(Motion.move, value: app.social.incoming.map(\.id))
+            ZStack {
+                switch side {
+                case .code:
+                    CenteredPage { InviteCard().padding(Space.page) }
+                        .bottomAction { InviteLink().padding(.bottom, Space.small) }
+                        .fades()
+                case .scan:
+                    ScanPane { app.social.take($0) }.fades()
+                }
+            }
+            .motion(Motion.fade, value: side)
+        }
+        .pageGround()
+        .navigationTitle("Add a friend")
+        .navigationBarTitleDisplayMode(.inline)
+        .sensoryFeedback(Haptic.selection, trigger: side)
+        .watchesFriends()
+        #if DEBUG
+        .onAppear { if ScanDebug.takeOpening() { side = .scan } }
+        #endif
     }
 }
 
-/// Hands a picture of the code, with a line of words, to the share sheet.
+/// Hands an invite to the share sheet: a link that also helps somebody without
+/// the app, where the owner has a page for that, and a line of words otherwise.
+/// A picture of the code would reach the very phone that has to scan it.
 struct InviteLink: View {
-    var isQuiet = false
     @Environment(AppModel.self) private var app
     @State private var picture: Image?
 
     var body: some View {
-        let handle = app.social.handle
-        let words = Self.words(handle: handle)
+        let handle = app.social.handle, words = Self.words(handle: handle)
         Group {
-            if let picture {
-                ShareLink(item: picture, message: Text(words), preview: SharePreview("@\(handle) on Daijin", image: picture)) { label }
+            if let link = FriendInvite(handle: handle)?.webURL(host: FriendInvite.hostOfThisBuild) {
+                if let picture {
+                    ShareLink(item: link, message: Text(words), preview: SharePreview("@\(handle) on Daijin", image: picture)) { WideLabel("Send an invite") }
+                } else {
+                    ShareLink(item: link, message: Text(words)) { WideLabel("Send an invite") }
+                }
             } else {
-                ShareLink(item: words) { label }
+                ShareLink(item: words) { WideLabel("Send an invite") }
             }
         }
-        .modifier(InviteStyle(isQuiet: isQuiet))
+        .prominentAction()
+        .buttonBorderShape(.capsule)
         .accessibilityIdentifier("invite-share")
-        .task(id: handle) { picture = Self.picture(for: handle) }
+        .task(id: handle) { if FriendInvite.hostOfThisBuild != nil { picture = Self.picture(for: handle) } }
     }
 
-    @ViewBuilder
-    private var label: some View {
-        if isQuiet { Text("Send an invite").frame(maxWidth: .infinity, minHeight: Row.target).contentShape(.rect) } else { WideLabel("Send an invite") }
-    }
-
-    static func words(handle: String) -> String {
-        let words = "I’m @\(handle) on Daijin. Add me and we’ll see where each other eats."
-        // A link says how to get the app too, where the owner has a page for that.
-        let link = FriendInvite(handle: handle)?.webURL(host: FriendInvite.hostOfThisBuild)
-        return link.map { "\(words) \($0.absoluteString)" } ?? words
-    }
+    static func words(handle: String) -> String { "I’m @\(handle) on Daijin. Add me and we’ll see where each other eats." }
 
     /// Black on white in both modes: it leaves the app.
     private static func picture(for handle: String) -> Image? {
@@ -119,14 +142,6 @@ struct InviteLink: View {
         .dynamicTypeSize(.large))
         renderer.scale = 3
         return renderer.uiImage.map(Image.init(uiImage:))
-    }
-}
-
-private struct InviteStyle: ViewModifier {
-    var isQuiet: Bool
-
-    func body(content: Content) -> some View {
-        if isQuiet { content } else { content.prominentAction().buttonBorderShape(.capsule) }
     }
 }
 

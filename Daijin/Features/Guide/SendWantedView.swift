@@ -48,7 +48,7 @@ struct SendWantedView: View {
             if isOn { unticked.insert(place.id) } else { unticked.remove(place.id) }
         } label: {
             HStack(spacing: Space.small) {
-                PlaceLine(symbol: place.category.symbol, name: place.name, detail: place.neighbourhood)
+                PlaceLine(symbol: place.category.symbol, name: place.name, detail: place.neighbourhood, tint: place.category.tint)
                 Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
                     .imageScale(.large)
                     .foregroundStyle(isOn ? .primary : Color.secondaryInk)

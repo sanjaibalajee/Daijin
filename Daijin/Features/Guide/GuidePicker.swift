@@ -1,19 +1,10 @@
 import DaijinCore
 import SwiftUI
 
-/// A visited place that can be in a guide, and what its line on it needs.
-struct GuideChoice: Identifiable, Hashable {
-    var place: Place
-    var area: String?
-    var visitCount: Int
-
-    var id: Place.ID { place.id }
-}
-
 /// The places a guide is of, in the order they were ticked.
 struct GuideDraft: Identifiable {
     let id = UUID()
-    var choices: [GuideChoice]
+    var choices: [GuidePlace]
 }
 
 /// Which of the user's places go into a guide: three to six they have been to,
@@ -23,15 +14,15 @@ struct GuidePicker: View {
     @State var city: City
     @Environment(AppModel.self) private var app
     /// Every city's, most visited first.
-    @State private var all: [GuideChoice]?
+    @State private var all: [GuidePlace]?
     @State private var area: String?
     @State private var ticked: [Place.ID] = []
     /// The user changed the ticks, so another read leaves them.
     @State private var isTouched = false
     @State private var draft: GuideDraft?
 
-    private var local: [GuideChoice] { (all ?? []).filter { $0.place.city == city } }
-    private var shown: [GuideChoice] { area.map { area in local.filter { $0.area == area } } ?? local }
+    private var local: [GuidePlace] { (all ?? []).filter { $0.place.city == city } }
+    private var shown: [GuidePlace] { area.map { area in local.filter { $0.area == area } } ?? local }
     private var isFull: Bool { ticked.count >= Guide.most }
 
     var body: some View {
@@ -63,7 +54,7 @@ struct GuidePicker: View {
     }
 
     /// "Chennai", or a part of it with enough places for a guide of its own.
-    private func scope(_ all: [GuideChoice]) -> some View {
+    private func scope(_ all: [GuidePlace]) -> some View {
         let cities = City.allCases.filter { city in city == self.city || all.contains { $0.place.city == city } }
         return Menu {
             ForEach(cities) { city in
@@ -85,16 +76,16 @@ struct GuidePicker: View {
         .accessibilityIdentifier("guide-where")
     }
 
-    private func areas(of city: City, in all: [GuideChoice]) -> [String] {
+    private func areas(of city: City, in all: [GuidePlace]) -> [String] {
         let counts = Dictionary(grouping: all.filter { $0.place.city == city }.compactMap(\.area)) { $0 }.mapValues(\.count)
         return counts.filter { $0.value >= Guide.least }.keys.sorted()
     }
 
-    private func row(_ choice: GuideChoice) -> some View {
+    private func row(_ choice: GuidePlace) -> some View {
         let number = ticked.firstIndex(of: choice.id).map { $0 + 1 }
         return Button { tick(choice.id) } label: {
             HStack(spacing: Space.small) {
-                PlaceLine(symbol: choice.place.category.symbol, name: choice.place.name, detail: area == nil ? choice.area : nil)
+                PlaceLine(symbol: choice.place.category.symbol, name: choice.place.name, detail: area == nil ? choice.area : nil, tint: choice.place.category.tint)
                 Image(systemName: number.map { "\($0).circle.fill" } ?? "circle")
                     .imageScale(.large)
                     .foregroundStyle(number == nil ? Color.secondaryInk : .primary)
@@ -123,18 +114,14 @@ struct GuidePicker: View {
     }
 
     /// The most visited to begin with, a full picture without being a crowded one.
-    private func tickMostVisited() { ticked = shown.prefix(4).map(\.id) }
+    /// Where the user keeps their visits to themselves is theirs to tick.
+    private func tickMostVisited() { ticked = shown.filter { !$0.isPrivate }.prefix(4).map(\.id) }
 
     private func load() async {
         guard let journal = app.journal else { return }
         do {
             await app.loadCatalogue()
-            let finder = AreaFinder(catalogue: app.catalogue, places: try await journal.places())
-            // A guide is for going there, so none that shut.
-            let next = try await journal.mapPins()
-                .filter { $0.standing == .visited }
-                .map { GuideChoice(place: $0.place, area: finder.area(of: $0.place), visitCount: $0.visitCount) }
-                .sorted { ($1.visitCount, $0.place.name) < ($0.visitCount, $1.place.name) }
+            let next = try await journal.guidePlaces(catalogue: app.catalogue)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             all = next
             let known = Set(next.map(\.id))

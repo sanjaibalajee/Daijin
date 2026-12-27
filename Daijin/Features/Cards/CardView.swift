@@ -9,6 +9,8 @@ struct CardView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var report: CardReport?
     @State private var sheet: Sheet?
+    /// Paid just now, from this page: worth a dance.
+    @State private var justPaid: CardBill.ID?
 
     private enum Sheet: Identifiable {
         case limit(CardStanding)
@@ -29,7 +31,7 @@ struct CardView: View {
             if let report {
                 VStack(alignment: .leading, spacing: Space.extraLarge) {
                     VStack(alignment: .leading, spacing: Space.medium) {
-                        PaymentCard(account: report.standing.account, look: model.cards.look(of: accountID))
+                        PaymentCard(account: report.standing.account, look: model.cards.look(of: report.standing.account))
                             .frame(maxWidth: 420)
                             .frame(maxWidth: .infinity)
                         limit(report.standing)
@@ -63,6 +65,8 @@ struct CardView: View {
         }
         .ledgerBottomBar()
         .task(id: model.revision) { await load() }
+        .motion(Motion.arrive, value: justPaid)
+        .sensoryFeedback(Haptic.cat, trigger: justPaid) { $1 != nil }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .limit(let standing): CreditLimitEditor(subject: .card(standing))
@@ -80,7 +84,7 @@ struct CardView: View {
                 FigureRow(name: standing.usedName, figure: "\(used.formatted()) of \(limit.amount.formatted())")
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("used")
-                ThinBar(used, of: limit.amount).padding(.bottom, Space.small)
+                ThinBar(used, of: limit.amount, tint: standing.limitTint).padding(.bottom, Space.small)
             } else if standing.limit != nil {
                 FigureRow(name: "Used", figure: "Not known").accessibilityElement(children: .combine).accessibilityIdentifier("used")
             }
@@ -110,7 +114,7 @@ struct CardView: View {
             if let status = standing.bill {
                 BillRow(status: status) { sheet = .bill(.saved(status)) }
                 if !status.isPaid, let minimum = status.bill.minimum {
-                    FigureRow(name: "Minimum", figure: minimum.formatted()).accessibilityElement(children: .combine)
+                    FigureRow(name: "Pay at least", figure: minimum.formatted()).accessibilityElement(children: .combine)
                 }
                 ForEach(status.payments) { row in
                     NavigationLink(value: LedgerRoute.entry(row.id)) {
@@ -122,7 +126,14 @@ struct CardView: View {
                 if status.isPartlyPaid {
                     FigureRow(name: "Left", figure: status.remaining.formatted()).accessibilityElement(children: .combine)
                 }
-                if !status.isPaid { paidButton(status) }
+                if !status.isPaid {
+                    paidButton(status)
+                } else if justPaid == status.id {
+                    CatNote("Paid. Nothing more to do.", CatMotion.Clip.dance, width: 96)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, Space.medium)
+                        .transition(.opacity)
+                }
             }
             // The next one can come before this one is paid.
             if standing.bill.map({ $0.isPaid || $0.daysLeft(now: model.now) < 0 }) ?? true {
@@ -133,7 +144,9 @@ struct CardView: View {
     }
 
     private func paidButton(_ status: BillStatus) -> some View {
-        Button { markPaid(status) } label: { ActionLabel("Mark as paid", "checkmark.circle") }
+        Button("Mark as paid", systemImage: "checkmark") { markPaid(status) }
+            .buttonStyle(.quietCapsule(.leaf))
+            .padding(.vertical, Space.small)
             .accessibilityLabel("Mark as paid, \(status.due(now: model.now).lowercasedFirst)")
             .accessibilityIdentifier("mark-paid")
     }
@@ -143,12 +156,13 @@ struct CardView: View {
     private func markPaid(_ status: BillStatus) {
         let now = model.now, card = accountID
         Task {
-            await model.perform("Marked as paid") { store in
+            let isSaved = await model.perform("Marked as paid") { store in
                 try await store.add(EntryDraft(
                     kind: .cardRepayment, amount: status.remaining, accountID: card, paymentMethod: .bankTransfer,
                     occurredAt: status.paymentDate(now: now)
                 ), now: now).undo
             }
+            if isSaved { justPaid = status.id }
         }
     }
 
@@ -171,6 +185,7 @@ struct CardView: View {
                     NavigationLink(value: LedgerRoute.evidence(.part(name, of: report.cycle, match))) {
                         BarRow(
                             name: name, figure: part.total.figure, icon: part.category?.outline ?? "circle.dashed",
+                            tint: SpendingCategory.tint(of: part.category?.id),
                             part: part.total.confirmed, whole: report.categories.first?.total.confirmed ?? .zero
                         )
                     }

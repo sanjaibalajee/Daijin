@@ -27,6 +27,8 @@ final class AppModel {
     }
 
     private(set) var phase = Phase.opening
+    /// The first launch begins at the town: the sample was the welcome.
+    private(set) var skipsWelcome = false
     private(set) var ledger = LedgerKind.personal
     private(set) var now = Date.now
     private(set) var today: TodaySummary?
@@ -47,6 +49,9 @@ final class AppModel {
     private(set) var failures = 0
     /// Everything is being erased, which can take a few seconds.
     private(set) var isErasing = false
+    /// The iPhone's own backup has no payments in it, because some were read
+    /// from email. Then only a backup made in Daijin holds them.
+    private(set) var leavesPaymentsOut = false
     /// Changes whenever the journal might have. Map and Journal reload when it does.
     private(set) var journalRevision = 0 { didSet { changes += 1; social.journalChanged(); widget.changed(); spotlight.changed() } }
     /// The starter places, read once from the app. Empty until then.
@@ -96,9 +101,11 @@ final class AppModel {
     var wantsWeek = false
     /// The same for the reminder of a bill, which shows on this month's Money.
     var wantsBills = false
+    /// Adding spending was asked for from outside the app. Money opens the page and clears this.
+    var wantsEntry = false
 
     let calendar = Calendar.autoupdatingCurrent
-    /// How the app looks and feels, when it may speak up, who sees a new photo.
+    /// How the app looks, when it may speak up, who sees a new photo.
     let preferences: Preferences
     /// Whether iOS lets Daijin notify.
     let permission = NoticePermission()
@@ -172,6 +179,7 @@ final class AppModel {
     private static let unitKey = "homeUnit"
     private static let cityKey = "mapCity"
     private static let townKey = "mapTown"
+    private static let startedKey = "startedOwn"
     private static let friendsOnMapKey = "mapFriends"
     private static let crashKey = "mentionedCrash"
 
@@ -194,7 +202,8 @@ final class AppModel {
         capture = CaptureModel(
             defaults: configuration.defaults, camera: configuration.camera,
             // A test never reaches Apple's servers, whatever it photographs.
-            nearby: configuration.location == nil ? AppleNearbyPlaces() : NoNearbyPlaces()
+            nearby: configuration.location == nil ? AppleNearbyPlaces() : NoNearbyPlaces(),
+            usesLockScreen: configuration.feedsWidget
         )
         round = DailyRound(defaults: configuration.defaults)
         widget = WidgetCourier(shelf: configuration.feedsWidget ? WidgetShelf() : nil)
@@ -306,6 +315,7 @@ final class AppModel {
         await extendNudge()
         guard phase == .ready || phase == .getStarted else { return }
         if knownSources == nil { await noticeSources() }
+        try? await followBackupPolicy()
         mentionCrash()
         gmail.refreshIfStale()
         sweepLater()
@@ -390,6 +400,9 @@ final class AppModel {
         journals.demo.audienceDefaults = sampleAudience
     }
 
+    /// How the two files stood when the journal was last kept in step with the ledger.
+    @ObservationIgnored private var journalStanding: JournalKeeper.Standing?
+
     /// Ties photos to the payments behind them and takes in eating-out payments at
     /// known places. Only ever the user's own ledger and journal, and safe to repeat.
     func keepJournal() async {
@@ -397,7 +410,8 @@ final class AppModel {
         do {
             let ledger = try await openVault().personal, journal = try await openJournal().personal
             await loadCatalogue()
-            let changes = try await JournalKeeper.run(journal: journal, ledger: ledger, catalogue: catalogue, now: .now)
+            let (changes, standing) = try await JournalKeeper.run(after: journalStanding, journal: journal, ledger: ledger, catalogue: catalogue, now: .now)
+            journalStanding = standing
             if !changes.isEmpty { journalRevision += 1 }
         } catch {
             // Each step can be repeated, and the next visit to the app does.
@@ -582,9 +596,10 @@ final class AppModel {
         }
     }
 
-    /// The first launch: the user's town, and the places they said they want to go to.
+    /// The first launch: the user's town and the places they said they want to go to.
     func startPersonal(in town: Town, saving places: [Place]) async {
         choose(town)
+        configuration.defaults.set(true, forKey: Self.startedKey)
         if let journal = personalJournal {
             for place in places {
                 guard let kept = try? await journal.upsertPlace(place) else { continue }
@@ -594,8 +609,22 @@ final class AppModel {
         await startPersonal()
     }
 
+    /// The user's own map and money. Whoever has only seen the sample so far says
+    /// where they are first, as everybody does at the first launch.
     func startPersonal() async {
+        guard await !hasNothingOfTheirOwn() else {
+            returnToStart()
+            skipsWelcome = true
+            return
+        }
         await attemptAlone { try await show(.personal) }
+    }
+
+    private func hasNothingOfTheirOwn() async -> Bool {
+        guard phase == .ready, isDemo, !configuration.defaults.bool(forKey: Self.startedKey), let store = personalStore, let journal = personalJournal,
+              let entries = try? await store.entryCount(), let visits = try? await journal.visits(), let saved = try? await journal.savedPlaces()
+        else { return false }
+        return entries == 0 && visits.isEmpty && saved.isEmpty
     }
 
     private func show(_ kind: LedgerKind) async throws {
@@ -627,6 +656,7 @@ final class AppModel {
         tab = configuration.startTab
         moneyPath = []
         journalRevision += 1
+        skipsWelcome = false
         phase = .getStarted
         social.close()
     }
@@ -704,6 +734,8 @@ final class AppModel {
         accounts = summaries.accounts
         categories = summaries.categories
         revision += 1
+        // A card the mail named for the first time needs no question.
+        nameNewAccounts()
     }
 
     private func reload() async throws {
@@ -761,10 +793,17 @@ final class AppModel {
     /// A source added or removed something, so the screens catch up.
     func ledgerChangedOutside() async {
         changes += 1
-        await attempt { try await vault?.updateBackupPolicy() }
+        await attempt { try await followBackupPolicy() }
         await noticeSources()
         guard phase == .ready else { return }
         await attempt { try await reload() }
+    }
+
+    /// Keeps what was read from email out of the iPhone's own backup, and says whether that is so.
+    private func followBackupPolicy() async throws {
+        guard let vault else { return }
+        try await vault.updateBackupPolicy()
+        leavesPaymentsOut = try await vault.isLeftOutOfDeviceBackups()
     }
 
     /// Whoever turns on a source wants Money, also after putting it away.
@@ -906,7 +945,7 @@ final class AppModel {
         // Work that was called off, such as leaving a screen while it loads.
         if error is CancellationError { return }
         problem = message ?? (error as? LedgerError)?.errorDescription ?? (error as? StatementError)?.errorDescription
-            ?? "Daijin couldn’t read or save its ledger. Unlock your iPhone and try again. Nothing was changed."
+            ?? "Daijin couldn’t read or save your payments. Unlock your iPhone and try again. Nothing was changed."
     }
 
     // MARK: - Demo and erase
@@ -919,7 +958,7 @@ final class AppModel {
     }
 
     func clearDemo(keepingMyEntries: Bool) async {
-        let interrupted = "Clearing the sample data didn’t finish. Your own ledger is safe. Unlock your iPhone and clear it again."
+        let interrupted = "Clearing the sample data didn’t finish. Your own payments and visits are safe. Unlock your iPhone and clear it again."
         await attemptAlone(ifInterrupted: interrupted) {
             guard let vault else { return }
             var kept = 0
@@ -985,7 +1024,11 @@ final class AppModel {
             // From here it is saved. What is left is tidying up.
             try? await moments.remove(outcome.obsoleteFiles)
             moments.forgetPictures()
-            try? await vault.updateBackupPolicy()
+            try? await followBackupPolicy()
+            // What came out of a file is still in it.
+            let madeAt = backup.contents.madeAt
+            if preferences.lastBackupAt == nil { preferences.lastBackupAt = madeAt }
+            if withMoney, backup.contents.hasMoney, preferences.lastMoneyBackupAt == nil { preferences.lastMoneyBackupAt = madeAt }
             if way == .replace { await take(backup.settings) }
             // Off the sample, where nobody would see it.
             try await show(.personal)
@@ -1001,8 +1044,6 @@ final class AppModel {
     var settingsToKeep: BackupSettings {
         var settings = BackupSettings()
         settings.look = preferences.look.rawValue
-        settings.hasHaptics = preferences.hasHaptics
-        settings.savesData = preferences.savesData
         settings.notices = preferences.notices
         settings.audience = preferences.audience
         settings.homeTowns = homeTowns
@@ -1024,11 +1065,11 @@ final class AppModel {
     /// Daijin doesn't know, stays as it is.
     private func take(_ settings: BackupSettings) async {
         if let look = settings.look.flatMap(Preferences.Look.init) { preferences.look = look }
-        if let hasHaptics = settings.hasHaptics { preferences.hasHaptics = hasHaptics }
-        if let savesData = settings.savesData { preferences.savesData = savesData }
         if let audience = settings.audience {
-            preferences.setAudience(audience)
-            personalJournal?.audienceDefaults = audience
+            // Never to more people than now: a backup may be from before the user thought better of it.
+            let kept = preferences.audience.narrowed(by: audience)
+            preferences.setAudience(kept)
+            personalJournal?.audienceDefaults = kept
         }
         if let towns = settings.homeTowns { homeTowns = towns }
         if let city = settings.city.flatMap(City.init(rawValue:)) { chosenCity = city }
@@ -1077,7 +1118,7 @@ final class AppModel {
 
     /// Leaves nothing on this iPhone, including anything typed into the sample.
     func eraseEverything() async {
-        let interrupted = "Erasing didn’t finish, so some entries may still be here. Unlock your iPhone and erase again."
+        let interrupted = "Erasing didn’t finish, so something may still be here. Unlock your iPhone and erase again."
         await attemptAlone(ifInterrupted: interrupted) {
             guard let vault else { return }
             isErasing = true
@@ -1115,7 +1156,7 @@ final class AppModel {
             widget.forget()
             await spotlight.forget()
             // How the user left the screens says something about them too.
-            for key in [Self.cityKey, Self.townKey, Self.unitKey] { configuration.defaults.removeObject(forKey: key) }
+            for key in [Self.cityKey, Self.townKey, Self.unitKey, Self.startedKey] { configuration.defaults.removeObject(forKey: key) }
             JournalLayout.forget()
             homeTowns = []
             HomeTowns.forget()
@@ -1123,6 +1164,7 @@ final class AppModel {
             configuration.defaults.removeObject(forKey: Self.crashKey)
             // The name this iPhone had for notices, which `PushDesk` makes up again.
             configuration.defaults.removeObject(forKey: "social.pushDevice")
+            for key in ["lastPaidFrom", "lastPaidWith", "offeredBillReminder", MapsApp.key] { UserDefaults.standard.removeObject(forKey: key) }
             preferences.forget()
             preferences.applyLook()
             moneyLock.forget()
@@ -1135,14 +1177,14 @@ final class AppModel {
             journals.personal.audienceDefaults = AudienceDefaults()
             journals.demo.audienceDefaults = AudienceDefaults()
             TroubleLog.shared.forget()
-            try await vault.updateBackupPolicy()
+            try await followBackupPolicy()
             returnToStart()
         }
     }
 }
 
 /// A little time from iOS after the app has left the screen, to finish one thing.
-private final class BorrowedMoment {
+final class BorrowedMoment {
     private var pass = UIBackgroundTaskIdentifier.invalid
 
     init() {

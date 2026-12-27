@@ -37,6 +37,7 @@ struct PersonView: View {
     /// Where a note is to be left, once the search for the place is away.
     @State private var noteSpot: TogetherPlace?
     @State private var asked = 0
+    @State private var isUnblocking = false
     @State private var rings = 0
     /// What they shared since the user last looked, the oldest first, and when that was.
     @State private var news: [ViewedPhoto] = []
@@ -89,7 +90,9 @@ struct PersonView: View {
             if let next = neighbour(step) { turn(to: next) }
         })
         .followsPhotoViewer(viewing) { row(of: $0) }
-        .pageGround()
+        .pageGround(tint)
+        // What opens from here keeps their color.
+        .environment(\.pageTint, tint)
         .navigationTitle(profile.displayName)
         .navigationBarTitleDisplayMode(.inline)
         // Their name on the page is the heading, until it is out of sight.
@@ -119,10 +122,14 @@ struct PersonView: View {
         .sensoryFeedback(Haptic.selection, trigger: side)
         .sensoryFeedback(Haptic.selection, trigger: rings)
         .task(id: LoadKey(friends: app.social.revision, journal: app.journalRevision, answers: app.social.appleAnswers.count)) { await load() }
+        // They may answer while the user looks.
+        .watchesFriends(isOn: app.social.tie(with: profile.id) == .askedByMe)
     }
 
     // MARK: - Reading
 
+    /// The color their name has everywhere.
+    private var tint: Tint { Tint(for: isMe ? app.social.displayName : profile.displayName) }
     private var isMe: Bool { app.social.isMe(profile.id) }
     private var isHidden: Bool { app.social.isHidden(profile.id) }
     /// Everything but the name is for friends, and nothing of somebody the user reported.
@@ -247,11 +254,12 @@ struct PersonView: View {
         let isMuted = !isMe && !isHidden && app.social.isMuted(profile.id)
         return VStack(alignment: .leading, spacing: 0) {
             if hasMap {
-                PersonMap(name: isMe ? "Your" : "\(profile.firstName)’s", dots: content?.dots, top: topInset, scroll: scroll, zoom: map) { showsMap = true }
+                PersonMap(name: isMe ? "Your" : "\(profile.firstName)’s", dots: content?.dots, tint: tint, top: topInset, scroll: scroll, zoom: map) { showsMap = true }
             }
             VStack(alignment: .leading, spacing: Space.medium) {
                 identity
                 if isHidden { hiddenRow } else if !isMe, tie != .friend { answer(tie) }
+                if app.social.noticesQuestion?.id == profile.id { NoticesQuestion() }
                 if isMuted { muted }
                 if opens, !news.isEmpty { newsRow.fades() }
                 if opens, let content, !content.towns.isEmpty { TownStampRow(towns: content.towns.map { .init(id: $0.id, name: $0.name, facts: $0.facts) }) { page = .town($0) }.fades() }
@@ -316,14 +324,7 @@ struct PersonView: View {
 
     private var newsLine: String {
         guard let lastLook else { return "" }
-        let days = app.calendar.dateComponents([.day], from: app.calendar.startOfDay(for: lastLook), to: app.calendar.startOfDay(for: app.social.clock)).day ?? 0
-        let since = switch days {
-        case ...0: "today"
-        case 1: "since yesterday"
-        case ..<7: "since \(lastLook.formatted(.dateTime.weekday(.wide)))"
-        default: "since \(lastLook.formatted(.dateTime.day().month(.wide)))"
-        }
-        return "\(news.count) new \(since)"
+        return "\(news.count) new \(app.since(lastLook))"
     }
 
     /// Their own line about themselves.
@@ -339,12 +340,26 @@ struct PersonView: View {
             RequestAnswers(profile: profile)
         case .stranger:
             if app.social.blocked.contains(where: { $0.id == profile.id }) {
-                WideButton("Unblock") { Task { await app.social.unblock(profile.id) } }
-                    .accessibilityIdentifier("person-unblock")
+                WideButton("Unblock", isBusy: isUnblocking) {
+                    isUnblocking = true
+                    Task {
+                        await app.social.unblock(profile.id)
+                        isUnblocking = false
+                    }
+                }
+                .accessibilityIdentifier("person-unblock")
+            } else if app.social.askedRecently.contains(profile.id) {
+                Text("You asked \(profile.firstName) this week already. They can add you.")
+                    .foregroundStyle(Color.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                NavigationLink(value: FriendsRoute.invite) { WideLabel("Show your code") }
+                    .prominentAction()
+                    .buttonBorderShape(.capsule)
+                    .accessibilityIdentifier("person-show-code")
             } else {
                 WideButton("Add friend") {
                     asked += 1
-                    Task { await app.social.ask(profile.id) }
+                    Task { await app.social.ask(profile) }
                 }
                 .accessibilityIdentifier("add-friend")
             }
@@ -390,35 +405,44 @@ struct PersonView: View {
     @ViewBuilder
     private func actions(isMuted: Bool) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(alignment: .top, spacing: Space.small))
-        layout {
-            if isMe {
-                action("Edit profile", "pencil", "own-edit") { isEditing = true }
-                action("Favourites", "heart", "own-favourites") { together = .favourites }
-                action("Shared visits", "eye", "own-shares") { page = .shares }
-            } else {
-                let rings = app.social.hasBell(profile.id)
-                action("Make a plan", "calendar.badge.plus", "person-plan") { together = .newPlan(PlanStart(friends: [profile.id])) }
-                action("Leave a note", "envelope", "person-note") { picksSpot = true }
-                action("Notify me", rings ? "bell.fill" : "bell", "person-bell") {
-                    self.rings += 1
-                    Task { await app.social.setBell(!rings, profile.id) }
+        GlassGroup {
+            layout {
+                if isMe {
+                    action("Edit profile", "pencil", "own-edit") { isEditing = true }
+                    action("Favourites", "heart", "own-favourites") { together = .favourites }
+                    action("Shared visits", "eye", "own-shares") { page = .shares }
+                } else {
+                    let rings = app.social.hasBell(profile.id)
+                    action("Make a plan", "calendar.badge.plus", "person-plan") { together = .newPlan(PlanStart(friends: [profile.id])) }
+                    action("Leave a note", "envelope", "person-note") { picksSpot = true }
+                    action("Notify me", rings ? "bell.fill" : "bell", "person-bell", isOn: rings) {
+                        self.rings += 1
+                        Task { await app.social.setBell(!rings, profile.id) }
+                    }
+                    .disabled(isMuted)
+                    .opacity(isMuted ? 0.4 : 1)
+                    .accessibilityValue(rings ? "On" : "Off")
+                    .accessibilityHint(isMuted ? "Unmute them first" : "Tells you when they share a visit")
+                    .accessibilityAddTraits(rings ? .isSelected : [])
                 }
-                .disabled(isMuted)
-                .opacity(isMuted ? 0.4 : 1)
-                .accessibilityValue(rings ? "On" : "Off")
-                .accessibilityHint(isMuted ? "Unmute them first" : "Tells you when they share a visit")
-                .accessibilityAddTraits(rings ? .isSelected : [])
             }
         }
     }
 
-    private func action(_ title: String, _ symbol: String, _ identifier: String, act: @escaping () -> Void) -> some View {
+    private func action(_ title: String, _ symbol: String, _ identifier: String, isOn: Bool = false, act: @escaping () -> Void) -> some View {
         Button(action: act) {
             if typeSize.isAccessibilitySize {
                 ActionRow(symbol: symbol, title: title)
             } else {
-                VStack(spacing: Space.half) {
-                    Image(systemName: symbol).type(.title).fontWeight(.regular).swapsSymbol(symbol).frame(height: 30)
+                VStack(spacing: Space.small) {
+                    Image(systemName: symbol)
+                        .type(.title)
+                        .fontWeight(.regular)
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .foregroundStyle(tint.color)
+                        .swapsSymbol(symbol)
+                        .frame(width: 56, height: 56)
+                        .floatingSurface(in: .circle, isInteractive: true, tint: isOn ? tint : nil)
                     Text(title).font(TextRole.sub.font).multilineTextAlignment(.center).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, minHeight: Row.height, alignment: .top)

@@ -38,7 +38,7 @@ extension SocialModel {
         }
         await reload()
         placesChanged()
-        await inTurn { _ = try? await line.sync.push(now: self.clock) }
+        await inTurn { await self.sendWaiting() }
     }
 
     // MARK: - Hidden after a report
@@ -59,7 +59,7 @@ extension SocialModel {
         }
         await reload()
         placesChanged()
-        await inTurn { _ = try? await line.sync.push(now: self.clock) }
+        await inTurn { await self.sendWaiting() }
     }
 
     // MARK: - Tables
@@ -142,7 +142,7 @@ extension SocialModel {
             _ = await attempt([.notFound: "That visit is no longer there."]) { try await $0.setWant(false, on: item.id, now: self.clock) }
         }
         await reload()
-        await inTurn { _ = try? await line.sync.push(now: self.clock) }
+        await inTurn { await self.sendWaiting() }
     }
 
     /// What a friend had at the visit that made the user want to go there, the newest.

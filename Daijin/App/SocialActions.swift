@@ -42,9 +42,9 @@ extension AppModel {
     /// "Today 9:14 AM", "Tuesday 9:14 AM" within the week on screen, the date before that.
     func friendlyTime(_ date: Date) -> String {
         let time = date.formatted(date: .omitted, time: .shortened)
-        if calendar.isDate(date, inSameDayAs: now) { return "Today, \(time)" }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday, \(time)" }
-        guard let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: now).day, (0..<7).contains(days) else {
+        if calendar.isDate(date, inSameDayAs: clock) { return "Today, \(time)" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: clock), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday, \(time)" }
+        guard let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: clock).day, (0..<7).contains(days) else {
             return date.formatted(.dateTime.day().month(.abbreviated))
         }
         return "\(date.formatted(.dateTime.weekday(.wide))), \(time)"
@@ -52,14 +52,25 @@ extension AppModel {
 
     /// The same for a photo or a visit in a list, where one from before this week still says its time.
     func photoTime(_ date: Date) -> String {
-        guard let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: now).day, (0..<7).contains(days) else { return date.stamp }
+        guard let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: clock).day, (0..<7).contains(days) else { return date.stamp }
         return friendlyTime(date)
+    }
+
+    /// "since Tuesday": when friends' visits were last looked at.
+    func since(_ look: Date) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: look), to: calendar.startOfDay(for: social.clock)).day ?? 0
+        return switch days {
+        case ...0: "today"
+        case 1: "since yesterday"
+        case ..<7: "since \(look.formatted(.dateTime.weekday(.wide)))"
+        default: "since \(look.formatted(.dateTime.day().month(.wide)))"
+        }
     }
 
     /// "This week", "Last week", then the days.
     func title(of week: DateInterval) -> String {
-        if week.contains(now) { return "This week" }
-        if let before = calendar.date(byAdding: .weekOfYear, value: -1, to: now), week.contains(before) { return "Last week" }
+        if week.contains(clock) { return "This week" }
+        if let before = calendar.date(byAdding: .weekOfYear, value: -1, to: clock), week.contains(before) { return "Last week" }
         let last = week.end - 1
         return (week.start..<last).formatted(Date.IntervalFormatStyle().day().month(.wide))
     }

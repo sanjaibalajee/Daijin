@@ -32,7 +32,7 @@ final class ShellFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["period-total"].waitForExistence(timeout: 90))
         XCTAssertTrue(app.hasInFront("Money"))
         app.journalTab.tap()
-        XCTAssertTrue(app.staticTexts["journal-month"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.journalMonth.waitForExistence(timeout: 90))
         XCTAssertTrue(app.hasInFront("Journal"))
         app.mapTab.tap()
         XCTAssertTrue(app.descendants(matching: .any)["map"].waitForExistence(timeout: 90))
@@ -41,8 +41,7 @@ final class ShellFlowTests: XCTestCase {
     /// A first start lands on the map too, and the debug argument still picks a tab.
     func testAFirstStartOpensOnTheMapAndTheArgumentPicksATab() {
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         XCTAssertTrue(app.mapTab.waitForExistence(timeout: 90))
         XCTAssertTrue(app.hasInFront("Map"))
 
@@ -56,10 +55,11 @@ final class ShellFlowTests: XCTestCase {
     /// The sample's visits for its month: photos that ship with the app, with
     /// the place above what was had, where, and what it cost.
     func testJournalShowsTheSampleVisitsWithTheirPhotos() {
+        app.launchArguments += ["-moneyPart", "on", "-showsAmounts", "1"]
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
         app.launch()
         tap(app.journalTab)
-        XCTAssertTrue(app.staticTexts["journal-month"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.journalMonth.waitForExistence(timeout: 90))
         XCTAssertTrue(app.staticTexts["sample-mark"].exists)
         let visits = app.descendants(matching: .any).matching(identifier: "visit")
         XCTAssertTrue(visits.firstMatch.waitForExistence(timeout: 90))
@@ -82,8 +82,7 @@ final class ShellFlowTests: XCTestCase {
     /// Nothing visited, nothing shown: the cat and one line.
     func testJournalIsEmptyInAFreshLedger() {
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.journalTab)
         XCTAssertTrue(app.staticTexts["No visits yet"].waitForExistence(timeout: 90))
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "visit").firstMatch.exists)
@@ -123,9 +122,9 @@ final class ShellFlowTests: XCTestCase {
     /// sample has its own journal, and clearing it leaves the user's as it was.
     func testClearingTheSampleLeavesAPersonalJournalUntouched() {
         app.opensOnMoney()
+        app.launchArguments += ["-showsAmounts", "1"]
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.buttons["add-entry"])
         let amount = app.textFields["amount"]
         XCTAssertTrue(amount.waitForExistence(timeout: 90))
@@ -135,9 +134,11 @@ final class ShellFlowTests: XCTestCase {
         merchant.tap()
         // One of the starter places that ship with the app, and no chain.
         merchant.typeText("Pumpkin Tales\n")
+        tap(app.buttons["all-categories"])
         let category = app.buttons["Cafés & eating out"]
         for _ in 0..<6 where !(category.exists && category.isHittable) { app.swipeUp() }
-        category.tap()
+        // The shop's name may have picked it already.
+        if !category.isSelected { category.tap() }
         tap(app.buttons["save-entry"])
         XCTAssertTrue(app.buttons["save-entry"].waitForNonExistence(timeout: 90))
 

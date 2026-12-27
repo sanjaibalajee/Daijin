@@ -15,8 +15,7 @@ final class DaijinFlowTests: XCTestCase {
     /// Start manually, add offline, relaunch: the same total is still there.
     func testPersonalEntrySurvivesRelaunchAndClearingTheDemo() {
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         capture("personal-empty")
         // Remembered, also by the next launch.
         tap(app.buttons["Week"])
@@ -28,9 +27,9 @@ final class DaijinFlowTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 90))
         amount.typeText("123456.50")
         // Typing returns before a busy Mac has delivered every key.
-        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '123456.50'"), object: amount)
+        // Between two keys the field puts its commas in.
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1,23,456.50'"), object: amount)
         XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 90), .completed, "Got \(amount.value ?? "nothing")")
-        XCTAssertEqual(app.staticTexts["amount-reading"].label, "₹1,23,456.50")
         let merchant = app.textFields["merchant"]
         merchant.tap()
         merchant.typeText("Sharma Traders\n")
@@ -62,38 +61,41 @@ final class DaijinFlowTests: XCTestCase {
         capture("review")
 
         app.staticTexts["Lakshmi Stores"].firstMatch.tap()
+        let place = app.staticTexts["review-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 90))
+        XCTAssertEqual(place.label, "1 of 4")
         capture("review-remember")
         // Below the fold at the largest text sizes.
         scroll(to: app.buttons["scope-merchant"])
         capture("review-scope")
         tap(app.buttons["apply-category"])
-        XCTAssertTrue(app.buttons["undo"].waitForExistence(timeout: 90))
-        XCTAssertEqual(items.count, 3)
+        // The next question comes by itself, and Undo brings this one back.
+        expect(place, "2 of 4")
         capture("review-undo")
         tapUndo()
+        expect(place, "1 of 4")
+        app.leaveReview()
         XCTAssertTrue(app.staticTexts["Lakshmi Stores"].waitForExistence(timeout: 90))
         XCTAssertEqual(items.count, 4)
     }
 
+    /// One question after the other, until the cat says that was all.
     func testClearingReviewHidesTheBadge() {
         startDemo()
         // Review's count rides on the Money tab.
         let tab = app.moneyTab
         XCTAssertTrue((tab.value as? String ?? "").contains("4"), "The badge says \(tab.value ?? "nothing")")
         app.openReview()
-        for title in ["Ananya Rao", "Sri Balaji Entpr", "Lakshmi Stores", "Blue Tokai Coffee, twice?"] {
-            tap(app.staticTexts[title].firstMatch)
-            if title.hasPrefix("Ananya") {
-                capture("review-payment")
-                tap(app.buttons["own-transfer"])
-            } else if title.hasSuffix("twice?") {
-                capture("review-duplicate")
-                tap(app.buttons["merge"])
-            } else {
-                if title.hasPrefix("Sri") { tap(app.buttons["Shopping"]) }
-                tap(app.buttons["apply-category"])
-            }
+        tap(app.buttons["review-start"])
+        for number in 1...4 {
+            expect(app.staticTexts["review-place"], "\(number) of 4")
+            // Waits until the question has moved in.
+            capture("review-\(number)")
+            // A person's payment, one that is there twice, a shop with a guess, and one without.
+            let known = ["own-transfer", "merge", "apply-category"].map { app.buttons[$0] }.first(where: \.exists)
+            tap(known ?? app.buttons["Shopping"])
         }
+        tap(app.buttons["review-done"])
         XCTAssertTrue(app.staticTexts["All sorted"].waitForExistence(timeout: 90))
         capture("review-empty")
         XCTAssertFalse((tab.value as? String ?? "").contains(where: \.isNumber))
@@ -161,6 +163,7 @@ final class DaijinFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Ananya Rao"].waitForExistence(timeout: 90))
         capture("awaiting")
         app.navigationBars.buttons.firstMatch.tap()
+        app.openMore()
         tap(app.buttons["change-card"])
         XCTAssertTrue(app.staticTexts["₹2,016.50"].waitForExistence(timeout: 90))
         XCTAssertTrue(app.staticTexts["₹739"].exists)
@@ -214,6 +217,11 @@ final class DaijinFlowTests: XCTestCase {
             NSPredicate(format: "identifier == 'period-total' AND label CONTAINS %@", text)
         ).firstMatch
         XCTAssertTrue(total.waitForExistence(timeout: 90), "Expected \(text)", line: line)
+    }
+
+    private func expect(_ element: XCUIElement, _ label: String, line: UInt = #line) {
+        let isThere = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [isThere], timeout: 90), .completed, "Expected \(label)", line: line)
     }
 
     private func scroll(to element: XCUIElement, line: UInt = #line) {

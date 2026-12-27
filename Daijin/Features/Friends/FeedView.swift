@@ -11,6 +11,12 @@ struct FeedView: View {
     @State private var viewing: PhotoViewing?
     /// Typed to find a friend or a place.
     @State private var wanted = ""
+    /// Visits that were new when the feed came up. They stay marked until it is left.
+    @State private var new: Set<SharedVisit.ID> = []
+    /// When the feed was looked at before this time.
+    @State private var lastLook: Date?
+    @State private var hasLooked = false
+    @Environment(\.scenePhase) private var scenePhase
     @Namespace private var photos
 
     /// A visit the widget wants shown, and whether the feed may have it by now.
@@ -19,14 +25,29 @@ struct FeedView: View {
         var revision: Int
     }
 
+    private struct Look: Equatable {
+        var isShown: Bool
+        var revision: Int
+    }
+
+    private static let lookKey = SocialProfile.ID("feed")
+
     var body: some View {
-        let social = app.social, weeks = shown
+        let social = app.social, weeks = shown, lastNew = query.isEmpty ? self.lastNew : nil
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.extraLarge) {
                 if social.isOffline { OfflineLine() }
-                if hasRowsAbove { TogetherAbove(path: $path, page: $page) }
-                // Under what waits. With nothing waiting it stands in the middle of the page.
-                if weeks.isEmpty, query.isEmpty, social.me != nil, hasRowsAbove { nobody.frame(maxWidth: .infinity) }
+                if social.noticesQuestion != nil, query.isEmpty { NoticesQuestion() }
+                if asksInPlace { VStack(alignment: .leading, spacing: 0) { ForEach(social.incoming) { RequestRow(profile: $0.profile) } } }
+                if hasLines { TogetherAbove(path: $path, page: $page) }
+                if weeks.isEmpty, query.isEmpty, social.me != nil {
+                    if !awaited.isEmpty {
+                        FirstEvening(friends: awaited, path: $path, page: $page).accessibilityElement(children: .contain).accessibilityIdentifier("feed-empty")
+                    } else if hasRowsAbove {
+                        // Under what waits. With nothing waiting it stands in the middle of the page.
+                        nobody.frame(maxWidth: .infinity)
+                    }
+                }
                 ForEach(weeks) { week in
                     Text(app.title(of: week.interval))
                         .type(.display)
@@ -35,11 +56,12 @@ struct FeedView: View {
                         .accessibilityIdentifier("feed-week")
                     ForEach(week.groups) { group in
                         if group.isTable {
-                            TableVisitView(group: group, photos: photos, viewed: viewing?.front) { path.append(.person($0)) } open: { open($0) }.fades()
+                            TableVisitView(group: group, photos: photos, viewed: viewing?.front, new: new) { path.append(.person($0)) } open: { open($0) }.fades()
                         } else {
                             let item = group.items[0]
-                            FriendVisitView(item: item, photos: photos) { path.append(.person(item.author)) } open: { open(item) }.fades()
+                            FriendVisitView(item: item, photos: photos, isNew: new.contains(item.id)) { path.append(.person(item.author)) } open: { open(item) }.fades()
                         }
+                        if group.id == lastNew { CaughtUp(since: lastLook).fades() }
                     }
                 }
                 // A year of friends is more than one read. Looking for something has a page of its own.
@@ -58,15 +80,15 @@ struct FeedView: View {
         .overlay {
             if weeks.isEmpty, !query.isEmpty {
                 CatNote("Nothing from friends like that", .plate, width: 120).accessibilityIdentifier("feed-nothing-found")
-            } else if weeks.isEmpty, social.me != nil, !hasRowsAbove {
+            } else if weeks.isEmpty, social.me != nil, !hasRowsAbove, awaited.isEmpty {
                 nobody.padding(.horizontal, Space.page)
             }
         }
         .bottomAction(floats: true) {
             if social.friends.isEmpty, social.me != nil {
                 VStack(spacing: Space.small) {
-                    WideButton("Find friends") { path.append(.people) }.accessibilityIdentifier("find-friends")
-                    InviteLink(isQuiet: true)
+                    InviteLink()
+                    QuietButton("Find friends") { path.append(.people) }.accessibilityIdentifier("find-friends")
                 }
             }
         }
@@ -92,7 +114,9 @@ struct FeedView: View {
             }
         }
         .photoViewer($viewing, in: photos)
-        .task(id: social.revision) { await social.markSeen() }
+        .task(id: Look(isShown: app.tab == .friends && scenePhase != .background, revision: social.revision)) { await see() }
+        // Two people who just became friends look at this page side by side.
+        .watchesFriends(isOn: app.tab == .friends && social.me != nil && social.tables.isEmpty)
         .task(id: Asked(visit: social.visitToShow, revision: social.revision)) {
             // One taken back meanwhile leaves the feed as it is.
             guard let id = social.visitToShow, social.me != nil else { return }
@@ -106,10 +130,42 @@ struct FeedView: View {
         #endif
     }
 
-    /// A request, a plan or a note stands above the feed.
-    private var hasRowsAbove: Bool {
+    /// A plan, a note or a wish stands above the feed, and with friends also who asks to be one.
+    private var hasLines: Bool {
         let lines = TogetherAbove.lines(app)
         return query.isEmpty && (lines.hasMore || !lines.shown.isEmpty)
+    }
+
+    /// Before the first friend a request is what the page is about, and is answered right here.
+    private var asksInPlace: Bool { query.isEmpty && app.social.friends.isEmpty && !app.social.incoming.isEmpty }
+    private var hasRowsAbove: Bool { hasLines || asksInPlace }
+
+    /// Friends whose first visit is still to come.
+    private var awaited: [SocialProfile] { app.social.shownFriends.filter { !app.social.isMuted($0.id) } }
+
+    // MARK: - What is new
+
+    /// The row after which everything was seen before.
+    private var lastNew: SharedVisit.ID? {
+        guard !new.isEmpty else { return nil }
+        return app.social.tables.reversed().lazy.flatMap { $0.groups.reversed() }.first { $0.items.contains { new.contains($0.id) } }?.id
+    }
+
+    /// Everything here is seen from now on, and marked until the user leaves.
+    private func see() async {
+        guard app.tab == .friends, scenePhase != .background else {
+            new = []
+            hasLooked = false
+            return
+        }
+        let social = app.social
+        guard social.me != nil else { return }
+        if !hasLooked {
+            hasLooked = true
+            lastLook = social.looks.look(at: Self.lookKey, now: social.clock, isSample: app.isDemo)
+        }
+        new.formUnion(social.newVisits.map(\.id))
+        await social.markSeen()
     }
 
     /// No visit to show yet.
@@ -125,12 +181,8 @@ struct FeedView: View {
 
     private var waiting: String {
         let social = app.social
-        if !social.friends.isEmpty {
-            // An empty page after muting or reporting somebody is no riddle.
-            let shown = social.shownFriends
-            if shown.isEmpty { return "Everyone here is hidden" }
-            return shown.allSatisfy { social.isMuted($0.id) } ? "Everyone here is muted" : "Nothing from friends yet"
-        }
+        // An empty page after muting or reporting somebody is no riddle.
+        if !social.friends.isEmpty { return social.shownFriends.isEmpty ? "Everyone here is hidden" : "Everyone here is muted" }
         let asked = social.outgoing.map(\.profile.firstName)
         return asked.isEmpty ? "Friends scan this to find you" : "Waiting for \(asked.formatted(.list(type: .and)))"
     }
@@ -226,8 +278,8 @@ extension AppModel {
                     photo.journalVisit = social.ownVisits[item.id]
                 } else {
                     photo.person = item.author.displayName
-                    photo.paw = .init(visit: item.id, isOn: item.isPawedByMe)
                     photo.author = item.author
+                    photo.item = item
                     photo.visit = item.visit
                 }
                 return photo
@@ -248,6 +300,26 @@ private struct FeedSearch: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Under the last new visit: the rest was seen before.
+private struct CaughtUp: View {
+    var since: Date?
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        HStack(spacing: Space.medium) {
+            CatView(pose: .happy).frame(width: 72)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("You’re all caught up").fontWeight(.semibold)
+                if let since { Text("That’s everyone \(app.since(since))").type(.sub) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("caught-up")
     }
 }
 

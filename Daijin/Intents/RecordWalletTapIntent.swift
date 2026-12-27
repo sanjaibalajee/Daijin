@@ -9,8 +9,10 @@ import Foundation
 /// Its answer can appear on the lock screen, so it never says what was paid.
 ///
 /// Once the tap is saved it opens the half hour in which Daijin asks for the
-/// photo. That asks nothing of the ledger, which is sealed while locked.
-struct RecordWalletTapIntent: AppIntent {
+/// photo. That asks nothing of the ledger, which is sealed while locked. A
+/// `LiveActivityIntent`, because only one of those may put the half hour on the
+/// Lock Screen from the background.
+struct RecordWalletTapIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Record Wallet tap"
     static let description = IntentDescription("Saves an Apple Pay tap in Daijin, for the card chosen there.")
     static let openAppWhenRun = false

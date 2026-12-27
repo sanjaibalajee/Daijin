@@ -111,7 +111,7 @@ final class WidgetCourier {
         #else
         let choice = WidgetChoice.newest
         #endif
-        let content = draft.snapshot.content(choice, at: app.isDemo ? app.now : .now, calendar: app.calendar)
+        let content = draft.snapshot.content(choice, at: app.clock, calendar: app.calendar)
         guard let moment = content.photo.flatMap({ draft.moments[$0] }) else { return (content, nil) }
         return (content, await picture(of: moment))
     }
@@ -133,7 +133,7 @@ final class WidgetCourier {
     ///   - asked: Friends a widget is about, whose pictures come first.
     private func draft(after old: WidgetSnapshot, asked: Set<SocialProfile.ID> = []) async -> Draft? {
         guard let app, let journal = app.isDemo ? app.journal : app.personalJournal else { return nil }
-        let now = app.isDemo ? app.now : .now, today = app.calendar.startOfDay(for: now)
+        let now = app.clock, today = app.calendar.startOfDay(for: now)
         guard let visits = try? await journal.visits(), let places = try? await journal.places() else { return nil }
         var draft = Draft(snapshot: WidgetSnapshot(friend: old.friend, picks: old.picks, friends: old.friends))
 
@@ -176,17 +176,17 @@ final class WidgetCourier {
         var moments: [String: Moment] = [:]
     }
 
-    /// A photo for each of the coming days. It looks through every visit for
-    /// every day, which is too long for the main thread.
+    /// A photo for each of the coming days, away from the main thread.
     @concurrent
     private nonisolated static func memories(
         in visits: [Visit], names: [Place.ID: String], from today: Date, calendar: Calendar
     ) async -> Memories {
         var found = Memories()
+        let days = PhotoDays(visits, calendar: calendar)
         for offset in 0..<WidgetSnapshot.days {
             guard !Task.isCancelled, let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
-            let ofThisDay = PhotoMemory.find(in: visits, on: day, calendar: calendar)
-            guard let memory = ofThisDay ?? PhotoMemory.findAround(in: visits, on: day, calendar: calendar), let moment = memory.visit.moment
+            let ofThisDay = days.memory(on: day)
+            guard let memory = ofThisDay ?? days.memory(around: day), let moment = memory.visit.moment
             else { continue }
             let picture = name(moment)
             found.moments[picture] = moment

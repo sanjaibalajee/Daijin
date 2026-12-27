@@ -21,6 +21,7 @@ struct NeighbourhoodPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var loaded: Loaded?
+    @State private var hasFailed = false
     @State private var viewing: PhotoViewing?
     @Namespace private var photos
 
@@ -56,6 +57,7 @@ struct NeighbourhoodPage: View {
                 CatNote("Nothing here any more", .emptyBox).accessibilityIdentifier("area-empty")
             }
         }
+        .showsFailure($hasFailed, isBlank: loaded == nil) { await load() }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         // The name is the heading.
@@ -108,7 +110,7 @@ struct NeighbourhoodPage: View {
 
     private func visited(_ spot: Neighbourhood.Spot) -> some View {
         Button { show(spot.id) } label: {
-            PlaceLine(symbol: spot.place.category.symbol, name: spot.place.name, detail: spot.visitCount == 1 ? "1 visit" : "\(spot.visitCount) visits")
+            PlaceLine(symbol: spot.place.category.symbol, name: spot.place.name, detail: Counted.visits(spot.visitCount), tint: spot.place.category.tint)
         }
         .buttonStyle(PressableStyle())
         .accessibilityHint("Shows the place on the map")
@@ -131,13 +133,14 @@ struct NeighbourhoodPage: View {
         guard let journal = app.journal else { return }
         do {
             await app.loadCatalogue()
-            let found = try await journal.neighbourhoods(of: area.city, catalogue: app.catalogue).first { $0.name == area.name }
+            let records = try await journal.records()
+            let found = try await journal.neighbourhoods(of: area.city, catalogue: app.catalogue, records: records).first { $0.name == area.name }
             var next = Loaded(area: found)
             let names = Dictionary((found?.visited ?? []).map { ($0.id, $0.place.name) }, uniquingKeysWith: { first, _ in first })
             // No amount: the area is about where, and the visit's own page has it.
-            next.photos = try await journal.visits().compactMap { visit in
+            next.photos = records.visits.compactMap { visit in
                 guard let moment = visit.moment, let id = visit.placeID, let name = names[id] else { return nil }
-                return ViewedPhoto(id: visit.id, moment: moment, place: name, time: visit.startedAt, note: visit.note, area: area.name)
+                return ViewedPhoto(id: visit.id, moment: moment, place: name, time: visit.shownStart, note: visit.note, area: area.name)
             }
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             // A place saved here stays where the finger left it.
@@ -149,7 +152,7 @@ struct NeighbourhoodPage: View {
         } catch is CancellationError {
             return
         } catch {
-            app.problem = "The neighbourhood couldn’t be loaded. Unlock your iPhone and try again."
+            hasFailed = app.couldNotLoad("The neighbourhood", isBlank: loaded == nil)
         }
     }
 }
@@ -166,7 +169,7 @@ private struct LeftRow: View {
     var body: some View {
         let isSaved = pressed ?? spot.isSaved
         HStack(spacing: Space.small) {
-            Button { show(spot.id) } label: { PlaceLine(symbol: spot.place.category.symbol, name: spot.place.name) }
+            Button { show(spot.id) } label: { PlaceLine(symbol: spot.place.category.symbol, name: spot.place.name, tint: spot.place.category.tint) }
                 .buttonStyle(PressableStyle())
                 .accessibilityHint("Shows the place on the map")
                 .accessibilityIdentifier("area-left")
@@ -195,7 +198,7 @@ private struct LeftRow: View {
             if isSaved {
                 // Kept from now on, so it was found now.
                 var place = spot.place
-                if place.createdAt == .distantPast { place.createdAt = .now }
+                if place.createdAt == .distantPast { place.createdAt = app.clock }
                 if await !app.wantToGo(place) { pressed = nil }
             } else {
                 await app.noLongerWantToGo(spot.id)

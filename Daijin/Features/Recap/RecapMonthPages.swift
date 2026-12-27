@@ -11,6 +11,9 @@ struct OpeningPage: View {
     var placeCount: Int
     var width: CGFloat
     var isSeen: Bool
+    /// What the cat says of it.
+    var mood: MonthMood?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         RecapLayout {
@@ -19,12 +22,18 @@ struct OpeningPage: View {
                     .frame(width: size.width, height: size.height)
             }
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: Space.half) {
-                Text(title).type(.title).accessibilityIdentifier("recap-title")
-                RecapFigure(number: visitCount, noun: "visit", isSeen: isSeen)
-                    .accessibilityIdentifier("recap-visits")
-                RecapFigure(number: placeCount, noun: "place", isSeen: isSeen)
-                    .accessibilityIdentifier("recap-places")
+            HStack(alignment: .bottom, spacing: Space.medium) {
+                VStack(alignment: .leading, spacing: Space.half) {
+                    Text(title).type(.title).accessibilityIdentifier("recap-title")
+                    RecapFigure(number: visitCount, noun: "visit", isSeen: isSeen)
+                        .accessibilityIdentifier("recap-visits")
+                    RecapFigure(number: placeCount, noun: "place", isSeen: isSeen)
+                        .accessibilityIdentifier("recap-places")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let mood, !typeSize.isAccessibilitySize {
+                    MoodCat(mood: mood).frame(width: 104).accessibilityElement(children: .ignore).accessibilityLabel(mood.words)
+                }
             }
         }
     }
@@ -43,7 +52,7 @@ struct NewPlacesPage: View {
                 .accessibilityIdentifier("recap-new")
             FittingRows(items: places) { found in
                 Button { open(.place(found.id)) } label: {
-                    PlaceLine(symbol: found.place.category.symbol, name: found.place.name, detail: found.place.neighbourhood, isStacked: true)
+                    PlaceLine(symbol: found.place.category.symbol, name: found.place.name, detail: found.place.neighbourhood, isStacked: true, tint: found.place.category.tint)
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityHint("Shows the place on the map")
@@ -52,14 +61,14 @@ struct NewPlacesPage: View {
         }
     }
 
-    /// Up to three of them side by side. One alone is as large as the first
-    /// photo of the opening page.
+    /// Up to three of them side by side. One alone is nearly as
+    /// wide as the page.
     @ViewBuilder
     private var photos: some View {
         let shown = places.filter { $0.moment != nil }.prefix(3)
         if !shown.isEmpty {
             let gutter = Space.half, count = CGFloat(max(shown.count, 2))
-            let side = shown.count == 1 ? (width * 2 + gutter) / 3 : (width - gutter * (count - 1)) / count
+            let side = shown.count == 1 ? width * 0.8 : (width - gutter * (count - 1)) / count
             HStack(spacing: gutter) {
                 ForEach(shown) { found in
                     if let moment = found.moment {
@@ -77,7 +86,7 @@ struct TopPlacesPage: View {
     var month: RecapMonth
     var open: (RecapLink) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .body) private var photoWidth: CGFloat = 96
+    @ScaledMetric(relativeTo: .body) private var photoWidth: CGFloat = 112
 
     var body: some View {
         RecapLayout {
@@ -93,14 +102,10 @@ struct TopPlacesPage: View {
                                     MomentPhoto(moment: moment, place: top.place.name, radius: Radius.thumbnail)
                                 } else {
                                     // Never photographed: what kind of place it is, in the photos' column.
-                                    Image(systemName: top.place.category.symbol)
-                                        .type(.title)
-                                        .fontWeight(.light)
-                                        .foregroundStyle(Color.secondaryInk)
-                                        .frame(maxWidth: .infinity, minHeight: Row.height)
+                                    InkStamp(art: StampArt(top.place.category), width: 84).frame(maxWidth: .infinity)
                                 }
                             }
-                            .frame(width: min(photoWidth, 132))
+                            .frame(width: min(photoWidth, 140))
                             .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(top.place.name).fontWeight(.semibold).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
@@ -163,12 +168,10 @@ struct StampsPage: View {
                     : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.medium))
                 Button { open(.place(item.earned.place.id)) } label: {
                     HStack(spacing: Space.medium) {
-                        StampMark(kind: item.earned.stamp.kind)
-                            // Here the stamps are the picture. The mark is sized by the text
-                            // size, so this draws it at about 46 pt whatever that is.
-                            .dynamicTypeSize(.accessibility2)
-                            .scaleEffect(month.stamps.count == 1 && !typeSize.isAccessibilitySize ? 2 : 1)
-                            .frame(width: month.stamps.count == 1 && !typeSize.isAccessibilitySize ? 100 : nil, height: month.stamps.count == 1 && !typeSize.isAccessibilitySize ? 100 : nil)
+                        // Here the stamps are the picture.
+                        InkStamp(
+                            art: item.earned.stamp.kind == .regular ? .regular : StampArt(item.earned.place.category), width: month.stamps.count == 1 ? 132 : 60
+                        )
                             .lands(isSeen, after: item.index)
                         words {
                             Text(item.earned.place.name)
@@ -221,7 +224,7 @@ struct CostPage: View {
                     .shrinksToFit(.display)
                     .accessibilityIdentifier("recap-cost")
                 if spent.awaiting.minorUnits > 0 {
-                    Text("\(spent.awaiting.formatted()) awaiting").type(.sub).monospacedDigit()
+                    Text("\(spent.awaiting.formatted()) not counted yet").type(.sub).monospacedDigit()
                 }
             }
             Label("Only you", systemImage: "lock")

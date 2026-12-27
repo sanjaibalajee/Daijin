@@ -6,6 +6,9 @@ Product & app name: **Daijin** (inspired by the mischievous white cat in Makoto 
 **Decision · 23 December 2026**  
 Make a usable spending summary from one source. For this pilot, connect a dedicated Gmail inbox receiving selected iCloud bank alerts. Offer one optional Apple Pay automation for immediate feedback at shops. Use statements to check what actually posted. Add SMS if it fills a demonstrated gap. The user should never have to configure every integration.
 
+**Decision · 28 December 2026**  
+Money stays in Daijin as a tab that introduces itself, can be put away and can be locked. A second app would take the best thing away: a payment is what tells Daijin that you were somewhere. Amounts stay out of the map and the journal until the user switches them on. Pages, colors and glass follow `.claude/rules/ios-ui.md`; where this plan says otherwise, that file is newer.
+
 **Scope** — India, INR, one primary credit card, Axis and HSBC, UPI and debit-card payments, iPhone taps at shops. Do not assume which bank issues the primary card or funds UPI. The first release is a personal ledger. No app account, backend, ads, remote AI or payment initiation. This document specifies future work. No app code or live account configuration is included.
 
 ## What the user sees

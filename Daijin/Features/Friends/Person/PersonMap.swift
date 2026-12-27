@@ -18,6 +18,8 @@ struct PersonMap: View {
     var name: String
     /// `nil` until they are read. The map's room is kept.
     var dots: [PersonDot]?
+    /// The color of whose map it is.
+    var tint: Tint
     /// How far the map reaches up under the bar.
     var top: CGFloat
     var scroll: PersonScroll
@@ -36,7 +38,7 @@ struct PersonMap: View {
         ZStack {
             Color.surfaceRaised
             if let dots, !dots.isEmpty {
-                PersonMapPicture(dots: dots, top: top).equatable().fades()
+                PersonMapPicture(dots: dots, tint: tint, top: top).equatable().fades()
             }
         }
         .frame(height: height)
@@ -80,10 +82,11 @@ struct PersonMap: View {
 /// The map itself. It takes no finger: the page scrolls right over it.
 private struct PersonMapPicture: View, Equatable {
     var dots: [PersonDot]
+    var tint: Tint
     var top: CGFloat
 
     nonisolated static func == (one: Self, other: Self) -> Bool {
-        one.top == other.top && one.dots.map(\.id) == other.dots.map(\.id) && one.dots.map(\.isKnown) == other.dots.map(\.isKnown)
+        one.top == other.top && one.tint == other.tint && one.dots.map(\.id) == other.dots.map(\.id) && one.dots.map(\.isKnown) == other.dots.map(\.isKnown)
             && one.dots.map(\.coordinate) == other.dots.map(\.coordinate)
     }
 
@@ -91,7 +94,7 @@ private struct PersonMapPicture: View, Equatable {
         Map(position: .constant(.rect(MKMapRect(around: dots.map(\.coordinate)))), interactionModes: []) {
             WorldWash()
             ForEach(dots) { dot in
-                Annotation(dot.name, coordinate: dot.coordinate.location) { PersonDotMark(isKnown: dot.isKnown, placeCount: dot.placeCount) }
+                Annotation(dot.name, coordinate: dot.coordinate.location) { PersonDotMark(tint: tint, isKnown: dot.isKnown, placeCount: dot.placeCount) }
             }
         }
         .leavesTabBarAlone()
@@ -106,6 +109,7 @@ private struct PersonMapPicture: View, Equatable {
 
 /// Where they have been: filled. Where the user has been too: the same with a ring around it.
 struct PersonDotMark: View {
+    var tint: Tint
     var isKnown: Bool
     var placeCount: Int
 
@@ -113,11 +117,11 @@ struct PersonDotMark: View {
         // From 10 points for one place to 18 for many.
         let side = min(18, 8 + 2 * CGFloat(max(1, placeCount)).squareRoot())
         Circle()
-            .fill(.primary)
+            .fill(tint.color)
             .frame(width: side, height: side)
             .overlay { Circle().stroke(Color.ground, lineWidth: 2).padding(-1) }
             .padding(5)
-            .overlay { if isKnown { Circle().strokeBorder(.primary, lineWidth: 2) } }
+            .overlay { if isKnown { Circle().strokeBorder(tint.color, lineWidth: 2) } }
     }
 }
 
@@ -164,6 +168,8 @@ struct PersonMapView: View {
     @State private var viewing: PhotoViewing?
     @State private var spotShown: SharedSpot?
     @Namespace private var photos
+
+    private var tint: Tint { Tint(for: content.page.profile.displayName) }
 
     /// About 130 km from top to bottom: a town and what is around it.
     private static let near = 1.2
@@ -283,7 +289,7 @@ struct PersonMapView: View {
     private func pin(_ town: PersonTown) -> some View {
         let isKnown = content.dots.first { $0.id == town.id.rawValue }?.isKnown == true
         return Button { fly(to: town) } label: {
-            PersonDotMark(isKnown: isKnown, placeCount: town.page.placeCount).frame(width: Row.target, height: Row.target).contentShape(.circle)
+            PersonDotMark(tint: tint, isKnown: isKnown, placeCount: town.page.placeCount).frame(width: Row.target, height: Row.target).contentShape(.circle)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(([town.name, Counted.places(town.page.placeCount), isKnown ? "you have been too" : nil] as [String?]).compactMap(\.self).joined(separator: ", "))
@@ -298,7 +304,7 @@ struct PersonMapView: View {
                 if visible.count <= Self.mostPhotos, let photo = place.photos.first {
                     PersonPinPhoto(name: photo.moment.thumbName, side: isChosen ? 44 : 36)
                 } else {
-                    PersonDotMark(isKnown: false, placeCount: place.place.visitCount)
+                    PersonDotMark(tint: tint, isKnown: false, placeCount: place.place.visitCount)
                 }
             }
             .overlay { if isChosen { Circle().stroke(Color.persimmon, lineWidth: 3).padding(-3) } else if place.isKnown { Circle().stroke(.primary, lineWidth: 2).padding(-3) } }

@@ -24,7 +24,7 @@ struct CompanyShareView: View {
 
     private var words: TripPicture {
         TripPicture(
-            of: page.companion.name, visits: page.rows.count, places: page.places.count, since: page.firstVisitAt ?? app.now, calendar: app.calendar
+            of: page.companion.name, visits: page.rows.count, places: page.places.count, since: page.rows.last?.visit.shownStart ?? app.clock, calendar: app.calendar
         )
     }
 

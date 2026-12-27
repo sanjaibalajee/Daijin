@@ -72,11 +72,11 @@ final class TravelFlowTests: XCTestCase {
         capture("trip-picture-names")
     }
 
-    /// The Journal leads to all cities, and to trips by their own word.
+    /// The Journal leads to the profile, and that to all cities, and to trips by their own word.
     func testTheJournalLeadsToCitiesAndTrips() {
         opensSample(tab: "journal")
-        tap(app.buttons["journal-more"])
-        tap(app.buttons["journal-cities"])
+        tap(app.buttons["journal-profile"])
+        tap(element("profile-cities"))
         tap(app.buttons["travel-trips"])
         XCTAssertTrue(app.buttons.matching(identifier: "trip").firstMatch.waitForExistence(timeout: 90))
         capture("trips")
@@ -116,10 +116,10 @@ final class TravelFlowTests: XCTestCase {
 
     private func opensSample(tab: String, waitsForProfile: Bool = true, line: UInt = #line) {
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
-        app.launchArguments += ["-startTab", tab]
+        app.launchArguments += ["-startTab", tab, "-moneyPart", "on", "-showsAmounts", "1"]
         app.launch()
         guard waitsForProfile else { return }
-        XCTAssertTrue((tab == "map" ? app.buttons["map-profile"] : app.staticTexts["journal-month"]).waitForExistence(timeout: 90), "No sample", line: line)
+        XCTAssertTrue((tab == "map" ? app.buttons["map-profile"] : app.journalMonth).waitForExistence(timeout: 90), "No sample", line: line)
     }
 
     /// Scrolls until the element can be tapped.

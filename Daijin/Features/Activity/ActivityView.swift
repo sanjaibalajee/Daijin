@@ -1,12 +1,18 @@
 import DaijinCore
 import SwiftUI
 
-/// Every entry, newest first, with search and filters. Opens from "Latest" on Money.
+/// Every payment, newest first, with search and filters. Older ones come as they are
+/// scrolled to. Opens from "Latest" on Money.
 struct ActivityView: View {
     @Environment(AppModel.self) private var model
     @State private var filter = LedgerFilter.everything
     @State private var summary: ActivitySummary?
     @State private var categorizing: EntryRow?
+    /// How many stretches of time are on screen. A change reads as many again.
+    @State private var pages = 1
+    @State private var isLoadingMore = false
+    /// The filter `summary` was read with.
+    @State private var shown: LedgerFilter?
 
     private struct LoadKey: Equatable {
         var filter: LedgerFilter
@@ -24,6 +30,12 @@ struct ActivityView: View {
                         dayHeader(day)
                     }
                 }
+                if let end = summary.continuesBefore {
+                    ProgressView()
+                        .id(end)
+                        .frame(maxWidth: .infinity, minHeight: Row.height)
+                        .onAppear { loadMore() }
+                }
             }
         }
         .overlay { emptyState }
@@ -36,6 +48,7 @@ struct ActivityView: View {
         }
         .ledgerBottomBar()
         .task(id: LoadKey(filter: filter, revision: model.revision)) { await load() }
+        .onChange(of: filter) { pages = 1 }
         .sheet(item: $categorizing) { row in
             CategoryDecisionSheet(rows: [row], suggestion: row.category?.id)
         }
@@ -74,7 +87,7 @@ struct ActivityView: View {
         VStack(alignment: .leading, spacing: 0) {
             AmountText(money: summary.total.confirmed).type(.display)
             if !summary.total.awaiting.isZero {
-                Text("\(summary.total.awaiting.formatted()) awaiting")
+                Text("\(summary.total.awaiting.formatted()) not counted yet")
                     .monospacedDigit()
                     .foregroundStyle(Color.secondaryInk)
             }
@@ -95,7 +108,7 @@ struct ActivityView: View {
                 }
             } else {
                 ContentUnavailableView {
-                    CatNote("No entries yet", .receipt).type(.body)
+                    CatNote("No payments yet", .receipt).type(.body)
                 }
             }
         }
@@ -118,14 +131,47 @@ struct ActivityView: View {
         }
         guard !Task.isCancelled, let store = model.store else { return }
         do {
-            let loaded = try await store.activity(matching: filter, calendar: model.calendar)
+            let loaded = try await read(from: store)
             guard !Task.isCancelled else { return }
-            // The first rows just stand there; later ones fade over.
-            withAnimation(summary == nil ? nil : Motion.fade) { summary = loaded }
+            // Rows the user just changed fade over. Another filter is another list.
+            let isSameList = shown == filter
+            shown = filter
+            withAnimation(isSameList && summary != nil ? Motion.fade : nil) { summary = loaded }
         } catch is CancellationError {
             return
         } catch {
             model.problem = "Activity couldn’t be loaded. Unlock your iPhone and try again."
+        }
+    }
+
+    /// As many stretches as were on screen, so that a change moves nothing.
+    private func read(from store: LedgerStore) async throws -> ActivitySummary {
+        var all = try await store.activityPage(matching: filter, calendar: model.calendar)
+        for _ in 1..<max(pages, 1) {
+            guard let end = all.continuesBefore else { break }
+            let next = try await store.activityPage(matching: filter, before: end, calendar: model.calendar)
+            all.days += next.days
+            all.continuesBefore = next.continuesBefore
+        }
+        return all
+    }
+
+    private func loadMore() {
+        guard !isLoadingMore, let end = summary?.continuesBefore, let store = model.store else { return }
+        isLoadingMore = true
+        let filter = filter, revision = model.revision
+        Task {
+            defer { isLoadingMore = false }
+            do {
+                let next = try await store.activityPage(matching: filter, before: end, calendar: model.calendar)
+                // Something changed meanwhile, and all of it is being read again.
+                guard self.filter == filter, model.revision == revision, summary?.continuesBefore == end else { return }
+                pages += 1
+                summary?.days += next.days
+                summary?.continuesBefore = next.continuesBefore
+            } catch {
+                model.report(error)
+            }
         }
     }
 

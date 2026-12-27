@@ -14,6 +14,7 @@ struct LimitEditor: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 }
         }
+        .lockedByMoney()
         .presentsProblems()
         .presentationDetents([.medium, .large])
     }
@@ -86,7 +87,7 @@ private struct LimitForm: View {
                     .accessibilityIdentifier("limit-spent")
                 GapNotes(gaps: today.gaps, period: today.week)
                 if !loaded.spent.awaiting.isZero {
-                    link(.awaiting(week)) { FigureRow(name: "Awaiting", figure: loaded.spent.awaiting.formatted()) }
+                    link(.awaiting(week)) { FigureRow(name: "Not counted yet", figure: loaded.spent.awaiting.formatted()) }
                 }
                 if category == nil, !loaded.undecided.isZero {
                     link(.awaiting(LedgerFilter(interval: today.week, isDecided: false), title: "Spending or transfer?")) {
@@ -121,10 +122,10 @@ private struct LimitForm: View {
         .task(id: model.revision) { await load() }
     }
 
-    /// Leaving out what awaits would make the average look smaller than it may be.
+    /// Leaving out what isn’t counted yet would make the average look smaller than it may be.
     private func figure(_ average: SpendingTotal) -> String {
         guard !average.awaiting.isZero else { return average.confirmed.formatted() }
-        return "\(average.confirmed.formatted()), \(average.awaiting.formatted()) awaiting"
+        return "\(average.confirmed.formatted()), \(average.awaiting.formatted()) not counted yet"
     }
 
     private func link(_ evidence: Evidence, @ViewBuilder label: () -> some View) -> some View {

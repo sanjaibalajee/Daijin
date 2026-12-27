@@ -45,7 +45,7 @@ final class WalletFlowTests: XCTestCase {
         capture("wallet-draft")
         tap(amount)
         amount.typeText("180")
-        tap(app.buttons["complete-draft"])
+        app.answerAndLeaveReview(app.buttons["complete-draft"])
         XCTAssertTrue(app.staticTexts["Blue Tokai"].waitForNonExistence(timeout: 90))
 
         app.openActivity()
@@ -110,8 +110,7 @@ final class WalletFlowTests: XCTestCase {
 
     private func openApplePay() {
         app.launch()
-        tap(app.buttons["start-personal"])
-        tap(app.buttons["start-open"])
+        app.startOwn()
         tap(app.buttons["settings"])
         app.openSetting("sources")
         tap(app.buttons["apple-pay"])

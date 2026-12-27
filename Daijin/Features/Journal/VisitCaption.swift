@@ -13,7 +13,7 @@ struct VisitCaption: View {
         VStack(alignment: .leading, spacing: 2) {
             NameThenTime {
                 Text(row.placeName).fontWeight(.semibold).foregroundStyle(.primary)
-                Text(app.photoTime(row.visit.startedAt)).type(.sub)
+                Text(app.visitTime(row.visit)).type(.sub)
             }
             detail.type(.sub).monospacedDigit()
         }
@@ -26,9 +26,9 @@ struct VisitCaption: View {
     @ViewBuilder
     private var detail: some View {
         let words = [row.visit.note, row.place?.neighbourhood ?? ""].filter { !$0.isEmpty }.joined(separator: typeSize.factSeparator)
-        if let payment {
+        if let paid = shownPayment {
             let check = Text(Image(systemName: "checkmark")).font(TextRole.stamp.font)
-            let paid = payment.besideAPhoto.map { Text("\(check)\u{00A0}\($0)") } ?? check
+            let paid = (app.showsAmountsOutsideMoney ? paid.besideAPhoto : nil).map { Text("\(check)\u{00A0}\($0)") } ?? check
             let separator = words.isEmpty ? "" : typeSize.factSeparator
             if typeSize.isAccessibilitySize {
                 Text("\(words)\(separator)\(paid)")
@@ -45,9 +45,13 @@ struct VisitCaption: View {
         }
     }
 
+    /// Without Money nothing says that there are payments. What it was is only for
+    /// a user who asked for amounts beside visits.
+    private var shownPayment: VisitPayment? { app.isMoneyOn ? payment : nil }
+
     /// The same for VoiceOver, where the check is a word and the amount still comes last.
     private var spoken: String {
-        [row.placeName, app.photoTime(row.visit.startedAt), row.visit.note, row.place?.neighbourhood, payment?.spoken]
+        [row.placeName, app.visitTime(row.visit), row.visit.note, row.place?.neighbourhood, app.showsAmountsOutsideMoney ? shownPayment?.spoken : shownPayment.map { _ in "paid" }]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
@@ -59,6 +63,7 @@ struct VisitCell: View {
     var payment: VisitPayment?
     var namespace: Namespace.ID
     var openPhoto: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if let moment = row.visit.moment {
@@ -83,8 +88,8 @@ struct VisitCell: View {
             }
         } else {
             NavigationLink(value: JournalRoute.visit(row.id)) {
-                HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
-                    IconSlot(row.place?.category.symbol ?? "mappin").foregroundStyle(Color.secondaryInk)
+                HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: Space.medium) {
+                    IconSlot(row.place?.category.symbol ?? "mappin", tint: row.place?.category.tint ?? .stone)
                     VisitCaption(row: row, payment: payment)
                 }
                 .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
@@ -100,14 +105,15 @@ struct VisitCell: View {
 /// A payment for eating out that has no place yet. Quiet, and one tap from a place.
 struct UnplacedRow: View {
     var item: WaitingPayment
+    @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let line = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
-        HStack(alignment: .firstTextBaseline, spacing: Space.medium) {
-            IconSlot("mappin.and.ellipse")
+        HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: Space.medium) {
+            IconSlot("mappin.and.ellipse", tint: .honey)
             line {
                 Text(item.payment.merchantName)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
@@ -128,6 +134,6 @@ struct UnplacedRow: View {
 
     /// "20 Dec · ₹425"
     private var detail: String {
-        [item.payment.occurredAt.formatted(.dateTime.day().month(.abbreviated)), item.spent.besideAPhoto].compactMap { $0 }.joined(separator: " · ")
+        [item.payment.occurredAt.formatted(.dateTime.day().month(.abbreviated)), app.showsAmountsOutsideMoney ? item.spent.besideAPhoto : nil].compactMap(\.self).joined(separator: " · ")
     }
 }

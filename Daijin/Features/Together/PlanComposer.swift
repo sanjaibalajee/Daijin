@@ -80,7 +80,7 @@ private struct PlanComposer: View {
         .toolbar(removing: .title)
         .hasClose { dismiss() }
         .bottomAction {
-            WideButton(asking) { save() }
+            WideButton(asking, isBusy: isSending) { save() }
                 .disabled(!canAsk)
                 .accessibilityIdentifier("plan-ask")
         }
@@ -282,7 +282,7 @@ private struct PlanComposer: View {
 
     private func findIdeas() async {
         guard !friends.isEmpty else { return ideas = [] }
-        let found = await app.social.planIdeas(for: friends, in: options.first?.spot.city)
+        let found = await app.social.planIdeas(for: friends.filter { id in everyone.contains { $0.id == id } }, in: options.first?.spot.city)
         guard !Task.isCancelled else { return }
         ideas = found
         // From a friend's page there is no place yet: the best one stands there.
@@ -295,15 +295,15 @@ private struct PlanComposer: View {
     private var draft: PlanDraft? { startsAt.map { PlanDraft(id: id, startsAt: $0, options: options, people: friends) } }
 
     private var canAsk: Bool {
-        guard let draft, !isSending, draft.isComplete(now: app.social.clock) else { return false }
+        guard let draft, draft.isComplete(now: app.social.clock) else { return false }
         return draft != before
     }
 
     private func save() {
-        guard let draft, canAsk else { return }
+        guard let draft, canAsk, !isSending else { return }
         isSending = true
         Task {
-            let isMade = await app.social.save(draft)
+            let isMade = await app.social.save(draft).isKept
             isSending = false
             guard isMade else { return }
             asks += 1

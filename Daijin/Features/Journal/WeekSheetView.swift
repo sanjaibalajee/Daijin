@@ -82,7 +82,7 @@ struct WeekSheetView: View {
                 MomentPhoto(moment: item.moment, place: item.placeName, radius: Radius.thumbnail)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(item.placeName).font(TextRole.sub.font).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                    Text(item.startedAt.formatted(.dateTime.weekday(.wide))).type(.sub).lineLimit(1)
+                    Text(item.shownStart.formatted(.dateTime.weekday(.wide))).type(.sub).lineLimit(1)
                 }
             }
             .multilineTextAlignment(.leading)
@@ -91,7 +91,7 @@ struct WeekSheetView: View {
         .buttonStyle(.plain)
         .photoSource(item.id, in: photos)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Photo, \(item.placeName), \(item.startedAt.formatted(.dateTime.weekday(.wide)))")
+        .accessibilityLabel("Photo, \(item.placeName), \(item.shownStart.formatted(.dateTime.weekday(.wide)))")
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens the photo")
         .accessibilityIdentifier("week-photo")
@@ -103,9 +103,9 @@ extension WeekSheet {
     var days: String { (interval.start..<interval.end - 1).formatted(.interval.day().month(.wide)) }
 }
 
-extension WeekSheet.Item {
+extension SharePhoto {
     var placeName: String { place ?? "Place not known" }
-    var viewed: ViewedPhoto { ViewedPhoto(id: id, moment: moment, place: placeName, time: startedAt) }
+    var viewed: ViewedPhoto { ViewedPhoto(id: id, moment: moment, place: placeName, time: shownStart) }
 }
 
 #if DEBUG

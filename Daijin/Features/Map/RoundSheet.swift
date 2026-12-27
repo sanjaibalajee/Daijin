@@ -46,7 +46,7 @@ struct RoundSheet: View {
         switch stop {
         case .visit(let item): VisitStop(item: item)
         case .memory(let visit, let place, let ago): MemoryStop(visit: visit, place: place, ago: ago)
-        case .pick(let place): PickStop(place: place)
+        case .pick(let pick): PickStop(pick: pick) { await map.anotherToday() }
         }
     }
 }
@@ -161,26 +161,31 @@ private struct MemoryStop: View {
     }
 
     private func open(_ moment: Moment) {
-        let photo = ViewedPhoto(id: visit.id, moment: moment, place: place.name, time: visit.startedAt, note: visit.note, area: place.neighbourhood)
+        let photo = ViewedPhoto(id: visit.id, moment: moment, place: place.name, time: visit.shownStart, note: visit.note, area: place.neighbourhood)
         viewing = PhotoViewing(photos: [photo], first: visit.id)
     }
 }
 
 private struct PickStop: View {
-    var place: Place
+    var pick: DailyRound.Pick
+    var another: () async -> Void
     @Environment(AppModel.self) private var app
+    @State private var isAsking = false
     @State private var isSaved = false
     @State private var saves = 0
     /// The reminder was off when the page came up. Turned on here, its switch stays to be seen.
     @State private var offersReminder = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var place: Place { pick.place }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Space.medium) {
             HStack(alignment: .top, spacing: Space.medium) {
                 VStack(alignment: .leading, spacing: Space.half) {
-                    Text("Today’s pick").fontWeight(.semibold)
+                    Text("The cat’s pick").fontWeight(.semibold)
                     StopName(name: place.name, detail: [place.neighbourhood, place.category == .other ? nil : place.category.name])
+                    if let why = pick.words(from: position) { Text(why).accessibilityIdentifier("round-why") }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if !typeSize.isAccessibilitySize { PickCat(place: place).frame(width: 96) }
@@ -196,7 +201,7 @@ private struct PickStop: View {
                     }
                     .accessibilityValue(isSaved ? "Saved" : "Not saved")
                     .accessibilityIdentifier("round-save")
-                    Button { MapDirections.open(place.coordinate, name: place.name) } label: {
+                    DirectionsButton(coordinate: place.coordinate, name: place.name) {
                         Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond")
                             .frame(maxWidth: .infinity, minHeight: Row.target - 14)
                     }
@@ -205,6 +210,15 @@ private struct PickStop: View {
                 .fontWeight(.medium)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+                if pick.hasMore {
+                    Button("Another") { ask() }
+                        .buttonStyle(.quietCapsule(.leaf))
+                        .fontWeight(.medium)
+                        .disabled(isAsking)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityHint("The cat picks another place for today")
+                        .accessibilityIdentifier("round-another")
+                }
                 BothBeenHere(place: place, isVisited: false)
                 // Asked for here, where it is plain what it would say.
                 if offersReminder {
@@ -221,8 +235,34 @@ private struct PickStop: View {
         .task(id: app.journalRevision) { isSaved = (try? await app.journal?.savedPlaces().contains { $0.id == place.id }) ?? false }
     }
 
+    /// Where the user is, as far as iOS may say.
+    private var position: Coordinate? { app.locator.access == .allowed ? app.locator.lastKnown : nil }
+
+    private func ask() {
+        isAsking = true
+        Task {
+            await another()
+            isAsking = false
+        }
+    }
+
     private func save() async {
         if isSaved { await app.noLongerWantToGo(place.id) } else if await app.wantToGo(place) { saves += 1 }
+    }
+}
+
+extension DailyRound.Pick {
+    /// "Asha went · 1.2 km". The distance only while the place is around here.
+    func words(from position: Coordinate? = nil) -> String? {
+        let reason: String? = switch why {
+        case .friend(let name): "\(name) went"
+        case .saved: "You saved it"
+        case .known: "Well known in \(place.neighbourhood ?? place.city?.name ?? "town")"
+        case nil: nil
+        }
+        let metres = position.map { $0.distance(to: place.coordinate) }.flatMap { $0 < 50_000 ? $0 : nil }
+        let words = [reason, metres.map(PlacePicker.far)].compactMap(\.self)
+        return words.isEmpty ? nil : words.joined(separator: " · ")
     }
 }
 
@@ -250,7 +290,7 @@ struct RoundStrip: View {
             HStack(spacing: Space.small) {
                 mark
                 Text(title).fontWeight(.semibold)
-                    + Text(detail.map { (visits.count > 1 ? " " : " · ") + $0 } ?? "").foregroundStyle(Color.secondaryInk)
+                    + Text(detail.map { (visits.count > 1 ? " " : " · ") + $0 } ?? "").foregroundStyle(Color.onGlass)
             }
             .font(TextRole.sub.font)
             .lineLimit(1)
@@ -258,7 +298,7 @@ struct RoundStrip: View {
             .padding(.trailing, Space.medium)
             .frame(minHeight: Row.target)
             .contentShape(.capsule)
-            .floatingSurface(isInteractive: true)
+            .floatingSurface(isInteractive: true, tint: tint)
         }
         .buttonStyle(.plain)
         .accessibilityShowsLargeContentViewer { Text(spoken) }
@@ -273,11 +313,19 @@ struct RoundStrip: View {
     private var mark: some View {
         if !visits.isEmpty {
             PersonMarks(visits.map(\.author), side: 28)
-        } else if case .memory = stops.first {
-            Image(systemName: "clock.arrow.circlepath").frame(width: 28, height: 28)
+        } else if case .memory(let visit, let place, _) = stops.first, let moment = visit.moment {
+            // The photo it is about, small and upright.
+            MomentPhoto(moment: moment, place: place.name, radius: Radius.small).frame(width: 27, height: 36).accessibilityHidden(true)
         } else {
             Image(.Cat.sit).resizable().scaledToFit().frame(width: 28, height: 28)
         }
+    }
+
+    /// Whose light it is: friends', a memory's or the cat's.
+    private var tint: Tint {
+        if !visits.isEmpty { return .honey }
+        if case .memory = stops.first { return .rose }
+        return .leaf
     }
 
     private var title: String {
@@ -285,7 +333,7 @@ struct RoundStrip: View {
         if visits.count > 1 { return "\(visits.count) new" }
         return switch stops.first {
         case .memory(_, _, let ago): ago
-        default: "Today’s pick"
+        default: "The cat’s pick"
         }
     }
 
@@ -293,7 +341,8 @@ struct RoundStrip: View {
         if visits.count == 1 { return app.social.facts(SharedSpot(visits[0])).name }
         if visits.count > 1 { return "from friends" }
         return switch stops.first {
-        case .memory(_, let place, _), .pick(let place): place.name
+        case .memory(_, let place, _): place.name
+        case .pick(let pick): pick.place.name
         default: nil
         }
     }
