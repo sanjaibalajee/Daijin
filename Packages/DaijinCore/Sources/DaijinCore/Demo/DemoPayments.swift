@@ -103,6 +103,9 @@ extension DemoLedger {
             paid("biryani-1", -124, 14, 5, "Mount Road Biryani Mahal", 380, bank, .upi),
             paid("biryani-2", -8, 13, 50, "Mount Road Biryani Mahal", 320, bank, .upi),
             paid("burger-1", -100, 20, 15, "Indiranagar Burger Garage", 520, other, .applePay),
+            // The weekend in Pondicherry.
+            paid("pondy-1", -176, 21, 10, "Rue Suffren Crêperie", 860, card, .card),
+            paid("pondy-2", -175, 10, 25, "Rue Suffren Crêperie", 420, card, .card),
             paid("burger-2", -38, 13, 35, "Indiranagar Burger Garage", 480, other, .card),
         ]
     }()

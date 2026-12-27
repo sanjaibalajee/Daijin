@@ -95,6 +95,8 @@ while scrolling, tab changes, the map while a finger is on it, anything looping 
   Keep and Retake. If the place is unclear, three choices before Keep.
 - **Journal.** The month as a heading, visits as photos with their two lines, payments without a photo as plain rows.
   Search stands in the bar; the switch between feed and a three-column grid is in its menu. A photo opens full screen on black. The month's recap opens from the heading.
+- **Cities and trips.** Under the Journal's "…" and in the profile: cities as photos, trips as one spread each, home towns to
+  set. A trip has its days, a map of the way, a name and a cover, and a picture to share without a cost or a place's name.
 - **Money.** Home as it is, with Review as a row and Activity behind "Latest".
 - **Profile.** From the map: the name friends know (once signed in), city, counts, then Settings as it is, plus "Amounts: only you".
 - **Round.** A low sheet over the map: photo, friend, place and time, the two reactions, "Next". The last stop is the pick, with

@@ -79,13 +79,16 @@ struct DemoJournalTests {
         let (journal, ledger) = try await demo()
         let visits = try await journal.visits()
         let links = try await ledger.visitLinks()
-        #expect(links.count == 24 && Set(links.map(\.entryID)).count == 24)
+        #expect(links.count == 26 && Set(links.map(\.entryID)).count == 26)
         let unpaid = Set(visits.map(\.id)).subtracting(links.map(\.visitID))
         let early = unpaid.filter { $0.rawValue.contains(".early-") }
-        #expect(early.count == 23 && unpaid.subtracting(early) == [DemoJournal.visitID("poonga-2")])
-        // They are all from before the first payment behind a visit, and each has its photo.
-        let paid = visits.filter { !unpaid.contains($0.id) }
+        #expect(early.count == 21 && unpaid.subtracting(early) == [DemoJournal.visitID("poonga-2")])
+        // They are all from before the everyday payments behind a visit, and each has its photo.
+        let paid = visits.filter { !unpaid.contains($0.id) && !$0.id.rawValue.contains(".early-") }
         #expect(visits.filter { early.contains($0.id) }.allSatisfy { $0.moment != nil && $0.startedAt < paid.last!.startedAt })
+        // The weekend in Pondicherry cost something.
+        let weekend = ["early-pondy-1", "early-pondy-2"].map(DemoJournal.visitID)
+        #expect(try await ledger.visitSpending(for: weekend).confirmed == .inr(paise: 1_280_00))
         #expect(try await journal.visit(DemoJournal.visitID("poonga-2"))?.moment != nil)
 
         for link in links {
@@ -96,7 +99,7 @@ struct DemoJournalTests {
             #expect((0...JournalKeeper.joinWindow).contains(entry.occurredAt.timeIntervalSince(visit.startedAt)), "\(link.visitID)")
         }
         let spent = try await ledger.visitSpending(for: visits.map(\.id))
-        #expect(spent.confirmed.minorUnits + spent.awaiting.minorUnits == 8_575_00)
+        #expect(spent.confirmed.minorUnits + spent.awaiting.minorUnits == 9_855_00)
 
         // This week on the map: a chai and a cappuccino.
         let week = try await journal.weekSummary(containing: try await ledger.currentDate(), calendar: Fixture.calendar)
@@ -115,7 +118,7 @@ struct DemoJournalTests {
 
         try await DemoJournal.seedIfEmpty(journal, ledger: ledger, calendar: Fixture.calendar)
         #expect(try await journal.contents() == contents)
-        #expect(try await ledger.visitLinks().count == 24)
+        #expect(try await ledger.visitLinks().count == 26)
 
         let entries = try await ledger.entryCount()
         #expect(try await JournalKeeper.run(journal: journal, ledger: ledger, now: try await ledger.currentDate()).isEmpty)
@@ -134,7 +137,7 @@ struct DemoJournalTests {
         #expect(try await ledgers.demo.visitLinks().isEmpty)
         try await journals.loadDemo(alongside: ledgers.demo, now: Fixture.now, calendar: Fixture.calendar)
         #expect(try await journals.demo.contents() == contents)
-        #expect(try await ledgers.demo.visitLinks().count == 24)
+        #expect(try await ledgers.demo.visitLinks().count == 26)
         #expect(try await ledgers.demo.visitSpending(for: contents.visits.map(\.id)) == spent)
         // Nothing of it reaches the personal files.
         #expect(try await journals.personal.contents().isEmpty)
@@ -159,7 +162,7 @@ struct DemoJournalTests {
             Dictionary(uniqueKeysWithValues: try await ledger.visitLinks().map { ($0.visitID, $0.entryID) })
         }
         let whole = try await ties()
-        #expect(whole.count == 24)
+        #expect(whole.count == 26)
 
         // Stopped part of the way through: most visits tied, three not.
         for visitID in whole.keys.sorted(by: { $0.rawValue < $1.rawValue }).prefix(3) { try await ledger.unlinkVisit(visitID) }

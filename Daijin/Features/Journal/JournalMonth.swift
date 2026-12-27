@@ -22,6 +22,8 @@ struct JournalMonth: Equatable {
     var offeredYear: DateInterval?
     /// The week's photos on one sheet, on its last evening and the day after.
     var week: WeekSheet?
+    /// Trips with a day in this month, newest first, and one that has just ended.
+    var trips: [TripLine] = []
     /// The journal has no visit at all.
     var isJournalEmpty = true
 
@@ -39,7 +41,9 @@ struct JournalMonth: Equatable {
 
     /// Two files, two questions: the journal names the visits, the ledger says
     /// what they cost and which payments still look for a place.
-    static func load(_ period: SpendingPeriod, journal: JournalStore, ledger: LedgerStore, now: Date, calendar: Calendar) async throws -> JournalMonth {
+    static func load(
+        _ period: SpendingPeriod, journal: JournalStore, ledger: LedgerStore, travels: Travels, now: Date, calendar: Calendar
+    ) async throws -> JournalMonth {
         var month = JournalMonth(period: period)
         month.rows = try await journal.journal(in: period.interval, calendar: calendar).flatMap(\.rows)
         month.payments = try await ledger.visitPayments(for: month.rows.map(\.id))
@@ -51,6 +55,7 @@ struct JournalMonth: Equatable {
         month.offeredYear = YearRecap.offered(on: now, calendar: calendar).flatMap { hasVisits($0) ? $0 : nil }
         if let week = WeekSheet.offered(on: now, calendar: calendar) { month.week = try await journal.weekSheet(in: week) }
         month.isJournalEmpty = oldest == nil
+        month.trips = try await TripLine.lines(in: period, travels: travels, journal: journal, now: now, calendar: calendar)
         // Oldest first.
         let unlinked = try await ledger.unlinkedEatingOutPayments()
         month.hasEarlier = [oldest, unlinked.first?.occurredAt].contains { $0.map { $0 < period.interval.start } ?? false }
@@ -58,6 +63,35 @@ struct JournalMonth: Equatable {
         let waiting = unlinked.filter { period.contains($0.occurredAt) }
         month.unplaced = try await ledger.waiting(waiting.reversed())
         return month
+    }
+}
+
+/// A trip as one line of the month: "Goa, 4 days", "Goa, day 3" while away, and
+/// "Goa, 4 days, 12 photos" once back, until it was looked at.
+struct TripLine: Identifiable, Equatable {
+    var id: Trip.ID
+    var words: String
+
+    static func lines(in period: SpendingPeriod, travels: Travels, journal: JournalStore, now: Date, calendar: Calendar) async throws -> [TripLine] {
+        var trips = travels.trips(during: period.interval)
+        // Home again: it is offered in the month on screen now, even if it ended in the last one.
+        let back = period.contains(now) ? travels.justBack(on: now) : nil
+        if let back, !trips.contains(where: { $0.id == back.id }) { trips.insert(back, at: 0) }
+        guard !trips.isEmpty else { return [] }
+        return try await journal.stories(of: trips).compactMap { story in
+            let trip = story.trip, isBack = trip.id == back?.id && !story.look.isSeen
+            // From last month, and looked at already.
+            if !isBack, !trip.stops.contains(where: { period.contains($0.at) }) { return nil }
+            var words = [story.name]
+            if period.contains(now), !trip.isOver(on: now) {
+                let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: trip.start), to: calendar.startOfDay(for: now)).day ?? 0
+                words.append("day \(days + 1)")
+            } else {
+                words.append(TravelWords.days(trip.dayCount))
+                if isBack, !story.photos.isEmpty { words.append(TravelWords.photos(story.photos.count)) }
+            }
+            return TripLine(id: trip.id, words: words.joined(separator: ", "))
+        }
     }
 }
 
@@ -102,7 +136,8 @@ enum JournalLayout: String {
 /// `-journalSearch "filter coffee"` (typed already, with `search`), `-recapPage 3`, `-recapCompanion Asha`
 /// (a friend for the year's recap), `-profilePage stamps|saved|areas|with`,
 /// `-profilePerson Amma` (with `with`, opens that one),
-/// `-profileArea Mylapore` (with `areas`, opens that one), `-journalEnd 1` (the Journal and a visit's page start at their end).
+/// `-profileArea Mylapore` (with `areas`, opens that one), `-journalEnd 1` (the Journal, a visit's page and a trip start at their end).
+/// The pages of cities and trips are in `TravelDebug`.
 enum JournalDebug {
     /// They apply to the first Journal of a launch only.
     static var isSpent = false

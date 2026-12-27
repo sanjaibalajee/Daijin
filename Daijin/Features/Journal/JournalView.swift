@@ -8,6 +8,9 @@ enum JournalRoute: Hashable {
     case lost
     /// With these words typed already, or none.
     case search(String)
+    /// Everywhere the user has been.
+    case cities
+    case trip(Trip.ID)
 }
 
 /// A month of visits, newest first, as a feed of photos or a grid of them.
@@ -94,6 +97,8 @@ struct JournalView: View {
                 case .visit(let id): VisitPage(visitID: id)
                 case .lost: LostPhotosView()
                 case .search(let words): JournalSearchView(words) { path.append(.visit($0)) }
+                case .cities: CitiesView()
+                case .trip(let id): TripView(id: id)
                 }
             }
             .task(id: LoadKey(journal: model.journalRevision, ledger: model.revision, period: period)) { await load() }
@@ -107,6 +112,11 @@ struct JournalView: View {
             guard let asked else { return }
             model.searchToShow = nil
             path = [.search(asked)]
+        }
+        .onChange(of: model.tripToShow, initial: true) { _, asked in
+            guard let asked else { return }
+            model.tripToShow = nil
+            path = [.trip(asked)]
         }
         .photoViewer($viewing, in: photos)
         .recap($recap)
@@ -165,6 +175,11 @@ struct JournalView: View {
                 .buttonStyle(PressableStyle())
                 .accessibilityHint("Opens the month’s recap")
                 .accessibilityIdentifier("journal-recap")
+            }
+            ForEach(month.trips) { trip in
+                line(trip.words) { path.append(.trip(trip.id)) }
+                    .accessibilityHint("Opens the trip")
+                    .accessibilityIdentifier("journal-trip")
             }
             if month.period.contains(model.now) {
                 if let sheet = month.week {
@@ -232,7 +247,7 @@ struct JournalView: View {
             }
         }
         // One button for the rest: how the month is laid out, and looking back.
-        if let month, month.hasYear || !month.photoRows.isEmpty {
+        if let month, !month.isJournalEmpty {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     // Without a photo there is no grid to switch to.
@@ -243,6 +258,8 @@ struct JournalView: View {
                         }
                         .accessibilityIdentifier("journal-layout")
                     }
+                    Button("Cities and trips", systemImage: "suitcase") { path.append(.cities) }
+                        .accessibilityIdentifier("journal-cities")
                     if month.hasYear {
                         Section {
                             if !month.rows.isEmpty { Button("\(month.period.title) recap") { openRecap() } }
@@ -354,7 +371,9 @@ struct JournalView: View {
         }
         #endif
         do {
-            let loaded = try await JournalMonth.load(period, journal: journal, ledger: ledger, now: model.now, calendar: model.calendar)
+            let loaded = try await JournalMonth.load(
+                period, journal: journal, ledger: ledger, travels: try await model.travels(), now: model.now, calendar: model.calendar
+            )
             guard !Task.isCancelled, journal.kind == model.ledger else { return }
             // In the month on screen a deleted visit goes and a placed payment
             // moves up. Another month comes in as a whole.

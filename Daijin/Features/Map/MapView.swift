@@ -58,7 +58,7 @@ private struct MapScreen: View {
             case .place: PlaceSheet(map: map)
             case .round: RoundSheet(map: map)
             case .search:
-                PlacePicker(title: "Search", purpose: .look, city: map.city, known: map.known, onCatPick: { map.letTheCatPick() }) { map.show($0) }
+                PlacePicker(title: "Search", purpose: .look, city: map.city, town: map.town, known: map.known, onCatPick: { map.letTheCatPick() }) { map.show($0) }
                     .grows(from: .search)
             case .profile: ProfileView(city: map.city).grows(from: .profile)
             }
@@ -79,6 +79,7 @@ private struct MapScreen: View {
         .onChange(of: app.tab) { _, tab in if tab != .map, map.sheet == .place || map.sheet == .round { map.close() } }
         .onChange(of: app.wantsRound) { startAskedRound() }
         .onChange(of: app.placeToShow) { showAsked() }
+        .onChange(of: app.townToShow) { showAsked() }
         .onChange(of: app.wantsCatPick) {
             guard app.wantsCatPick else { return }
             app.wantsCatPick = false
@@ -138,10 +139,15 @@ private struct MapScreen: View {
             app.placeToShow = nil
             Task { await map.show(id) }
         }
+        if map.hasOpened, let town = app.townToShow {
+            app.townToShow = nil
+            map.choose(town)
+        }
         #if DEBUG
         guard !MapDebug.isSpent else { return }
         MapDebug.isSpent = true
         if let name = UserDefaults.standard.string(forKey: "mapPlace") { map.show(named: name) }
+        if let name = TravelDebug.mapTown, let town = map.towns.first(where: { $0.name == name }) { map.choose(town) }
         if MapDebug.asksTheCat {
             Task {
                 try? await Task.sleep(for: .seconds(2))

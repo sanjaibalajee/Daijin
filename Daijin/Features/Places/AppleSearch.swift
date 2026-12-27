@@ -2,7 +2,7 @@ import DaijinCore
 import MapKit
 import Observation
 
-/// Apple's suggestions while typing, limited to one city and to places that
+/// Apple's suggestions while typing, limited to one city or town and to places that
 /// serve food or drink. Nothing it returns is stored.
 ///
 /// It is handed what the user types and nothing else. A shop's name as a bank
@@ -29,24 +29,24 @@ final class AppleSearch: NSObject, MKLocalSearchCompleterDelegate {
 
     private static let food = MKPointOfInterestFilter(including: [.cafe, .restaurant, .bakery, .brewery, .winery, .nightlife, .foodMarket])
 
-    func suggest(_ text: String, in city: City) {
+    func suggest(_ text: String, in region: MKCoordinateRegion) {
         guard text.count >= 2 else {
             completer.cancel()
             suggestions = []
             isAsking = false
             return
         }
-        completer.region = city.searchRegion
+        completer.region = region
         if #available(iOS 18, *) { completer.regionPriority = .required }
         isAsking = true
         completer.queryFragment = text
     }
 
     /// What a suggestion is and where. The name is the one the user picked.
-    func place(for suggestion: Suggestion, in city: City) async -> PlaceDraft? {
+    func place(for suggestion: Suggestion, in region: MKCoordinateRegion) async -> PlaceDraft? {
         guard let completion = completions[suggestion.id] else { return nil }
         let request = MKLocalSearch.Request(completion: completion)
-        request.region = city.searchRegion
+        request.region = region
         request.resultTypes = .pointOfInterest
         request.pointOfInterestFilter = Self.food
         guard let item = try? await MKLocalSearch(request: request).start().mapItems.first else { return nil }

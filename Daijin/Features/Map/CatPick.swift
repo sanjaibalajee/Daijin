@@ -51,7 +51,7 @@ extension MapModel {
         do {
             let all = try await journal.wantedPlaces()
             // In this city. With nothing left to go to here, in the other.
-            let local = all.filter { $0.place.city == city }, wanted = local.isEmpty ? all : local
+            let local = all.filter { isHere($0.place) }, wanted = local.isEmpty ? all : local
             let visits = try await journal.visits(), places = try await journal.places()
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             guard let id = catPicks.next(from: wanted.map(\.id)), let chosen = wanted.first(where: { $0.id == id }) else { return }
