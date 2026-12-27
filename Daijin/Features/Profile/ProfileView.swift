@@ -28,6 +28,8 @@ struct ProfileView: View {
         var saved = 0
         /// Areas of the city the user has been to.
         var areas = 0
+        /// Towns they have been to, home among them.
+        var towns = 0
     }
 
     var body: some View {
@@ -60,6 +62,13 @@ struct ProfileView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("profile-areas")
+                NavigationLink {
+                    CitiesView { dismiss() }
+                } label: {
+                    FigureRow(name: "Cities", figure: counts.map { "\($0.towns)" } ?? "", icon: "suitcase")
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("profile-cities")
                 NavigationLink {
                     stamps
                 } label: {
@@ -137,6 +146,7 @@ struct ProfileView: View {
                     }
                 case "with":
                     if let person = debugPerson { CompanionView(id: person) { dismiss() } } else { CompanionsView { dismiss() } }
+                case _ where TravelDebug.pages.contains(page): TravelDebugPage(page: page) { dismiss() }
                 default: saved
                 }
             }
@@ -236,6 +246,7 @@ struct ProfileView: View {
             await app.loadCatalogue()
             let home = last?.place.city ?? city
             let areas = try await journal.neighbourhoods(of: home, catalogue: app.catalogue)
+            let towns = try await app.travels().towns.count
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             counts = Counts(
                 city: home,
@@ -244,7 +255,8 @@ struct ProfileView: View {
                 stamps: stamps,
                 company: company,
                 saved: pins.count { $0.isSaved },
-                areas: areas.count { $0.name != nil && $0.visitedCount > 0 }
+                areas: areas.count { $0.name != nil && $0.visitedCount > 0 },
+                towns: towns
             )
         } catch {
             // The header then says nothing about counts, and Settings still works.

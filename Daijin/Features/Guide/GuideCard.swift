@@ -152,7 +152,8 @@ struct GuideMap: Sendable {
         $0.displayScale = 3
     }
 
-    nonisolated static func draw(_ places: [Coordinate], size: CGSize) async throws -> GuideMap {
+    /// - Parameter gap: How far apart the dots are kept, so that their numbers can be read. 0 leaves them where they are.
+    nonisolated static func draw(_ places: [Coordinate], size: CGSize, gap: CGFloat = dot + 3) async throws -> GuideMap {
         let spots = places.map { MKMapPoint(CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)) }
         let room = CGRect(
             x: inset, y: inset, width: size.width - 2 * inset, height: size.height - 2 * inset - credit
@@ -166,7 +167,7 @@ struct GuideMap: Sendable {
         options.traitCollection = await light
         let snapshot = try await MKMapSnapshotter(options: options).start()
         let dots = spots.map { snapshot.point(for: $0.coordinate) }
-        return GuideMap(image: snapshot.image, dots: DotSpread.apart(dots, by: dot + 3, in: room))
+        return GuideMap(image: snapshot.image, dots: gap > 0 ? DotSpread.apart(dots, by: gap, in: room) : dots)
     }
 
     /// The part of the world whose places all lie in `room`, a part of the picture.

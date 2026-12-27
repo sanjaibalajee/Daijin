@@ -66,6 +66,10 @@ final class AppModel {
     var visitToShow: Visit.ID?
     /// Something to look for in the Journal, asked of Siri. The Journal takes it and clears it.
     var searchToShow: String?
+    /// A trip the year's recap leads to. The Journal takes it and clears it.
+    var tripToShow: Trip.ID?
+    /// A town another screen wants the map to stand over. The map takes it and clears it.
+    var townToShow: Town?
     /// The place of a visit added just now. Its pin lands on the map, once.
     private(set) var arrival: Arrival?
 
