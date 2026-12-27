@@ -12,7 +12,7 @@ export interface ReportRow {
   id: string
   /** Null once the reporter's account is gone. */
   reporter: string | null
-  target_type: 'visit' | 'profile'
+  target_type: 'visit' | 'profile' | 'note' | 'reply'
   target_id: string
   reason: string
   created_at: string
@@ -34,6 +34,26 @@ export interface ReportBackend {
 export type NotifyOutcome = 'sent' | 'held' | 'already_sent' | 'not_a_report' | 'not_found'
 
 const DAY_MS = 24 * 60 * 60 * 1000
+
+// Where the owner looks, and what they can do there.
+const NEXT: Record<ReportRow['target_type'], string[]> = {
+  visit: [
+    'Look at it in the Supabase dashboard (table "reports"). To put a hidden visit back,',
+    'set visits.hidden_at to null and the reports\' status to "dismissed".',
+  ],
+  profile: [
+    'Look at it in the Supabase dashboard (tables "reports" and "profiles"). To suspend someone:',
+    'select private.suspend(\'<user id>\', \'<why>\');',
+  ],
+  note: [
+    'One person wrote it to one other, who no longer sees it. Look at it in the Supabase dashboard',
+    '(tables "reports" and "left_notes"). To suspend the writer: select private.suspend(\'<user id>\', \'<why>\');',
+  ],
+  reply: [
+    'One person wrote it to one other, who no longer sees it. Look at it in the Supabase dashboard',
+    '(tables "reports" and "replies"). To suspend the writer: select private.suspend(\'<user id>\', \'<why>\');',
+  ],
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -85,8 +105,7 @@ export async function notifyReport(
     'Reason given:',
     report.reason,
     '',
-    'Look at it in the Supabase dashboard (table "reports"). To put a hidden visit back,',
-    'set visits.hidden_at to null and the reports\' status to "dismissed".',
+    ...NEXT[report.target_type],
   ].join('\n')
 
   await send(`Daijin report: ${report.target_type}${hidden ? ' (hidden)' : ''}`, text)

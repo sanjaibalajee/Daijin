@@ -345,6 +345,19 @@ test('report-notify mails the report as the database has it, then marks it', asy
   assert.ok(!mails[0].text.includes('FORGED TEXT'))
 })
 
+test('report-notify says where to find a private line, and never calls it hidden from everyone', async () => {
+  for (const [kind, table] of [['note', 'left_notes'], ['reply', 'replies']]) {
+    const { backend } = fakeReports({ target_type: kind })
+    const mails = []
+    assert.equal(await notifyReport(insertEvent, backend, async (subject, text) => void mails.push({ subject, text })), 'sent')
+    assert.equal(mails[0].subject, `Daijin report: ${kind}`)
+    assert.match(mails[0].text, /Hidden: {4}no/)
+    assert.ok(mails[0].text.includes(`"${table}"`))
+    assert.ok(mails[0].text.includes('private.suspend('))
+    assert.ok(!mails[0].text.includes('visits.hidden_at'))
+  }
+})
+
 test('report-notify mails once a day for each reporter and holds the rest', async () => {
   const noon = () => new Date('2026-12-25T12:00:00Z')
   const never = async () => assert.fail('must not mail')
