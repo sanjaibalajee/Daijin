@@ -62,7 +62,7 @@ struct PersonView: View {
         var answers: Int
     }
 
-    private static let space = "person"
+    private nonisolated static let space = "person"
 
     var body: some View {
         ScrollView {
@@ -124,7 +124,7 @@ struct PersonView: View {
     /// Everything but the name is for friends.
     private var opens: Bool { isMe || app.social.tie(with: profile.id) == .friend }
     /// Before anything is read the map's room is kept. With nothing to put on it there is none.
-    private var hasMap: Bool { opens && content?.dots.isEmpty != true }
+    private var hasMap: Bool { opens && (content.map { !$0.dots.isEmpty } ?? (loaded == nil)) }
     /// With oneself there is nothing to do together.
     private var sides: [PersonSide] { isMe ? [.journal, .cities] : PersonSide.allCases }
 

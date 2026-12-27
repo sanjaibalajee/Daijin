@@ -285,7 +285,7 @@ struct PersonMapView: View {
             PersonDotMark(isKnown: isKnown, placeCount: town.page.placeCount).frame(width: Row.target, height: Row.target).contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel([town.name, Counted.places(town.page.placeCount), isKnown ? "you have been too" : nil].compactMap(\.self).joined(separator: ", "))
+        .accessibilityLabel(([town.name, Counted.places(town.page.placeCount), isKnown ? "you have been too" : nil] as [String?]).compactMap(\.self).joined(separator: ", "))
         .accessibilityHint("Goes there")
         .accessibilityIdentifier("person-map-town")
     }
@@ -306,7 +306,7 @@ struct PersonMapView: View {
         }
         .buttonStyle(.plain)
         .motion(Motion.quick, value: isChosen)
-        .accessibilityLabel([place.facts.name, Counted.visits(place.place.visitCount), place.isKnown ? "you have been too" : nil].compactMap(\.self).joined(separator: ", "))
+        .accessibilityLabel(([place.facts.name, Counted.visits(place.place.visitCount), place.isKnown ? "you have been too" : nil] as [String?]).compactMap(\.self).joined(separator: ", "))
         .accessibilityAddTraits(isChosen ? .isSelected : [])
         .accessibilityIdentifier("person-map-pin")
     }

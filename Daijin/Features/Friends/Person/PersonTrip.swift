@@ -128,7 +128,7 @@ struct PersonTripPage: View {
     }
 
     private var lines: [Line] {
-        trip.days.flatMap { day in [.day(day.id, day.title)] + PersonPart.rows(of: day.visits).map(Line.part) }
+        trip.days.flatMap { day -> [Line] in [.day(day.id, day.title)] + PersonPart.rows(of: day.visits).map(Line.part) }
     }
 
     @ViewBuilder

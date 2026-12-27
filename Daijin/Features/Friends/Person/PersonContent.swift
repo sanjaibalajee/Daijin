@@ -76,7 +76,7 @@ struct PersonDot: Identifiable {
 }
 
 /// What stands in the Journal, one after the other. The rhythm is one large photo, then two pairs.
-enum PersonRow: Identifiable {
+enum PersonPart: Identifiable {
     case month(Date, String)
     case large(PersonVisit)
     case pair(PersonVisit, PersonVisit)
@@ -102,8 +102,8 @@ enum PersonRow: Identifiable {
     }
 
     /// The visits of some days, newest first, laid out.
-    static func rows(of visits: [PersonVisit]) -> [PersonRow] {
-        var rows: [PersonRow] = [], index = 0, beat = 0
+    static func rows(of visits: [PersonVisit]) -> [PersonPart] {
+        var rows: [PersonPart] = [], index = 0, beat = 0
         while index < visits.count {
             let visit = visits[index]
             guard visit.photo != nil else {
@@ -148,7 +148,7 @@ struct PersonTogether {
 struct PersonContent {
     var page: FriendPage
     var isMe: Bool
-    var rows: [PersonRow]
+    var rows: [PersonPart]
     /// Every photo, newest first.
     var photos: [ViewedPhoto]
     /// The row of the Journal a photo is in, for the way back out of the viewer.
@@ -239,23 +239,23 @@ extension AppModel {
             let there = trips.filter { $0.trip.towns.contains { $0.id == town.id } }
             return PersonTown(
                 page: town,
-                facts: [
+                facts: ([
                     town.isHome ? "Home" : there.isEmpty ? nil : there.count == 1 ? "1 trip" : "\(there.count) trips", Counted.places(town.placeCount),
                     town.lastAt.formatted(.dateTime.month(.abbreviated).year()),
-                ].compactMap(\.self),
+                ] as [String?]).compactMap(\.self),
                 photos: town.stops.compactMap { visitByID[$0.id]?.photo },
                 places: places.filter { $0.town == town.id }.sorted { ($1.place.visitCount, $1.place.lastVisitAt) < ($0.place.visitCount, $0.place.lastVisitAt) },
                 trips: there
             )
         }
 
-        var rows: [PersonRow] = []
+        var rows: [PersonPart] = []
         for month in FriendJournal(visits: page.visits, trips: theirs.trips, calendar: calendar).months {
             let isThisYear = calendar.isDate(month.start, equalTo: now, toGranularity: .year)
             rows.append(.month(month.start, month.start.formatted(isThisYear ? .dateTime.month(.wide) : .dateTime.month(.wide).year())))
             for chapter in month.chapters {
                 switch chapter {
-                case .days(let items): rows += PersonRow.rows(of: items.compactMap { visitByID[$0.id.rawValue] })
+                case .days(let items): rows += PersonPart.rows(of: items.compactMap { visitByID[$0.id.rawValue] })
                 case .trip(let trip, _): if let trip = tripByID[trip.id] { rows.append(.trip(trip)) }
                 }
             }
@@ -286,10 +286,10 @@ extension AppModel {
                     visits.first { $0.photo != nil && TogetherPlace($0.item).isSame(as: spot) }?.photo.map { (spot.place.id, $0.moment) }
                 }, uniquingKeysWith: { first, _ in first }
             ),
-            summary: [
+            summary: ([
                 isMe ? nil : page.friendship.map { "Friends since \(since($0.acceptedAt ?? $0.createdAt))" },
                 towns.isEmpty ? nil : towns.count == 1 ? "1 town" : "\(towns.count) towns", places.isEmpty ? nil : Counted.places(places.count),
-            ].compactMap(\.self)
+            ] as [String?]).compactMap(\.self)
         )
     }
 
