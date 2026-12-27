@@ -193,10 +193,16 @@ struct RestoreView: View {
         do {
             let backup = try await Backup.check(file.url, password: password, progress: progress.step)
             let journal = try await model.openJournal().personal
-            // An empty ledger counts too: replacing must never be the quiet way.
-            let payments = try await model.personalStore?.entryCount() ?? 0
+            // Only where nothing at all would be lost is replacing the quiet way.
+            // A ledger that can't be read may hold anything.
+            var hasLedger = true
+            if let ledger = model.personalStore {
+                // Every ledger starts out with cash.
+                let entries = try await ledger.entryCount(), accounts = try await ledger.accounts(includingArchived: true)
+                hasLedger = entries > 0 || accounts.count > 1
+            }
             let visits = try await journal.visits(), saved = try await journal.savedPlaces()
-            hasOwn = !visits.isEmpty || !saved.isEmpty || payments > 0
+            hasOwn = !visits.isEmpty || !saved.isEmpty || hasLedger
             self.password = ""
             step = .contents(backup)
         } catch BackupError.wrongPassword {
