@@ -51,6 +51,8 @@ final class DailyRound {
     private struct Saved: Codable {
         var plan = PickPlan()
         var city: City?
+        /// Instead of a city, a town without a list of places.
+        var town: Town.ID?
         /// The day whose memory and pick were looked at.
         var doneOn: Date?
         /// Friends' visits up to this moment were waiting when that day's round
@@ -74,19 +76,26 @@ final class DailyRound {
         guard let app, let journal = app.journal, !app.catalogue.places.isEmpty else { return }
         // Without friends' places the week would lose the days they gave it.
         guard !(app.social.isOffered && app.social.phase == .opening) else { return }
+        await app.loadAtlas()
         let now = app.now, calendar = app.calendar
         do {
             let pins = try await journal.mapPins(), visits = try await journal.visits()
             let last = try await journal.lastVisit(asOf: now), closed = Set(try await journal.closedPlaces().map(\.id))
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
-            let city = last?.place.city ?? app.chosenCity ?? app.locator.lastKnown.flatMap { City.nearest(to: $0) } ?? .chennai
+            // A town that was picked has no starter places: there the cat picks from what was saved and what friends shared.
+            let town = last?.place.city == nil ? app.chosenTown : nil
+            var city: City?
+            if town == nil { city = last?.place.city ?? app.chosenCity ?? app.locator.lastKnown.flatMap { City.nearest(to: $0) } ?? City.chennai }
+            func isHome(_ spot: Coordinate) -> Bool {
+                if let town { app.atlas.town(at: spot)?.id == town.id } else { City.containing(spot) == city }
+            }
 
             // Where the user hasn't been, in the city they are at home in.
             var known: [Place.ID: Place] = [:]
             var candidates: [PickCandidate] = []
             let been = Set(pins.filter { $0.visitCount > 0 }.map(\.id))
             func add(_ place: Place, _ reason: PickCandidate.Reason) {
-                guard known[place.id] == nil, !closed.contains(place.id), City.containing(place.coordinate) == city else { return }
+                guard known[place.id] == nil, !closed.contains(place.id), isHome(place.coordinate) else { return }
                 known[place.id] = place
                 if !been.contains(place.id) { candidates.append(PickCandidate(place.id, reason)) }
             }
@@ -100,9 +109,10 @@ final class DailyRound {
             for seed in app.catalogue.places where seed.city == city && !seed.isChain && seed.score >= 40 { add(seed.place(now: now), .starter) }
 
             var saved = saved(app)
-            if saved.city != city {
+            if saved.city != city || saved.town != town?.id {
                 saved.plan.startOver()
                 saved.city = city
+                saved.town = town?.id
             }
             saved.plan.extend(from: candidates, closed: closed, now: now, calendar: calendar)
             save(saved, app)

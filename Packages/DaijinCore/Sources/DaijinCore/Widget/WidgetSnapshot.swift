@@ -2,8 +2,10 @@ import Foundation
 
 /// Everything the widget knows, handed to it by the app as one small file: a
 /// friend's latest visit, photos from this day in earlier months, and the
-/// week's picks. The widget reads nothing else, and there is no field for an
-/// amount.
+/// week's picks. For a widget that shows something else, by `WidgetChoice`: the
+/// user's own newest photo, photos from this week in earlier months, and the
+/// friends with a photo each. The widget reads nothing else, and there is no
+/// field for an amount.
 ///
 /// It covers a week, so the widget turns to the next day by itself while the
 /// app stays closed.
@@ -46,6 +48,35 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
         }
     }
 
+    /// The user's own newest photo.
+    public struct Own: Codable, Hashable, Sendable {
+        public var id: Visit.ID
+        public var place: String?
+        public var photo: String
+        public var startedAt: Date
+
+        public init(id: Visit.ID, place: String?, photo: String, startedAt: Date) {
+            self.id = id
+            self.place = place
+            self.photo = photo
+            self.startedAt = startedAt
+        }
+    }
+
+    /// Someone a widget may be about, by the name in its choices.
+    public struct Friend: Codable, Hashable, Sendable {
+        public var id: SocialProfile.ID
+        public var firstName: String
+        /// Their newest visit, where its picture is here.
+        public var visit: FriendVisit?
+
+        public init(id: SocialProfile.ID, firstName: String, visit: FriendVisit? = nil) {
+            self.id = id
+            self.firstName = firstName
+            self.visit = visit
+        }
+    }
+
     /// The cat's place for one day.
     public struct Pick: Codable, Hashable, Sendable {
         public var id: Place.ID
@@ -65,6 +96,7 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
     public enum Content: Hashable, Sendable {
         case friend(FriendVisit)
         case memory(Memory)
+        case own(Own)
         case pick(Pick)
         case cat
 
@@ -72,6 +104,7 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
             switch self {
             case .friend(let visit): visit.photo
             case .memory(let memory): memory.photo
+            case .own(let own): own.photo
             case .pick, .cat: nil
             }
         }
@@ -81,6 +114,7 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
             switch self {
             case .friend(let visit): .friendVisit(visit.id)
             case .memory(let memory): .visit(memory.id)
+            case .own(let own): .visit(own.id)
             case .pick(let pick): .pick(pick.id)
             case .cat: nil
             }
@@ -96,64 +130,144 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
     public var friend: FriendVisit?
     public var memories: [Memory]
     public var picks: [Pick]
+    /// For the days without one in `memories`: photos from around that day.
+    public var around: [Memory]
+    public var own: Own?
+    public var friends: [Friend]
 
-    public init(friend: FriendVisit? = nil, memories: [Memory] = [], picks: [Pick] = []) {
+    public init(
+        friend: FriendVisit? = nil, memories: [Memory] = [], picks: [Pick] = [], around: [Memory] = [], own: Own? = nil, friends: [Friend] = []
+    ) {
         self.friend = friend
         self.memories = memories
         self.picks = picks
+        self.around = around
+        self.own = own
+        self.friends = friends
+    }
+
+    /// A file from before there were choices has none of the last three. It
+    /// goes on showing what it did until the app writes the next one.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        friend = try values.decodeIfPresent(FriendVisit.self, forKey: .friend)
+        memories = try values.decode([Memory].self, forKey: .memories)
+        picks = try values.decode([Pick].self, forKey: .picks)
+        around = try values.decodeIfPresent([Memory].self, forKey: .around) ?? []
+        own = try values.decodeIfPresent(Own.self, forKey: .own)
+        friends = try values.decodeIfPresent([Friend].self, forKey: .friends) ?? []
     }
 
     /// A friend's visit gives way after two days. It keeps the widget from
     /// standing still, and one taken back while the app was closed can't hang
     /// on a Home Screen for longer than that.
     public static let freshness: TimeInterval = 2 * 86_400
+    /// The same for a widget about one friend, who may not go out every day.
+    /// Then the cat, and never someone or something else.
+    public static let friendFreshness: TimeInterval = 7 * 86_400
+    /// As the server holds a friend's visit back, so does the widget the user's
+    /// own: nobody who sees the screen learns where they are now.
+    public static let ownDelay: TimeInterval = 2 * 3600
+    /// Friends whose newest picture is kept, besides those a widget is about.
+    public static let friendsWithPhoto = 6
     /// How many days a snapshot looks ahead, as the picks do.
     public static let days = PickPlan.length
 
     // MARK: - Choosing
 
+    /// What a widget shows, by what the user chose for it.
+    public func content(_ choice: WidgetChoice = .newest, at moment: Date, calendar: Calendar) -> Content {
+        switch choice {
+        case .newest: newest(at: moment, calendar: calendar)
+        case .memories: remembered(at: moment, calendar: calendar)
+        case .friend(let id): latest(of: id, at: moment)
+        }
+    }
+
     /// The first that applies: a friend's fresh visit, a photo from this day,
     /// the day's pick, the cat.
-    public func content(at moment: Date, calendar: Calendar) -> Content {
+    private func newest(at moment: Date, calendar: Calendar) -> Content {
         if let friend, Self.isFresh(visibleAt: friend.visibleAt, at: moment) { return .friend(friend) }
         if let memory = memories.first(where: { calendar.isDate($0.day, inSameDayAs: moment) }) { return .memory(memory) }
         if let pick = picks.first(where: { calendar.isDate($0.day, inSameDayAs: moment) }) { return .pick(pick) }
         return .cat
     }
 
+    /// Only the user's own: a photo from this day, from this week, their newest.
+    private func remembered(at moment: Date, calendar: Calendar) -> Content {
+        if let memory = (memories + around).first(where: { calendar.isDate($0.day, inSameDayAs: moment) }) { return .memory(memory) }
+        return own.map(Content.own) ?? .cat
+    }
+
+    private func latest(of id: SocialProfile.ID, at moment: Date) -> Content {
+        guard let visit = friends.first(where: { $0.id == id })?.visit,
+              Self.isFresh(visibleAt: visit.visibleAt, at: moment, for: Self.friendFreshness) else { return .cat }
+        return .friend(visit)
+    }
+
     /// What shows now, and each change after it until the snapshot runs out.
-    public func turns(from now: Date, calendar: Calendar) -> [Turn] {
+    public func turns(_ choice: WidgetChoice = .newest, from now: Date, calendar: Calendar) -> [Turn] {
         let today = calendar.startOfDay(for: now)
         var moments = (1...Self.days).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
-        if let friend { moments += [friend.visibleAt, friend.visibleAt + Self.freshness] }
+        switch choice {
+        case .newest: if let friend { moments += [friend.visibleAt, friend.visibleAt + Self.freshness] }
+        case .memories: break
+        case .friend(let id):
+            if let visit = friends.first(where: { $0.id == id })?.visit { moments += [visit.visibleAt, visit.visibleAt + Self.friendFreshness] }
+        }
         return ([now] + moments.filter { $0 > now }.sorted()).reduce(into: []) { turns, moment in
-            let content = content(at: moment, calendar: calendar)
+            let content = content(choice, at: moment, calendar: calendar)
             if turns.last?.content != content { turns.append(Turn(date: moment, content: content)) }
         }
     }
 
-    private static func isFresh(visibleAt: Date, at moment: Date) -> Bool {
-        visibleAt <= moment && moment < visibleAt + freshness
+    private static func isFresh(visibleAt: Date, at moment: Date, for time: TimeInterval = WidgetSnapshot.freshness) -> Bool {
+        visibleAt <= moment && moment < visibleAt + time
     }
 
     /// Friends' visits the widget may show, the best first: with a photo, seen
     /// by friends already, still fresh, and by someone who is a friend now and
     /// whom the user neither blocked nor muted.
+    ///
+    /// Whether its author meant it for close friends alone can't be told here:
+    /// the server says that to the author and to nobody else.
     public static func candidates(
-        in feed: [FeedItem], friends: Set<SocialProfile.ID>, leavingOut hidden: Set<SocialProfile.ID> = [], now: Date
+        in feed: [FeedItem], friends: Set<SocialProfile.ID>, leavingOut hidden: Set<SocialProfile.ID> = [], now: Date,
+        freshFor time: TimeInterval = WidgetSnapshot.freshness
     ) -> [FeedItem] {
         feed.filter { item in
-            item.visit.photoPath?.isEmpty == false && !item.visit.isHidden && isFresh(visibleAt: item.visit.visibleAt, at: now)
+            item.visit.photoPath?.isEmpty == false && !item.visit.isHidden && isFresh(visibleAt: item.visit.visibleAt, at: now, for: time)
                 && friends.contains(item.author.id) && !hidden.contains(item.author.id)
         }
         .sorted { ($1.visit.visibleAt, $0.id.rawValue) < ($0.visit.visibleAt, $1.id.rawValue) }
     }
 
+    /// The newest of these for each friend, for widgets about one of them. The
+    /// friends a widget is about come first, then those with news, so that few
+    /// pictures are kept.
+    public static func newestByFriend(_ candidates: [FeedItem], asked: Set<SocialProfile.ID>) -> [FeedItem] {
+        var seen: Set<SocialProfile.ID> = []
+        let newest = candidates.filter { seen.insert($0.author.id).inserted }
+        return newest.filter { asked.contains($0.author.id) } + newest.filter { !asked.contains($0.author.id) }.prefix(friendsWithPhoto)
+    }
+
+    /// The user's own newest photo that may be on a Home Screen: one every
+    /// friend may see, and none from the last two hours, whatever time it was
+    /// given since.
+    public static func newestOwn(in visits: [Visit], now: Date) -> Visit? {
+        visits.filter { visit in
+            guard let moment = visit.moment, !visit.isDeleted, visit.audience == .friends else { return false }
+            return max(visit.startedAt, moment.takenAt) + ownDelay <= now
+        }
+        .max { ($0.startedAt, $1.id.rawValue) < ($1.startedAt, $0.id.rawValue) }
+    }
+
     // MARK: - Files
 
     /// Every picture it names. Any other in the folder is left over.
-    public var photos: Set<String> { Set(memories.map(\.photo) + [friend?.photo].compactMap(\.self)) }
+    public var photos: Set<String> { Set((memories + around).map(\.photo) + (friends.map(\.visit?.photo) + [friend?.photo, own?.photo]).compactMap(\.self)) }
 
     /// The same with nothing of friends in it, as after signing out.
-    public var withoutFriends: WidgetSnapshot { WidgetSnapshot(memories: memories, picks: picks) }
+    public var withoutFriends: WidgetSnapshot { WidgetSnapshot(memories: memories, picks: picks, around: around, own: own) }
+    public var hasFriends: Bool { friend != nil || !friends.isEmpty }
 }

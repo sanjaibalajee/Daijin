@@ -95,6 +95,8 @@ public struct BackupSettings: Codable, Equatable, Sendable {
     public var audience: AudienceDefaults?
     public var homeTowns: [Town.ID]?
     public var city: String?
+    /// The town picked for the map, where it is neither city.
+    public var town: Town.ID?
     public var moneyUnit: String?
     public var journalLayout: String?
     public var showsFriendsOnMap: Bool?

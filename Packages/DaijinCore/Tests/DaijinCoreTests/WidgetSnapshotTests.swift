@@ -85,14 +85,112 @@ struct WidgetSnapshotTests {
 
     @Test("The file has no field for an amount, and signing out leaves nothing of friends")
     func file() throws {
-        let snapshot = WidgetSnapshot(friend: friend(visibleAt: now), memories: [memory(today)], picks: [pick("p", today)])
+        var near = memory(today + 86_400)
+        near.photo = "n.jpg"
+        let snapshot = WidgetSnapshot(
+            friend: friend(visibleAt: now), memories: [memory(today)], picks: [pick("p", today)], around: [near],
+            own: own, friends: [.init(id: .init("asha"), firstName: "Asha", visit: friend(visibleAt: now)), .init(id: .init("kabir"), firstName: "Kabir")]
+        )
         let keys = try AmountWords.keys(of: snapshot)
-        #expect(keys == ["friend", "memories", "picks", "id", "firstName", "place", "photo", "visibleAt", "monthsAgo", "day", "name", "area"])
+        #expect(keys == [
+            "friend", "memories", "picks", "around", "own", "friends", "visit",
+            "id", "firstName", "place", "photo", "visibleAt", "monthsAgo", "day", "name", "area", "startedAt",
+        ])
         #expect(try JSONDecoder().decode(WidgetSnapshot.self, from: JSONEncoder().encode(snapshot)) == snapshot)
-        #expect(snapshot.photos == ["a.jpg", "m.jpg"])
+        #expect(snapshot.photos == ["a.jpg", "m.jpg", "n.jpg", "o.jpg"] && snapshot.hasFriends)
         let left = snapshot.withoutFriends
-        #expect(left.photos == ["m.jpg"])
+        #expect(left.photos == ["m.jpg", "n.jpg", "o.jpg"] && !left.hasFriends)
         #expect(!String(decoding: try JSONEncoder().encode(left), as: UTF8.self).contains("Asha"))
+    }
+
+    // MARK: - What a widget was set to
+
+    private var own: WidgetSnapshot.Own { .init(id: .init("newest"), place: "Kaapi Kiosk", photo: "o.jpg", startedAt: now - 86_400) }
+
+    @Test("A file from before there were choices still opens, and shows what it did")
+    func olderFile() throws {
+        let old = Data(#"{"memories":[],"picks":[{"id":"p","name":"Mango Tree Tiffin Room","day":0}]}"#.utf8)
+        let snapshot = try JSONDecoder().decode(WidgetSnapshot.self, from: old)
+        #expect(snapshot.picks.count == 1 && snapshot.around.isEmpty && snapshot.own == nil && snapshot.friends.isEmpty)
+        #expect(snapshot.content(.memories, at: now, calendar: calendar) == .cat)
+    }
+
+    @Test("Memories: this day, then this week, then the user's newest, and never a friend or a pick")
+    func memoriesOnly() {
+        var snapshot = WidgetSnapshot(friend: friend(visibleAt: now - 60), memories: [memory(today)], picks: [pick("p", today)], own: own)
+        func shown() -> WidgetSnapshot.Content { snapshot.content(.memories, at: now, calendar: calendar) }
+        #expect(shown() == .memory(memory(today)))
+        snapshot.around = snapshot.memories
+        snapshot.memories = []
+        #expect(shown() == .memory(memory(today)))
+        snapshot.around = []
+        #expect(shown() == .own(own))
+        #expect(WidgetSnapshot.Content.own(own).link == .visit(.init("newest")))
+        #expect(snapshot.turns(.memories, from: now, calendar: calendar) == [.init(date: now, content: .own(own))])
+        snapshot.own = nil
+        #expect(shown() == .cat)
+    }
+
+    @Test("One friend: their visit for a week, then the cat, and never anybody else")
+    func oneFriend() {
+        let visit = friend(visibleAt: now - 3 * 86_400)
+        let snapshot = WidgetSnapshot(
+            friend: friend(visibleAt: now - 60), memories: [memory(today)],
+            friends: [.init(id: .init("asha"), firstName: "Asha", visit: visit), .init(id: .init("kabir"), firstName: "Kabir")]
+        )
+        let asha = WidgetChoice.friend(.init("asha"))
+        #expect(snapshot.content(asha, at: now, calendar: calendar) == .friend(visit))
+        #expect(snapshot.turns(asha, from: now, calendar: calendar) == [
+            .init(date: now, content: .friend(visit)), .init(date: now + 4 * 86_400, content: .cat),
+        ])
+        // Nothing of theirs yet, and somebody who is a friend no more, or muted.
+        for id in ["kabir", "nikhil"] { #expect(snapshot.content(.friend(.init(id)), at: now, calendar: calendar) == .cat) }
+        #expect(snapshot.withoutFriends.content(asha, at: now, calendar: calendar) == .cat)
+    }
+
+    @Test("Each friend's newest is kept: those a widget is about first, and only a few others")
+    func newestByFriend() {
+        let names = (1...9).map { "friend\($0)" }
+        let feed = names.enumerated().flatMap { index, name in
+            [item("\(name).new", by: name, visibleAt: now - Double(index + 1) * 3_600), item("\(name).old", by: name, visibleAt: now - Double(index + 30) * 3_600)]
+        }
+        let all = WidgetSnapshot.candidates(in: feed, friends: Set(names.map { SocialProfile.ID($0) }), now: now, freshFor: WidgetSnapshot.friendFreshness)
+        #expect(all.count == 18)
+        let kept = WidgetSnapshot.newestByFriend(all, asked: [.init("friend9")])
+        #expect(kept.map(\.id.rawValue) == ["friend9.new"] + (1...WidgetSnapshot.friendsWithPhoto).map { "friend\($0).new" })
+    }
+
+    @Test("The user's newest is one every friend may see, and never from the last two hours")
+    func newestOwn() {
+        func visit(_ id: String, _ date: Date, audience: Visit.Audience = .friends, photo: Moment? = Spots.photo("x", at: Fixture.date(1))) -> Visit {
+            Visit(id: .init(id), placeID: nil, startedAt: date, origin: .photo, audience: audience, moment: photo, createdAt: date)
+        }
+        let visits = [
+            visit("old", now - 3 * 86_400), visit("shown", now - 7_200), visit("fresh", now - 7_199),
+            visit("mine", now - 9_000, audience: .onlyMe), visit("close", now - 9_000, audience: .closeFriends), visit("bare", now - 8_000, photo: nil),
+            // Taken just now, whatever time the visit was given.
+            visit("moved", now - 8_000, photo: Spots.photo("y", at: now - 60)),
+        ]
+        #expect(WidgetSnapshot.newestOwn(in: visits, now: now)?.id.rawValue == "shown")
+        #expect(WidgetSnapshot.newestOwn(in: [], now: now) == nil)
+    }
+
+    @Test("A choice is kept by its name, and one nobody knows is none")
+    func choices() {
+        for choice in [WidgetChoice.newest, .memories, .friend(.init("3f.a")), .friend(.init("memories"))] { #expect(WidgetChoice(id: choice.id) == choice) }
+        for id in ["", "friend.", "friends", "weather"] { #expect(WidgetChoice(id: id) == nil) }
+    }
+
+    @Test("Around this day is within three days of it, the nearest first and the oldest month before that")
+    func around() {
+        func visit(_ id: String, _ day: Int, month: Int) -> Visit {
+            let date = Fixture.date(day, month: month)
+            return Visit(id: .init(id), placeID: nil, startedAt: date, origin: .photo, audience: .friends, moment: Spots.photo(id), createdAt: date)
+        }
+        let near = [visit("three", 13, month: 11), visit("one", 17, month: 11), visit("four", 20, month: 11)]
+        #expect(PhotoMemory.findAround(in: near, on: now, calendar: calendar)?.visit.id.rawValue == "one")
+        #expect(PhotoMemory.findAround(in: [near[2]], on: now, calendar: calendar) == nil)
+        #expect(PhotoMemory.findAround(in: near + [visit("older", 14, month: 9)], on: now, calendar: calendar)?.monthsAgo == 3)
     }
 
     @Test("A link opens what it names, whatever is in the identifier, and nothing else")

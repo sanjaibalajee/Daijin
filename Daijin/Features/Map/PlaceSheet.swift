@@ -221,7 +221,7 @@ private struct PlaceCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 0) {
                     // Not before the journal has answered: what it offers depends on that.
-                    if let loaded { PlaceMenu(place: place, page: loaded.page) }
+                    if let loaded { PlaceMenu(place: place, page: loaded.page) { await named() } }
                     Button { map.close() } label: { PlaceHeaderCircle(symbol: "xmark") }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Close")
@@ -432,11 +432,18 @@ private struct PlaceCard: View {
     /// found in search enters the journal here.
     private func toggleSaved() async {
         if loaded?.page?.isSaved == true { return await app.noLongerWantToGo(place.id) }
-        // Never kept under a name that only stands in for the real one.
-        guard await map.nameChosen(), let place = map.place, place.id == self.place.id else {
-            return app.problem = "Daijin doesn’t know that place yet. Try again when you’re online."
-        }
+        guard let place = await named() else { return }
         if await app.wantToGo(place) { saves += 1 }
+    }
+
+    /// The place as it enters the journal: never under a name that only stands
+    /// in for the real one. Says so when that isn't known.
+    private func named() async -> Place? {
+        guard await map.nameChosen(), let place = map.place, place.id == self.place.id else {
+            app.problem = "Daijin doesn’t know that place yet. Try again when you’re online."
+            return nil
+        }
+        return place
     }
 
     #if DEBUG
@@ -505,7 +512,7 @@ private struct VisitLine: View {
         layout {
             Text(day)
                 .frame(minWidth: typeSize.isAccessibilitySize ? nil : dayWidth, alignment: .leading)
-            Text(visit.note.isEmpty ? (visit.moment == nil ? "Paid" : "Photo") : visit.note)
+            Text(visit.note.isEmpty ? (visit.moment != nil ? "Photo" : payment != nil || visit.origin == .payment ? "Paid" : "Was here") : visit.note)
                 .type(.sub)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)

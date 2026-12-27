@@ -295,6 +295,34 @@ final class MapFlowTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["profile-header"].label.contains("No visits yet"))
     }
 
+    /// Any town in India can be picked first. It has no list of places, and the map opens there.
+    func testTheFirstTownCanBeAnyInIndia() {
+        app.launch()
+        tap(app.buttons["start-personal"])
+        XCTAssertTrue(app.buttons["start-place"].firstMatch.waitForExistence(timeout: 90))
+        tap(app.buttons["start-town"])
+        let field = app.searchFields.firstMatch
+        tap(field)
+        field.typeText("Pune")
+        capture("towns")
+        tap(app.buttons.matching(NSPredicate(format: "identifier == 'town' AND label BEGINSWITH 'Pune'")).firstMatch)
+        XCTAssertTrue(app.buttons["start-place"].firstMatch.waitForNonExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["start-town"].label.hasPrefix("Pune"), app.buttons["start-town"].label)
+        capture("first-town")
+        tap(app.buttons["start-open"])
+        let pune = NSPredicate(format: "label == 'City, Pune'")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pune, object: app.buttons["map-city"])], timeout: 90), .completed)
+        XCTAssertFalse(app.buttons["round-strip"].exists)
+        capture("pune")
+
+        // The two cities are still a tap away, and so is the way back.
+        app.buttons["map-city"].tap()
+        tap(app.buttons["Chennai"])
+        let chennai = NSPredicate(format: "label == 'City, Chennai'")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: chennai, object: app.buttons["map-city"])], timeout: 90), .completed)
+        XCTAssertTrue(pins.firstMatch.waitForExistence(timeout: 90))
+    }
+
     /// The journal's count and the ledger's money for the week, and the way to Journal.
     func testTheWeekStripOpensJournal() {
         opensSample()

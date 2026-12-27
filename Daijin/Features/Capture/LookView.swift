@@ -57,7 +57,7 @@ struct LookStage: View {
         .frame(maxWidth: 640)
         .safeAreaInset(edge: .bottom, spacing: 0) { actions }
         .sheet(isPresented: $session.isSearching) {
-            PlacePicker(title: "Where is this?", city: session.city, kind: session.kind, spot: session.spot) {
+            PlacePicker(title: "Where is this?", city: session.city, town: session.town, kind: session.kind, spot: session.spot) {
                 session.choose($0, isPlaced: true)
             }
         }

@@ -18,6 +18,23 @@ public struct PhotoMemory: Hashable, Sendable {
         return nil
     }
 
+    /// The same for the days around `day`: a photo from within three days of it,
+    /// the nearest day first. For a day `find` has nothing for.
+    public static func findAround(in visits: [Visit], on day: Date, calendar: Calendar) -> PhotoMemory? {
+        let photographed = visits.filter { $0.moment != nil && !$0.isDeleted }
+        for months in spans {
+            guard let earlier = calendar.date(byAdding: .month, value: -months, to: day) else { continue }
+            let near = photographed.compactMap { visit -> (visit: Visit, days: Int)? in
+                let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: earlier), to: calendar.startOfDay(for: visit.startedAt)).day
+                return days.flatMap { abs($0) <= 3 ? (visit, abs($0)) : nil }
+            }
+            if let best = near.min(by: { ($0.days, $1.visit.startedAt) < ($1.days, $0.visit.startedAt) }) {
+                return PhotoMemory(visit: best.visit, monthsAgo: months)
+            }
+        }
+        return nil
+    }
+
     /// "A month ago", "2 years ago".
     public static func words(monthsAgo months: Int) -> String {
         switch months {

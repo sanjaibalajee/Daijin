@@ -3,10 +3,12 @@ import SwiftUI
 import WidgetKit
 
 /// A friend's latest visit, the user's own photo from this day, today's pick,
-/// or the cat: the first there is. `WidgetSnapshot` decides, and this draws it.
+/// or the cat: the first there is. Or, where the user chose so, their own
+/// memories or one friend. `WidgetSnapshot` decides, and this draws it.
 struct VisitWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetShelf.kind, provider: VisitProvider()) { entry in
+        // The same kind as before there was a choice, so that a placed widget stays.
+        AppIntentConfiguration(kind: WidgetShelf.kind, intent: VisitWidgetIntent.self, provider: VisitProvider()) { entry in
             VisitWidgetView(entry: entry)
         }
         .configurationDisplayName("Daijin")
@@ -22,23 +24,22 @@ struct VisitEntry: TimelineEntry {
     var picture: URL?
 }
 
-struct VisitProvider: TimelineProvider {
+struct VisitProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> VisitEntry { VisitEntry(date: .now, content: .cat) }
 
-    func getSnapshot(in context: Context, completion: @escaping (VisitEntry) -> Void) {
-        completion(entries()[0])
+    func snapshot(for configuration: VisitWidgetIntent, in context: Context) async -> VisitEntry {
+        entries(for: configuration.choice)[0]
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<VisitEntry>) -> Void) {
-        let entries = entries()
+    func timeline(for configuration: VisitWidgetIntent, in context: Context) async -> Timeline<VisitEntry> {
         // The app says when there is news. Until then every change is known already.
-        completion(Timeline(entries: entries, policy: .never))
+        Timeline(entries: entries(for: configuration.choice), policy: .never)
     }
 
     /// Never empty: the first one is what shows now.
-    private func entries() -> [VisitEntry] {
+    private func entries(for choice: WidgetChoice) -> [VisitEntry] {
         let shelf = WidgetShelf(), now = Date.now
-        return (shelf?.read() ?? WidgetSnapshot()).turns(from: now, calendar: .autoupdatingCurrent).map { turn in
+        return (shelf?.read() ?? WidgetSnapshot()).turns(choice, from: now, calendar: .autoupdatingCurrent).map { turn in
             VisitEntry(date: turn.date, content: turn.content, picture: turn.content.photo.flatMap { shelf?.picture($0) })
         }
     }

@@ -7,6 +7,8 @@ import SwiftUI
 struct ProfileView: View {
     /// The city the map is on, for a journal that has no visits yet.
     var city: City
+    /// The same where the map is over a town that is neither.
+    var town: Town?
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var counts: Counts?
@@ -20,6 +22,8 @@ struct ProfileView: View {
 
     private struct Counts: Equatable {
         var city: City
+        /// Where they live when that is neither city, so there is no list of places to offer.
+        var town: Town?
         var places = 0
         var visits = 0
         var stamps = 0
@@ -178,8 +182,10 @@ struct ProfileView: View {
     }
 
     private var saved: some View {
-        WantToGoView(city: counts?.city ?? city) { dismiss() }
+        WantToGoView(city: homeTown == nil ? counts?.city ?? city : nil) { dismiss() }
     }
+
+    private var homeTown: Town? { counts.map(\.town) ?? town }
 
     private func friends(_ figure: String, action: @escaping () -> Void) -> some View {
         Button {
@@ -222,7 +228,7 @@ struct ProfileView: View {
                 PersonMark(name, picture: app.social.picture, side: 64)
             }
             VStack(alignment: .leading, spacing: 2) {
-                let home = (counts?.city ?? city).name
+                let home = homeTown?.name ?? (counts?.city ?? city).name
                 Text(name.isEmpty ? home : name).type(.title)
                 Facts(name.isEmpty ? summary : [home] + summary).type(.sub)
             }
@@ -250,19 +256,22 @@ struct ProfileView: View {
             let stamps = Stamp.stamps(from: visits).count + SeasonStamp.stamps(from: visits, places: try await journal.places()).count
             let company = try await journal.companions().count
             await app.loadCatalogue()
-            let home = last?.place.city ?? city
+            let travels = try await app.travels()
+            // A trip doesn't move them: away from both cities it is the town they live in.
+            let homeTown = last?.place.city?.town ?? travels.homes.first ?? town ?? city.town
+            let home = homeTown.city ?? city
             let areas = try await journal.neighbourhoods(of: home, catalogue: app.catalogue)
-            let towns = try await app.travels().towns.count
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             counts = Counts(
                 city: home,
+                town: homeTown.city == nil ? homeTown : nil,
                 places: pins.count { $0.visitCount > 0 },
                 visits: pins.reduce(0) { $0 + $1.visitCount },
                 stamps: stamps,
                 company: company,
                 saved: pins.count { $0.isSaved },
                 areas: areas.count { $0.name != nil && $0.visitedCount > 0 },
-                towns: towns
+                towns: travels.towns.count
             )
         } catch {
             // The header then says nothing about counts, and Settings still works.

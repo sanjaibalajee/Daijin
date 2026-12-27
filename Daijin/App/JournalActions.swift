@@ -65,6 +65,58 @@ extension AppModel {
         }
     }
 
+    // MARK: - A visit without a photo or a payment
+
+    /// The user was there, and says so. It pairs with its payment by itself
+    /// where `JournalKeeper` can be sure. One that is in the journal already
+    /// isn't added again.
+    @discardableResult
+    func wasHere(_ place: Place, at date: Date) async -> Bool {
+        var added: JournalStore.AddedByHand?
+        let latest = now
+        let saved = await changeJournal { journal, _ in added = try await journal.addByHand(at: place, startedAt: date, latest: latest) }
+        guard saved, let added else { return false }
+        guard added.undo != nil else {
+            offer(VisitOffer.Toast(message: "Already in your journal", undo: nil, ledger: ledger))
+            return true
+        }
+        visitOffer.saves += 1
+        offer(VisitOffer.Toast(message: "Visit added", undo: added.undo, ledger: ledger))
+        if let placeID = added.visit.placeID { visitAdded(at: placeID) }
+        // Its payment may be there already. Only ever the user's own.
+        if !isDemo { await keepJournal() }
+        return true
+    }
+
+    // MARK: - The photo of a visit
+
+    /// Takes the photo off a visit, which stays, and offers to bring it back.
+    @discardableResult
+    func removePhoto(from id: Visit.ID) async -> Bool {
+        var undo: JournalUndo?
+        // As for a deleted visit: friends keep it while it may come back.
+        visitOffer.deleting = id
+        defer { visitOffer.deleting = nil }
+        let saved = await changeJournal { journal, _ in undo = try await journal.removePhoto(from: id) }
+        guard saved else { return false }
+        visitOffer.saves += 1
+        offer(VisitOffer.Toast(message: "Photo removed", undo: undo, ledger: ledger))
+        return true
+    }
+
+    /// Puts the user's own photo into the iPhone's Photos. Never a friend's.
+    func saveToPhotos(_ moment: Moment) async {
+        guard !moment.isSample, let file = moments.photoURL(of: moment) else { return }
+        do {
+            try await PhotosApp.add(file, takenAt: moment.takenAt)
+            visitOffer.saves += 1
+            // An Undo that is still offered matters more than being told.
+            if visitOffer.toast?.undo == nil { offer(VisitOffer.Toast(message: "Saved to Photos", undo: nil, ledger: ledger)) }
+        } catch {
+            problem = PhotosApp.words(for: error, saving: "photo")
+        }
+    }
+
     // MARK: - A place the user added
 
     /// Another name, kind or spot.
@@ -182,6 +234,8 @@ extension AppModel {
         do {
             try await journal.undo(undo)
             journalChanged()
+            // Its payment is free to be a visit by itself again.
+            if undo.removesVisit, !isDemo { await keepJournal() }
         } catch JournalError.changedSinceUndo {
             // Its photo was swept meanwhile. Nothing is wrong, it is only too late.
             offer(VisitOffer.Toast(message: "Too late to undo", undo: nil, ledger: ledger))
@@ -221,7 +275,7 @@ extension AppModel {
     }
 }
 
-/// The message after a visit was deleted, and the way back. `AppModel` holds
+/// The message after a visit was deleted or added, or lost its photo, and the way back. `AppModel` holds
 /// the only one, so it shows wherever the user ends up.
 @Observable
 final class VisitOffer {

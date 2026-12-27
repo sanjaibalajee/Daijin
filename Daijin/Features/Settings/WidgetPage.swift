@@ -26,6 +26,7 @@ struct WidgetPage: View {
             step("hand.tap", "Hold the Home Screen")
             step("plus", "Tap Edit, then Add Widget")
             step("magnifyingglass", "Search for Daijin")
+            step("slider.horizontal.3", "Hold the widget to choose what it shows").accessibilityIdentifier("widget-choose")
         }
         .navigationTitle("Widget")
         .navigationBarTitleDisplayMode(.inline)

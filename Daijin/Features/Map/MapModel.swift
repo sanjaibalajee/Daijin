@@ -122,7 +122,8 @@ final class MapModel {
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             known = mine
             closed = shut
-            towns = been
+            // One that was picked stays in the menu before anybody has been there.
+            towns = been + [app.chosenTown].compactMap(\.self).filter { !been.contains($0) }
             if let friends { friendPins = friends }
             // A visit added just now lands, once.
             var landing: Place.ID?
@@ -137,7 +138,7 @@ final class MapModel {
                 hasOpened = true
                 open(on: last?.place)
             }
-            canvas.sitCat(on: last?.place.id, at: last?.place.coordinate.location ?? city.heart)
+            canvas.sitCat(on: last?.place.id, at: last?.place.coordinate.location ?? town?.centre.location ?? city.heart)
             week = summary.placeCount > 0 ? Week(places: summary.placeCount, spent: spent) : nil
             // Friends may have come while the journal was read, or their read was overtaken.
             if friends == nil || isFirst { await loadFriends() } else { nameFriendPins() }
@@ -252,7 +253,8 @@ final class MapModel {
     #endif
 
     /// Opens on the city of the last visit, else the one nearest to the user,
-    /// else the one picked last, else Chennai. Set once, without a flight.
+    /// else the one picked last, else Chennai. A town that was picked goes before
+    /// the city it is near. Set once, without a flight.
     private func open(on last: Place?) {
         guard let app else { return }
         var centre: CLLocationCoordinate2D?
@@ -264,6 +266,9 @@ final class MapModel {
             // Away from both cities: the map opens where the user is, and not at home.
             town = away
             centre = last.coordinate.location
+        } else if last == nil, let chosen = app.chosenTown {
+            town = chosen
+            centre = chosen.centre.location
         } else if app.locator.access == .allowed, let here = app.locator.lastKnown, let near = City.nearest(to: here) {
             city = near
         } else if let chosen = app.chosenCity {
@@ -272,10 +277,16 @@ final class MapModel {
         var width = City.openingWidth
         #if DEBUG
         // To look at a screen without tapping there: `-mapCity`, `-mapSpan` (metres across).
-        if let name = UserDefaults.standard.string(forKey: "mapCity"), let asked = City(rawValue: name) {
-            city = asked
-            town = nil
-            centre = nil
+        // From the launch only: the city picked last is kept under the same name.
+        if let name = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["mapCity"] as? String {
+            if let asked = City(rawValue: name) {
+                city = asked
+                town = nil
+                centre = nil
+            } else if let asked = app.atlas.towns(in: "IN", matching: name).first {
+                town = asked
+                centre = asked.centre.location
+            }
         }
         let span = UserDefaults.standard.double(forKey: "mapSpan")
         if span > 0 { width = span }
@@ -300,6 +311,11 @@ final class MapModel {
         if let city = town.city { return choose(city) }
         close()
         self.town = town
+        if !hasLastVisit {
+            // A look at where they were on a trip says nothing about where they live.
+            if app?.isDemo == false { app?.choose(town) }
+            canvas.sitCat(on: nil, at: town.centre.location)
+        }
         let spots = known.map(\.place.coordinate).filter { app?.atlas.town(at: $0)?.id == town.id }.map { MKMapPoint($0.location) }
         guard let first = spots.first else { return canvas.look(at: town.centre.location, width: City.openingWidth) }
         let all = spots.reduce(MKMapRect(origin: first, size: MKMapSize())) { $0.union(MKMapRect(origin: $1, size: MKMapSize())) }
@@ -316,7 +332,8 @@ final class MapModel {
     func choose(_ city: City) {
         self.city = city
         town = nil
-        app?.chosenCity = city
+        // Nor does a look at a city, for somebody from another town.
+        if !hasLastVisit || app?.chosenTown == nil { app?.chosenCity = city }
         close()
         canvas.look(at: city.heart, width: City.openingWidth)
         if !hasLastVisit { canvas.sitCat(on: nil, at: city.heart) }
