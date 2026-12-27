@@ -5,6 +5,8 @@ import SwiftUI
 /// been there.
 struct NewNotePage: View {
     var spot: TogetherPlace
+    /// Whom it is for, where that was clear before.
+    var chosen: SocialProfile.ID?
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -40,7 +42,9 @@ struct NewNotePage: View {
         .sensoryFeedback(Haptic.saved, trigger: isLeft)
         .onAppear {
             explains = app.social.keeper.explainsNotes(inSample: app.isDemo)
-            if reader.isEmpty, app.social.friends.count == 1 { reader = app.social.friends.map(\.id) }
+            if reader.isEmpty {
+                if let chosen { reader = [chosen] } else if app.social.friends.count == 1 { reader = app.social.friends.map(\.id) }
+            }
         }
         .task { await app.social.lookUp(spot.applePlaceID) }
     }
