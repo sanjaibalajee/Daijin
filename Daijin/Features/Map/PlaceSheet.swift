@@ -167,6 +167,8 @@ private struct PlaceCard: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .followsPhotoViewer(viewing)
+        // At full height there is no map left to see through the glass: the page's own light instead.
+        .background { Glow(place.category.tint).ignoresSafeArea().opacity(isFull ? 1 : 0).motion(Motion.fade, value: isFull) }
         .groundedSheet()
         .presentationDetents(detents, selection: $detent)
         .holdsSheet(at: detent, own: lowHeight)

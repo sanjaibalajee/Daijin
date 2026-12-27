@@ -79,7 +79,7 @@ private struct FriendCircle: View {
             PersonMark(friend.displayName, picture: friend.avatarPath, side: 56)
                 // As one picture, or the letter behind the face shows through it.
                 .compositingGroup()
-                .opacity(isOn ? 1 : 0.5)
+                .opacity(isOn ? 1 : 0.75)
                 .overlay {
                     Circle()
                         .trim(from: 0, to: isOn ? 1 : 0)

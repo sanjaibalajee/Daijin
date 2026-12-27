@@ -381,7 +381,8 @@ private struct PhotoPage: View {
     }
 
     private var facts: some View {
-        Facts([photo.person, photo.note, photo.area, photo.amount]).type(.sub).frame(maxWidth: .infinity, alignment: .leading)
+        // The amount was read when the photo opened, and Money may have locked since.
+        Facts([photo.person, photo.note, photo.area, app.showsAmountsOutsideMoney ? photo.amount : nil]).type(.sub).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func openPlace() {

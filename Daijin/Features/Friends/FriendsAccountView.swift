@@ -22,17 +22,17 @@ struct FriendsAccountView: View {
                 .buttonStyle(PressableStyle())
                 .accessibilityHint("Changes your picture, name, handle and line")
                 .accessibilityIdentifier("account-edit")
-            NavigationLink(value: FriendsRoute.own) { Text("Your page").airy() }
+            NavigationLink(value: FriendsRoute.own) { named("Your page", "person.crop.circle", .iris).airy() }
                 .accessibilityHint("Shows your page as friends see it")
                 .accessibilityIdentifier("account-own")
             OwnFavourites()
             NavigationLink(value: FriendsRoute.shares) {
-                count("Shared visits", social.me?.sharedVisitCount ?? 0)
+                count("Shared visits", "photo.on.rectangle", .persimmon, social.me?.sharedVisitCount ?? 0)
             }
             .accessibilityIdentifier("account-shares")
-            NavigationLink(value: FriendsRoute.close) { count("Close friends", social.closeFriends.count) }
+            NavigationLink(value: FriendsRoute.close) { count("Close friends", "star", .honey, social.closeFriends.count) }
                 .accessibilityIdentifier("account-close")
-            Toggle("Share visits from before I joined", isOn: Binding {
+            Toggle(isOn: Binding {
                 social.me?.sharingSince == nil
             } set: { shares in
                 isWorking = true
@@ -42,7 +42,9 @@ struct FriendsAccountView: View {
                     if count > 0 { taking = count } else { await social.setSharesEarlier(shares) }
                     isWorking = false
                 }
-            })
+            }) {
+                named("Share visits from before I joined", "clock.arrow.circlepath", .honey)
+            }
             .confirmationDialog(
                 taking == 1 ? "Take back 1 earlier visit?" : "Take back \(taking ?? 0) earlier visits?",
                 isPresented: Binding { taking != nil } set: { if !$0 { taking = nil } }, titleVisibility: .visible
@@ -51,17 +53,16 @@ struct FriendsAccountView: View {
             } message: {
                 Text("Friends no longer see visits from before you joined, and their paws on them go.")
             }
-            // White on white in the dark otherwise.
-            .tint(Color.secondaryInk)
+            .tint(Tint.leaf.color)
             .disabled(isWorking)
             .airy()
             .accessibilityIdentifier("account-earlier")
             // Not all of them, but these.
             if social.me?.sharingSince != nil, earlierCount > 0 {
-                NavigationLink(value: FriendsRoute.earlier) { count("Pick earlier visits to share", earlierCount) }
+                NavigationLink(value: FriendsRoute.earlier) { count("Pick earlier visits to share", "checklist", .honey, earlierCount) }
                     .accessibilityIdentifier("account-pick-earlier")
             }
-            Toggle("Found by search", isOn: Binding {
+            Toggle(isOn: Binding {
                 social.me?.isFindable != false
             } set: { isFindable in
                 isWorking = true
@@ -69,8 +70,10 @@ struct FriendsAccountView: View {
                     await social.setFindable(isFindable)
                     isWorking = false
                 }
-            })
-            .tint(Color.secondaryInk)
+            }) {
+                named("Found by search", "magnifyingglass", .leaf)
+            }
+            .tint(Tint.leaf.color)
             .disabled(isWorking)
             .airy()
             .accessibilityHint("Off, only your code or link leads to you")
@@ -79,7 +82,7 @@ struct FriendsAccountView: View {
             if !app.isDemo {
                 NavigationLink { FriendNoticesView() } label: {
                     HStack {
-                        Text("Notifications")
+                        named("Notifications", "bell", .rose)
                         Spacer(minLength: Space.medium)
                         Text(social.notices.isOn && !app.permission.isDenied ? "On" : "Off").foregroundStyle(Color.secondaryInk)
                     }
@@ -87,13 +90,13 @@ struct FriendsAccountView: View {
                 }
                 .accessibilityIdentifier("account-notices")
             }
-            NavigationLink(value: FriendsRoute.agreement) { Text("What Daijin shares").airy() }
+            NavigationLink(value: FriendsRoute.agreement) { named("What Daijin shares", "hand.raised", .sea).airy() }
                 .accessibilityIdentifier("account-agreement")
             if !social.hidden.isEmpty {
-                NavigationLink(value: FriendsRoute.hidden) { count("Hidden", social.hidden.count) }
+                NavigationLink(value: FriendsRoute.hidden) { count("Hidden", "eye.slash", .stone, social.hidden.count) }
                     .accessibilityIdentifier("account-hidden")
             }
-            NavigationLink(value: FriendsRoute.blocked) { count("Blocked", social.blocked.count) }
+            NavigationLink(value: FriendsRoute.blocked) { count("Blocked", "nosign", .stone, social.blocked.count) }
                 .accessibilityIdentifier("account-blocked")
             Gap()
             Button("Sign out") { isSigningOut = true }
@@ -147,9 +150,17 @@ struct FriendsAccountView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func count(_ name: String, _ figure: Int) -> some View {
-        HStack {
+    /// As Settings writes its rows.
+    private func named(_ name: String, _ symbol: String, _ tint: Tint) -> some View {
+        HStack(spacing: Space.medium) {
+            IconSlot(symbol, tint: tint)
             Text(name)
+        }
+    }
+
+    private func count(_ name: String, _ symbol: String, _ tint: Tint, _ figure: Int) -> some View {
+        HStack {
+            named(name, symbol, tint)
             Spacer(minLength: Space.medium)
             if figure > 0 { Text(figure.formatted()).foregroundStyle(Color.secondaryInk).monospacedDigit() }
         }

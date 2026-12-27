@@ -73,7 +73,7 @@ struct DraftDecisionSheet: View {
         guard let amount, let accountID, let isRefund else { return }
         let draft = draft
         let merchant = merchant
-        finish("Added \(amount.formatted())") {
+        finish("Payment added") {
             try await $0.complete(draft, amount: amount, merchant: merchant, accountID: accountID, isRefund: isRefund)
         }
     }

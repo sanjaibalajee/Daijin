@@ -368,9 +368,10 @@ public final class SocialStore: Sendable {
             // At an Apple place the spot is where this user's own photo
             // was taken. The journal can't yet tell a name the user typed
             // from Apple's, so no label goes: Apple's name must not.
+            // What it cost stays here also where the user wrote it into the line.
             VisitUpload(
                 id: remoteID, place: PlaceReference(place), visitedAt: visit.startedAt,
-                note: String(visit.note.prefix(VisitUpload.noteLimit)).trimmingCharacters(in: .whitespacesAndNewlines),
+                note: String(VisitPicture.withoutPrices(visit.note).prefix(VisitUpload.noteLimit)).trimmingCharacters(in: .whitespacesAndNewlines),
                 photoPath: photoPath, thumbPath: thumbPath, coordinate: moment.coordinate, placeLabel: nil,
                 audience: SharePolicy.circle(of: visit, at: place)
             )

@@ -27,13 +27,8 @@ extension View {
     }
 
     /// The one main action on a screen.
-    @ViewBuilder
     func prominentAction(_ color: Color = .persimmon, ink: Color = .onAccent) -> some View {
-        if #available(iOS 26, *) {
-            buttonStyle(.glassProminent).tint(color).foregroundStyle(ink)
-        } else {
-            buttonStyle(.borderedProminent).tint(color).foregroundStyle(ink)
-        }
+        modifier(ProminentAction(color: color, ink: ink))
     }
 
     /// Pins the main action below scrolling content, which never shows behind it.
@@ -79,6 +74,23 @@ extension View {
             tabBarMinimizeBehavior(minimizes ? .onScrollDown : .never)
         } else {
             self
+        }
+    }
+}
+
+private struct ProminentAction: ViewModifier {
+    var color: Color
+    var ink: Color
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        // The system turns the button gray while it can't be tapped, and dark ink on
+        // that gray couldn't be read.
+        let ink = isEnabled ? ink : Color.secondaryInk
+        if #available(iOS 26, *) {
+            content.buttonStyle(.glassProminent).tint(color).foregroundStyle(ink)
+        } else {
+            content.buttonStyle(.borderedProminent).tint(color).foregroundStyle(ink)
         }
     }
 }

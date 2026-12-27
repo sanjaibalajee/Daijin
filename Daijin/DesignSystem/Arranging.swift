@@ -128,14 +128,26 @@ struct CenteredPage<Content: View>: View {
 }
 
 extension View {
-    /// For a page of photos: they pass behind the page's own color under the
-    /// bar, and never behind its buttons.
-    func clearsBar() -> some View {
-        overlay(alignment: .top) {
+    /// For a page of photos: they pass behind the page's own light under the
+    /// bar, and never behind its buttons. The same tint as `pageGround`.
+    func clearsBar(_ tint: Tint? = nil) -> some View { modifier(ClearsBar(tint: tint)) }
+}
+
+private struct ClearsBar: ViewModifier {
+    var tint: Tint?
+    @Environment(\.pageTint) private var pageTint
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
             GeometryReader { page in
-                Color.ground
-                    .frame(height: page.safeAreaInsets.top)
-                    .offset(y: -page.safeAreaInsets.top)
+                let bar = page.safeAreaInsets.top
+                // The very light behind the page, cut to the bar, so no edge shows.
+                Color.clear
+                    .frame(height: bar)
+                    .overlay(alignment: .top) { Glow(tint ?? pageTint).frame(height: max(bar, 380)) }
+                    .clipped()
+                    .mask { LinearGradient(stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+                    .offset(y: -bar)
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)

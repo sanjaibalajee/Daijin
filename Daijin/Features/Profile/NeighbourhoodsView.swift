@@ -35,7 +35,7 @@ struct NeighbourhoodsView: View {
                     row(area) {
                         VStack(alignment: .leading, spacing: 0) {
                             FigureRow(name: area.title, figure: "\(area.visitedCount) of \(area.knownCount)")
-                            ThinBar(share: Double(area.visitedCount) / Double(max(area.knownCount, 1)))
+                            ThinBar(share: Double(area.visitedCount) / Double(max(area.knownCount, 1)), tint: .leaf)
                         }
                         .padding(.bottom, Space.small)
                     }
@@ -127,7 +127,7 @@ extension Neighbourhood {
 
 extension ThinBar {
     /// A share that isn't of money.
-    init(share: Double) {
-        self.init(.inr(paise: Int64((min(1, max(0, share)) * 1_000).rounded())), of: .inr(paise: 1_000))
+    init(share: Double, tint: Tint? = nil) {
+        self.init(.inr(paise: Int64((min(1, max(0, share)) * 1_000).rounded())), of: .inr(paise: 1_000), tint: tint)
     }
 }

@@ -94,7 +94,7 @@ struct VisitPage: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
-        .clearsBar()
+        .clearsBar(loaded?.place?.category.tint)
         // In the light of the kind of place it was.
         .pageGround(loaded?.place?.category.tint)
         #if DEBUG

@@ -117,7 +117,7 @@ struct RestoreView: View {
             if let count = contents.paymentCount {
                 Gap()
                 Toggle(count == 1 ? "With 1 payment" : "With \(count.formatted()) payments", isOn: $withMoney)
-                    .tint(Color.secondaryInk)
+                    .tint(Tint.leaf.color)
                     .accessibilityIdentifier("restore-money")
             }
         }

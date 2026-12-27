@@ -56,7 +56,7 @@ struct PlaceBeginning: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !isClosed, app.social.phase == .ready, !app.social.friends.isEmpty {
-                WrappingRow {
+                WrappingRow(spacing: Space.small) {
                     begin("Leave a note", "envelope", .rose, "place-leave-note") { page = .newNote(TogetherPlace(place)) }
                     begin("Make a plan", "calendar.badge.plus", .leaf, "place-make-plan") { page = .newPlan(PlanStart(spots: [TogetherPlace(place)])) }
                 }

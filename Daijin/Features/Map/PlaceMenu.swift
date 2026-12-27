@@ -82,10 +82,11 @@ struct PlaceHeaderCircle: View {
         Image(systemName: symbol)
             .type(.stamp)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .foregroundStyle(tint?.color ?? Color.secondaryInk)
+            .foregroundStyle(tint?.color ?? Color.primary)
             .swapsSymbol(symbol)
             .frame(width: 30, height: 30)
-            .background(tint?.soft ?? Color.surfaceRaised, in: .circle)
+            // The system's own fill, which shows on the sheet's glass and on the page alike.
+            .background(tint?.soft ?? Color(uiColor: .secondarySystemFill), in: .circle)
             .frame(width: Row.target, height: Row.target)
             .contentShape(.rect)
     }

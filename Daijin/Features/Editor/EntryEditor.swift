@@ -402,7 +402,7 @@ struct EntryEditor: View {
         // looked up goes first.
         let isGuess = categoryID == nil && draft.categoryID != nil
         Task {
-            let saved = await model.perform(editedID == nil ? "Added \(amount.formatted())" : "Changes saved") { store in
+            let saved = await model.perform(editedID == nil ? "Payment added" : "Changes saved") { store in
                 var draft = draft
                 if isGuess, try await store.automaticCategory(forMerchant: draft.merchantName) != nil { draft.categoryID = nil }
                 return if let editedID {

@@ -33,7 +33,12 @@ Rules that hold for all four:
 - **People in a plan see each other's name, handle and picture**, also when they are not friends. The agreement says so.
 - **Text goes through the word list** and can be reported, like a visit's note. Three different reporters can't exist for a
   private line, so one report hides it from the reporter at once and mails the moderator.
-- **Daily limits:** 20 plans, 20 notes, 200 replies.
+- **Daily limits:** 20 plans, 20 notes, 200 replies. Since part 15 also 100 searches for people, 500 paws and "Want to go",
+  1,000 saves, 200 blocks and 60 notices about plans. The numbers are in `private.limits`.
+- **Two hours.** A note reaches its reader, and thanks reach its writer, two hours later. Sooner, either would say where
+  somebody is now.
+- **Somebody you blocked in a third person's plan:** `together()` lists such plans in `plans_with_blocked`, to the one who
+  blocked and nobody else, so that they can decide to stay away.
 
 **A note never says where someone is.** The phone opens it when the journal holds a visit with a photo at that place, made
 after the note was left. The server hands over the words and stores that it was opened, for the reader's other phone only.

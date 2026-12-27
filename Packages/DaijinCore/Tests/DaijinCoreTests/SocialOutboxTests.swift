@@ -29,6 +29,16 @@ struct SocialOutboxTests {
         #expect(await server.storedPaths().count == 8)
     }
 
+    @Test("A price written into a visit's line stays on the iPhone")
+    func pricesStay() async throws {
+        let server = server()
+        let me = try await Handset.joined("me", on: server)
+        try await me.visit(note: "Filter coffee, ₹40", photo: "p1")
+        try await me.visit(on: Fixture.date(14, 9), note: "Rs. 1,250", photo: "p2")
+        #expect(try await me.share().confirmed == 2)
+        #expect(await Set(server.rows(of: me.me).map { $0.note ?? "" }) == ["Filter coffee", ""])
+    }
+
     @Test("A read that got through ends the wait after a failure")
     func readEndsTheWait() async throws {
         let server = server()
