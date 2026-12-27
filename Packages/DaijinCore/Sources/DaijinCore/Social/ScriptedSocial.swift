@@ -1237,6 +1237,28 @@ public actor ScriptedSocial: SocialBackend {
         }
     }
 
+    /// One more visit of a pretend friend, shared as it happened: for what has
+    /// to fall on a day of the sample journal's.
+    public func addSampleVisit(of handle: String, at spot: Place, on visitedAt: Date, note: String, photo: String) {
+        let author = Self.userID(for: "scripted.\(handle)")
+        guard castIDs.contains(author) else { return }
+        let id = SharedVisit.ID(SocialPaths.uuid(named: "scripted.extra.\(handle).\(spot.id.rawValue).\(note)"))
+        guard visits[id] == nil else { return }
+        let placeID: SharedPlace.ID
+        if let known = places.first(where: { $0.createdBy == author && $0.reference.name == spot.name }) {
+            placeID = known.id
+        } else {
+            placeID = .init(SocialPaths.uuid(named: "place.extra.\(spot.id.rawValue)"))
+            places.append(PlaceRow(id: placeID, reference: PlaceReference(spot), createdBy: author, createdAt: visitedAt))
+        }
+        let picture = "\(Moment.samplePrefix)\(photo).jpg"
+        visits[id] = VisitRow(
+            id: id, userID: author, placeID: placeID, visitedAt: visitedAt, note: note, photoPath: picture, thumbPath: picture,
+            createdAt: visitedAt, photoChangedAt: visitedAt, visibleAt: visitedAt + Self.visibilityDelay,
+            updatedAt: visitedAt + 60, deletedAt: nil, hiddenAt: nil
+        )
+    }
+
     struct SamplePerson: Sendable {
         enum Tie: Sendable {
             case friend, askedYou, youAsked, stranger

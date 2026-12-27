@@ -1,6 +1,6 @@
 # Daijin places server
 
-Supabase in Mumbai: Postgres with row rules and PostGIS, Sign in with Apple, one private photo bucket, three
+Supabase in Mumbai: Postgres with row rules and PostGIS, Sign in with Apple, one private photo bucket, four
 functions. No Realtime. The phone is local-first and pulls with `changes_since`.
 
 **What never reaches this server:** an amount, an account, a card number, a bank's merchant text, an email body, a live
@@ -12,20 +12,20 @@ Nothing here has run against a real Supabase project yet. What was proven locall
 
 | Path | What |
 | --- | --- |
-| `migrations/` | Eleven SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too. The ninth adds "want to go" beside the paw, honest answers about handles, and lets a request you cancelled be asked again. The tenth is Together: plans, notes left at a place, private replies, favourites, and suspending someone. The eleventh changes no answer: reading starts from the caller's friends, so it doesn't slow down as more people join |
+| `migrations/` | Thirteen SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too. The ninth adds "want to go" beside the paw, honest answers about handles, and lets a request you cancelled be asked again. The tenth is Together: plans, notes left at a place, private replies, favourites, and suspending someone. The eleventh changes no answer: reading starts from the caller's friends, so it doesn't slow down as more people join. The twelfth is close friends and the line about oneself. The thirteenth is notifications: what each person wants to hear, and an outbox that `push` empties |
 | `load_seed_places.sh` | Loads the starter places the app ships (`Daijin/Resources/Places/places-*.json`) as the owner |
-| `functions/` | `delete-account`, `apple-token`, `report-notify`; `.env.example` lists the secret names |
+| `functions/` | `delete-account`, `apple-token`, `report-notify`, `push`; `.env.example` lists the secret names |
 | `config.toml` | CLI settings: no Realtime, Apple provider, the bucket, which functions check a user's JWT |
 | `seed.sql` | Four made-up people for local trials |
-| `tests/rules_test.sql` | The access rules, tried as each kind of user |
+| `tests/*_test.sql` | The access rules, close friends and notifications, tried as each kind of user |
 | `tests/functions/` | The functions' logic with Apple and mail faked |
 | `tests/local/` | Test only: a stand-in for Supabase (`shim.sql`) and the runner (`run.sh`) |
 
 ## First test on real iPhones
 
 Two iPhones, each signed in to its own Apple Account, are enough for all of Friends. Needed: steps 1 to 7, 9 and 10 with
-the three Apple secrets, 12 and 13 below, and a paid Apple Developer Program membership. Can wait until strangers use it: daily
-housekeeping (8), Resend and report mail (the rest of 9, and 11), and the terms and privacy pages.
+the three Apple secrets, 13 and 14 below, and a paid Apple Developer Program membership. Can wait until strangers use it: daily
+housekeeping (8), notifications (12), Resend and report mail (the rest of 9, and 11), and the terms and privacy pages.
 
 Then, on the phones: sign in on both; add each other; share a visit from one; paw, reply, plan and note from the
 other; block and unblock; delete one account. **A shared visit reaches a friend two hours after it was sent.** That is
@@ -83,8 +83,22 @@ the rule, not a fault, so share one early and test plans, notes and favourites w
    ```
 11. **Report mail.** Database > Webhooks > create: table `reports`, event *Insert*, type *Supabase Edge Functions*,
    function `report-notify`, method POST, and under HTTP headers *Add secret key*.
-12. **Data API.** Settings > Data API > exposed schemas: `public` only. Never add `private`.
-13. **The app.** Copy `Daijin/Config/Supabase.local.example.xcconfig` to `Supabase.local.xcconfig` beside it
+12. **Notifications.** Needs an APNs key (Apple Developer > Keys > a key with "Apple Push Notifications service") as
+   `APNS_KEY_ID` and `APNS_PRIVATE_KEY` beside `APPLE_TEAM_ID` in step 9, the function `push` deployed, and `pg_cron`
+   calling it once a minute (`pg_net`, with the secret key read from Vault and sent in the `apikey` header):
+   ```sql
+   select cron.schedule('daijin-push', '* * * * *', $$
+     select net.http_post(
+       url := 'https://<ref>.supabase.co/functions/v1/push',
+       headers := jsonb_build_object('apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'daijin_secret_key'))
+     )
+   $$);
+   ```
+   And a build signed with `aps-environment`. Do all of it or none: a phone whose token the server has leaves the
+   telling to the server, so a token without a running `push` means that friends are never told of. A build that isn't
+   signed for it gets no token, and goes on looking for itself now and then.
+13. **Data API.** Settings > Data API > exposed schemas: `public` only. Never add `private`.
+14. **The app.** Copy `Daijin/Config/Supabase.local.example.xcconfig` to `Supabase.local.xcconfig` beside it
     (git-ignored by `*.local.xcconfig`) and fill it in:
     ```
     SUPABASE_HOST = <ref>.supabase.co
@@ -226,6 +240,12 @@ What the privacy review changed, and why each rule is there:
   visit's `reactions` and nothing more.
 - **The server forgets a deleted visit after 30 days.** A phone that has not read to the end for longer than that
   must call `changes_since` from null and drop whatever the answer does not hold (`SocialSync` does after 25 days).
+- **Who sees a visit** is `audience` on it, `friends` or `close`, sent with `save_visit(p_visit, p_audience)`. Someone
+  taken off the list, or a visit narrowed to it, reaches the others as a tombstone. Nobody can read who is on a list
+  but its owner, and nothing tells a friend that a visit was for close friends only.
+- **Notifications.** The phone upserts its row of `notice_choices`: the kinds that are off, friends whose visits are
+  told anyway (`bells`), muted friends (`silent`), the quiet hours and the time zone. It sends that before its first
+  token. What is sent through Apple holds a name, a kind and an identifier: never what somebody wrote, and never where.
 - **Edge Functions:** `apple-token` with `{"authorization_code": "..."}` once after sign-in; `delete-account` with
   `{"confirm": "delete"}`. Both need the user's session.
 - **How the phone does it** (`Daijin/App/Social/SupabaseSocial.swift`; every key it sends and reads is in
@@ -250,7 +270,7 @@ limits count by UTC day.
 
 ```sh
 bash backend/supabase/tests/local/run.sh
-node --experimental-strip-types --test backend/supabase/tests/functions/handlers.test.mjs
+node --experimental-strip-types --test backend/supabase/tests/functions/*.test.mjs
 ```
 
 The first needs only a local Postgres 15 or newer (no Docker, no Supabase). It starts a throwaway server on
@@ -258,7 +278,7 @@ The first needs only a local Postgres 15 or newer (no Docker, no Supabase). It s
 `tests/rules_test.sql` and removes the server. `tests/rules_test.sql` prints TAP by itself and rolls back, so it is
 also meant to run under `supabase test db`; that has not been tried.
 
-**Proven locally** (Postgres 17, 507 checks): every migration applies to an empty database; the seed applies and the
+**Proven locally** (Postgres 17, 668 checks): every migration applies to an empty database; the seed applies and the
 loader puts in all 478 starter places, and none the second time; every rule in the table above, in both directions for
 blocks; a pending request gives nothing; only the person asked can accept; the two-hour wait by the server's clock,
 for rows, places and files, including a visit claimed to be hours old, another picture and a file put back under the
