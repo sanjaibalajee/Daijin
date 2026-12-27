@@ -189,6 +189,7 @@ private struct ReplyLine: View {
         }
         .contentShape(.rect)
         .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc", action: copy).accessibilityIdentifier("reply-copy")
             if line.isMine {
                 Button("Delete", systemImage: "trash", role: .destructive, action: remove).accessibilityIdentifier("reply-delete")
             } else {
@@ -198,9 +199,12 @@ private struct ReplyLine: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(line.isMine ? "You" : person.firstName): \(line.text)")
         .accessibilityValue(line.isWaiting ? "Waiting to be sent" : "")
+        .accessibilityAction(named: "Copy", copy)
         .accessibilityAction(named: line.isMine ? "Delete" : "Report") { if line.isMine { remove() } else { report() } }
         .accessibilityIdentifier(line.isMine ? "reply-mine" : "reply-theirs")
     }
+
+    private func copy() { UIPasteboard.general.string = line.text }
 }
 
 /// A small dot for what wasn't looked at yet. Beside it VoiceOver has the words.

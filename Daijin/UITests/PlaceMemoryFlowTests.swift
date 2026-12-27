@@ -149,6 +149,38 @@ final class PlaceMemoryFlowTests: XCTestCase {
         capture("paws")
     }
 
+    /// A visit without a photo or a payment, on the user's own journal: added
+    /// once, found again the second time, and gone with Undo.
+    func testSayingIWasHere() {
+        app.launchArguments += ["-mapPlace", "Pumpkin Tales", "-mapDetent", "medium"]
+        app.launch()
+        tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
+        XCTAssertTrue(app.staticTexts["place-name"].waitForExistence(timeout: 90))
+        saysWasHere()
+        XCTAssertTrue(app.staticTexts["Visit added"].waitForExistence(timeout: 90))
+        let row = element("place-visit")
+        expect(row) { $0.label.contains("Was here") }
+        capture("was-here-added")
+        tap(app.buttons["undo"])
+        XCTAssertTrue(row.waitForNonExistence(timeout: 90))
+
+        saysWasHere()
+        XCTAssertTrue(row.waitForExistence(timeout: 90))
+        saysWasHere()
+        XCTAssertTrue(app.staticTexts["Already in your journal"].waitForExistence(timeout: 90))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "place-visit").count, 1)
+    }
+
+    private func saysWasHere(line: UInt = #line) {
+        tap(app.buttons["place-more"], line: line)
+        tap(app.buttons["place-was-here"], line: line)
+        XCTAssertTrue(element("was-here-when").waitForExistence(timeout: 90), line: line)
+        capture("was-here")
+        tap(app.buttons["was-here-add"], line: line)
+        XCTAssertTrue(app.buttons["was-here-add"].waitForNonExistence(timeout: 90), line: line)
+    }
+
     // MARK: - Helpers
 
     private func element(_ identifier: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: identifier).firstMatch }

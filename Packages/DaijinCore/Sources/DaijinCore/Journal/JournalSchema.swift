@@ -175,6 +175,14 @@ enum JournalSchema {
             // A visit for close friends alone has this mark and 'onlyMe' as its audience.
             try db.execute(sql: "ALTER TABLE visit ADD COLUMN forCloseFriends INTEGER NOT NULL DEFAULT 0")
         }
+        migrator.registerMigration("visits.by.hand") { db in
+            try db.execute(sql: """
+                -- The user said they were there: this mark, and 'photo' as its origin.
+                ALTER TABLE visit ADD COLUMN byHand INTEGER NOT NULL DEFAULT 0;
+                -- When the file was named for removal. From then on no undo brings it back.
+                ALTER TABLE discardedFile ADD COLUMN handedAt TEXT;
+                """)
+        }
         return migrator
     }
 

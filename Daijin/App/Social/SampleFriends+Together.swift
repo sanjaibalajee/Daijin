@@ -30,6 +30,11 @@ extension SampleFriends {
         }
         let asha = await phone("asha", on: server), kabir = await phone("kabir", on: server), meera = await phone("meera_eats", on: server)
 
+        // Asha was in Goa on one of the days the sample person was.
+        if let away = visits.first(where: { $0.id.rawValue == "demo.visit.early-goa-2" }), let loft = places.first(where: { $0.id == away.placeID }) {
+            await server.addSampleVisit(of: "asha", at: loft, on: away.startedAt + 25 * 60, note: "Croissant", photo: "croissant")
+        }
+
         // The three know each other too, so one of them can ask the others.
         await server.introduce([id(of: "asha"), id(of: "kabir"), id(of: "meera_eats")])
         let dinner = PlanDraft(

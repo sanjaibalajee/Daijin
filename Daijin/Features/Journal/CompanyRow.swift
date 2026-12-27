@@ -177,7 +177,7 @@ struct CompanyPicker: View {
 
     /// By their first name, or by the whole of it where two share the first.
     private var friends: [String] {
-        let all = app.social.friends
+        let all = app.social.shownFriends
         return all.map { friend in all.count { $0.firstName == friend.firstName } > 1 ? friend.displayName : friend.firstName }
     }
 

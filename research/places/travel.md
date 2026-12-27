@@ -3,6 +3,8 @@
 The owner asked for a good friend's profile with a layout of its own, a journal of the cities somebody has been to (holidays and all), full
 settings, and everything a social app should have.
 
+A to D are built and joined on `places`. What follows is what was asked for; where the code differs, the code is right.
+
 ## What stands already (core)
 
 - `Town`, `TownAtlas`: about 5,300 towns in `towns.tsv`, looked up on the phone. `app.atlas`, `app.loadAtlas()`.

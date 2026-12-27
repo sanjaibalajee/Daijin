@@ -39,7 +39,7 @@ struct JournalVaultTests {
             #expect(try await vault.personal.contents() == before, "Loading the demo adds nothing personal")
             #expect(try await ledgers.personal.visitLinks().isEmpty)
             #expect(try await ledgers.personal.entryCount() == 0)
-            #expect(try await ledgers.demo.visitLinks().count == 24)
+            #expect(try await ledgers.demo.visitLinks().count == 26)
 
             try await vault.clearDemo()
             try await ledgers.clearDemo()

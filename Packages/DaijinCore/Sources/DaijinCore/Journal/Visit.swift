@@ -66,6 +66,8 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
         case photo
         /// A payment at a known place, taken in by itself.
         case payment
+        /// The user said they were there, with neither a photo nor a payment.
+        case manual
     }
 
     public enum Audience: String, Codable, Sendable, CaseIterable {
@@ -138,6 +140,12 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
         moment == nil && note.isEmpty && !isAudienceChosen && pairing == nil && updatedAt == createdAt
     }
 
+    /// Added by hand, with nothing on it since but a payment `JournalKeeper`
+    /// found by itself. Adding it can still be undone without losing a thing.
+    var canGoAsAdded: Bool {
+        origin == .manual && !isDeleted && moment == nil && note.isEmpty && !isAudienceChosen && pairing != .settled && updatedAt == createdAt
+    }
+
     public init(
         id: ID = .make(),
         placeID: Place.ID?,
@@ -177,7 +185,9 @@ extension Visit: FetchableRecord, PersistableRecord {
         placeID = row["placeID"]
         startedAt = row["startedAt"]
         note = row["note"]
-        origin = Origin(rawValue: row["origin"]) ?? .photo
+        // One added by hand is a mark beside "photo", as close friends are beside "Only me".
+        let isByHand: Bool = row["byHand"] ?? false
+        origin = isByHand ? .manual : Origin(rawValue: row["origin"]) ?? .photo
         // Close friends are a mark beside "Only me", so that whatever reads
         // the first column alone never takes such a visit for everybody's.
         let isForClose: Bool = row["forCloseFriends"] ?? false
@@ -211,7 +221,8 @@ extension Visit: FetchableRecord, PersistableRecord {
         container["placeID"] = placeID
         container["startedAt"] = startedAt
         container["note"] = note
-        container["origin"] = origin.rawValue
+        container["origin"] = origin == .payment ? Origin.payment.rawValue : Origin.photo.rawValue
+        container["byHand"] = origin == .manual
         container["audience"] = audience == .friends ? Audience.friends.rawValue : Audience.onlyMe.rawValue
         container["forCloseFriends"] = audience == .closeFriends
         container["audienceChosen"] = isAudienceChosen

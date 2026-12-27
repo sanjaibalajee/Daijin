@@ -93,7 +93,7 @@ public enum JournalKeeper {
         try check(journal, ledger)
         guard let visit = try await journal.visit(visitID), !visit.isDeleted else { throw JournalError.visitNotFound }
         return try await ledger.visitCandidates(
-            around: visit.startedAt, before: CaptureWindow.length, after: joinWindow, sameDay: sameDay,
+            around: visit.startedAt, before: visit.origin == .manual ? joinWindow : CaptureWindow.length, after: joinWindow, sameDay: sameDay,
             among: Set(try await journal.visits().map(\.id))
         )
     }
@@ -216,6 +216,9 @@ public enum JournalKeeper {
     /// paid for in those three hours, whatever its category, and the shop
     /// isn't known as, or plainly named like, another place.
     ///
+    /// A visit the user added by hand is looked at as a photo is, with the
+    /// three hours before it as well: its time is what they remember.
+    ///
     /// Anything less is left for the user, with `paymentsThatMayBelong`.
     static func joinPayments(
         journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue = .empty, now: Date = .now
@@ -226,7 +229,7 @@ public enum JournalKeeper {
         let waiting = Set(try await journal.windowsAwaitingLink().filter { $0.openedAt > now - tapPatience }.compactMap(\.visitID))
         let open = ties.live
             .filter { visit in
-                visit.origin == .photo && visit.pairing != .settled && visit.startedAt >= now - settledAfter && !waiting.contains(visit.id)
+                visit.origin != .payment && visit.pairing != .settled && visit.startedAt >= now - settledAfter && !waiting.contains(visit.id)
                     && (ties.link(of: visit.id) == nil || ties.isSoft(visit))
             }
             .sorted { ($0.startedAt, $0.id.rawValue) < ($1.startedAt, $1.id.rawValue) }
@@ -289,7 +292,8 @@ public enum JournalKeeper {
     }
 
     /// Whether this payment can be the bill for that photo: made in the three
-    /// hours after it, or on its day when only the day is known.
+    /// hours after it, or on its day when only the day is known. For a visit
+    /// added by hand, in the three hours around it.
     private static func follows(_ payment: EatingOutPayment, _ visit: Visit) -> Bool {
         payment.isTimeExact
             ? inWindow(payment.occurredAt, after: visit)
@@ -297,7 +301,9 @@ public enum JournalKeeper {
     }
 
     private static func inWindow(_ moment: Date, after visit: Visit) -> Bool {
-        (visit.startedAt...visit.startedAt + joinWindow).contains(moment)
+        // The time of a visit added by hand is the user's memory, so its bill may be from before it as well.
+        let first = visit.origin == .manual ? visit.startedAt - joinWindow : visit.startedAt
+        return (first...visit.startedAt + joinWindow).contains(moment)
     }
 
     /// The shop's name is plainly some place's, and not the one the photo was
@@ -403,7 +409,7 @@ public enum JournalKeeper {
             fixes[entryID] = fix
         }
         // A photo taken there around then already is this visit.
-        let unpaid = ties.live.filter { $0.origin == .photo && $0.pairing != .settled && ties.link(of: $0.id) == nil }
+        let unpaid = ties.live.filter { $0.origin != .payment && $0.pairing != .settled && ties.link(of: $0.id) == nil }
         func reach(_ payment: EatingOutPayment) -> TimeInterval { payment.isTimeExact ? joinWindow : sameDay }
         func isAround(_ visit: Visit, _ payment: EatingOutPayment) -> Bool {
             abs(visit.startedAt.timeIntervalSince(payment.occurredAt)) <= reach(payment)
@@ -517,7 +523,7 @@ private struct Ties {
     /// A photo the keeper joined to its payment by the shop or the clock, and
     /// recently enough to look at again.
     func isSoft(_ visit: Visit) -> Bool {
-        visit.origin == .photo && visit.pairing == .keeper && !visit.isDeleted && links[visit.id]?.sourceItemID == nil
+        visit.origin != .payment && visit.pairing == .keeper && !visit.isDeleted && links[visit.id]?.sourceItemID == nil
             && visit.startedAt >= now - JournalKeeper.settledAfter
     }
 

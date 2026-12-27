@@ -316,6 +316,9 @@ struct PlacePicker: View {
         if town == nil, let last, last.place.city == nil, City.containing(last.place.coordinate) == nil {
             await app.loadAtlas()
             searchTown = app.atlas.town(at: last.place.coordinate)
+        } else if town == nil, city == nil, last == nil, app.chosenTownID != nil {
+            await app.loadAtlas()
+            searchTown = app.chosenTown
         }
         do {
             own = try await journal.mapPins()

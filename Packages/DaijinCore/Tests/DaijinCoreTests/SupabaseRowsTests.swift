@@ -397,7 +397,7 @@ struct SupabaseRowsTests {
     @Test("What the user wants to hear of, and a close friend, go up as the server names them")
     func circleWrites() throws {
         let choices = PushChoices(off: [.visits, .paws], bells: [bala], quietFrom: 60, quietTo: 420, timeZone: "Asia/Kolkata")
-        let bare: [String: Any] = ["user_id": asha.rawValue, "off": ["paws", "visits"], "quiet_from": 60, "quiet_to": 420, "time_zone": "Asia/Kolkata"]
+        let bare: [String: Any] = ["user_id": asha.rawValue, "off": ["paws", "visits"], "bells": [bala.rawValue], "quiet_from": 60, "quiet_to": 420, "time_zone": "Asia/Kolkata"]
         // Who is muted is only said by a phone that is sent pushes.
         #expect(try sends(SupabaseRows.NoticeWrite(choices, silent: nil, userID: asha), bare))
         #expect(try sends(SupabaseRows.NoticeWrite(choices, silent: [bala], userID: asha), bare.merging(["silent": [bala.rawValue]]) { $1 }))
@@ -576,7 +576,7 @@ struct SupabaseRowsTests {
             "visit_id", "kind", "device_id", "apns_token", "environment", "handle_prefix", "target", "other", "target_type", "target_id",
             "p_plan", "p_starts_at", "p_options", "p_people", "p_answer", "p_votes", "p_option", "p_note", "p_reader", "p_place", "p_text", "p_place_label",
             "p_reply", "p_visit", "p_guest", "p_places",
-            "about", "p_audience", "p_friend", "p_is_close", "off", "silent", "quiet_from", "quiet_to", "time_zone",
+            "about", "p_audience", "p_friend", "p_is_close", "off", "bells", "silent", "quiet_from", "quiet_to", "time_zone",
             "p_handle", "findable",
             "reason", "p_cursor", "p_limit", "at", "authorization_code", "confirm",
         ])

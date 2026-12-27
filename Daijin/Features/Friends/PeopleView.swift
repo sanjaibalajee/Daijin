@@ -12,6 +12,7 @@ struct PeopleView: View {
     @State private var isUnreachable = false
     /// Friends in the order they shared. Until it is read they stand by name.
     @State private var roll: FriendRoll?
+    @State private var isScanning = false
 
     var body: some View {
         let social = app.social
@@ -27,7 +28,11 @@ struct PeopleView: View {
         .refreshable { await social.refresh() }
         .task(id: query) { await search() }
         .task(id: social.revision) { roll = await social.roll() ?? roll }
+        .scansInvites($isScanning)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Scan a code", systemImage: "qrcode.viewfinder") { isScanning = true }.accessibilityIdentifier("people-scan")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: FriendsRoute.invite) { Label("Invite", systemImage: "qrcode") }
                     .accessibilityIdentifier("invite")

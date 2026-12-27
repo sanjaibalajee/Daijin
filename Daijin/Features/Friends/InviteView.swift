@@ -47,14 +47,26 @@ struct InviteCard: View {
     }
 }
 
-/// The code on a page of its own, from People.
+/// The code on a page of its own, from People, and the way to read a friend's.
 struct InvitePage: View {
+    @State private var isScanning = false
+
     var body: some View {
         CenteredPage { InviteCard().padding(Space.page) }
             .background(Color.ground)
             .navigationTitle("Invite")
             .navigationBarTitleDisplayMode(.inline)
-            .bottomAction { InviteLink().padding(.bottom, Space.small) }
+            .bottomAction {
+                VStack(spacing: Space.small) {
+                    InviteLink()
+                    QuietButton("Scan a code") { isScanning = true }.accessibilityIdentifier("invite-scan")
+                }
+                .padding(.bottom, Space.small)
+            }
+            .scansInvites($isScanning)
+            #if DEBUG
+            .onAppear { if ScanDebug.takeOpening() { isScanning = true } }
+            #endif
     }
 }
 

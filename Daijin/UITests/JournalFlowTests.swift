@@ -273,6 +273,35 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertTrue(undo.waitForNonExistence(timeout: 90))
     }
 
+    /// The photo comes off a visit after a question, the visit stays, and Undo brings it back.
+    func testRemovingAPhotoIsAskedFirstAndCanBeUndone() {
+        opensSampleJournal()
+        open(visit("Chai"))
+        toTopOfPage()
+        tap(app.buttons["visit-more"])
+        // The sample's pictures belong to the app.
+        XCTAssertTrue(app.buttons["visit-remove-photo"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.buttons["visit-save-photo"].exists)
+        XCTAssertTrue(app.buttons["visit-retake"].exists)
+        capture("visit-photo-menu")
+        app.buttons["visit-remove-photo"].tap()
+        XCTAssertTrue(app.staticTexts["Remove the photo?"].waitForExistence(timeout: 90))
+        capture("remove-photo")
+        let buttons = app.buttons.matching(NSPredicate(format: "label == 'Remove photo'"))
+        buttons.element(boundBy: buttons.count - 1).tap()
+
+        XCTAssertTrue(app.staticTexts["Photo removed"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["visit-more"].waitForNonExistence(timeout: 90))
+        XCTAssertTrue(note.exists)
+        capture("photo-removed")
+        tap(app.buttons["undo"])
+        XCTAssertTrue(app.buttons["visit-more"].waitForExistence(timeout: 90))
+    }
+
+    private func toTopOfPage() {
+        for _ in 0..<4 where !app.buttons["visit-more"].isHittable { app.swipeDown() }
+    }
+
     /// A visit's row in the place sheet opens the same page.
     func testAVisitOpensFromThePlaceSheet() {
         app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"

@@ -1,5 +1,4 @@
 import DaijinCore
-import Photos
 import SwiftUI
 
 /// The picture of the week as it will be, looked at before it goes anywhere.
@@ -130,24 +129,10 @@ struct WeekPictureView: View {
                 try await PhotosApp.add(file)
                 isSaved = true
                 saves += 1
-            } catch PhotosApp.Problem.refused {
-                app.problem = "Daijin may not add to Photos. You can allow it in the iPhone’s Settings, under Apps."
             } catch {
-                app.problem = "The picture couldn’t be saved. Your iPhone may be full. Try again."
+                app.problem = PhotosApp.words(for: error, saving: "picture")
             }
             isSaving = false
-        }
-    }
-}
-
-/// Puts a picture into the iPhone's Photos. Daijin can add there and never look.
-private nonisolated enum PhotosApp {
-    enum Problem: Error { case refused }
-
-    static func add(_ file: URL) async throws {
-        guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else { throw Problem.refused }
-        try await PHPhotoLibrary.shared().performChanges {
-            PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil)
         }
     }
 }

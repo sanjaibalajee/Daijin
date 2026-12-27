@@ -4,8 +4,8 @@ import SwiftUI
 /// The places saved for later, last saved first. A place opens on the map,
 /// and a swipe takes it off the list.
 struct WantToGoView: View {
-    /// Whose neighbourhoods an empty list offers.
-    var city: City
+    /// Whose neighbourhoods an empty list offers. `nil` for a town without a list of places.
+    var city: City?
     /// Closes the profile, before the map shows the place.
     var close: () -> Void
     @Environment(AppModel.self) private var app
@@ -33,9 +33,11 @@ struct WantToGoView: View {
             if places?.isEmpty == true {
                 VStack(spacing: Space.medium) {
                     CatNote("Nothing saved yet", .pickPlaces, width: 220).accessibilityIdentifier("saved-empty")
-                    NavigationLink("Find places") { NeighbourhoodsView(city: city, close: close) }
-                        .buttonStyle(.quietCapsule)
-                        .accessibilityIdentifier("saved-find")
+                    if let city {
+                        NavigationLink("Find places") { NeighbourhoodsView(city: city, close: close) }
+                            .buttonStyle(.quietCapsule)
+                            .accessibilityIdentifier("saved-find")
+                    }
                 }
             }
         }

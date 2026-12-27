@@ -148,6 +148,7 @@ final class AppModel {
     private static let ledgerKey = "activeLedger"
     private static let unitKey = "homeUnit"
     private static let cityKey = "mapCity"
+    private static let townKey = "mapTown"
     private static let friendsOnMapKey = "mapFriends"
 
     init(configuration: LaunchConfiguration) {
@@ -411,7 +412,23 @@ final class AppModel {
     /// The city the user last picked on the map, for a journal without visits.
     var chosenCity: City? {
         get { configuration.defaults.string(forKey: Self.cityKey).flatMap(City.init(rawValue:)) }
-        set { configuration.defaults.set(newValue?.rawValue, forKey: Self.cityKey) }
+        set {
+            configuration.defaults.set(newValue?.rawValue, forKey: Self.cityKey)
+            chosenTownID = nil
+        }
+    }
+
+    /// The same for a town that is neither city, which has no list of places.
+    private(set) var chosenTownID: Town.ID? {
+        get { configuration.defaults.string(forKey: Self.townKey).map { Town.ID($0) } }
+        set { configuration.defaults.set(newValue?.rawValue, forKey: Self.townKey) }
+    }
+
+    /// Known once the towns were read. The sample is where the sample says.
+    var chosenTown: Town? { isDemo ? nil : chosenTownID.flatMap(atlas.town) }
+
+    func choose(_ town: Town) {
+        if let city = town.city { chosenCity = city } else { chosenTownID = town.id }
     }
 
     /// Whether the map has the places only friends went to. It does until it is switched off.
@@ -454,9 +471,9 @@ final class AppModel {
         }
     }
 
-    /// The first launch: the user's city, and the places they said they want to go to.
-    func startPersonal(in city: City, saving places: [Place]) async {
-        chosenCity = city
+    /// The first launch: the user's town, and the places they said they want to go to.
+    func startPersonal(in town: Town, saving places: [Place]) async {
+        choose(town)
         if let journal = personalJournal {
             for place in places {
                 guard let kept = try? await journal.upsertPlace(place) else { continue }
@@ -818,6 +835,7 @@ final class AppModel {
         settings.audience = preferences.audience
         settings.homeTowns = homeTowns
         settings.city = chosenCity?.rawValue
+        settings.town = chosenTownID
         settings.moneyUnit = homeUnit.rawValue
         settings.journalLayout = JournalLayout.remembered.rawValue
         settings.showsFriendsOnMap = showsFriendsOnMap
@@ -842,6 +860,8 @@ final class AppModel {
         }
         if let towns = settings.homeTowns { homeTowns = towns }
         if let city = settings.city.flatMap(City.init(rawValue:)) { chosenCity = city }
+        // After the city, which forgets the town.
+        if let town = settings.town { chosenTownID = town }
         if let unit = settings.moneyUnit.flatMap(SpendingPeriod.Unit.init) { configuration.defaults.set(unit.rawValue, forKey: Self.unitKey) }
         if let layout = settings.journalLayout.flatMap(JournalLayout.init) { JournalLayout.remembered = layout }
         if let shows = settings.showsFriendsOnMap { showsFriendsOnMap = shows }
@@ -923,7 +943,7 @@ final class AppModel {
             widget.forget()
             await spotlight.forget()
             // How the user left the screens says something about them too.
-            for key in [Self.cityKey, Self.unitKey] { configuration.defaults.removeObject(forKey: key) }
+            for key in [Self.cityKey, Self.townKey, Self.unitKey] { configuration.defaults.removeObject(forKey: key) }
             JournalLayout.forget()
             homeTowns = []
             HomeTowns.forget()

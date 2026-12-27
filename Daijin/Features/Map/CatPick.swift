@@ -74,7 +74,7 @@ extension MapModel {
         guard let social = app?.social else { return [] }
         let visited = Dictionary(await social.companions(at: place).map { ($0.id, $0.visitCount) }, uniquingKeysWith: max)
         var friends: [CatPickReason.Friend] = []
-        for friend in social.friends where !social.isMuted(friend.id) {
+        for friend in social.shownFriends where !social.isMuted(friend.id) {
             let isFavourite = await social.favourites(of: friend.id).contains { $0.isSame(as: place) }
             guard isFavourite || visited[friend.id] != nil else { continue }
             friends.append(.init(name: friend.firstName, visitCount: visited[friend.id] ?? 0, isFavourite: isFavourite))

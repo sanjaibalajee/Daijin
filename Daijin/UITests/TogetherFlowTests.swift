@@ -145,6 +145,19 @@ final class TogetherFlowTests: XCTestCase {
         capture("reply")
     }
 
+    /// What somebody wrote can be copied, theirs and one's own.
+    func testAReplyCanBeCopied() {
+        opensSample(screen: "reply")
+        let theirs = any("reply-theirs").firstMatch
+        XCTAssertTrue(theirs.waitForExistence(timeout: 90))
+        theirs.press(forDuration: 1)
+        let copy = app.buttons["reply-copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 90))
+        capture("reply-menu")
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 90))
+    }
+
     /// One comes off and another goes on, and the account shows them.
     func testChoosingFavourites() {
         opensSample(screen: "favourites")

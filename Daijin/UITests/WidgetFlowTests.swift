@@ -27,6 +27,9 @@ final class WidgetFlowTests: XCTestCase {
         XCTAssertTrue(any("widget-medium").exists)
         expectNoAmount()
         capture("widget")
+        let choose = any("widget-choose")
+        for _ in 0..<6 where !(choose.exists && choose.isHittable) { app.swipeUp() }
+        XCTAssertTrue(choose.exists)
         app.navigationBars.buttons.firstMatch.tap()
 
         app.openSetting("privacy")

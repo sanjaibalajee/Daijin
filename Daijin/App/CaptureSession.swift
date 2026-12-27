@@ -28,9 +28,9 @@ final class CaptureSession: Identifiable {
     /// The journal the visit goes to: the user's own, or the sample's while
     /// looking around it. A payment's window always means the user's own.
     let kind: LedgerKind
-    /// A visit of today that has no photo yet. The photo then goes to it, and
-    /// there is no new visit.
-    let visit: Visit?
+    /// A visit of today that has no photo yet, or is getting another one. The
+    /// photo then goes to it, and there is no new visit.
+    private(set) var visit: Visit?
     /// The payment this photo answers, if one opened the camera.
     private(set) var window: CaptureWindow?
     private(set) var stage = Stage.camera {
@@ -357,6 +357,9 @@ final class CaptureSession: Identifiable {
         place?.city ?? fix.flatMap { City.containing($0.coordinate) } ?? app?.locator.lastKnown.flatMap(City.containing) ?? app?.chosenCity ?? .chennai
     }
 
+    /// The town picked for the map, while nothing says that the user is anywhere else.
+    var town: Town? { place == nil && spot == nil ? app?.chosenTown : nil }
+
     private func loadUsual() async {
         guard let place, let app, let journal = await journal else {
             usual = []
@@ -451,10 +454,18 @@ final class CaptureSession: Identifiable {
                 )
                 // The sample lives in its own time.
                 let startedAt = kind == .demo ? app.now : shot.takenAt
+                // "I was here" was said a moment ago: this is its photo. After a tap, the photo goes with the payment.
+                if self.visit == nil, window == nil, let placeID, let said = try await journal.addedByHand(at: placeID, around: startedAt, calendar: app.calendar) {
+                    if note.isEmpty { note = said.note }
+                    if company.isEmpty { company = try await journal.companions(at: said.id).map(\.name) }
+                    self.visit = said
+                }
                 if let known = self.visit {
                     // First who sees it: with its photo on it a visit is ready to go to friends.
                     if let chosenAudience { try await journal.setAudience(chosenAudience, for: known.id, now: startedAt) }
-                    visit = try await journal.addPhoto(moment, to: known.id, at: placeID, note: note, with: company, calendar: app.calendar, now: startedAt)
+                    visit = try await journal.addPhoto(
+                        moment, to: known.id, at: placeID, note: note, with: company, isRetake: known.moment != nil, calendar: app.calendar, now: startedAt
+                    )
                 } else {
                     visit = try await journal.addVisit(
                         at: placeID, startedAt: startedAt, note: note, origin: .photo, audience: chosenAudience, moment: moment, window: window?.sourceItemID,
