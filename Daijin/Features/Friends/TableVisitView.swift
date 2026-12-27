@@ -26,7 +26,7 @@ struct TableVisitView: View {
         VStack(alignment: .leading, spacing: Space.small) {
             HStack(spacing: Space.small) {
                 header
-                if !app.social.isMine(front) { PersonMenu(profile: front.author, visit: front.visit) }
+                if !app.social.isMine(front) { PersonMenu(profile: front.author, visit: front.visit, spot: TogetherPlace(front)) }
             }
             .frame(minHeight: Row.target)
             pictures(facts)

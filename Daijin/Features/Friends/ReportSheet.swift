@@ -1,11 +1,14 @@
 import DaijinCore
 import SwiftUI
 
-/// Tells the moderator about a visit or a person, with a short reason.
+/// Tells the moderator about a visit, a line somebody wrote or a person, with a
+/// short reason.
 struct ReportSheet: View {
     var profile: SocialProfile
-    /// `nil` when it is about the person.
+    /// `nil`, like `line`, when it is about the person.
     var visit: SharedVisit?
+    /// A note or a reply, which is hidden as soon as it is reported.
+    var line: Line?
     /// Told once the sheet is gone, if a report was sent.
     var onSent: () -> Void = {}
     @Environment(AppModel.self) private var app
@@ -15,6 +18,10 @@ struct ReportSheet: View {
     @State private var isSending = false
     @State private var isSent = false
     @FocusState private var isWriting: Bool
+
+    enum Line: Hashable {
+        case note(LeftNote.ID), reply(VisitReply.ID)
+    }
 
     private enum Reason: String, CaseIterable, Identifiable {
         case isPrivate = "Shows something private"
@@ -32,7 +39,7 @@ struct ReportSheet: View {
                 if isSent { sent } else { choices }
             }
             .background(Color.ground)
-            .navigationTitle(isSent ? "" : visit == nil ? "Report \(profile.firstName)" : "Report this visit")
+            .navigationTitle(isSent ? "" : title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !isSent {
@@ -47,6 +54,14 @@ struct ReportSheet: View {
             Task { await app.social.reportClosed() }
         }
         .presentsProblems()
+    }
+
+    private var title: String {
+        switch line {
+        case .note: "Report this note"
+        case .reply: "Report this reply"
+        case nil: visit == nil ? "Report \(profile.firstName)" : "Report this visit"
+        }
     }
 
     private var choices: some View {
@@ -107,7 +122,11 @@ struct ReportSheet: View {
 
     private func send() {
         isSending = true
-        let report: SocialReport = if let visit { .visit(visit.id, reason: text) } else { .profile(profile.id, reason: text) }
+        let report: SocialReport = switch line {
+        case .note(let id): .note(id, reason: text)
+        case .reply(let id): .reply(id, reason: text)
+        case nil: if let visit { .visit(visit.id, reason: text) } else { .profile(profile.id, reason: text) }
+        }
         Task {
             isSent = await app.social.report(report)
             isSending = false

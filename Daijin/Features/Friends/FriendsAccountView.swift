@@ -20,6 +20,7 @@ struct FriendsAccountView: View {
                 .buttonStyle(PressableStyle())
                 .accessibilityHint("Changes your picture, name and handle")
                 .accessibilityIdentifier("account-edit")
+            OwnFavourites()
             NavigationLink(value: FriendsRoute.shares) {
                 count("What friends see", social.me?.sharedVisitCount ?? 0)
             }

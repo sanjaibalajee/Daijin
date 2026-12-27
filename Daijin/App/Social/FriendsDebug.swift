@@ -7,13 +7,16 @@ import Foundation
 /// `stranger`, `account`, `edit`, `shares`, `blocked`, `activity`, `invite`, `agreement`, `photo`,
 /// `visit`, `spot`, `report`, `common` (what the two have in common), `muted` (somebody's
 /// page, muted), `table` (the feed at a shared table; `-friendsQuery Nila` takes the one with that
-/// name at it) or `find`. `-friendsQuery text` types into the search.
+/// name at it), `find`, `plans` (everything of Together), or one page of it: `plan` (one that
+/// waits for an answer), `planNew`, `note` (sealed), `noteNew`, `noteOpen` (opens as it is looked
+/// at), `reply` or `favourites`. `-friendsQuery text` types into the search.
 /// `-friendsStep adult|agreement|name|earlier` signs in and opens that step.
 enum FriendsDebug {
     static var screen: String? { UserDefaults.standard.string(forKey: "friendsScreen") }
     static var query: String { UserDefaults.standard.string(forKey: "friendsQuery") ?? "" }
     private static var step: String? { UserDefaults.standard.string(forKey: "friendsStep") }
     private static var isSpent = false
+    private static var isPageSpent = false
 
     static func begin(_ app: AppModel) {
         if UserDefaults.standard.string(forKey: "startTab") == "friends" { app.tab = .friends }
@@ -39,11 +42,30 @@ enum FriendsDebug {
         case "stranger": (try? await social.find("nikhil"))?.first.map { [.people, .person($0)] }
         case "account", "edit": [.account]
         case "activity": [.activity]
+        case "plans": [.together]
         case "invite": [.people, .invite]
         case "shares": [.account, .shares]
         case "blocked": await blocked(social)
         case "alone": await alone(social)
         case "agreement": [.account, .agreement]
+        default: nil
+        }
+    }
+
+    /// The page of Together that opens over Friends, once.
+    static func page(_ app: AppModel) async -> TogetherRoute? {
+        let social = app.social
+        guard social.phase == .ready, !isPageSpent else { return nil }
+        isPageSpent = true
+        while social.me == nil { try? await Task.sleep(for: .milliseconds(50)) }
+        return switch screen {
+        case "plan": social.plansToAnswer.first.map { .plan($0.id) }
+        case "planNew": .newPlan(social.sharedWants.first.map { PlanStart($0) } ?? PlanStart())
+        case "note": social.notes.sealed.first.map { .note($0.id) }
+        case "noteNew": social.notes.sealed.first.map { .newNote($0.spot) }
+        case "noteOpen": social.notes.opened.first.map { .note($0.id) }
+        case "reply": .replies(SampleFriends.visit(5), with: nil)
+        case "favourites": .favourites
         default: nil
         }
     }

@@ -10,6 +10,7 @@ struct ProfileView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var counts: Counts?
+    @State private var page: TogetherRoute?
     #if DEBUG
     @State private var debugPage: String?
     #endif
@@ -40,6 +41,12 @@ struct ProfileView: View {
                         .accessibilityHint("Opens your account")
                         .accessibilityIdentifier("profile-header")
                     friends("@\(app.social.handle)") { openAccount() }
+                    if app.social.phase == .ready {
+                        Button { page = .favourites } label: { FigureRow(name: "Favourites", figure: "\(app.social.favourites.count)", icon: "heart") }
+                            .buttonStyle(PressableStyle())
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("profile-favourites")
+                    }
                 }
                 NavigationLink {
                     NeighbourhoodsView(city: counts?.city ?? city) { dismiss() }
@@ -84,6 +91,7 @@ struct ProfileView: View {
                 }
             }
             .task(id: app.journalRevision) { await load() }
+            .togetherSheet($page)
             #if DEBUG
             .navigationDestination(item: $debugPage) { page in
                 switch page {

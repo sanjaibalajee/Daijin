@@ -1,7 +1,7 @@
 import DaijinCore
 import SwiftUI
 
-/// One person: their photos, then their places. Someone who isn't a friend
+/// One person: the four places they like most, their photos, then their places. Someone who isn't a friend
 /// shows their name and what can be done about it, and nothing else.
 struct PersonView: View {
     var profile: SocialProfile
@@ -11,6 +11,8 @@ struct PersonView: View {
     @State private var showsAllPlaces = false
     @State private var viewing: PhotoViewing?
     @State private var spotShown: SharedSpot?
+    @State private var favourites: [TogetherPlace] = []
+    @State private var together: TogetherRoute?
     @Namespace private var photos
 
     private static let fewPlaces = 4
@@ -29,7 +31,21 @@ struct PersonView: View {
                 header
                 if tie != .friend { answer(tie) }
                 if isMuted { muted }
+                if tie == .friend {
+                    Button { together = .newPlan(PlanStart(friends: [profile.id])) } label: { ActionRow(symbol: "calendar.badge.plus", title: "Make a plan") }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityIdentifier("person-plan")
+                }
                 if let page, tie == .friend {
+                    if !favourites.isEmpty {
+                        VStack(alignment: .leading, spacing: 0) {
+                            heading("Favourites")
+                            FavouritesStrip(spots: favourites) { spot in
+                                page.visits.first { TogetherPlace($0).isSame(as: spot) && $0.moment != nil }?.moment
+                            }
+                        }
+                        .fades()
+                    }
                     grid(page.visits)
                     if let common, !common.isEmpty { inCommon(common, page) }
                     places(page.places)
@@ -44,6 +60,7 @@ struct PersonView: View {
             .motion(Motion.move, value: isMuted)
             .motion(Motion.move, value: page?.visits.map(\.id))
             .motion(Motion.move, value: common)
+            .motion(Motion.fade, value: favourites)
         }
         .followsPhotoViewer(viewing)
         .background(Color.ground)
@@ -56,6 +73,7 @@ struct PersonView: View {
         }
         .photoViewer($viewing, in: photos)
         .sheet(item: $spotShown) { SpotSheet(spot: $0) }
+        .togetherSheet($together)
         .sensoryFeedback(Haptic.cat, trigger: asked)
         .task(id: LoadKey(friends: app.social.revision, journal: app.journalRevision)) { await load() }
         #if DEBUG
@@ -69,8 +87,10 @@ struct PersonView: View {
     private func load() async {
         let page = await app.social.page(of: profile.id)
         let mine = (try? await app.journal?.mapPins()) ?? []
+        let favourites = await app.social.favourites(of: profile.id)
         guard !Task.isCancelled else { return }
         self.page = page
+        self.favourites = favourites
         common = page.map { InCommon(theirs: $0.places, mine: mine) }
     }
 

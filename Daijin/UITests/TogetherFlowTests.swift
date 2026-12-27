@@ -1,0 +1,213 @@
+import XCTest
+
+/// Plans, left notes, replies and favourites, with the sample's friends. They
+/// answer by themselves after a few seconds. Nobody in here is real.
+@MainActor
+final class TogetherFlowTests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
+    }
+
+    /// Both want to go somewhere: the friend and the place are chosen, one tap
+    /// asks, and the friend's In comes to the plan's page.
+    func testAskingAFriendAndTheirAnswer() {
+        opensSample(screen: "planNew")
+        let ask = app.buttons["plan-ask"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 90))
+        XCTAssertEqual(ask.label, "Ask Asha")
+        XCTAssertTrue(any("plan-where").firstMatch.exists)
+        capture("plan-new")
+        ask.tap()
+
+        // Asked, and then in.
+        XCTAssertTrue(any("plan-in-people").firstMatch.waitForExistence(timeout: 90))
+        expect(any("plan-in-people").firstMatch, "label CONTAINS 'Asha'")
+        XCTAssertTrue(app.buttons["plan-directions"].exists)
+        XCTAssertTrue(app.buttons["plan-calendar"].exists)
+        expectNoAmount("plan")
+        capture("plan-answered")
+
+        tap(app.buttons["plan-share"])
+        XCTAssertTrue(app.buttons["plan-send-picture"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["plan-send-text"].exists)
+        // Nobody else learns who was asked.
+        XCTAssertFalse(any("plan-picture").firstMatch.label.contains("Asha"))
+        capture("plan-share")
+    }
+
+    /// Another meal changes what the page says, and a second place can be added.
+    func testAnotherTimeAndAnotherPlace() {
+        opensSample(screen: "planNew")
+        let title = app.staticTexts["plan-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 90))
+        tap(app.buttons["plan-when"])
+        tap(app.buttons.matching(NSPredicate(format: "identifier == 'plan-meal' AND label == 'Breakfast'")).firstMatch)
+        expect(title, "label BEGINSWITH 'Breakfast'")
+        tap(app.buttons["plan-when"])
+
+        tap(app.buttons["plan-another"])
+        let idea = app.buttons.matching(identifier: "plan-idea").firstMatch
+        XCTAssertTrue(idea.waitForExistence(timeout: 90))
+        reach(idea)
+        idea.tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "plan-remove-place").element(boundBy: 1).waitForExistence(timeout: 90))
+        capture("plan-two-places")
+    }
+
+    /// A friend's plan: In, a vote, and Can't, each of which can be changed.
+    func testAnsweringAPlan() {
+        opensSample(screen: "plan")
+        let yes = app.buttons["plan-in"], no = app.buttons["plan-out"]
+        XCTAssertTrue(yes.waitForExistence(timeout: 90))
+        capture("plan-asked")
+        yes.tap()
+        expect(yes, "selected == true")
+        expect(any("plan-in-people").firstMatch, "label BEGINSWITH 'You'")
+
+        let vote = app.buttons.matching(identifier: "plan-vote").firstMatch
+        reach(vote)
+        vote.tap()
+        expect(vote, "selected == true")
+        no.tap()
+        expect(no, "selected == true")
+        expect(any("plan-out-people").firstMatch, "label BEGINSWITH 'You'")
+        capture("plan-cannot")
+    }
+
+    /// The rows above the feed are three at most, and "All" has the rest.
+    func testTheFeedStaysAFeed() {
+        opensSample()
+        XCTAssertTrue(app.buttons["feed-requests"].waitForExistence(timeout: 90))
+        let rows = app.buttons.matching(NSPredicate(format: "identifier IN {'feed-requests', 'feed-plan', 'feed-note', 'feed-want'}"))
+        XCTAssertLessThanOrEqual(rows.count, 3)
+        capture("feed")
+        tap(app.buttons["feed-together"])
+        XCTAssertTrue(app.buttons.matching(identifier: "plan-row").firstMatch.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons.matching(identifier: "note-row").firstMatch.exists)
+        expectNoAmount("plans and notes")
+        capture("plans-and-notes")
+    }
+
+    /// Sealed, a note has no words anywhere. Opened, they come by themselves.
+    func testASealedNoteKeepsItsWords() {
+        opensSample(screen: "note")
+        XCTAssertTrue(app.buttons["note-person"].waitForExistence(timeout: 90))
+        XCTAssertFalse(any("note-words").firstMatch.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["note-thank"].exists)
+        capture("note-sealed")
+    }
+
+    func testANoteOpensAndIsThankedFor() {
+        opensSample(screen: "noteOpen")
+        XCTAssertTrue(any("note-words").firstMatch.waitForExistence(timeout: 90))
+        capture("note-open")
+        tap(app.buttons["note-thank"])
+        XCTAssertTrue(any("note-thanked").firstMatch.waitForExistence(timeout: 90))
+    }
+
+    /// One friend, one line. The writer then sees that it waits, and nothing more.
+    func testLeavingANote() {
+        opensSample(screen: "noteNew")
+        let circle = app.buttons.matching(identifier: "friend-circle").firstMatch
+        XCTAssertTrue(circle.waitForExistence(timeout: 90))
+        XCTAssertTrue(any("note-how").firstMatch.exists)
+        circle.tap()
+        let field = any("note-text").firstMatch
+        field.tap()
+        field.typeText("Ask for the corner table")
+        tap(app.buttons["note-leave"])
+        tap(app.buttons["note-done"])
+
+        tap(app.buttons["feed-together"])
+        let row = app.buttons.matching(identifier: "note-left-row").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 90))
+        reach(row)
+        XCTAssertTrue(row.label.contains("Waiting"), row.label)
+    }
+
+    /// A line to a friend about their visit, and theirs back.
+    func testAReplyIsAnswered() {
+        opensSample(screen: "reply")
+        let theirs = any("reply-theirs")
+        XCTAssertTrue(theirs.firstMatch.waitForExistence(timeout: 90))
+        let before = theirs.count
+        let field = any("reply-text").firstMatch
+        field.tap()
+        field.typeText("Take me along")
+        tap(app.buttons["reply-send"])
+        let mine = any("reply-mine").matching(NSPredicate(format: "label CONTAINS 'Take me along'")).firstMatch
+        XCTAssertTrue(mine.waitForExistence(timeout: 90))
+        XCTAssertTrue(theirs.element(boundBy: before).waitForExistence(timeout: 90), "Nobody wrote back")
+        capture("reply")
+    }
+
+    /// One comes off and another goes on, and the account shows them.
+    func testChoosingFavourites() {
+        opensSample(screen: "favourites")
+        let remove = app.buttons.matching(identifier: "favourite-remove").firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 90))
+        remove.tap()
+        tap(app.buttons.matching(identifier: "favourite-place").firstMatch)
+        capture("favourites")
+        tap(app.buttons["favourites-save"])
+        tap(app.buttons["friends-account"])
+        XCTAssertTrue(app.buttons.matching(identifier: "favourite").firstMatch.waitForExistence(timeout: 90))
+        capture("account")
+    }
+
+    /// The map leads to a note that opened, and is quiet about it afterwards.
+    func testTheMapLeadsToAnOpenedNote() {
+        opensSample(tab: "map")
+        let strip = app.buttons["note-strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 90))
+        capture("map-note")
+        strip.tap()
+        XCTAssertTrue(any("note-words").firstMatch.waitForExistence(timeout: 90))
+        tap(app.buttons["together-close"])
+        XCTAssertTrue(strip.waitForNonExistence(timeout: 90))
+    }
+
+    // MARK: - Getting around
+
+    private func opensSample(screen: String? = nil, tab: String = "friends") {
+        app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
+        app.launchArguments += ["-startTab", tab]
+        if let screen { app.launchArguments += ["-friendsScreen", screen] }
+        app.launch()
+    }
+
+    private func any(_ identifier: String) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: identifier)
+    }
+
+    private func expect(_ element: XCUIElement, _ format: String, line: UInt = #line) {
+        let seen = expectation(for: NSPredicate(format: format), evaluatedWith: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [seen], timeout: 90), .completed, "\(element) isn't \(format)", line: line)
+    }
+
+    private func expectNoAmount(_ screen: String, line: UInt = #line) {
+        let amounts = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '₹'"))
+        XCTAssertEqual(amounts.count, 0, "An amount on \(screen)", line: line)
+    }
+
+    private func reach(_ element: XCUIElement) {
+        for _ in 0..<6 where !element.isHittable || element.frame.maxY > app.frame.maxY - 120 { app.swipeUp(velocity: .slow) }
+    }
+
+    private func tap(_ element: XCUIElement, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 90), "Missing \(element)", line: line)
+        element.tap()
+    }
+
+    private func capture(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.6)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

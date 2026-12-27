@@ -86,6 +86,43 @@ struct NotificationNudges: NudgeDelivery {
     static func isNudge(_ identifier: String) -> Bool { identifier.hasPrefix(prefix) }
 }
 
+/// What reminds of a plan. iOS does it in the app.
+@MainActor
+protocol PlanDelivery: ReminderDelivery {
+    /// Takes back every reminder still to come, then schedules these.
+    func replace(with reminders: [PlanReminder], calendar: Calendar) async
+}
+
+/// Hands the reminders two hours before a plan to iOS.
+struct NotificationPlans: PlanDelivery {
+    private nonisolated static let prefix = "plan-soon-"
+    private nonisolated static let planKey = "plan"
+    private static let identifiers = (0..<PlanReminder.most).map { prefix + String($0) }
+
+    func replace(with reminders: [PlanReminder], calendar: Calendar) async {
+        center.removePendingNotificationRequests(withIdentifiers: Self.identifiers)
+        for (identifier, reminder) in zip(Self.identifiers, reminders) {
+            let content = UNMutableNotificationContent()
+            content.title = "Daijin"
+            // Never where, and never with whom: anyone near the iPhone reads it.
+            content.body = "\(reminder.meal.name) is in two hours."
+            content.sound = .default
+            content.userInfo = [Self.planKey: reminder.id.rawValue]
+            var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.date)
+            parts.timeZone = calendar.timeZone
+            try? await center.add(UNNotificationRequest(
+                identifier: identifier, content: content, trigger: trigger(parts, isFirst: identifier == Self.identifiers.first)
+            ))
+        }
+    }
+
+    func clearDelivered() {
+        center.removeDeliveredNotifications(withIdentifiers: Self.identifiers)
+    }
+
+    nonisolated static func plan(in userInfo: [AnyHashable: Any]) -> SharedPlan.ID? { (userInfo[planKey] as? String).map { .init($0) } }
+}
+
 /// What asks for the photo after a payment. iOS does it in the app.
 protocol CapturePrompts: ReminderDelivery {
     /// Asks, once, for the photo of the payment behind this window.
@@ -141,6 +178,7 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
         let isTap = response.actionIdentifier == UNNotificationDefaultActionIdentifier
         let windowID = NotificationCapturePrompts.windowID(in: response.notification.request.content.userInfo)
         let subject = FriendNotices.subject(in: response.notification.request.content.userInfo)
+        let plan = NotificationPlans.plan(in: response.notification.request.content.userInfo)
         Task { @MainActor in
             guard isTap else { return }
             if NotificationCapturePrompts.isCapture(identifier) {
@@ -155,6 +193,8 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
             } else if PickReminder.isPick(identifier) {
                 app?.tab = .map
                 app?.wantsRound = true
+            } else if let plan {
+                app?.social.show(.plan(plan))
             } else if FriendNotices.isFriends(identifier) {
                 app?.social.openNotice(subject)
             }

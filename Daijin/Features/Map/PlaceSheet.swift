@@ -10,10 +10,13 @@ import SwiftUI
 /// the friends who have been.
 struct PlaceSheet: View {
     var map: MapModel
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         if let place = map.place {
-            PlaceCard(place: place, wasVisited: map.placeIsVisited, isFriends: map.placeIsFriends, map: map)
+            // A note that waits here is seen at once, so the sheet opens halfway for it too.
+            let isFriends = map.placeIsFriends || !app.social.notes(waitingAt: place).isEmpty
+            PlaceCard(place: place, wasVisited: map.placeIsVisited, isFriends: isFriends, map: map)
                 // Another place is another card: nothing of the last one stays.
                 .id(place.id)
                 .presentationBackgroundInteraction(.enabled)
@@ -107,6 +110,7 @@ private struct PlaceCard: View {
                 .padding(.top, PlaceHeader.top)
                 .padding(.bottom, PlaceHeader.bottom)
                 .frame(minHeight: lowHeight, alignment: .top)
+                if !isVisited { PlaceTogether(place: place).opacity(reveal).accessibilityHidden(reveal == 0) }
                 if !isVisited, !friendVisits.isEmpty {
                     FriendPhotos(items: friendVisits)
                         .padding(.top, Space.small)
@@ -119,6 +123,7 @@ private struct PlaceCard: View {
                         VStack(spacing: 0) {
                             actions
                             BothBeenHere(place: place)
+                            PlaceTogether(place: place)
                         }
                         grid(loaded)
                         visits(loaded)
@@ -139,7 +144,7 @@ private struct PlaceCard: View {
         .scrollBounceBehavior(.basedOnSize)
         .followsPhotoViewer(viewing)
         .groundedSheet()
-        .presentationDetents(isVisited || isFriends || !friendVisits.isEmpty ? [low, .medium, .large] : [low], selection: $detent)
+        .presentationDetents(isVisited || isFriends || !app.social.friends.isEmpty ? [low, .medium, .large] : [low], selection: $detent)
         .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.height, height: $0.safeAreaInsets.bottom) } action: { size in
             sheetHeight = size.width
             map.canvas.cover(size.width + size.height)

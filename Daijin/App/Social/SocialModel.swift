@@ -105,6 +105,8 @@ final class SocialModel {
     var together = TogetherState()
     /// Says on the lock screen what friends did, if the user wants that.
     let notices: FriendNotices
+    /// Envelopes already opened here, and the reminder before a plan.
+    let keeper: TogetherKeeper
     @ObservationIgnored private let hasServer: Bool
     @ObservationIgnored private let journalDirectory: URL
     @ObservationIgnored private let defaults: UserDefaults
@@ -124,6 +126,7 @@ final class SocialModel {
         journalDirectory = configuration.journalDirectory
         defaults = configuration.defaults
         notices = FriendNotices(defaults: configuration.defaults)
+        keeper = TogetherKeeper(defaults: configuration.defaults)
         invited = configuration.defaults.string(forKey: Self.invitedKey)
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment
@@ -340,6 +343,7 @@ final class SocialModel {
             for key in [Self.adultKey, Self.consentKey] { defaults.removeObject(forKey: key) }
             // Nobody gets them now. Signed in again, they are made again.
             photos(for: .personal).copies.removeAll(except: [String]())
+            keeper.forgetReminders()
         }
         if line?.kind == .demo { sampleAnswers = [:] }
         asked = nil
@@ -365,6 +369,7 @@ final class SocialModel {
 
     /// The app came to the front.
     func comeForward() {
+        keeper.clearDelivered()
         guard phase == .ready || phase == .unreachable else { return }
         Task { await refresh(force: false) }
     }
@@ -524,6 +529,7 @@ final class SocialModel {
             if line.kind == .personal {
                 app?.widget.changed()
                 await notices.follow(requests: incoming, activity: activity, visits: newVisits)
+                await keeper.follow(together.plans, now: clock, calendar: calendar)
             }
         } catch {
             // What is on screen stays. The next round reads again.
@@ -729,6 +735,7 @@ final class SocialModel {
         for key in [Self.askEarlierKey, Self.joinedKey, Self.adultKey, Self.consentKey, Self.invitedKey, Self.wantsKey] { defaults.removeObject(forKey: key) }
         invited = nil
         notices.forget()
+        keeper.forget()
     }
 
     /// For "erase everything": signs out, then leaves nothing about friends on

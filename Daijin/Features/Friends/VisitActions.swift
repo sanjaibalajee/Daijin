@@ -2,7 +2,8 @@ import DaijinCore
 import MapKit
 import SwiftUI
 
-/// What can be said to a friend's visit: a paw, and "I want to go there too".
+/// What can be said to a friend's visit: a line only they read, "I want to go
+/// there too", and a paw.
 struct VisitActions: View {
     var item: FeedItem
     /// The place's name, for VoiceOver.
@@ -11,6 +12,7 @@ struct VisitActions: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            ReplyButton(item: item, place: place)
             WantButton(isOn: item.isWantedByMe, place: place) { isOn in Task { await app.social.setWant(isOn, on: item) } }
             PawButton(isOn: item.isPawedByMe, name: "\(item.author.firstName)’s visit to \(place)") { isOn in
                 Task { await app.social.setPaw(isOn, on: item.id) }
