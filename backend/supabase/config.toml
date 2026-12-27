@@ -58,3 +58,7 @@ verify_jwt = true
 # Called by a Database Webhook with the project's secret key, not a user's JWT.
 [functions.report-notify]
 verify_jwt = false
+
+# Called once a minute by pg_cron with the project's secret key.
+[functions.push]
+verify_jwt = false
