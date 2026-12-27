@@ -88,13 +88,13 @@ while scrolling, tab changes, the map while a finger is on it, anything looping 
   visited place is a solid dot, a saved one a ring, a starter place a small gray dot; closer, a visited place becomes a round
   photo (36, then 44 with its name). The selected pin grows and gets a persimmon ring. Clusters show the newest photo and a
   count. Above the tab bar: "This week · 5 places · ₹3,240", which becomes the capture strip while a window is open.
-- **Place.** A sheet over the map with three heights. Low: name, area, visits, spent. Middle: photos, recent visits, save,
-  directions. Full: every visit as a row. Stamps sit beside the name.
+- **Place.** A sheet over the map with three heights. In order: name, area with its stamps, the cat's pick, what can be
+  done there, what waits, photos, friends, visits. Low shows the first of these, full every visit as a row.
 - **Capture.** Black. Place name and time left on top, a 3:4 viewfinder, a white shutter whose persimmon ring runs down,
   flip and flash. After the shot: the photo, "What did you have?" with chips from earlier visits, the amount if known,
   Keep and Retake. If the place is unclear, three choices before Keep.
 - **Journal.** The month as a heading, visits as photos with their two lines, payments without a photo as plain rows.
-  A switch between feed and a three-column grid. A photo opens full screen on black. The month's recap opens from the heading.
+  Search stands in the bar; the switch between feed and a three-column grid is in its menu. A photo opens full screen on black. The month's recap opens from the heading.
 - **Money.** Home as it is, with Review as a row and Activity behind "Latest".
 - **Profile.** From the map: the name friends know (once signed in), city, counts, then Settings as it is, plus "Amounts: only you".
 - **Round.** A low sheet over the map: photo, friend, place and time, the two reactions, "Next". The last stop is the pick, with
