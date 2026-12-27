@@ -67,7 +67,8 @@ struct WidgetFace: View {
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .layoutPriority(1)
+        // Under the photo the lines come first. Beside it they would take all the width and leave it none.
+        .layoutPriority(shape == .small ? 1 : 0)
     }
 
     // MARK: - Lock Screen
