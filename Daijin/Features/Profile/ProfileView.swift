@@ -36,6 +36,8 @@ struct ProfileView: View {
         var towns = 0
     }
 
+    private enum Route: Hashable { case settings }
+
     var body: some View {
         NavigationStack {
             Page {
@@ -108,15 +110,16 @@ struct ProfileView: View {
                 .accessibilityLabel("Amounts, Only you")
                 .accessibilityIdentifier("profile-amounts")
                 Gap()
-                NavigationLink {
-                    SettingsPage { dismiss() }
-                } label: {
+                // By value, as the pages inside it are: opened by its view, Settings came a
+                // second time on top of the first page chosen in it.
+                NavigationLink(value: Route.settings) {
                     FigureRow(name: "Settings", figure: "", icon: "gearshape")
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("profile-settings")
             }
             .ledgerDestinations()
+            .navigationDestination(for: Route.self) { _ in SettingsPage { dismiss() } }
             .navigationTitle(app.isDemo ? "Sample profile" : "Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
