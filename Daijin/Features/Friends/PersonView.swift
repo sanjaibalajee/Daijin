@@ -101,7 +101,7 @@ struct PersonView: View {
         .navigationDestination(item: $page) { subpage($0) }
         .photoViewer($viewing, in: photos)
         .sheet(item: $spotShown) { SpotSheet(spot: $0) }
-        .sheet(isPresented: $isEditing) { ProfileEditor(name: app.social.displayName, handle: app.social.handle) }
+        .sheet(isPresented: $isEditing) { ProfileEditor(name: app.social.displayName, handle: app.social.handle, about: app.social.me?.about ?? "") }
         .sheet(isPresented: $picksSpot) {
             if let noteSpot { together = .newNote(noteSpot, for: profile.id) }
             noteSpot = nil
