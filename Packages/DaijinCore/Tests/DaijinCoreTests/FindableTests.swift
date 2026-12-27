@@ -59,6 +59,24 @@ struct FindableTests {
         #expect(last.after.isEmpty && last.gonePlaces.count == 2 && last.goneVisits.count == 1)
     }
 
+    @Test("Cut short, everything that may be out there is handed over again or taken back")
+    func interrupted() async throws {
+        let store = try await journal()
+        let first = try Findable.changes(to: try await store.findable(), since: .init())
+        // Nothing says how far it came, so all of it goes once more.
+        let again = try Findable.changes(to: try await store.findable(), since: first.during)
+        #expect(again.places == first.places && again.visits == first.visits && again.after == first.after)
+        // Erased in between: what may have got there is taken back.
+        _ = try await store.deleteVisit(.init("open"), now: Fixture.now)
+        let gone = try Findable.changes(to: try await store.findable(), since: first.during)
+        #expect(gone.goneVisits.map(\.rawValue) == ["open"] && gone.gonePlaces == [Spots.kiosk.id])
+        // And while that is under way, it still counts as there.
+        let still = try Findable.changes(to: try await store.findable(), since: gone.during)
+        #expect(still.goneVisits == gone.goneVisits && still.gonePlaces == gone.gonePlaces)
+        // What didn't change isn't sent twice.
+        #expect(try Findable.changes(to: try await store.findable(), since: first.after).during.isEmpty == false)
+    }
+
     @Test("The sample is refused")
     func sample() async throws {
         let store = try await JournalStore.fixture(kind: .demo)

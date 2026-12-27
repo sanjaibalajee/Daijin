@@ -2,3 +2,7 @@
 // git ignores, and builds cleanly without it.
 #include "Google.xcconfig"
 #include "Supabase.xcconfig"
+
+// The icons to choose from in Settings, made by Artwork/import-cat.py. The usual
+// one is the target's own setting.
+ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = CatAwake CatAsleep CatPeeking

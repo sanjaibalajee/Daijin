@@ -20,6 +20,8 @@ struct JournalMonth: Equatable {
     var hasYear = false
     /// The year to look back on by itself around its end, when it has visits.
     var offeredYear: DateInterval?
+    /// The week's photos on one sheet, on its last evening and the day after.
+    var week: WeekSheet?
     /// The journal has no visit at all.
     var isJournalEmpty = true
 
@@ -29,22 +31,11 @@ struct JournalMonth: Equatable {
 
     /// "9 visits · 6 places"
     var counts: [String] {
-        let visits = rows.count == 1 ? "1 visit" : "\(rows.count) visits"
-        let places = placeCount == 1 ? "1 place" : "\(placeCount) places"
-        return placeCount == 0 ? [visits] : [visits, places]
+        placeCount == 0 ? [Counted.visits(rows.count)] : [Counted.visits(rows.count), Counted.places(placeCount)]
     }
 
     /// The month's photos as the viewer pages through them, newest first.
-    var viewed: [ViewedPhoto] {
-        rows.compactMap { row in
-            row.visit.moment.map {
-                ViewedPhoto(
-                    id: row.id, moment: $0, place: row.placeName, time: row.visit.startedAt, note: row.visit.note,
-                    area: row.place?.neighbourhood, amount: payments[row.id]?.besideAPhoto
-                )
-            }
-        }
-    }
+    var viewed: [ViewedPhoto] { rows.viewed(payments) }
 
     /// Two files, two questions: the journal names the visits, the ledger says
     /// what they cost and which payments still look for a place.
@@ -58,6 +49,7 @@ struct JournalMonth: Equatable {
         func hasVisits(_ year: DateInterval) -> Bool { visits.contains { $0.startedAt >= year.start && $0.startedAt < year.end } }
         month.hasYear = calendar.dateInterval(of: .year, for: period.interval.start).map(hasVisits) ?? false
         month.offeredYear = YearRecap.offered(on: now, calendar: calendar).flatMap { hasVisits($0) ? $0 : nil }
+        if let week = WeekSheet.offered(on: now, calendar: calendar) { month.week = try await journal.weekSheet(in: week) }
         month.isJournalEmpty = oldest == nil
         // Oldest first.
         let unlinked = try await ledger.unlinkedEatingOutPayments()
@@ -105,9 +97,11 @@ enum JournalLayout: String {
 /// Debug launch arguments for looking at a Journal screen without tapping there:
 /// `-journalLayout grid`, `-journalBack 2` (months before now), `-journalVisit "Pasta"`
 /// (opens the page of the first visit in that month whose place or note has the
-/// text), `-journalSheet recap|year|photo|payment|place|edit|share|unplaced`
-/// (`edit` for a place the user added), `-recapPage 3`, `-recapCompanion Asha`
-/// (a friend for the year's recap), `-profilePage stamps|saved|areas`,
+/// text), `-journalSheet recap|year|photo|payment|place|edit|share|unplaced|search|week|weekpicture`
+/// (`edit` for a place the user added, `week` for the sheet of the last months),
+/// `-journalSearch "filter coffee"` (typed already, with `search`), `-recapPage 3`, `-recapCompanion Asha`
+/// (a friend for the year's recap), `-profilePage stamps|saved|areas|with`,
+/// `-profilePerson Amma` (with `with`, opens that one),
 /// `-profileArea Mylapore` (with `areas`, opens that one), `-journalEnd 1` (the Journal and a visit's page start at their end).
 enum JournalDebug {
     /// They apply to the first Journal of a launch only.
@@ -123,6 +117,8 @@ enum JournalDebug {
     static var recapPage: Int { UserDefaults.standard.integer(forKey: "recapPage") }
     static var profilePage: String? { UserDefaults.standard.string(forKey: "profilePage") }
     static var companion: String? { UserDefaults.standard.string(forKey: "recapCompanion") }
+    static var search: String? { UserDefaults.standard.string(forKey: "journalSearch") }
+    static var person: String? { UserDefaults.standard.string(forKey: "profilePerson") }
     static var area: String? { UserDefaults.standard.string(forKey: "profileArea") }
     static var startsAtEnd: Bool { UserDefaults.standard.bool(forKey: "journalEnd") }
 }

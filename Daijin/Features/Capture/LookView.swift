@@ -5,6 +5,7 @@ import SwiftUI
 /// things to do. Nothing has been saved or sent when this shows.
 struct LookStage: View {
     @Bindable var session: CaptureSession
+    @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var isWriting: Bool
     /// Counts chips tapped, for the hand to feel.
@@ -18,10 +19,11 @@ struct LookStage: View {
         var choices: [Place.ID]
         var usual: [String]
         var amount: String?
+        var back: String?
     }
 
     private var lines: Lines {
-        Lines(isFinding: session.isFinding, place: session.place?.id, choices: session.choices.map(\.id), usual: session.usual, amount: session.amount)
+        Lines(isFinding: session.isFinding, place: session.place?.id, choices: session.choices.map(\.id), usual: session.usual, amount: session.amount, back: session.back)
     }
 
     var body: some View {
@@ -82,6 +84,7 @@ struct LookStage: View {
             // move away from under a finger.
             if !session.usual.isEmpty { chips.fades() }
             noteField
+            CompanyRow(names: $session.company, known: session.knownCompany, suggestsFriends: session.kind == app.ledger)
             if !typeSize.isAccessibilitySize { billLine }
         }
     }
@@ -142,6 +145,9 @@ struct LookStage: View {
                 }
             }
             Facts([place.neighbourhood, session.amount]).type(.sub).accessibilityIdentifier("look-facts")
+            if let back = session.back {
+                Text(back).type(.sub).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("look-back").fades()
+            }
         }
         .frame(minHeight: Row.target)
     }
@@ -198,20 +204,7 @@ struct LookStage: View {
                         session.toggle(dish)
                         picks += 1
                     } label: {
-                        HStack(spacing: Space.half) {
-                            // Never by its fill alone.
-                            if isOn { Image(systemName: "checkmark").font(TextRole.stamp.font) }
-                            Text(dish.prefix(1).uppercased() + dish.dropFirst()).font(TextRole.sub.font)
-                        }
-                        .lineLimit(1)
-                        .foregroundStyle(isOn ? Color.black : Color.white)
-                        .padding(.horizontal, Space.row)
-                        .frame(minHeight: 34)
-                        .background(isOn ? Color.white : Color.clear, in: .capsule)
-                        .overlay { Capsule().strokeBorder(Color.secondaryInk.opacity(isOn ? 0 : 0.6)) }
-                        .frame(minHeight: Row.target)
-                        .contentShape(.rect)
-                        .motion(Motion.quick, value: isOn)
+                        ChoiceChip(title: dish.prefix(1).uppercased() + dish.dropFirst(), isOn: isOn)
                     }
                     .buttonStyle(ChipStyle())
                     .accessibilityLabel(dish)
@@ -264,17 +257,5 @@ struct LookStage: View {
         .buttonStyle(PressableStyle())
         .disabled(session.isKeeping)
         .accessibilityIdentifier("retake")
-    }
-}
-
-/// Gives a little under the finger. Its own colors stay as they are.
-private struct ChipStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
-            .animation(Motion.gentle(Motion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }

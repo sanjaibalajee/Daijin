@@ -5,7 +5,8 @@
 
 ART_FOLDER has poses/, scenes/, stamps/ and animations/<name>/ as 2048-pixel PNGs with
 transparency. Only what CatArt.swift names is taken. The size of the cat stays
-the same from pose to pose, and all drawings of an animation share one frame.
+the same from pose to pose, and all drawings of an animation share one frame. The
+other app icons are made here too, from drawings that are there already.
 """
 import glob, json, os, re, shutil, sys
 from PIL import Image, ImageChops
@@ -90,6 +91,74 @@ for name in names:
     box = union([solid(i) for i in images])
     for number, image in enumerate(images, 1):
         save(image, box, f'{name}-{number:02d}', 0.32)
+
+# The other app icons: the cat on plain white, and on black in the dark. One flat
+# size, filled to the edge: iOS cuts the corners itself.
+# The number is how much wider than the icon the cat is.
+ICONS = {
+    'CatAwake': (os.path.join(HERE, 'cat-sit.png'), 1.36),
+    'CatAsleep': (os.path.join(art, 'poses', 'pose-sleep-loaf.png'), 1.27),
+    'CatPeeking': (os.path.join(HERE, 'cat-peek.png'), 'ledge'),
+}
+
+
+def write(folder, contents, images):
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder)
+    for name, image in images.items():
+        image.quantize(128, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(os.path.join(folder, name), optimize=True)
+    with open(os.path.join(folder, 'Contents.json'), 'w') as file:
+        json.dump({'images': contents, 'info': {'author': 'xcode', 'version': 1}}, file, indent=2)
+
+
+def without_specks(image):
+    image = image.copy()
+    image.putalpha(image.getchannel('A').point(lambda v: v if v > 40 else 0))
+    return image.crop(image.getbbox())
+
+
+def icon(drawing, stands, dark, side=1024):
+    """The cat as large as a small icon needs. On black its dark outline goes with the page, and the cream stands."""
+    page = Image.new('RGBA', (side, side), (0, 0, 0, 255) if dark else (255, 255, 255, 255))
+    cat = even(drawing)
+    if stands == 'ledge':
+        # The ledge it looks over runs across the whole icon.
+        width = round(side * 1.04)
+        cat = cat.resize((width, round(cat.height * width / cat.width)), Image.LANCZOS)
+        page.alpha_composite(cat.crop((round(side * 0.02), 0, round(side * 0.02) + side, cat.height)), (0, round(side * 0.80) - cat.height))
+    else:
+        # Close up, off the bottom edge: whole, its face is a few pixels on the Home Screen.
+        width = round(side * stands)
+        cat = cat.resize((width, round(cat.height * width / cat.width)), Image.LANCZOS)
+        # The head in the middle, and the tail off the side.
+        left = round(width * 0.465) - side // 2
+        page.alpha_composite(cat.crop((left, 0, left + side, min(cat.height, round(side * 0.8)))), (0, round(side * 0.2)))
+    return page.convert('RGB')
+
+
+ASSETS = os.path.join(CATALOG, '..')
+for name, (path, stands) in ICONS.items():
+    if not os.path.exists(path):
+        missing.append(name)
+        continue
+    drawing = without_specks(Image.open(path).convert('RGBA'))
+    dark = [{'appearance': 'luminosity', 'value': 'dark'}]
+    large = {'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}
+    light_icon, dark_icon = icon(drawing, stands, False), icon(drawing, stands, True)
+    write(os.path.join(ASSETS, name + '.appiconset'), [
+        {**large, 'filename': name + '.png'}, {**large, 'filename': name + '-Dark.png', 'appearances': dark},
+    ], {name + '.png': light_icon, name + '-Dark.png': dark_icon})
+    # An app can't read its own icons, so the row in Settings has small copies.
+    small = {'idiom': 'universal'}
+    write(os.path.join(ASSETS, 'Icons', name + 'Preview.imageset'), [
+        {**small, 'filename': name + '.png'}, {**small, 'filename': name + '-Dark.png', 'appearances': dark},
+    ], {name + '.png': light_icon.resize((216, 216), Image.LANCZOS), name + '-Dark.png': dark_icon.resize((216, 216), Image.LANCZOS)})
+
+usual = [Image.open(os.path.join(ASSETS, 'AppIcon.appiconset', file)).convert('RGB').resize((216, 216), Image.LANCZOS) for file in ('AppIcon.png', 'AppIcon-Dark.png')]
+write(os.path.join(ASSETS, 'Icons', 'UsualPreview.imageset'), [
+    {'idiom': 'universal', 'filename': 'Usual.png'},
+    {'idiom': 'universal', 'filename': 'Usual-Dark.png', 'appearances': [{'appearance': 'luminosity', 'value': 'dark'}]},
+], {'Usual.png': usual[0], 'Usual-Dark.png': usual[1]})
 
 size = sum(os.path.getsize(f) for f in glob.glob(CATALOG + '/*/*.png'))
 print(f'{len(glob.glob(CATALOG + "/*.imageset"))} drawings, {size / 1e6:.1f} MB. Missing: {", ".join(missing) or "none"}')

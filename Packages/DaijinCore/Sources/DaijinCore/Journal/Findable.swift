@@ -92,6 +92,9 @@ public enum Findable {
         public var visits: [VisitCard]
         public var gonePlaces: [Place.ID]
         public var goneVisits: [Visit.ID]
+        /// To keep before any of it is handed over: everything that may be out
+        /// there if that is cut short, so it is handed over again or taken back.
+        public var during: Fingerprints
         /// To keep once all of it was handed over.
         public var after: Fingerprints
 
@@ -108,12 +111,19 @@ public enum Findable {
         var after = Fingerprints()
         for card in cards.places { after.places[card.id.rawValue] = try print(card) }
         for card in cards.visits { after.visits[card.id.rawValue] = try print(card) }
+        // A blank is like no card, so whatever has one is different next time.
+        func unsure(_ old: [String: String], _ new: [String: String]) -> [String: String] {
+            Dictionary(uniqueKeysWithValues: Set(old.keys).union(new.keys).map { ($0, old[$0] == new[$0] ? new[$0] ?? "" : "") })
+        }
+        var during = Fingerprints()
+        during.places = unsure(before.places, after.places)
+        during.visits = unsure(before.visits, after.visits)
         return Changes(
             places: cards.places.filter { before.places[$0.id.rawValue] != after.places[$0.id.rawValue] },
             visits: cards.visits.filter { before.visits[$0.id.rawValue] != after.visits[$0.id.rawValue] },
             gonePlaces: before.places.keys.filter { after.places[$0] == nil }.sorted().map { Place.ID($0) },
             goneVisits: before.visits.keys.filter { after.visits[$0] == nil }.sorted().map { Visit.ID($0) },
-            after: after
+            during: during, after: after
         )
     }
 }

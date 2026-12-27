@@ -33,6 +33,7 @@ enum CatArt: String, CaseIterable {
 enum StampArt: String, CaseIterable {
     case first = "stamp-first-visit", regular = "stamp-regular", coffee = "stamp-coffee", bakery = "stamp-bakery"
     case dessert = "stamp-dessert", restaurant = "stamp-restaurant", night = "stamp-night"
+    case rain = "stamp-rain"
 
     init(_ category: PlaceCategory) {
         self = switch category {

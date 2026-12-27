@@ -18,7 +18,7 @@ struct LaunchConfiguration {
     /// The iPhone's camera, or one that hands back pictures the app ships.
     var camera = CameraChoice.whatIsThere
     var defaults: UserDefaults
-    /// Whether the Home Screen widget hears of this ledger. Never of a test's.
+    /// Whether the Home Screen widget and Spotlight hear of this ledger. Never of a test's.
     var feedsWidget = false
     var gmail: GmailModel
     var wallet: WalletModel

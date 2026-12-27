@@ -15,6 +15,7 @@ struct PrivacyView: View {
                 ("creditcard", "Your cards and accounts"),
                 ("lock", "Visits set to “Only me”"),
                 ("bookmark", "Your list of places to go"),
+                ("figure.2.arms.open", "Who was with you"),
                 ("externaldrive", "Its backup may hold a copy"),
             ])
             if model.social.isOffered {
@@ -46,6 +47,7 @@ struct PrivacyView: View {
             if model.social.isOffered {
                 group("Friends never get", [("location.slash", "Where you are right now")])
             }
+            spotlight
             deleting
             pages
         }
@@ -64,6 +66,22 @@ struct PrivacyView: View {
             }
             .accessibilityElement(children: .combine)
         }
+        Gap()
+    }
+
+    /// They are on this iPhone too, but show what they know outside of Daijin.
+    @ViewBuilder
+    private var spotlight: some View {
+        heading("Spotlight and Siri")
+        Toggle(isOn: Binding { model.spotlight.isOn } set: { model.spotlight.setOn($0) }) {
+            HStack(spacing: Space.medium) {
+                IconSlot("magnifyingglass")
+                Text("Find places, visits and dishes")
+            }
+        }
+        .tint(Color.secondaryInk)
+        .accessibilityHint("Never amounts, friends, who was there or visits set to “Only me”")
+        .accessibilityIdentifier("privacy-spotlight")
         Gap()
     }
 

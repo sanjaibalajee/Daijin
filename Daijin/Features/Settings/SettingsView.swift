@@ -21,6 +21,7 @@ struct SettingsView: View {
                 switch screen {
                 case .widget: WidgetPage()
                 case .privacy: PrivacyView { dismiss() }
+                case .icon: AppIconPage()
                 }
             }
             #endif
@@ -68,6 +69,8 @@ struct SettingsRows: View {
         NavigationLink("Remembered merchants") { MerchantMemoryView() }
         NavigationLink("Widget") { WidgetPage() }
             .accessibilityIdentifier("widget")
+        NavigationLink("App icon") { AppIconPage() }
+            .accessibilityIdentifier("app-icon")
         NavigationLink("Privacy") { PrivacyView(dismiss: dismiss) }
             .accessibilityIdentifier("privacy")
         NavigationLink("Export and erase") { DataView() }
@@ -136,10 +139,10 @@ struct SettingsRows: View {
 }
 
 #if DEBUG
-/// `-startTab money -settingsScreen widget` or `privacy`: that page of Settings,
+/// `-startTab money -settingsScreen widget`, `privacy` or `icon`: that page of Settings,
 /// without tapping there.
 enum SettingsDebug {
-    enum Screen: String { case widget, privacy }
+    enum Screen: String { case widget, privacy, icon }
 
     /// Opens Settings once, with the first Money of a launch.
     static var isSpent = false
