@@ -41,9 +41,10 @@ extension AppModel {
     /// goes first, except one with something unsaved in it.
     func openBackup(_ url: URL) {
         let file = BackupFile(url)
-        Task {
+        Task { [weak self] in
             // The picker it was chosen in may still be on its way out.
             for _ in 0..<40 where FrontScreen.isMoving { try? await Task.sleep(for: .milliseconds(50)) }
+            guard let self else { return }
             guard let root = FrontScreen.covered else {
                 backupToOpen = file
                 return
@@ -52,7 +53,7 @@ extension AppModel {
                 problem = "Finish what you are doing first, then open the backup again."
                 return
             }
-            root.dismiss(animated: true) { [weak self] in self?.backupToOpen = file }
+            root.dismiss(animated: true) { self.backupToOpen = file }
         }
     }
 

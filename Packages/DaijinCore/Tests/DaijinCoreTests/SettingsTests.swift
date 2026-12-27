@@ -92,7 +92,8 @@ struct AudienceDefaultsTests {
         let cafe = try await shoot(store, at: Spots.kiosk), bar = try await shoot(store, at: Spots.brewery)
         store.audienceDefaults.set(.onlyMe, at: .cafe)
         store.audienceDefaults.set(.friends, at: .brewery)
-        #expect(try await store.visit(cafe.id) == cafe && store.visit(bar.id) == bar)
+        #expect(try await store.visit(cafe.id) == cafe)
+        #expect(try await store.visit(bar.id) == bar)
         // Moved to another place, an old photo never gets more eyes than before.
         let moved = try await store.setPlace(Spots.brewery.id, for: cafe.id, now: Fixture.now)
         #expect(!isShared(moved, at: Spots.brewery))

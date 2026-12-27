@@ -170,7 +170,7 @@ struct RestoreView: View {
 
     private func begin() async {
         #if DEBUG
-        if let made = RestoreDebug.step { return step = made }
+        if let made = Self.stepToShow { return step = made }
         #endif
         guard case .reading = step else { return }
         do {
@@ -235,16 +235,14 @@ struct RestoreView: View {
 
 #if DEBUG
 /// `-restoreScreen password|working|done|failed`: that step, without a file.
-private extension RestoreView {
-    enum RestoreDebug {
-        static var step: Step? {
-            switch UserDefaults.standard.string(forKey: "restoreScreen") {
-            case "password": .password
-            case "working": .working
-            case "done": .done(Backup.Outcome(visitCount: 42, paymentCount: 0, obsoleteFiles: []))
-            case "failed": .failed(BackupError.damaged.errorDescription ?? "")
-            default: nil
-            }
+extension RestoreView {
+    private static var stepToShow: Step? {
+        switch UserDefaults.standard.string(forKey: "restoreScreen") {
+        case "password": .password
+        case "working": .working
+        case "done": .done(Backup.Outcome(visitCount: 42, paymentCount: 0, obsoleteFiles: []))
+        case "failed": .failed(BackupError.damaged.errorDescription ?? "")
+        default: nil
         }
     }
 }

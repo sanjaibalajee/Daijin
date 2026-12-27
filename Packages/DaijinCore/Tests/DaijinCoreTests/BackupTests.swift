@@ -40,6 +40,7 @@ private struct Phone {
         (try await journal.export(now: Fixture.now), try await ledger.export(now: Fixture.now), files)
     }
 
+    @discardableResult
     func write(_ file: URL, money: Bool = false, password: String? = nil, settings: BackupSettings = .init()) async throws -> BackupContents {
         try await Backup.write(
             .init(journal: journal, ledger: money ? ledger : nil, photos: photos, settings: settings, appVersion: "1.2"),
@@ -292,7 +293,8 @@ struct BackupTests {
             await #expect(throws: BackupError.notPersonal) {
                 try await Backup.restore(checked, .merge, withMoney: true, into: new.journal, ledger, photos: new.photos)
             }
-            #expect(try await demo.visits().isEmpty && new.journal.visits().isEmpty)
+            #expect(try await demo.visits().isEmpty)
+            #expect(try await new.journal.visits().isEmpty)
             #expect(!FileManager.default.fileExists(atPath: file.appendingPathExtension("2").path(percentEncoded: false)))
         }
     }
@@ -414,7 +416,7 @@ struct BackupTests {
             // On both: one message. On the old one alone: another payment. On
             // both, typed in: two that look alike.
             for (phone, account) in [(old, "old"), (new, "new")] {
-                let entry = try await phone.ledger.insertRaw(.confirmed, amount: .inr(paise: -25_000), account: .init(account), at: Fixture.date(14))
+                let entry = try await phone.ledger.insertRaw(.purchase, .confirmed, amount: .inr(paise: -25_000), account: .init(account), at: Fixture.date(14))
                 try await phone.ledger.attach(bankMessage(entry, "message-1"), now: Fixture.now)
                 try await phone.ledger.add(paise: 9_900, merchant: "Tea stall", account: .init(account), at: Fixture.date(13, account == "old" ? 9 : 10))
             }
@@ -453,7 +455,7 @@ struct BackupTests {
             try await old.ledger.saveAccount(Fixture.card)
             let entry = try await old.ledger.add(paise: 12_000, merchant: "Kaapi Kiosk", category: SpendingCategory.cafes, at: Fixture.date(14, 9))
             let id = Visit.adopted(from: entry)
-            try await old.journal.addVisit(id: id, at: Spots.kiosk.id, startedAt: Fixture.date(14, 9), origin: .payment, now: Fixture.now)
+            try await old.journal.addVisit(id: id, at: Spots.kiosk.id, startedAt: Fixture.date(14, 9), origin: .payment, now: Fixture.date(14, 10))
             try await old.ledger.linkVisit(id, to: entry, now: Fixture.now)
             try await old.write(file, money: true)
 
