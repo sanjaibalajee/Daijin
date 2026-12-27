@@ -29,6 +29,8 @@ final class DailyRound {
     /// The round on screen, which news arriving meanwhile doesn't change.
     private(set) var running: [Stop] = []
     private(set) var index = 0
+    /// The newest friend's visit there was when the round began, in it or not.
+    @ObservationIgnored private var newestWaiting: Date?
 
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private let defaults: UserDefaults
@@ -51,6 +53,9 @@ final class DailyRound {
         var city: City?
         /// The day whose memory and pick were looked at.
         var doneOn: Date?
+        /// Friends' visits up to this moment were waiting when that day's round
+        /// began. More than fit in it stay new in the feed and wait for tomorrow.
+        var doneUpTo: Date?
     }
 
     init(defaults: UserDefaults) {
@@ -102,8 +107,9 @@ final class DailyRound {
             saved.plan.extend(from: candidates, closed: closed, now: now, calendar: calendar)
             save(saved, app)
 
-            var stops = app.social.newVisits.prefix(Self.mostVisits).map(Stop.visit)
             let isDone = saved.doneOn.map { calendar.isDate($0, inSameDayAs: now) } ?? false
+            let doneUpTo = isDone ? saved.doneUpTo ?? .distantPast : .distantPast
+            var stops = app.social.newVisits.filter { $0.visit.visibleAt > doneUpTo }.prefix(Self.mostVisits).map(Stop.visit)
             if !isDone {
                 let places = Dictionary(pins.map { ($0.id, $0.place) }, uniquingKeysWith: { first, _ in first })
                 if let memory = Self.memory(in: visits, places: places, now: now, calendar: calendar) { stops.append(memory) }
@@ -136,6 +142,7 @@ final class DailyRound {
     func begin() {
         running = stops
         index = 0
+        newestWaiting = app?.social.newVisits.last?.visit.visibleAt
     }
 
     /// Goes on to the next stop. `false` when that was the last one.
@@ -155,9 +162,10 @@ final class DailyRound {
         if reachedEnd {
             var saved = saved(app)
             saved.doneOn = app.now
+            saved.doneUpTo = newestWaiting ?? saved.doneUpTo
             save(saved, app)
         }
-        stops = left
+        stops = reachedEnd ? [] : left
         // Oldest first, so what was seen is everything up to the last one shown.
         let last = seen.compactMap { if case .visit(let item) = $0 { item.visit.visibleAt } else { nil } }.max()
         if let last { await app.social.markSeen(upTo: last) }

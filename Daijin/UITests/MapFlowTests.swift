@@ -207,7 +207,8 @@ final class MapFlowTests: XCTestCase {
         capture("located")
     }
 
-    /// Friends' new visits, then the cat's pick. Looked at once, the strip is gone for the day.
+    /// Friends' new visits, then the cat's pick. Looked at once, the strip is gone for the day,
+    /// though the sample has more new visits than one round takes.
     func testTodaysRoundGoesFromStopToStopAndIsOver() {
         opensSample()
         readsTheNote()
@@ -230,7 +231,8 @@ final class MapFlowTests: XCTestCase {
         next.tap()
         XCTAssertTrue(place.waitForNonExistence(timeout: 90))
         XCTAssertTrue(app.buttons["week-strip"].waitForExistence(timeout: 90))
-        XCTAssertFalse(strip.exists)
+        // It fades out beside the week, which was there all along.
+        XCTAssertTrue(strip.waitForNonExistence(timeout: 20))
     }
 
     /// A place only friends have been to has a pin of its own, which opens with
@@ -251,7 +253,8 @@ final class MapFlowTests: XCTestCase {
         capture("friend-pin")
 
         tap(app.buttons["map-city"])
-        tap(app.buttons["map-friends"])
+        // A menu's item doesn't always carry its identifier. The tab of the same name isn't the one selected.
+        tap(app.buttons.matching(NSPredicate(format: "label == 'Friends' AND selected == 1")).firstMatch)
         // The starter place under it comes back, and says nothing of friends.
         let friends = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'pin' AND label CONTAINS 'been here'")).firstMatch
         XCTAssertTrue(friends.waitForNonExistence(timeout: 90))

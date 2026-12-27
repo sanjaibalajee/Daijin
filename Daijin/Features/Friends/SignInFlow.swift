@@ -343,7 +343,6 @@ struct ProfileFields: View {
             form.nameChanged()
         }
         .task(id: form.handle) { await form.ask(app.social) }
-        .onAppear { if form.name.isEmpty { focus = .name } }
     }
 
     private var symbol: String? {
