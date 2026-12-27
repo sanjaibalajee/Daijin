@@ -26,7 +26,7 @@ struct ReviewView: View {
         .motion(Motion.quick, value: model.reviewItems)
         .overlay {
             if model.reviewItems.isEmpty {
-                CatNote("All sorted", .sleep)
+                CatNote("All sorted", CatMotion.Clip.dance)
             }
         }
         .navigationTitle("Review")

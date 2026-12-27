@@ -43,7 +43,7 @@ struct SettingsPage: View {
                 ForEach(found) { row($0) }
             } else {
                 ForEach(Setting.Group.allCases) { group($0) }
-                CatMotion(.tail)
+                CatMotion(.chaseTail)
                     .frame(width: 104)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, Space.extraLarge)

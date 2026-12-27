@@ -95,7 +95,7 @@ struct StampsView: View {
         .overlay {
             if held?.isEmpty == true {
                 VStack(spacing: Space.medium) {
-                    CatNote("No stamps yet", CatMotion.Clip.takePhoto).accessibilityIdentifier("stamps-empty")
+                    CatNote("No stamps yet", CatMotion.Clip.stamp).accessibilityIdentifier("stamps-empty")
                     Button("Take a photo") { app.capture.beginFromSheet() }
                         .buttonStyle(.quietCapsule)
                         .accessibilityIdentifier("stamps-capture")
