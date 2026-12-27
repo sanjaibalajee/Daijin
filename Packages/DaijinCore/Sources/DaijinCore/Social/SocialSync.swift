@@ -18,6 +18,9 @@ public actor SocialSync {
         public var refused = 0
         /// Still queued when the run ended.
         public var waiting = 0
+        /// Changes to plans, notes, replies or favourites the server refused.
+        /// They won't be tried again, and no longer show: the user should hear of it.
+        public var dropped: [TogetherChange] = []
         /// Why the run stopped early: `.offline` or `.signedOut`.
         public var stoppedBy: SocialError?
         /// After `.offline`: not before this, unless forced.
@@ -44,19 +47,26 @@ public actor SocialSync {
     /// what the server no longer has.
     public static let fullReadAfter: TimeInterval = 25 * 86_400
 
-    private let store: SocialStore
-    private let backend: any SocialBackend
+    let store: SocialStore
+    let backend: any SocialBackend
     private let photos: any SocialPhotoProviding
-    private let cache: (any SocialPhotoCaching)?
+    let cache: (any SocialPhotoCaching)?
     private let pageSize: Int
     /// Changes whenever someone signs in or out, so a run that was waiting on
     /// the network meanwhile writes nothing for the wrong person.
-    private var epoch = 0
+    private(set) var epoch = 0
     /// Pictures of people a search found. They aren't friends, so no row names
     /// them, and they are kept until the session ends.
     private var strangersPictures: Set<String> = []
     private var isPushing = false
     private var isPulling = false
+    /// Who is a friend changed while a read was running: it reads once more at its end.
+    private var pullsAgain = false
+    /// Changes to plans, notes, replies and favourites go up one after another.
+    var lane: Task<Void, Never>?
+    /// Changes whose sender waits for the answer, and what the server said to those it refused.
+    var awaited: Set<Int64> = []
+    var refusals: [Int64: SocialError] = [:]
 
     /// - Parameters:
     ///   - cache: Where the app keeps friends' pictures it has fetched. It is
@@ -390,6 +400,14 @@ public actor SocialSync {
                     outcome.refused += 1
                 }
             }
+            let changes = try await sendChanges(onlyRemovals: onlyRemovals, epoch: started)
+            outcome.confirmed += changes.sent
+            // Taking away what is gone already is no failure.
+            for (change, error) in changes.refused where error != .notFound || !change.isRemoval {
+                outcome.refused += 1
+                outcome.dropped.append(change)
+            }
+            if let error = changes.stoppedBy { throw error }
             if epoch == started { try await store.noteOnline() }
         } catch SocialError.offline {
             outcome.stoppedBy = .offline
@@ -462,17 +480,33 @@ public actor SocialSync {
         isPulling = true
         defer { isPulling = false }
 
-        guard let account = try await store.signedIn() else { throw SocialError.signedOut }
         let started = epoch
+        repeat {
+            pullsAgain = false
+            try await read(into: &outcome, now: now, epoch: started)
+        } while pullsAgain && epoch == started
+        return outcome
+    }
+
+    private func read(into outcome: inout PullOutcome, now: Date, epoch started: Int) async throws {
+        guard let account = try await store.signedIn() else { throw SocialError.signedOut }
+        guard epoch == started else { return }
         // Away for longer than the server remembers a deleted visit: the
         // tombstones in between are gone, so everything is read again.
         let isFullRead = account.pulledAt.map { now.timeIntervalSince($0) > Self.fullReadAfter } ?? false
         var seen: Set<SharedVisit.ID> = []
         var cursor = isFullRead ? nil : account.cursor
+        var edition = account.peopleEdition
         while true {
             let page = try await backend.changes(after: cursor, limit: pageSize)
-            guard epoch == started else { return outcome }
-            let applied = try await store.apply(page, for: account.userID, now: now)
+            guard epoch == started else { return }
+            guard let applied = try await store.apply(page, for: account.userID, edition: edition, now: now) else {
+                // The user accepted, removed or blocked someone while this page
+                // was on its way. The server is asked for the same page again.
+                guard let current = try await store.signedIn(), epoch == started else { return }
+                edition = current.peopleEdition
+                continue
+            }
             await cache?.removeCached(paths: applied.unreferenced)
             if isFullRead { seen.formUnion(page.visits.map(\.id)) }
             outcome.pageCount += 1
@@ -483,9 +517,9 @@ public actor SocialSync {
             guard page.hasMore, let next = page.nextCursor, next != cursor else { break }
             cursor = next
         }
-        guard epoch == started else { return outcome }
+        guard epoch == started else { return }
         await cache?.removeCached(paths: try await store.finishPull(for: account.userID, keepingOnly: isFullRead ? seen : nil, now: now))
-        return outcome
+        try await readTogether()
     }
 
     /// The usual round: read, look at the journal, send. Being offline is not
@@ -555,6 +589,7 @@ public actor SocialSync {
     @discardableResult
     public func requestFriend(_ id: SocialProfile.ID, now: Date = .now) async throws -> Friendship.Status {
         let status = try await backend.requestFriend(id)
+        try await store.note(status, with: id, now: now)
         await readAfterChange(now: now)
         return status
     }
@@ -562,6 +597,7 @@ public actor SocialSync {
     /// Accepts a request. The friend's visible visits arrive with the next read.
     public func acceptFriend(_ id: SocialProfile.ID, now: Date = .now) async throws {
         try await backend.acceptFriend(id)
+        try await store.note(.accepted, with: id, now: now)
         await readAfterChange(now: now)
     }
 
@@ -578,7 +614,7 @@ public actor SocialSync {
         try await backend.block(id)
         let theirs = strangersPictures.filter { $0.hasPrefix(id.rawValue + "/") }
         strangersPictures.subtract(theirs)
-        await cache?.removeCached(paths: try await store.forget(id) + theirs)
+        await cache?.removeCached(paths: try await store.forget(id, isBlocked: true) + theirs)
         if let blocked = try? await backend.blockedProfiles() { try await store.replaceBlocked(blocked) }
         await readAfterChange(now: now)
     }
@@ -596,10 +632,14 @@ public actor SocialSync {
         return blocked
     }
 
-    /// Tells the moderator. A reported visit is gone from this phone at once.
+    /// Tells the moderator. A reported visit, note or reply is gone from this phone at once.
     public func report(_ report: SocialReport, now: Date = .now) async throws {
         try await backend.report(report)
-        if report.targetType == .visit { try await store.hideReported(.init(report.targetID), now: now) }
+        switch report.targetType {
+        case .visit: try await store.hideReported(.init(report.targetID), now: now)
+        case .note, .reply: try await store.hideReported(line: report.targetID)
+        case .profile: break
+        }
     }
 
     /// Gives a paw to a friend's visit, or takes it back. It shows at once
@@ -614,8 +654,10 @@ public actor SocialSync {
     }
 
     /// The server did what was asked; who is a friend now is its to say. If
-    /// this read fails, the next one brings the same news.
+    /// this read fails, the next one brings the same news. A read already
+    /// running may be past the friends, so it goes round once more.
     private func readAfterChange(now: Date) async {
+        if isPulling { return pullsAgain = true }
         _ = try? await pull(now: now)
     }
 }

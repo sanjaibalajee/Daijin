@@ -22,6 +22,11 @@ struct SharedSpot: Hashable, Identifiable {
         self.init(friendPlace.place, name: friendPlace.name, coordinate: friendPlace.coordinate, appleID: friendPlace.applePlaceID)
     }
 
+    /// A place in a plan, a note or someone's favourites.
+    init(_ spot: TogetherPlace) {
+        self.init(spot.place, name: spot.name, coordinate: spot.coordinate, appleID: spot.applePlaceID)
+    }
+
     init(_ place: Place) {
         id = place.id.rawValue
         reference = PlaceReference(place)

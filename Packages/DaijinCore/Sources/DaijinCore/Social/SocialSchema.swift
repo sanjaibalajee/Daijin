@@ -233,12 +233,46 @@ enum SocialSchema {
                 ALTER TABLE reportedVisitNew RENAME TO reportedVisit;
                 """)
         }
+        migrator.registerMigration("v5.social") { db in
+            try db.execute(sql: """
+                -- Plans, left notes, replies and favourites come whole each
+                -- time, so the last answer is kept as it came.
+                CREATE TABLE togetherAnswer (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    answer TEXT NOT NULL
+                ) STRICT;
+
+                -- What the user did to them and the server hasn't confirmed, in
+                -- order. Screens read the answer with these laid over it.
+                CREATE TABLE togetherOutbox (
+                    number INTEGER PRIMARY KEY AUTOINCREMENT,
+                    change TEXT NOT NULL,
+                    queuedAt TEXT NOT NULL,
+                    -- Set before the first call: from then on the server may know it.
+                    touchedAt TEXT
+                ) STRICT;
+
+                -- How far the replies between the user and one person about one visit were read.
+                CREATE TABLE replySeen (
+                    visitID TEXT NOT NULL,
+                    personID TEXT NOT NULL,
+                    seenAt TEXT NOT NULL,
+                    PRIMARY KEY (visitID, personID)
+                ) STRICT;
+
+                -- Move when this phone changed something on the server that a
+                -- read already under way can't know. Its answer is then too old to be taken.
+                ALTER TABLE signedIn ADD COLUMN peopleEdition INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE signedIn ADD COLUMN togetherEdition INTEGER NOT NULL DEFAULT 0;
+                """)
+        }
         return migrator
     }
 
     /// The tables a session fills. Not the row that says which file this is,
     /// and not what is still owed to the server.
     private static let sessionTables = [
+        "replySeen", "togetherOutbox", "togetherAnswer",
         "pawOutbox", "outbox", "reaction", "sharedVisit", "sharedPlace", "blockedProfile", "friendship", "profile", "signedIn",
     ]
 
@@ -286,7 +320,10 @@ struct SignedIn: Codable, FetchableRecord, PersistableRecord {
     var keepsEarlierShares = false
     var joinedAt: Date?
     var activitySeenAt: Date?
+    var peopleEdition = 0
+    var togetherEdition = 0
 
+    var profile: SocialProfile { SocialProfile(id: userID, handle: handle ?? "", displayName: displayName ?? "", avatarPath: avatarPath) }
     var session: SocialSession { SocialSession(userID: userID, handle: handle, displayName: displayName, joinedAt: joinedAt) }
     var cursor: SocialCursor? {
         cursorAt.flatMap { at in cursorID.map { SocialCursor(at: at, id: $0) } }
@@ -349,6 +386,30 @@ struct StoredReaction: Codable, Hashable, FetchableRecord, PersistableRecord {
     var userID: SocialProfile.ID
     var kind: Reaction.Kind
     var createdAt: Date
+}
+
+/// One change to a plan, note, reply or the favourites, on its way up.
+struct TogetherRow: Codable, Hashable, FetchableRecord, MutablePersistableRecord {
+    static let databaseTableName = "togetherOutbox"
+
+    var number: Int64?
+    var change: TogetherChange
+    var queuedAt: Date
+    var touchedAt: Date?
+
+    mutating func didInsert(_ inserted: InsertionSuccess) { number = inserted.rowID }
+
+    // Whole dates, as for the visits' outbox.
+    static func databaseJSONEncoder(for column: String) -> JSONEncoder { JSONEncoder() }
+    static func databaseJSONDecoder(for column: String) -> JSONDecoder { JSONDecoder() }
+}
+
+struct ReplySeen: Codable, Hashable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "replySeen"
+
+    var visitID: SharedVisit.ID
+    var personID: SocialProfile.ID
+    var seenAt: Date
 }
 
 // The wire types use the server's key names, so their rows are written out by

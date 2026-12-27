@@ -606,9 +606,14 @@ public final class SocialStore: Sendable {
         }
     }
 
-    /// The list of what friends did was on screen.
+    /// The list of what friends did was on screen. The server's clock may be
+    /// ahead of this phone's, so what is in the list counts as seen whatever
+    /// time it carries.
     public func markActivitySeen(now: Date = .now) async throws {
-        try await writer.write { db in try db.execute(sql: "UPDATE signedIn SET activitySeenAt = ?", arguments: [now]) }
+        try await writer.write { db in
+            let newest = try Self.activity(limit: 1, db).first?.at
+            try db.execute(sql: "UPDATE signedIn SET activitySeenAt = ?", arguments: [max(now, newest ?? now)])
+        }
     }
 
     // MARK: - Applying what the server sent
@@ -625,8 +630,10 @@ public final class SocialStore: Sendable {
     }
 
     /// Every picture path a friend's visit or a profile here points at.
-    private static func referencedPaths(_ db: Database) throws -> Set<String> {
-        Set(try String.fetchAll(db, sql: """
+    static func referencedPaths(_ db: Database) throws -> Set<String> {
+        // People in a friend's plan are shown with their picture, friends or not.
+        let inPlans = try answer(db)?.plans.flatMap(\.people).compactMap(\.profile.avatarPath) ?? []
+        return Set(inPlans).union(try String.fetchAll(db, sql: """
             SELECT photoPath FROM sharedVisit WHERE photoPath IS NOT NULL
             UNION SELECT thumbPath FROM sharedVisit WHERE thumbPath IS NOT NULL
             UNION SELECT avatarPath FROM profile WHERE avatarPath IS NOT NULL
@@ -641,10 +648,17 @@ public final class SocialStore: Sendable {
     /// - A delete beats an edit, whichever side made it.
     /// - A visit's paws are a set, replaced by the server's.
     /// - Who is a friend and which place is which are the server's to say.
-    func apply(_ page: SocialChanges, for userID: SocialProfile.ID, now: Date) async throws -> Applied {
+    ///
+    /// - Parameter edition: `SignedIn.peopleEdition` from before the page was
+    ///   asked for. When this phone accepted, removed or blocked someone since,
+    ///   the page may still have the old list of friends.
+    /// - Returns: `nil` when the page is too old to be taken; nothing was
+    ///   written, and it has to be asked for again.
+    func apply(_ page: SocialChanges, for userID: SocialProfile.ID, edition: Int? = nil, now: Date) async throws -> Applied? {
         try await writer.write { db in
             var applied = Applied()
             guard var account = try SignedIn.fetchOne(db), account.userID == userID else { return applied }
+            if let edition, account.peopleEdition != edition { return nil }
             let me = account.userID
             let shownBefore = try Self.referencedPaths(db)
 
@@ -745,15 +759,41 @@ public final class SocialStore: Sendable {
         }
     }
 
+    /// The server just said who the two are to each other. A page asked for
+    /// before that can't take it back (`apply`), and the screens don't wait
+    /// for the next read. Someone this phone has no card of yet comes with that.
+    func note(_ status: Friendship.Status, with id: SocialProfile.ID, now: Date) async throws {
+        try await writer.write { db in
+            guard try SignedIn.fetchCount(db) > 0 else { return }
+            if var known = try Friendship.fetchOne(db, key: id), status == .accepted, known.status != .accepted {
+                known.status = .accepted
+                known.acceptedAt = now
+                try known.update(db)
+            }
+            try Self.peopleChanged(db)
+        }
+    }
+
+    /// Whatever was asked of the server before this is out of date.
+    private static func peopleChanged(_ db: Database) throws {
+        try db.execute(sql: "UPDATE signedIn SET peopleEdition = peopleEdition + 1, togetherEdition = togetherEdition + 1")
+    }
+
     /// Forgets one person at once, as after removing or blocking them. The
     /// next read confirms it.
     ///
+    /// - Parameter isBlocked: They are also out of plans other friends made.
     /// - Returns: Server paths of their pictures, which nothing here shows now.
     @discardableResult
-    func forget(_ id: SocialProfile.ID) async throws -> [String] {
+    func forget(_ id: SocialProfile.ID, isBlocked: Bool = false) async throws -> [String] {
         try await writer.write { db in
             guard let account = try SignedIn.fetchOne(db), id != account.userID else { return [] }
+            try Self.peopleChanged(db)
             let shownBefore = try Self.referencedPaths(db)
+            if isBlocked, var answer = try Self.answer(db) {
+                for index in answer.plans.indices { answer.plans[index].people.removeAll { $0.id == id } }
+                try Self.keep(answer, db)
+            }
             try Friendship.deleteOne(db, key: id)
             try StoredReaction.filter(Column("userID") == id).deleteAll(db)
             try Self.dropStrangers(me: account.userID, db)
@@ -778,6 +818,7 @@ public final class SocialStore: Sendable {
               AND id NOT IN (SELECT userID FROM friendship)
               AND id NOT IN (SELECT userID FROM sharedVisit)
             """, arguments: [me])
+        try dropTogetherWithStrangers(db)
     }
 
     func replaceBlocked(_ blocked: [BlockedProfile]) async throws {

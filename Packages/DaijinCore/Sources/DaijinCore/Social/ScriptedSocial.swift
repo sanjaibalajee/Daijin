@@ -26,6 +26,8 @@ public actor ScriptedSocial: SocialBackend {
         case fetch(String)
         case handleStatus, setAvatar
         case findProfiles, requestFriend, acceptFriend, removeFriend, block, unblock, blockedProfiles, report
+        case together
+        case savePlan, answerPlan, settlePlan, cancelPlan, leavePlan, leaveNote, openNote, thankNote, removeNote, sendReply, removeReply, setFavourites
     }
 
     /// Who is already on the server when it starts.
@@ -54,6 +56,9 @@ public actor ScriptedSocial: SocialBackend {
         public var storedObjects = 4000
         /// A deleted visit is removed for good after this many days.
         public var tombstoneDays = 30
+        public var plansPerDay = 20
+        public var notesPerDay = 20
+        public var repliesPerDay = 200
 
         public init() {}
 
@@ -66,6 +71,7 @@ public actor ScriptedSocial: SocialBackend {
                 "place_upserts_per_day": placeUpsertsPerDay, "profile_searches_per_day": profileSearchesPerDay,
                 "friend_request_wait_days": friendRequestWaitDays, "stored_objects": storedObjects, "tombstone_days": tombstoneDays,
                 "handle_checks_per_day": handleChecksPerDay, "handle_change_wait_days": handleChangeWaitDays, "handle_hold_days": handleHoldDays,
+                "plans_per_day": plansPerDay, "notes_per_day": notesPerDay, "replies_per_day": repliesPerDay,
             ]
         }
     }
@@ -78,14 +84,14 @@ public actor ScriptedSocial: SocialBackend {
 
     // MARK: - State
 
-    private struct Profile {
+    struct Profile {
         var handle: String
         var displayName: String
         var avatarPath: String?
         var createdAt: Date
     }
 
-    private struct Pair: Hashable {
+    struct Pair: Hashable {
         var a: SocialProfile.ID
         var b: SocialProfile.ID
 
@@ -98,19 +104,19 @@ public actor ScriptedSocial: SocialBackend {
         func other(than id: SocialProfile.ID) -> SocialProfile.ID { a == id ? b : a }
     }
 
-    private struct Bond {
+    struct Bond {
         var requestedBy: SocialProfile.ID
         var status: Friendship.Status
         var createdAt: Date
         var acceptedAt: Date?
     }
 
-    private struct Block: Hashable {
+    struct Block: Hashable {
         var blocker: SocialProfile.ID
         var blocked: SocialProfile.ID
     }
 
-    private struct PlaceRow {
+    struct PlaceRow {
         var id: SharedPlace.ID
         /// A starter place as the catalogue has it; an Apple place as its
         /// identifier and a city; a manual place as its maker named it.
@@ -120,7 +126,7 @@ public actor ScriptedSocial: SocialBackend {
         var createdAt: Date
     }
 
-    private struct VisitRow {
+    struct VisitRow {
         var id: SharedVisit.ID
         var userID: SocialProfile.ID
         /// None once deleted.
@@ -149,7 +155,7 @@ public actor ScriptedSocial: SocialBackend {
         var kind = Reaction.Kind.paw
     }
 
-    private struct ReportRow {
+    struct ReportRow {
         /// None once the reporter's account is gone; the report then only counts.
         var reporter: SocialProfile.ID?
         var type: SocialReport.TargetType
@@ -163,8 +169,8 @@ public actor ScriptedSocial: SocialBackend {
         var storedAt: Date
     }
 
-    private enum Limited: String {
-        case reports, friendRequests, placeUpserts, profileSearches, handleChecks
+    enum Limited: String {
+        case reports, friendRequests, placeUpserts, profileSearches, handleChecks, plans, notes, replies
     }
 
     private struct Spend: Hashable {
@@ -181,21 +187,25 @@ public actor ScriptedSocial: SocialBackend {
 
     /// Everyone who ever signed in, with a profile or not yet.
     private var people: [SocialProfile.ID: Profile?] = [:]
-    private var bonds: [Pair: Bond] = [:]
+    var bonds: [Pair: Bond] = [:]
     private var blocks: [Block: Date] = [:]
-    private var places: [PlaceRow] = []
+    var places: [PlaceRow] = []
     private var placeCount = 0
     /// The cities the starter catalogue has. An Apple place keeps no other.
     private var seedCities: Set<String> = []
-    private var visits: [SharedVisit.ID: VisitRow] = [:]
+    var visits: [SharedVisit.ID: VisitRow] = [:]
     private var reactions: [SharedVisit.ID: [Given: Date]] = [:]
     /// Handles people gave up, by handle.
     private var oldHandles: [String: (user: SocialProfile.ID, at: Date)] = [:]
-    private var reports: [ReportRow] = []
+    var reports: [ReportRow] = []
     private var files: [String: StoredFile] = [:]
     private var spent: [Spend: Int] = [:]
     private var asks: [Ask: Date] = [:]
     public private(set) var limits: Limits
+    /// Plans, notes, replies and favourites: `ScriptedSocial+Together`.
+    var world = TogetherWorld()
+    /// People the owner suspended.
+    var suspended: Set<SocialProfile.ID> = []
     private var pushTokens: [String: PushRegistration] = [:]
     /// Which person each pretend device is signed in as.
     private var sessions: [String: SocialProfile.ID] = [:]
@@ -343,6 +353,10 @@ public actor ScriptedSocial: SocialBackend {
         let today = Self.day(clock)
         spent = spent.filter { $0.key.day >= today }
         asks = asks.filter { $0.value >= clock - 90 * 86_400 }
+        world.purge(before: clock - SharedPlan.staysAfter)
+        reports.removeAll { report in
+            report.type == .note && world.notes[.init(report.target)] == nil || report.type == .reply && world.replies[.init(report.target)] == nil
+        }
         purgeOrphanPlaces()
         return expired.count
     }
@@ -350,7 +364,7 @@ public actor ScriptedSocial: SocialBackend {
     /// A manual place whose maker is gone goes at once, any other manual or
     /// Apple place after a day, when no visit is at it.
     private func purgeOrphanPlaces() {
-        let used = Set(visits.values.compactMap(\.placeID))
+        let used = Set(visits.values.compactMap(\.placeID)).union(world.usedPlaces)
         places.removeAll { place in
             guard !used.contains(place.id), place.reference.provider != .seed else { return false }
             return (place.reference.provider == .manual && place.createdBy == nil) || place.createdAt < clock - 86_400
@@ -359,7 +373,7 @@ public actor ScriptedSocial: SocialBackend {
 
     // MARK: - Session
 
-    private func begin(_ call: Call) async throws {
+    func begin(_ call: Call) async throws {
         let index = calls.count
         calls.append(call)
         if isOffline { throw SocialError.offline }
@@ -374,22 +388,30 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     /// The end of a call that changed something.
-    private func finish() throws {
+    func finish() throws {
         guard lostReplies > 0 else { return }
         lostReplies -= 1
         throw SocialError.offline
     }
 
-    private func user(on device: String) throws -> SocialProfile.ID {
+    func user(on device: String) throws -> SocialProfile.ID {
         guard let id = sessions[device], people[id] != nil else { throw SocialError.signedOut }
         return id
     }
 
-    private func profile(of id: SocialProfile.ID) -> Profile? { people[id] ?? nil }
+    func profile(of id: SocialProfile.ID) -> Profile? { people[id] ?? nil }
+
+    /// The person behind a write. Someone suspended can only read their own,
+    /// sign out and delete the account.
+    private func writer(on device: String) throws -> SocialProfile.ID {
+        let id = try user(on: device)
+        guard !suspended.contains(id) else { throw SocialError.refused }
+        return id
+    }
 
     /// A session and a profile, which every write but the profile itself needs.
-    private func member(on device: String) throws -> SocialProfile.ID {
-        let id = try user(on: device)
+    func member(on device: String) throws -> SocialProfile.ID {
+        let id = try writer(on: device)
         guard profile(of: id) != nil else { throw SocialError.refused }
         return id
     }
@@ -419,7 +441,7 @@ public actor ScriptedSocial: SocialBackend {
 
     func saveProfile(_ draft: ProfileDraft, on device: String) async throws -> SocialProfile {
         try await begin(.saveProfile)
-        let id = try user(on: device)
+        let id = try writer(on: device)
         let handle = draft.handle.lowercased()
         guard handle.wholeMatch(of: /[a-z0-9_]{3,20}/) != nil, !Self.hasBannedWord(handle, .handle) else { throw SocialError.refused }
         let name = draft.displayName
@@ -486,7 +508,10 @@ public actor ScriptedSocial: SocialBackend {
         for visit in visits.values where visit.userID == id {
             visits[visit.id] = nil
             reactions[visit.id] = nil
+            world.removeReplies(on: visit.id)
         }
+        world.remove(id)
+        suspended.remove(id)
         oldHandles = oldHandles.filter { $0.value.user != id }
         for (visitID, given) in reactions where given.keys.contains(where: { $0.user == id }) {
             reactions[visitID] = given.filter { $0.key.user != id }
@@ -546,6 +571,7 @@ public actor ScriptedSocial: SocialBackend {
             row.updatedAt = moment
             visits[row.id] = row
             reactions[row.id] = nil
+            world.removeReplies(on: row.id)
             return
         }
         guard SocialPaths.isLowercaseUUID(upload.id.rawValue) else { throw SocialError.refused }
@@ -600,7 +626,7 @@ public actor ScriptedSocial: SocialBackend {
     ///
     /// A name, coordinate or kind sent with a starter or Apple identifier is
     /// refused outright.
-    private func place(for sent: PlaceReference, by me: SocialProfile.ID) throws -> PlaceRow {
+    func place(for sent: PlaceReference, by me: SocialProfile.ID) throws -> PlaceRow {
         func tidy(_ text: String?) -> String? {
             let line = (text ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
             return line.isEmpty ? nil : line
@@ -663,13 +689,16 @@ public actor ScriptedSocial: SocialBackend {
 
     /// Counts one more of `what` for this person today, and refuses the one
     /// past the limit.
-    private func spend(_ what: Limited, by me: SocialProfile.ID) throws {
+    func spend(_ what: Limited, by me: SocialProfile.ID) throws {
         let cap = switch what {
         case .reports: limits.reportsPerDay
         case .friendRequests: limits.friendRequestsPerDay
         case .placeUpserts: limits.placeUpsertsPerDay
         case .profileSearches: limits.profileSearchesPerDay
         case .handleChecks: limits.handleChecksPerDay
+        case .plans: limits.plansPerDay
+        case .notes: limits.notesPerDay
+        case .replies: limits.repliesPerDay
         }
         let key = Spend(user: me, what: what, day: Self.day(clock))
         guard spent[key, default: 0] < cap else { throw SocialError.refused }
@@ -719,7 +748,7 @@ public actor ScriptedSocial: SocialBackend {
 
     func registerPushToken(_ registration: PushRegistration, on device: String) async throws {
         try await begin(.registerPushToken)
-        let me = try user(on: device)
+        let me = try writer(on: device)
         guard registration.deviceID.wholeMatch(of: /[A-Za-z0-9-]{8,64}/) != nil,
               registration.token.wholeMatch(of: /[0-9a-f]{64,200}/) != nil else { throw SocialError.refused }
         pushTokens["\(me.rawValue)/\(registration.deviceID)"] = registration
@@ -771,7 +800,7 @@ public actor ScriptedSocial: SocialBackend {
                 .sorted { $0.id.rawValue < $1.id.rawValue }
                 .map { SharedPlace(id: $0.id, reference: $0.reference) },
             profiles: seen.sorted { $0.rawValue < $1.rawValue }.compactMap { id in id == me || !isBlocked(me, id) ? card(id) : nil },
-            friendships: bonds.filter { $0.key.has(me) }
+            friendships: bonds.filter { $0.key.has(me) && !isBlocked(me, $0.key.other(than: me)) }
                 .sorted { ($0.value.createdAt, $0.key.a.rawValue, $0.key.b.rawValue) < ($1.value.createdAt, $1.key.a.rawValue, $1.key.b.rawValue) }
                 .map { pair, bond in
                     Friendship(
@@ -852,7 +881,7 @@ public actor ScriptedSocial: SocialBackend {
 
     func acceptFriend(_ id: SocialProfile.ID, on device: String) async throws {
         try await begin(.acceptFriend)
-        let me = try user(on: device)
+        let me = try writer(on: device)
         let pair = Pair(me, id)
         // Only the person who was asked can accept.
         guard let bond = bonds[pair], bond.status == .pending, bond.requestedBy == id else { throw SocialError.notFound }
@@ -862,7 +891,7 @@ public actor ScriptedSocial: SocialBackend {
 
     func removeFriend(_ id: SocialProfile.ID, on device: String) async throws -> Bool {
         try await begin(.removeFriend)
-        let me = try user(on: device)
+        let me = try writer(on: device)
         let pair = Pair(me, id)
         let existed = bonds[pair] != nil
         // Taking one's own request back is not a "no".
@@ -885,7 +914,7 @@ public actor ScriptedSocial: SocialBackend {
 
     func unblock(_ id: SocialProfile.ID, on device: String) async throws {
         try await begin(.unblock)
-        let me = try user(on: device)
+        let me = try writer(on: device)
         blocks[Block(blocker: me, blocked: id)] = nil
         try finish()
     }
@@ -902,7 +931,7 @@ public actor ScriptedSocial: SocialBackend {
 
     func report(_ report: SocialReport, on device: String) async throws {
         try await begin(.report)
-        let me = try user(on: device)
+        let me = try writer(on: device)
         let reason = report.reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...SocialReport.reasonLimit).contains(reason.count) else { throw SocialError.refused }
         let owner: SocialProfile.ID
@@ -914,6 +943,13 @@ public actor ScriptedSocial: SocialBackend {
             let id = SocialProfile.ID(report.targetID)
             guard profile(of: id) != nil, !isBlocked(me, id) else { throw SocialError.notFound }
             owner = id
+        case .note:
+            // Only what someone else wrote to this user.
+            guard let note = world.notes[.init(report.targetID)], note.reader == me, !isBlocked(me, note.author) else { throw SocialError.notFound }
+            owner = note.author
+        case .reply:
+            guard let reply = world.replies[.init(report.targetID)], sees(reply, me) else { throw SocialError.notFound }
+            owner = reply.sender
         }
         guard owner != me else { throw SocialError.refused }
         // Every call counts, the same report again too.
@@ -937,9 +973,9 @@ public actor ScriptedSocial: SocialBackend {
     // MARK: - The rules
 
     /// The server's clock: the scripted one, never behind the last write.
-    private var clock: Date { max(now, lastStamp) }
+    var clock: Date { max(now, lastStamp) }
 
-    private func stamp() -> Date {
+    func stamp() -> Date {
         lastStamp = max(now, lastStamp + 0.001)
         return lastStamp
     }
@@ -948,17 +984,19 @@ public actor ScriptedSocial: SocialBackend {
         Int64((date.timeIntervalSince1970 * 1_000_000).rounded())
     }
 
-    private func isBlocked(_ one: SocialProfile.ID, _ other: SocialProfile.ID) -> Bool {
-        blocks[Block(blocker: one, blocked: other)] != nil || blocks[Block(blocker: other, blocked: one)] != nil
+    /// Neither sees the other: one blocked the other, or one is suspended.
+    func isBlocked(_ one: SocialProfile.ID, _ other: SocialProfile.ID) -> Bool {
+        if one != other, suspended.contains(one) || suspended.contains(other) { return true }
+        return blocks[Block(blocker: one, blocked: other)] != nil || blocks[Block(blocker: other, blocked: one)] != nil
     }
 
     /// The owner is the viewer, or they have an accepted friendship and
     /// neither blocked the other.
-    private func canSee(_ owner: SocialProfile.ID, viewer: SocialProfile.ID) -> Bool {
+    func canSee(_ owner: SocialProfile.ID, viewer: SocialProfile.ID) -> Bool {
         owner == viewer || (bonds[Pair(owner, viewer)]?.status == .accepted && !isBlocked(owner, viewer))
     }
 
-    private func readable(_ visit: VisitRow, by viewer: SocialProfile.ID) -> Bool {
+    func readable(_ visit: VisitRow, by viewer: SocialProfile.ID) -> Bool {
         visit.userID == viewer
             || (visit.hiddenAt == nil && visit.deletedAt == nil && visit.visibleAt <= clock && canSee(visit.userID, viewer: viewer))
     }
@@ -979,9 +1017,12 @@ public actor ScriptedSocial: SocialBackend {
         return bond
     }
 
+    func shows(_ visit: SharedVisit.ID, reactionOf id: SocialProfile.ID) -> Bool { reactions[visit]?.keys.contains { $0.user == id } == true }
+
     /// Removes a friendship or a request, and with it the two people's paws on
     /// each other's visits.
     private func endFriendship(_ pair: Pair) {
+        world.removeAll(between: pair.a, and: pair.b)
         guard bonds.removeValue(forKey: pair) != nil else { return }
         for visit in visits.values where pair.has(visit.userID) {
             let other = pair.other(than: visit.userID)
@@ -992,12 +1033,12 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     /// A reaction coming or going moves the visit forward in everyone's sync.
-    private func touch(_ id: SharedVisit.ID) {
+    func touch(_ id: SharedVisit.ID) {
         guard visits[id] != nil else { return }
         visits[id]?.updatedAt = stamp()
     }
 
-    private func card(_ id: SocialProfile.ID) -> SocialProfile? {
+    func card(_ id: SocialProfile.ID) -> SocialProfile? {
         profile(of: id).map { SocialProfile(id: id, handle: $0.handle, displayName: $0.displayName, avatarPath: $0.avatarPath) }
     }
 
@@ -1240,6 +1281,9 @@ extension ScriptedSocial {
     public func unblock(_ id: SocialProfile.ID) async throws { try await unblock(id, on: Self.thisPhone) }
     public func blockedProfiles() async throws -> [BlockedProfile] { try await blockedProfiles(on: Self.thisPhone) }
     public func report(_ report: SocialReport) async throws { try await self.report(report, on: Self.thisPhone) }
+    public func together() async throws -> Together { try await together(on: Self.thisPhone) }
+    public func send(_ change: TogetherChange) async throws { try await send(change, on: Self.thisPhone) }
+    public func openNote(_ id: LeftNote.ID) async throws -> String { try await openNote(id, on: Self.thisPhone) }
 }
 
 extension ScriptedSocial {
@@ -1274,6 +1318,9 @@ extension ScriptedSocial {
         public func unblock(_ id: SocialProfile.ID) async throws { try await server.unblock(id, on: name) }
         public func blockedProfiles() async throws -> [BlockedProfile] { try await server.blockedProfiles(on: name) }
         public func report(_ report: SocialReport) async throws { try await server.report(report, on: name) }
+        public func together() async throws -> Together { try await server.together(on: name) }
+        public func send(_ change: TogetherChange) async throws { try await server.send(change, on: name) }
+        public func openNote(_ id: LeftNote.ID) async throws -> String { try await server.openNote(id, on: name) }
     }
 }
 

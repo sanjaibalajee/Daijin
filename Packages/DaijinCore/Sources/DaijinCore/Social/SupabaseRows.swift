@@ -43,6 +43,19 @@ public enum SupabaseRows {
         case blockedProfiles = "blocked_profiles"
         case report
         case changesSince = "changes_since"
+        case together
+        case savePlan = "save_plan"
+        case answerPlan = "answer_plan"
+        case settlePlan = "settle_plan"
+        case cancelPlan = "cancel_plan"
+        case leavePlan = "leave_plan"
+        case leaveNote = "leave_note"
+        case openNote = "open_note"
+        case thankNote = "thank_note"
+        case removeNote = "remove_note"
+        case sendReply = "send_reply"
+        case removeReply = "remove_reply"
+        case setFavourites = "set_favourites"
     }
 
     /// The functions under `/functions/v1/`.

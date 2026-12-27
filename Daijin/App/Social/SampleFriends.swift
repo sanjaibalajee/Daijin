@@ -37,6 +37,9 @@ enum SampleFriends {
             _ = try? await friend.signIn(with: .scripted(handle))
             try? await friend.push(.reaction(ReactionChange(visitID: shares[index].id, kind: kind)))
         }
+        // Asha would go to the cake studio on the sample person's own list.
+        try? await phone("asha", on: server).push(.reaction(ReactionChange(visitID: visit(12), kind: .want)))
+        await gather(on: server, as: me, shares: shares.map(\.id), journal: journal, now: now)
     }
 
     /// Brings the pretend server in line with the sample journal after a

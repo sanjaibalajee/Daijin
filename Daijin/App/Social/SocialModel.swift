@@ -50,7 +50,7 @@ final class SocialModel {
     private(set) var incoming: [FriendRequest] = []
     private(set) var outgoing: [FriendRequest] = []
     private(set) var blocked: [BlockedProfile] = []
-    /// Paws, wants and new friends, newest first.
+    /// Paws, wants, new friends, and what they did with plans, notes and replies, newest first.
     private(set) var activity: [SocialActivity] = []
     /// What came since the user last looked, by kind.
     private(set) var news = SocialBadge()
@@ -73,7 +73,7 @@ final class SocialModel {
     private(set) var ownPlaces: [Place] = []
 
     /// One open connection: a file, a server and what carries between them.
-    private struct Line {
+    struct Line {
         let kind: LedgerKind
         let store: SocialStore
         let backend: any SocialBackend
@@ -81,7 +81,7 @@ final class SocialModel {
     }
 
     @ObservationIgnored private(set) weak var app: AppModel?
-    @ObservationIgnored private var line: Line?
+    @ObservationIgnored private(set) var line: Line?
     /// The user's own line, kept while the sample is on screen.
     @ObservationIgnored private var personal: Line?
     @ObservationIgnored private var vault: SocialVault?
@@ -90,7 +90,9 @@ final class SocialModel {
     @ObservationIgnored private var last: Task<Void, Never>?
     @ObservationIgnored private var noting: Task<Void, Never>?
     /// Which ledger is on screen, counted, so an answer for the last one is dropped.
-    @ObservationIgnored private var turn = 0
+    @ObservationIgnored private(set) var turn = 0
+    /// Plans, left notes, replies and favourites: `SocialModel+Together`.
+    var together = TogetherState()
     /// Says on the lock screen what friends did, if the user wants that.
     let notices: FriendNotices
     @ObservationIgnored private let hasServer: Bool
@@ -149,7 +151,7 @@ final class SocialModel {
     var isOffered: Bool { app?.isDemo == true || hasServer }
 
     /// The sample lives in its own time.
-    private var clock: Date { line?.kind == .demo ? app?.now ?? .now : .now }
+    var clock: Date { line?.kind == .demo ? app?.now ?? .now : .now }
 
     // MARK: - Opening
 
@@ -191,6 +193,7 @@ final class SocialModel {
         blocked = []
         activity = []
         news = SocialBadge()
+        together = TogetherState()
         isOffline = false
         revision += 1
     }
@@ -330,7 +333,7 @@ final class SocialModel {
 
     // MARK: - In turn
 
-    private func inTurn(_ work: @escaping () async -> Void) async {
+    func inTurn(_ work: @escaping () async -> Void) async {
         let before = last
         let task = Task {
             // Calling this one off calls off everything it waits for.
@@ -370,12 +373,15 @@ final class SocialModel {
             case .demo:
                 try await line.sync.push(now: clock, force: force)
                 try await line.sync.pull(now: clock)
+                _ = try? await line.sync.openNotes(in: journal, now: clock)
             case .personal:
                 let (pulled, pushed) = try await line.sync.refresh(journal: journal, holding: { await self.held }, now: clock, force: force)
                 if pushed.stoppedBy == .signedOut { throw SocialError.signedOut }
                 isStopped = pulled == nil || pushed.stoppedBy == .offline
                 // The answer to what was sent, with the time friends will see it.
                 if pushed.confirmed > 0, !isStopped { try await line.sync.pull(now: clock) }
+                if self.turn == turn { tellDropped(pushed.dropped) }
+                if !isStopped { _ = try? await line.sync.openNotes(in: journal, now: clock) }
                 // Taken back from another phone: the switch here says so by now.
                 if pulled?.withdrawn.isEmpty == false, self.turn == turn { app?.journalChanged() }
             }
@@ -428,7 +434,10 @@ final class SocialModel {
                 if await SampleFriends.follow(journal, on: server, as: account.session.userID, since: account.sharingSince) {
                     try await line.sync.pull(now: clock)
                 }
+                _ = try? await line.sync.openNotes(in: journal, now: clock)
             case .personal:
+                // A note opens for an "Only me" visit as well, and nobody is told.
+                _ = try? await line.sync.openNotes(in: journal, now: clock)
                 if try await line.sync.noteAll(in: journal, holding: { await self.held }, now: clock) > 0 {
                     // It shows as on its way before it is.
                     await reload()
@@ -442,12 +451,12 @@ final class SocialModel {
     }
 
     /// The journal that belongs to this line, and never the other one.
-    private func journal(for line: Line) -> JournalStore? {
+    func journal(for line: Line) -> JournalStore? {
         line.kind == .demo ? app?.journal.flatMap { $0.kind == .demo ? $0 : nil } : app?.personalJournal
     }
 
     /// Reads the file again for the screens.
-    private func reload() async {
+    func reload() async {
         guard let line, phase == .ready else { return }
         let turn = turn, calendar = app?.calendar ?? .autoupdatingCurrent
         // Every read may bring word of a visit taken back on another phone.
@@ -463,6 +472,7 @@ final class SocialModel {
             let activity = try await line.store.activity()
             let news = try await line.store.badge()
             let places = try await journal(for: line)?.places() ?? []
+            let together = try await readTogether(line)
             guard self.turn == turn, phase == .ready else { return }
             self.me = me
             self.weeks = weeks
@@ -472,6 +482,7 @@ final class SocialModel {
             self.blocked = blocked
             self.activity = activity
             self.news = news
+            self.together = together
             ownPlaces = places
             revision += 1
             if line.kind == .personal { await notices.follow(requests: incoming, activity: activity, visits: newVisits) }
@@ -1060,7 +1071,7 @@ final class SocialModel {
         return isDone
     }
 
-    private func attempt(_ words: [SocialError: String] = [:], _ work: (SocialSync) async throws -> Void) async -> Bool {
+    func attempt(_ words: [SocialError: String] = [:], _ work: (SocialSync) async throws -> Void) async -> Bool {
         guard let line else { return false }
         do {
             try await work(line.sync)
@@ -1072,7 +1083,7 @@ final class SocialModel {
     }
 
     /// Says it plainly, once. Closing Apple's sheet is not a failure.
-    private func tell(_ error: any Error, _ words: [SocialError: String] = [:]) {
+    func tell(_ error: any Error, _ words: [SocialError: String] = [:]) {
         if error is CancellationError { return }
         let problem = error as? SocialError
         app?.problem = problem.flatMap { words[$0] } ?? (error as? any LocalizedError)?.errorDescription ?? "Daijin couldn’t do that. Try again."
