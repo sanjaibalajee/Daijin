@@ -75,8 +75,8 @@ struct ScriptedSocialTests {
         #expect(try await guest.phone.findProfiles(handlePrefix: "ni").map(\.displayName) == ["Nikhil Das"])
         #expect(try await guest.phone.findProfiles(handlePrefix: "z").isEmpty)
 
-        // Fifteen visits now: the one an hour old waits, and so does the one by someone not yet a friend.
-        #expect(page.visits.count == 15 && page.tombstones.isEmpty && !page.hasMore)
+        // Twenty-one visits now: the one an hour old waits, and so does the one by someone not yet a friend.
+        #expect(page.visits.count == 21 && page.tombstones.isEmpty && !page.hasMore)
         #expect(page.visits.allSatisfy { $0.visibleAt <= Fixture.now && $0.visibleAt == $0.visitedAt + 7200 })
         #expect(Set(page.visits.map(\.userID)).count == 3 && page.places.count == Set(page.visits.map(\.placeID)).count)
         #expect(page.places.allSatisfy { $0.reference.provider == .manual })
@@ -97,7 +97,7 @@ struct ScriptedSocialTests {
             "filter-coffee", "masala-dosa", "idli", "cappuccino", "croissant", "biryani", "pizza", "ice-cream", "cake", "burger", "craft-beer",
             "thali", "pasta", "chai",
         ].map { "sample-\($0).jpg" }))
-        #expect(pictures.count == 17 && pictures.allSatisfy(SocialPaths.isSample))
+        #expect(pictures.count == 23 && pictures.allSatisfy(SocialPaths.isSample))
         await #expect(throws: SocialError.notFound) { try await guest.phone.fetchPhoto(at: pictures[0], to: shelf.directory.appending(path: "x.jpg")) }
     }
 

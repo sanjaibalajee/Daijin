@@ -51,6 +51,10 @@ final class AppModel {
     private(set) var journalRevision = 0 { didSet { social.journalChanged(); widget.changed(); spotlight.changed() } }
     /// The starter places, read once from the app. Empty until then.
     private(set) var catalogue = SeedCatalogue.empty
+    /// The towns of the world, read once from the app. Until then only the launch cities.
+    private(set) var atlas = TownAtlas.empty
+    /// Where the user lives, if they said so. Empty: worked out from their visits.
+    var homeTowns = HomeTowns.remembered { didSet { HomeTowns.remembered = homeTowns; journalRevision += 1 } }
     /// A problem to show the user. Never contains amounts or merchant names.
     var problem: String?
     /// Screens that could show `problem`, frontmost last. Managed by `presentsProblems()`.
@@ -124,6 +128,7 @@ final class AppModel {
     @ObservationIgnored private var opening: Task<LedgerVault, any Error>?
     @ObservationIgnored private var openingJournal: Task<JournalVault, any Error>?
     @ObservationIgnored private var readingCatalogue: Task<SeedCatalogue, Never>?
+    @ObservationIgnored private var readingAtlas: Task<TownAtlas, Never>?
     @ObservationIgnored private var isChanging = false
     @ObservationIgnored private let configuration: LaunchConfiguration
     /// The last period asked for, while it loads.
@@ -254,6 +259,16 @@ final class AppModel {
         let task = readingCatalogue ?? Task.detached { Self.readCatalogue() }
         readingCatalogue = task
         catalogue = await task.value
+    }
+
+    /// Reads the towns from the app, once.
+    func loadAtlas() async {
+        guard atlas.towns.count == TownAtlas.empty.towns.count else { return }
+        let task = readingAtlas ?? Task.detached {
+            Bundle.main.url(forResource: "towns", withExtension: "tsv").flatMap { try? Data(contentsOf: $0) }.map(TownAtlas.init(table:)) ?? .empty
+        }
+        readingAtlas = task
+        atlas = await task.value
     }
 
     private nonisolated static func readCatalogue() -> SeedCatalogue {
@@ -767,6 +782,8 @@ final class AppModel {
             // How the user left the screens says something about them too.
             for key in [Self.cityKey, Self.unitKey] { configuration.defaults.removeObject(forKey: key) }
             JournalLayout.forget()
+            homeTowns = []
+            HomeTowns.forget()
             try await vault.updateBackupPolicy()
             returnToStart()
         }

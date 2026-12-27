@@ -771,7 +771,7 @@ struct SocialSyncTests {
         try await join(sample, "guest")
         await server.forgetCalls()
         let visits = try await sampleJournal.visits()
-        #expect(visits.count == 42 && visits.contains { $0.moment?.isSample == true && $0.audience == .friends })
+        #expect(visits.count == 48 && visits.contains { $0.moment?.isSample == true && $0.audience == .friends })
         #expect(try await sample.noteAll(in: sampleJournal, now: t) == 0)
         for visit in visits {
             #expect(try await sample.note(visit.id, in: sampleJournal, now: t) == .notShared)
@@ -782,7 +782,7 @@ struct SocialSyncTests {
 
         // The pretend friends do show up, and one of them has been where the sample journal has.
         try await sample.pull(now: t)
-        #expect(try await social.demo.feed(calendar: calendar).flatMap(\.items).count == 15)
+        #expect(try await social.demo.feed(calendar: calendar).flatMap(\.items).count == 21)
         #expect(try await social.demo.friends().map(\.handle) == ["asha", "kabir", "meera_eats"])
         #expect(try await social.demo.badge().requestCount == 1)
         let kaapi = try #require(try await sampleJournal.place(DemoJournal.placeID("kaapi")))

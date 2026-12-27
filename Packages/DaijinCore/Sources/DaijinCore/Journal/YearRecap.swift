@@ -125,10 +125,8 @@ public struct YearRecap: Hashable, Sendable {
             guard let place = byID[id], let city = place.city, let name = finder.area(of: place) else { continue }
             areas[Area(name: name, city: city), default: []] += visits
         }
-        // Somewhere is only home among others, and says something new only with
-        // more to it than the place gone back to most.
-        if areas.count > 1, let top = areas.max(by: { Self.isLess($0.value, $1.value) }), top.value.count >= Self.often,
-           Set(top.value.compactMap(\.placeID)) != Set([returned?.place.id].compactMap { $0 }) {
+        // Somewhere is only home among others.
+        if areas.count > 1, let top = areas.max(by: { Self.isLess($0.value, $1.value) }), top.value.count >= Self.often {
             home = Home(
                 area: top.key.name, city: top.key.city, visitCount: top.value.count, placeCount: Set(top.value.compactMap(\.placeID)).count,
                 moment: Self.newestPhoto(top.value, besides: returned?.moment)

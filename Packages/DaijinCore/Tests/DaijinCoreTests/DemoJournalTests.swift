@@ -20,18 +20,18 @@ struct DemoJournalTests {
         try #require(try await journal.placePage(DemoJournal.placeID(key)))
     }
 
-    @Test("Thirteen invented places in two cities, forty-two visits, and two places saved for later")
+    @Test("Seventeen invented places at home and on two trips, forty-eight visits, and two places saved for later")
     func shape() async throws {
         let (journal, _) = try await demo()
         let places = try await journal.places()
-        #expect(places.count == 13)
+        #expect(places.count == 17)
         #expect(places.count { $0.city == .chennai } == 10 && places.count { $0.city == .bengaluru } == 3)
-        #expect(Set(places.map(\.name)).count == 13)
+        #expect(Set(places.map(\.name)).count == 17)
         #expect(try await journal.mapPins(in: .chennai).count == 10)
         #expect(try await journal.mapPins(in: .bengaluru).count == 3)
 
         let visits = try await journal.visits()
-        #expect(visits.count == 42)
+        #expect(visits.count == 48)
         #expect(visits.allSatisfy { $0.placeID != nil && !$0.note.isEmpty })
         #expect(visits.count { $0.moment == nil } == 11)
         #expect(try await journal.unplacedVisits().isEmpty)
@@ -42,14 +42,14 @@ struct DemoJournalTests {
         // A bar or a brewery stays with the person who went.
         let brewery = try await page(journal, "brew")
         #expect(brewery.visits.count == 3 && brewery.visits.allSatisfy { $0.audience == .onlyMe })
-        #expect(visits.count { $0.audience == .friends } == 39)
+        #expect(visits.count { $0.audience == .friends } == 45)
     }
 
     @Test("Every photo is one of the fourteen sample pictures, each of them is used, and none is ever swept")
     func photos() async throws {
         let (journal, _) = try await demo()
         let moments = try await journal.visits().compactMap(\.moment)
-        #expect(moments.count == 31)
+        #expect(moments.count == 37)
         #expect(moments.allSatisfy { $0.isSample && $0.fileName == $0.thumbName })
         #expect(Set(moments.map(\.fileName)) == Set(Self.samples.map { "sample-\($0).jpg" }))
 
@@ -82,7 +82,7 @@ struct DemoJournalTests {
         #expect(links.count == 24 && Set(links.map(\.entryID)).count == 24)
         let unpaid = Set(visits.map(\.id)).subtracting(links.map(\.visitID))
         let early = unpaid.filter { $0.rawValue.contains(".early-") }
-        #expect(early.count == 17 && unpaid.subtracting(early) == [DemoJournal.visitID("poonga-2")])
+        #expect(early.count == 23 && unpaid.subtracting(early) == [DemoJournal.visitID("poonga-2")])
         // They are all from before the first payment behind a visit, and each has its photo.
         let paid = visits.filter { !unpaid.contains($0.id) }
         #expect(visits.filter { early.contains($0.id) }.allSatisfy { $0.moment != nil && $0.startedAt < paid.last!.startedAt })
@@ -165,7 +165,7 @@ struct DemoJournalTests {
         for visitID in whole.keys.sorted(by: { $0.rawValue < $1.rawValue }).prefix(3) { try await ledger.unlinkVisit(visitID) }
         let journal = try await vault.loadDemo(alongside: ledger, now: Fixture.now, calendar: Fixture.calendar)
         #expect(try await ties() == whole)
-        #expect(try await journal.visits().count == 42)
+        #expect(try await journal.visits().count == 48)
     }
 
     /// Whatever day of the year the sample is opened on, the year just over or

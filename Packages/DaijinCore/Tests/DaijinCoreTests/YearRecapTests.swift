@@ -81,9 +81,7 @@ struct YearRecapTests {
     @Test("Of two months alike neither was the busiest, and of two places alike the last one visited counts")
     func ties() {
         let year = recap((1...3).flatMap { [visit(Spots.kiosk, Self.date(4, $0)), visit(Spots.garage, Self.date(9, $0))] })
-        #expect(year.busiest == nil && year.returned?.place.id == Spots.garage.id)
-        // Indiranagar was that one place, which the page before has said.
-        #expect(year.home == nil)
+        #expect(year.busiest == nil && year.returned?.place.id == Spots.garage.id && year.home?.area == "Indiranagar")
     }
 
     @Test("The neighbourhood shows another picture than the place gone back to most")

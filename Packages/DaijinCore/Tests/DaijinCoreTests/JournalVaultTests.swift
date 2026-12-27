@@ -35,7 +35,7 @@ struct JournalVaultTests {
             let bytes = try Data(contentsOf: file)
 
             try await vault.loadDemo(alongside: ledgers.demo, now: Fixture.now, calendar: calendar)
-            #expect(try await vault.demo.visits().count == 42)
+            #expect(try await vault.demo.visits().count == 48)
             #expect(try await vault.personal.contents() == before, "Loading the demo adds nothing personal")
             #expect(try await ledgers.personal.visitLinks().isEmpty)
             #expect(try await ledgers.personal.entryCount() == 0)

@@ -58,6 +58,8 @@ enum FriendsDebug {
         guard social.phase == .ready, !isPageSpent else { return nil }
         isPageSpent = true
         while social.me == nil { try? await Task.sleep(for: .milliseconds(50)) }
+        // Plans, notes and favourites come with a read of their own.
+        for _ in 0..<100 where social.sharedWants.isEmpty || social.favourites.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
         return switch screen {
         case "plan": social.plansToAnswer.first.map { .plan($0.id) }
         case "planNew": .newPlan(social.sharedWants.first.map { PlanStart($0) } ?? PlanStart())

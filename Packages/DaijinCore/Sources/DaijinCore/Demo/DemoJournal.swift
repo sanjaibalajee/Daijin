@@ -110,7 +110,7 @@ enum DemoJournal {
         var with: [String] = []
     }
 
-    /// Ten in Chennai and three in Bengaluru. The names are invented; the
+    /// Ten in Chennai, three in Bengaluru, three in Goa and one in Pondicherry. The names are invented; the
     /// neighbourhoods are where such a place could be.
     static let spots: [Spot] = [
         .init(key: "kaapi", name: "Kaapi Kadai", category: .cafe, neighbourhood: "Mylapore", latitude: 13.0339, longitude: 80.2676),
@@ -126,12 +126,16 @@ enum DemoJournal {
         .init(key: "burger", name: "Indiranagar Burger Garage", category: .restaurant, neighbourhood: "Indiranagar", latitude: 12.9719, longitude: 77.6412),
         .init(key: "park-cafe", name: "Cubbon Park Café", category: .cafe, neighbourhood: "Cubbon Park", latitude: 12.9763, longitude: 77.5929),
         .init(key: "cake", name: "Koramangala Cake Studio", category: .bakery, neighbourhood: "Koramangala", latitude: 12.9352, longitude: 77.6245, isSaved: true),
+        .init(key: "fontainhas", name: "Fontainhas Courtyard Café", category: .cafe, neighbourhood: "Fontainhas", latitude: 15.4960, longitude: 73.8316),
+        .init(key: "shack", name: "Low Tide Fish Shack", category: .restaurant, neighbourhood: "Palolem", latitude: 15.0100, longitude: 74.0230),
+        .init(key: "anjuna", name: "Anjuna Bread Loft", category: .bakery, neighbourhood: "Anjuna", latitude: 15.5736, longitude: 73.7407),
+        .init(key: "creperie", name: "Rue Suffren Crêperie", category: .restaurant, neighbourhood: "White Town", latitude: 11.9322, longitude: 79.8345),
     ]
 
     /// Everything the invented person did: a year and a bit of it.
     static let stays: [Stay] = beforeTheLedger + sinceTheLedger
 
-    /// Seventeen visits from before they kept track of money, so a year has
+    /// Twenty-three visits from before they kept track of money, a trip to Goa and a weekend in Pondicherry among them, so a year has
     /// something to look back on. Each is a photo without a payment, of the
     /// pictures the later visits use too. The three oldest are always in the
     /// year before, or by January in the one before that.
@@ -146,11 +150,17 @@ enum DemoJournal {
         .init(id: "early-poonga-1", spot: "poonga", day: -281, hour: 17, minute: 10, note: "Banana cake", photo: "cake"),
         .init(id: "early-biryani-2", spot: "biryani", day: -262, hour: 14, minute: 0, note: "Chicken biryani", photo: "biryani", with: ["Karthik"]),
         .init(id: "early-neithal-1", spot: "neithal", day: -247, hour: 13, minute: 25, note: "Fish curry meals", photo: "thali", with: ["Amma", "Appa"]),
+        .init(id: "early-goa-1", spot: "fontainhas", day: -243, hour: 10, minute: 30, note: "Cappuccino", photo: "cappuccino", with: ["Divya", "Karthik"]),
+        .init(id: "early-goa-2", spot: "anjuna", day: -242, hour: 9, minute: 20, note: "Croissant", photo: "croissant", with: ["Divya"]),
+        .init(id: "early-goa-3", spot: "shack", day: -241, hour: 13, minute: 15, note: "Prawn pasta", photo: "pasta", with: ["Divya", "Karthik"]),
+        .init(id: "early-goa-4", spot: "fontainhas", day: -240, hour: 11, minute: 5, note: "Bebinca", photo: "cake"),
         .init(id: "early-thinnai-3", spot: "thinnai", day: -233, hour: 8, minute: 50, note: "Idli, filter coffee", photo: "idli"),
         .init(id: "early-bakehouse-2", spot: "bakehouse", day: -221, hour: 17, minute: 30, note: "Croissant, chai", photo: "chai"),
         .init(id: "early-park-cafe-2", spot: "park-cafe", day: -209, hour: 10, minute: 40, note: "Filter coffee", photo: "filter-coffee"),
         .init(id: "early-brew-1", spot: "brew", day: -197, hour: 20, minute: 35, note: "Wheat beer", photo: "craft-beer"),
         .init(id: "early-poonga-2", spot: "poonga", day: -190, hour: 19, minute: 45, note: "Pasta", photo: "pasta", with: ["Divya"]),
+        .init(id: "early-pondy-1", spot: "creperie", day: -176, hour: 20, minute: 15, note: "Mushroom crêpe", photo: "pizza", with: ["Amma", "Appa"]),
+        .init(id: "early-pondy-2", spot: "creperie", day: -175, hour: 9, minute: 40, note: "Croissant, coffee", photo: "croissant", with: ["Amma", "Appa"]),
         .init(id: "early-bakehouse-3", spot: "bakehouse", day: -156, hour: 16, minute: 20, note: "Croissant", photo: "croissant"),
         .init(id: "early-burger-2", spot: "burger", day: -148, hour: 20, minute: 25, note: "Smash burger, fries", photo: "burger", with: ["Karthik"]),
     ]

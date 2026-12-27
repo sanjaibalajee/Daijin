@@ -8,6 +8,7 @@ struct AcknowledgementsView: View {
                 fallback: "Open Database License (ODbL) 1.0. openstreetmap.org/copyright, overturemaps.org"
             )
             notice("Starter places, licence", file: "PLACES-LICENSE", fallback: "Open Database License (ODbL) 1.0")
+            notice("Towns", text: "GeoNames, geonames.org. Creative Commons Attribution 4.0. Shortened, and some names changed.")
             notice("Sample photos", text: Self.samplePhotos ?? "Wikimedia Commons, CC0 1.0")
             notice("GRDB.swift 7.12.1", file: "GRDB-LICENSE", fallback: "MIT License. Copyright (C) 2015-2025 Gwendal Roué")
             notice("GoogleUtilities, network code", file: "LOGGER-LICENSE", fallback: "MIT License. Copyright (c) 2017 Landon J. Fuller")
