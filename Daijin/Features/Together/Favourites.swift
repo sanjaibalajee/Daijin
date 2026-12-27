@@ -20,7 +20,7 @@ struct FavouritesStrip: View {
                 Button { if !app.showOnMap(shared) { spotShown = shared } } label: {
                     VStack(alignment: .leading, spacing: Space.half) {
                         PlaceFace(moment: moment(spot), facts: facts)
-                        Text(facts.name).type(.sub).foregroundStyle(.primary).lineLimit(3).multilineTextAlignment(.leading)
+                        Text(facts.name).type(.sub).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
                     }
                 }
                 .buttonStyle(PressableStyle())
@@ -122,7 +122,7 @@ struct FavouritesEditor: View {
             if places?.isEmpty == true, chosen.isEmpty {
                 CatNote("Go somewhere first, then pick what you liked", .dosa, width: 200).accessibilityIdentifier("favourites-empty")
             } else if !wanted.isEmpty, offered.isEmpty, chosen.isEmpty {
-                CatNote("Nothing like that", .confused)
+                CatNote("Nothing like that", .plate)
             }
         }
         .modifier(PlaceFilter(isOffered: (places?.count ?? 0) > Self.many, text: $wanted))

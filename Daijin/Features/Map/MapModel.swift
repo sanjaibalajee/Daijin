@@ -54,6 +54,8 @@ final class MapModel {
     /// The places only friends went to are on the map. Remembered.
     private(set) var showsFriends: Bool
     private(set) var week: Week?
+    /// Nobody has taken a photo with this journal yet, so the map says how it starts.
+    private(set) var awaitsFirstVisit = false
     /// Still centred on the user since locate was tapped.
     private(set) var isOnUser = false
     /// Count up for the hand to feel: a pin picked, the cat landing.
@@ -86,6 +88,8 @@ final class MapModel {
     @ObservationIgnored private(set) var hasOpened = false
     @ObservationIgnored private var landed = 0
     @ObservationIgnored private var hasLastVisit = false
+    /// Where that was. The cat sits there.
+    @ObservationIgnored private var lastPlace: Place?
     @ObservationIgnored private(set) weak var app: AppModel?
 
     init(app: AppModel) {
@@ -133,11 +137,13 @@ final class MapModel {
             }
             compose(landing: landing)
             hasLastVisit = last != nil
+            awaitsFirstVisit = last == nil
             let isFirst = !hasOpened
             if isFirst {
                 hasOpened = true
                 open(on: last?.place)
             }
+            lastPlace = last?.place
             canvas.sitCat(on: last?.place.id, at: last?.place.coordinate.location ?? town?.centre.location ?? city.heart)
             week = summary.placeCount > 0 ? Week(places: summary.placeCount, spent: spent) : nil
             // Friends may have come while the journal was read, or their read was overtaken.
@@ -317,11 +323,21 @@ final class MapModel {
             canvas.sitCat(on: nil, at: town.centre.location)
         }
         let spots = known.map(\.place.coordinate).filter { app?.atlas.town(at: $0)?.id == town.id }.map { MKMapPoint($0.location) }
-        guard let first = spots.first else { return canvas.look(at: town.centre.location, width: City.openingWidth) }
+        guard let first = spots.first else {
+            // Where they have never been, the cat goes ahead and waits.
+            canvas.sitCat(on: nil, at: town.centre.location)
+            return canvas.look(at: town.centre.location, width: City.openingWidth)
+        }
+        seatCat()
         let all = spots.reduce(MKMapRect(origin: first, size: MKMapSize())) { $0.union(MKMapRect(origin: $1, size: MKMapSize())) }
         // The screen is about half as wide as it is high.
         let width = max(all.width, all.height / 2) * 1.5 / MKMapPointsPerMeterAtLatitude(first.coordinate.latitude)
         canvas.look(at: MKMapPoint(x: all.midX, y: all.midY).coordinate, width: max(width, City.openingWidth))
+    }
+
+    /// The cat goes back to the place of the last visit.
+    private func seatCat() {
+        if let lastPlace { canvas.sitCat(on: lastPlace.id, at: lastPlace.coordinate.location) }
     }
 
     /// Whether a place is where the map is.
@@ -336,7 +352,7 @@ final class MapModel {
         if !hasLastVisit || app?.chosenTown == nil { app?.chosenCity = city }
         close()
         canvas.look(at: city.heart, width: City.openingWidth)
-        if !hasLastVisit { canvas.sitCat(on: nil, at: city.heart) }
+        if hasLastVisit { seatCat() } else { canvas.sitCat(on: nil, at: city.heart) }
     }
 
     /// The label follows the map when it is carried to the other city, or to a town the user knows.

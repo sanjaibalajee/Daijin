@@ -26,7 +26,7 @@ struct WasHereSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .background(Color.ground)
-            .navigationTitle("When were you here?")
+            .navigationTitle(place.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

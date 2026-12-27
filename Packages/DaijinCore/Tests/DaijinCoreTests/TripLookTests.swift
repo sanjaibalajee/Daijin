@@ -165,6 +165,9 @@ struct TripLookTests {
         try await store.nameTrip(trip, "₹12,000", now: Fixture.now)
         let priced = try #require(try await store.stories(of: [trip]).first)
         #expect(TripPicture(priced, calendar: calendar).title == "Goa")
+        let two = TripPicture(of: "Amma", visits: 9, places: 1, since: story.trip.start, calendar: calendar, locale: english)
+        #expect(two.title == "Amma and me" && two.counts == ["9 visits", "1 place"] && two.with == nil)
+        #expect(two.month.hasPrefix("Since ") && !two.month.contains(","))
     }
 
     // MARK: - The file

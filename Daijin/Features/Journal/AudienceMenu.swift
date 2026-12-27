@@ -35,11 +35,13 @@ struct AudienceMenu: View {
         } label: {
             HStack(spacing: Space.medium) {
                 IconSlot(audience.symbol).swapsSymbol(audience)
+                // Among other settings a row says what it is about first.
+                if !isQuiet { Text("Who sees it").frame(maxWidth: .infinity, alignment: .leading) }
                 HStack(alignment: .firstTextBaseline, spacing: Space.half) {
-                    Text(audience.name)
+                    Text(audience.name).foregroundStyle(Color.secondaryInk)
                     Image(systemName: "chevron.up.chevron.down").font(TextRole.stamp.font).foregroundStyle(Color.secondaryInk)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: isQuiet ? .infinity : nil, alignment: .leading)
             }
             .foregroundStyle(isQuiet ? Color.secondaryInk : .primary)
             .frame(minHeight: isQuiet ? Row.target : Row.height)

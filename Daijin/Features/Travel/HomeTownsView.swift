@@ -37,7 +37,7 @@ struct HomeTownsView: View {
                 if !typed.isEmpty, found.isEmpty {
                     Text("No towns found").foregroundStyle(Color.secondaryInk).accessibilityIdentifier("homes-none")
                 } else if typed.isEmpty, homes.isEmpty, travels?.towns.isEmpty == true {
-                    CatNote("Search for your town", .chennai, width: 220).accessibilityIdentifier("homes-empty")
+                    CatNote("Search for your town", .pin).accessibilityIdentifier("homes-empty")
                 }
             }
         }
@@ -54,6 +54,7 @@ struct HomeTownsView: View {
     private func row(_ town: Town) -> some View {
         let isHome = homes.contains { $0.id == town.id }
         return Button { toggle(town, isHome: isHome) } label: { ChoiceRow(name: name(town), isChosen: isHome).contentShape(.rect) }
+            .foregroundStyle(isFixed && !isHome ? Color.secondaryInk : .primary)
             .buttonStyle(PressableStyle())
             // Everybody lives somewhere: the last one can only be exchanged.
             .disabled(isFixed || (isHome && homes.count == 1))

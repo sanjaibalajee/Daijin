@@ -123,6 +123,7 @@ final class SocialModel {
     @ObservationIgnored private let hasServer: Bool
     @ObservationIgnored private let journalDirectory: URL
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored let looks: FriendLooks
 
     private static let askEarlierKey = "social.askEarlier"
     private static let joinedKey = "social.joinedAt"
@@ -144,6 +145,7 @@ final class SocialModel {
         defaults = configuration.defaults
         notices = FriendNotices(defaults: configuration.defaults)
         pushes = PushDesk(defaults: configuration.defaults)
+        looks = FriendLooks(defaults: configuration.defaults)
         keeper = TogetherKeeper(defaults: configuration.defaults)
         invited = configuration.defaults.string(forKey: Self.invitedKey)
         #if DEBUG
@@ -815,6 +817,7 @@ final class SocialModel {
         for key in [Self.askEarlierKey, Self.joinedKey, Self.adultKey, Self.consentKey, Self.invitedKey, Self.wantsKey, Self.pawsKey] { defaults.removeObject(forKey: key) }
         invited = nil
         notices.forget()
+        looks.forget()
         keeper.forget()
     }
 

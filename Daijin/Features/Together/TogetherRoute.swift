@@ -17,8 +17,8 @@ enum TogetherRoute: Hashable, Identifiable {
 
     var id: Self { self }
 
-    /// What a line of Activity is about. `nil` for a paw, a wish and a new
-    /// friend, which lead to a visit or a person.
+    /// What a line of Activity is about. `nil` for a paw, a wish, one that came
+    /// true and a new friend, which lead to a visit or a person.
     init?(_ activity: SocialActivity) {
         switch activity.kind {
         case .planAsked, .planSettled, .planCancelled, .planAnswered:
@@ -30,7 +30,7 @@ enum TogetherRoute: Hashable, Identifiable {
         case .reply:
             guard let visit = activity.visit else { return nil }
             self = .replies(visit.id, with: activity.profile)
-        case .paw, .want, .friend:
+        case .paw, .want, .went, .friend:
             return nil
         }
     }

@@ -39,6 +39,12 @@ extension View {
         }
     }
 
+    /// The same, only where the page asks something. A form has its Save at the top.
+    @ViewBuilder
+    func asks(_ isQuestion: Bool, @ViewBuilder _ action: () -> some View) -> some View {
+        if isQuestion { bottomAction(action) } else { self }
+    }
+
     /// A sheet that leaves the map showing above it. Where there is glass the
     /// system draws the sheet on it; before that it stands on the page's colour.
     @ViewBuilder

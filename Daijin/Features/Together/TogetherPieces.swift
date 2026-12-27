@@ -77,6 +77,8 @@ private struct FriendCircle: View {
     var body: some View {
         VStack(spacing: Space.small) {
             PersonMark(friend.displayName, picture: friend.avatarPath, side: 56)
+                // As one picture, or the letter behind the face shows through it.
+                .compositingGroup()
                 .opacity(isOn ? 1 : 0.5)
                 .overlay {
                     Circle()

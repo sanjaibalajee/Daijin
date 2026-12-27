@@ -42,11 +42,17 @@ struct CreditLimitEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(proposal == nil ? "Cancel" : "Later") { dismiss() } }
+                // A form saves up here. What the bank's email says is a question, with its answers below.
+                if proposal == nil {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save", action: save).disabled(!canSave).accessibilityIdentifier("save-card-limit")
+                    }
+                }
             }
-            .bottomAction {
+            .asks(proposal != nil) {
                 VStack(spacing: Space.small) {
                     WideButton("Save limit", action: save)
-                        .disabled(amount == nil || covered.isEmpty)
+                        .disabled(!canSave)
                         .accessibilityIdentifier("save-card-limit")
                     if let proposal {
                         QuietButton(proposal.current.map { "Keep \($0.formatted())" } ?? "Don’t save this") { refuse(proposal) }
@@ -58,6 +64,8 @@ struct CreditLimitEditor: View {
         }
         .presentsProblems()
     }
+
+    private var canSave: Bool { amount != nil && !covered.isEmpty }
 
     private func row(_ name: String, _ figure: String) -> some View {
         FigureRow(name: name, figure: figure).accessibilityElement(children: .combine)

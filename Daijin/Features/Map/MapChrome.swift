@@ -95,7 +95,9 @@ struct MapChrome: View {
                 // On top, so the cat that looks over it covers no other strip.
                 if let window = app.capture.strip { CaptureStrip(window: window).fades() }
                 // One thing at a time: a note that opened or today's plan goes before the round.
-                if let together = TogetherStrip.Content(app) {
+                if map.awaitsFirstVisit, app.capture.strip == nil {
+                    FirstPhotoStrip().fades()
+                } else if let together = TogetherStrip.Content(app) {
                     TogetherStrip(content: together) { page = together.page }.id(together.page).fades()
                 } else if !app.round.stops.isEmpty {
                     RoundStrip(stops: app.round.stops) { map.beginRound() }.fades()

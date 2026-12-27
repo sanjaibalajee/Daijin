@@ -57,6 +57,8 @@ struct PersonTown: Identifiable {
     var page: TownPage
     /// "2 trips", "9 places", "Dec 2026"
     var facts: [String]
+    /// How many of the places the user has been to as well.
+    var knownCount: Int
     var photos: [ViewedPhoto]
     /// The most visited first.
     var places: [PersonPlace]
@@ -69,6 +71,8 @@ struct PersonTown: Identifiable {
 /// A dot on the map over their name: a town, or a place while they have shared only one town.
 struct PersonDot: Identifiable {
     var id: String
+    /// Of a town. A place goes without: there the names would lie on each other.
+    var name = ""
     var coordinate: Coordinate
     /// The user knows it too.
     var isKnown: Bool
@@ -162,7 +166,7 @@ struct PersonContent {
     var favourites: [TogetherPlace]
     /// Their own photo of each favourite.
     var faces: [SharedPlace.ID: Moment]
-    /// "Friends since March", "4 towns", "23 places"
+    /// "Friends since March", "4 cities", "23 places"
     var summary: [String]
 
     struct Country: Identifiable {
@@ -243,6 +247,7 @@ extension AppModel {
                     town.isHome ? "Home" : there.isEmpty ? nil : there.count == 1 ? "1 trip" : "\(there.count) trips", Counted.places(town.placeCount),
                     town.lastAt.formatted(.dateTime.month(.abbreviated).year()),
                 ] as [String?]).compactMap(\.self),
+                knownCount: places.count { $0.town == town.id && $0.isKnown },
                 photos: town.stops.compactMap { visitByID[$0.id]?.photo },
                 places: places.filter { $0.town == town.id }.sorted { ($1.place.visitCount, $1.place.lastVisitAt) < ($0.place.visitCount, $0.place.lastVisitAt) },
                 trips: there
@@ -283,12 +288,15 @@ extension AppModel {
             countries: Self.countries(towns), places: places, dots: Self.dots(towns, places, known: myTowns), together: together, favourites: favourites,
             faces: Dictionary(
                 favourites.compactMap { spot in
-                    visits.first { $0.photo != nil && TogetherPlace($0.item).isSame(as: spot) }?.photo.map { (spot.place.id, $0.moment) }
+                    // Where they shared no photo, the user's own of the place.
+                    (visits.first { $0.photo != nil && TogetherPlace($0.item).isSame(as: spot) }?.photo
+                        ?? own.first { TogetherPlace($0).isSame(as: spot) && photo(of: $0) != nil }.flatMap(photo)).map { (spot.place.id, $0.moment) }
                 }, uniquingKeysWith: { first, _ in first }
             ),
             summary: ([
                 isMe ? nil : page.friendship.map { "Friends since \(since($0.acceptedAt ?? $0.createdAt))" },
-                towns.isEmpty ? nil : towns.count == 1 ? "1 town" : "\(towns.count) towns", places.isEmpty ? nil : Counted.places(places.count),
+                towns.isEmpty ? nil : towns.count == 1 ? "1 city" : "\(towns.count) cities", places.isEmpty ? nil : Counted.places(places.count),
+                together.newToMe.isEmpty ? nil : "\(together.newToMe.count) new to you",
             ] as [String?]).compactMap(\.self)
         )
     }
@@ -331,7 +339,7 @@ extension AppModel {
     private static func dots(_ towns: [PersonTown], _ places: [PersonPlace], known: Set<Town.ID>) -> [PersonDot] {
         if towns.count > 1 {
             return towns.map { town in
-                PersonDot(id: town.id.rawValue, coordinate: town.page.town.centre, isKnown: known.contains(town.id), placeCount: town.page.placeCount)
+                PersonDot(id: town.id.rawValue, name: town.name, coordinate: town.page.town.centre, isKnown: known.contains(town.id), placeCount: town.page.placeCount)
             }
         }
         return places.compactMap { place in

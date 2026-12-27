@@ -20,7 +20,7 @@ struct MerchantMemoryView: View {
         }
         .overlay {
             if rules?.isEmpty == true {
-                Text("Nothing remembered yet").foregroundStyle(Color.secondaryInk)
+                CatNote("Nothing remembered yet", .magnifier)
             }
         }
         .navigationTitle("Remembered merchants")

@@ -70,8 +70,13 @@ struct BillEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(proposal == nil ? "Cancel" : "Later") { dismiss() } }
+                if proposal == nil {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save", action: save).disabled(draft == nil).accessibilityIdentifier("save-bill")
+                    }
+                }
             }
-            .bottomAction {
+            .asks(proposal != nil) {
                 VStack(spacing: Space.small) {
                     WideButton(accountID == nil ? "Choose a card" : earlier.isEmpty ? "Save bill" : "Save \(earlier.count + 1) bills", action: save)
                         .disabled(draft == nil)

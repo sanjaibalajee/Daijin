@@ -707,6 +707,28 @@ final class FriendsFlowTests: XCTestCase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 90))
     }
 
+    /// Since the user last looked there is something new, and a stamp leads to a town
+    /// whose unknown places are saved in one go.
+    func testAFriendsPageHasTheNewsAndStampsOfTheirTowns() {
+        opensSample(screen: "person")
+        let news = app.buttons["person-news"]
+        XCTAssertTrue(news.waitForExistence(timeout: 90))
+        XCTAssertNotNil(news.label.range(of: #"^\d+ new since "#, options: .regularExpression), news.label)
+        expectNoAmount("person news")
+        let stamp = app.buttons.matching(identifier: "town-stamp").firstMatch
+        XCTAssertTrue(stamp.waitForExistence(timeout: 90))
+        capture("person-stamps")
+        stamp.tap()
+        XCTAssertTrue(app.staticTexts["person-town-name"].waitForExistence(timeout: 90))
+        let save = app.buttons["person-town-save"]
+        for _ in 0..<8 where !save.exists { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(save.waitForExistence(timeout: 90))
+        reach(save)
+        save.tap()
+        expect(save, "label == 'All on your list'")
+        capture("person-town-saved")
+    }
+
     /// Days away are one spread, and open day by day.
     func testAFriendsTripOpensDayByDay() {
         opensSample(screen: "personTrip")

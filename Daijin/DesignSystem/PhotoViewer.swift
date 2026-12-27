@@ -264,7 +264,7 @@ private struct PhotoPage: View {
                     : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
                 line {
                     Text(photo.place).fontWeight(.semibold).foregroundStyle(.white).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(photo.time.stamp).type(.sub).fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+                    Text(app.photoTime(photo.time)).type(.sub).fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
                 }
                 // Easy to hit, and still close to the line below.
                 .frame(minHeight: Row.target, alignment: .bottom)

@@ -30,7 +30,7 @@ final class JournalFlowTests: XCTestCase {
         // How much of a month it was, which is also the way into its recap.
         let counts = app.buttons["journal-recap"]
         XCTAssertTrue(counts.exists)
-        XCTAssertNotNil(counts.label.range(of: #"^\d+ visits · \d+ places$"#, options: .regularExpression), counts.label)
+        XCTAssertNotNil(counts.label.range(of: #"^\d+ visits · \d+ places( · ₹[\d,]+)?$"#, options: .regularExpression), counts.label)
         XCTAssertFalse(app.buttons["journal-now"].exists)
         XCTAssertFalse(app.buttons["journal-later"].isEnabled)
         capture("journal")

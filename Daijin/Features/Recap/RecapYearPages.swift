@@ -120,6 +120,8 @@ struct BusiestPage: View {
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("recap-busiest")
             MonthBars(months: months, inFront: shown.id, height: height) { picked = $0 }
+                // The tallest bar keeps off the words above it.
+                .padding(.top, Space.large)
                 .padding(.trailing, Space.row)
         }
         .sensoryFeedback(Haptic.selection, trigger: picked) { _, now in now != nil }

@@ -82,6 +82,47 @@ struct CityStrip<Destination: View>: View {
     }
 }
 
+/// The stamps of some towns in a row, as in a passport. Each opens its town.
+struct TownStampRow: View {
+    struct Stop: Identifiable, Equatable {
+        var id: Town.ID
+        var name: String
+        var facts: [String] = []
+    }
+
+    var towns: [Stop]
+    var open: (Town.ID) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: Space.medium) {
+                ForEach(towns) { town in
+                    Button { open(town.id) } label: {
+                        VStack(spacing: Space.half) {
+                            TownStamp(town: town.id, width: 52).frame(height: 56)
+                            Text(town.name).type(.stamp).foregroundStyle(Color.secondaryInk).lineLimit(1)
+                        }
+                        .frame(minWidth: 60)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(([town.name] + town.facts).joined(separator: ", "))
+                    .accessibilityHint("Opens the town")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("town-stamp")
+                }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .contentMargins(.horizontal, Space.page, for: .scrollContent)
+        // Runs from edge to edge of a page that has margins.
+        .padding(.horizontal, -Space.page)
+    }
+}
+
 /// What a strip says of a town.
 struct CityStripContent: Identifiable, Hashable {
     /// `Town.ID`
@@ -222,7 +263,7 @@ struct TravelMap: View {
             MapPolygon(points: Self.world).foregroundStyle(Color(uiColor: .mapWash)).mapOverlayLevel(level: .aboveRoads)
             if way.count > 1 {
                 MapPolyline(coordinates: way.map(\.location))
-                    .stroke(Color.primary, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .stroke(Color.primary, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [1, 5]))
             }
             ForEach(dots) { dot in
                 Annotation(dot.name, coordinate: dot.coordinate.location, anchor: .center) { mark(dot) }

@@ -202,7 +202,7 @@ private struct OwnerLinks: View {
 
     private func link(_ title: String, _ page: URL, _ identifier: String) -> some View {
         Link(destination: page) {
-            Text(title).type(.sub).frame(minWidth: Row.target, minHeight: Row.target).contentShape(.rect)
+            Text(title).type(.sub).lineLimit(1).fixedSize().frame(minWidth: Row.target, minHeight: Row.target).contentShape(.rect)
         }
         .buttonStyle(PressableStyle())
         .accessibilityIdentifier(identifier)

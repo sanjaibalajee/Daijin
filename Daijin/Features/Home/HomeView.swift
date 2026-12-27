@@ -8,7 +8,7 @@ struct HomeView: View {
     @State private var sheet: Sheet?
 
     private enum Sheet: String, Identifiable {
-        case settings, limit, budget
+        case settings, limit, budget, sources
         var id: Self { self }
     }
 
@@ -25,7 +25,16 @@ struct HomeView: View {
                             PeriodControl(period: report.period)
                             SpentSoFar(report: report) { sheet = .budget }
                         }
-                        PeriodFigures(report: report) { sheet = .limit }
+                        if awaitsFirstPayment(report) {
+                            Button { sheet = .sources } label: {
+                                ActionRow(symbol: "arrow.down.circle", title: "Add payments by themselves")
+                            }
+                            .buttonStyle(PressableStyle())
+                            .accessibilityHint("Shows where payments can come from")
+                            .accessibilityIdentifier("first-source")
+                        } else {
+                            PeriodFigures(report: report) { sheet = .limit }
+                        }
                         // Limits and bills are about today, not about a past period.
                         if isCurrent, !model.cards.isEmpty {
                             HomeSection("Cards") {
@@ -60,6 +69,7 @@ struct HomeView: View {
             case .settings: SettingsView()
             case .limit: LimitEditor()
             case .budget: BudgetEditor()
+            case .sources: SourcesSheet()
             }
         }
         .onChange(of: model.wantsWeek || model.wantsBills, initial: true) { openReminder() }
@@ -71,6 +81,12 @@ struct HomeView: View {
             sheet = .settings
         }
         #endif
+    }
+
+    /// Nothing here yet and nothing that brings it: a flat line would only look broken.
+    private func awaitsFirstPayment(_ report: SpendingReport) -> Bool {
+        !model.isDemo && report.period.contains(model.now) && report.recent.isEmpty && report.total == .zero && model.cards.isEmpty
+            && model.gmail.summary == nil && model.wallet.summary == nil && model.messages.allSatisfy { $0.summary == nil }
     }
 
     /// What has to be paid soon stands above everything. Otherwise only the next

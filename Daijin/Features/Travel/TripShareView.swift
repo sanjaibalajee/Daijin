@@ -8,7 +8,6 @@ import SwiftUI
 struct TripShareView: View {
     var story: TripStory
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
     @State private var shape = TripPictureCard.Shape.post
     @State private var hasNames = false
@@ -30,73 +29,18 @@ struct TripShareView: View {
     private var words: TripPicture { TripPicture(story, with: hasNames ? story.company : [], calendar: app.calendar) }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: Space.medium) {
-                Picker("Shape", selection: $shape) {
-                    ForEach(TripPictureCard.Shape.allCases) { Text($0.name).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("trip-shape")
-                if !story.company.isEmpty {
-                    Toggle("Who was there", isOn: $hasNames)
-                        .tint(Color.secondaryInk)
-                        .frame(minHeight: Row.target)
-                        .accessibilityHint("Puts the names on the picture")
-                        .accessibilityIdentifier("trip-names")
-                }
-                picture.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .padding(.horizontal, Space.page)
-            .padding(.vertical, Space.small)
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
-            .background(Color.ground)
-            .bottomAction { action }
-            .navigationTitle("Share")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("trip-share-close")
-                }
+        PictureSharePage(title: words.title, spoken: words.words, name: "trip", shape: $shape, made: made[key], last: last, failure: failure) {
+            if !story.company.isEmpty {
+                Toggle("Who was there", isOn: $hasNames)
+                    .tint(Color.secondaryInk)
+                    .frame(minHeight: Row.target)
+                    .accessibilityHint("Puts the names on the picture")
+                    .accessibilityIdentifier("trip-names")
             }
         }
-        .presentationDetents([.large])
         .task(id: key) { await draw() }
-        .sensoryFeedback(Haptic.selection, trigger: shape)
         // Whoever it was shared with has their own copy.
         .onDisappear { try? FileManager.default.removeItem(at: folder) }
-    }
-
-    @ViewBuilder
-    private var picture: some View {
-        if let failure {
-            CatNote(failure, .tornPhoto).accessibilityIdentifier("trip-share-failed")
-        } else {
-            Color.surfaceRaised
-                .aspectRatio(shape.size.width / shape.size.height, contentMode: .fit)
-                .overlay { if let image = (made[key] ?? last)?.image { Image(uiImage: image).resizable().scaledToFit().fades() } }
-                .clipShape(.rect(cornerRadius: Radius.photo, style: .continuous))
-                // The picture is white. On a white page a hairline says where it ends.
-                .overlay { RoundedRectangle(cornerRadius: Radius.photo, style: .continuous).strokeBorder(.separator) }
-                .motion(Motion.move, value: shape)
-                .accessibilityElement()
-                .accessibilityLabel((words.words + [RecapPoster.signature]).joined(separator: ", "))
-                .accessibilityAddTraits(.isImage)
-                .accessibilityIdentifier(made[key] == nil ? "trip-picture-loading" : "trip-picture")
-        }
-    }
-
-    @ViewBuilder
-    private var action: some View {
-        if let picture = made[key], failure == nil {
-            ShareLink(item: picture.file, preview: SharePreview(words.title, image: Image(uiImage: picture.image))) { WideLabel("Share") }
-                .prominentAction()
-                .buttonBorderShape(.capsule)
-                .accessibilityIdentifier("trip-send")
-        } else {
-            // Keeps the picture where it will be once the button is there.
-            WideLabel("Share").hidden().accessibilityHidden(true)
-        }
     }
 
     // MARK: - Making it

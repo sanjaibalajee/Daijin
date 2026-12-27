@@ -26,7 +26,7 @@ struct PersonMap: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Below the bar.
-    static let height: CGFloat = 264
+    static let height: CGFloat = 208
     /// What the picture covers of its lower edge, and Apple's own line stays clear of.
     static let covered: CGFloat = 60
     static let source = "person-map"
@@ -91,7 +91,7 @@ private struct PersonMapPicture: View, Equatable {
         Map(position: .constant(.rect(MKMapRect(around: dots.map(\.coordinate)))), interactionModes: []) {
             WorldWash()
             ForEach(dots) { dot in
-                Annotation("", coordinate: dot.coordinate.location) { PersonDotMark(isKnown: dot.isKnown, placeCount: dot.placeCount) }
+                Annotation(dot.name, coordinate: dot.coordinate.location) { PersonDotMark(isKnown: dot.isKnown, placeCount: dot.placeCount) }
             }
         }
         .leavesTabBarAlone()

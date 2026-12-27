@@ -50,6 +50,12 @@ extension AppModel {
         return "\(date.formatted(.dateTime.weekday(.wide))), \(time)"
     }
 
+    /// The same for a photo or a visit in a list, where one from before this week still says its time.
+    func photoTime(_ date: Date) -> String {
+        guard let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: now).day, (0..<7).contains(days) else { return date.stamp }
+        return friendlyTime(date)
+    }
+
     /// "This week", "Last week", then the days.
     func title(of week: DateInterval) -> String {
         if week.contains(now) { return "This week" }

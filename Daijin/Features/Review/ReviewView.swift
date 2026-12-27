@@ -44,7 +44,7 @@ struct ReviewDecision: View {
     var body: some View {
         switch item {
         case .unknownMerchant(let group):
-            CategoryDecisionSheet(rows: group.rows, suggestion: group.suggestedCategoryID)
+            CategoryDecisionSheet(rows: group.rows, suggestion: group.suggestedCategoryID, isQuestion: true)
         case .unidentifiedPayment(let row):
             PaymentDecisionSheet(row: row)
         case .possibleDuplicate(let pair):

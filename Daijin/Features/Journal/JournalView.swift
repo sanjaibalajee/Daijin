@@ -294,6 +294,13 @@ struct JournalView: View {
             unplaced(month)
         case .grid:
             grid(month)
+            let rest = month.rows.filter { $0.visit.moment == nil }
+            ForEach(Array(rest.enumerated()), id: \.element.id) { index, row in
+                VisitCell(row: row, payment: month.payments[row.id], namespace: photos) {}
+                    .padding(.top, index == 0 ? Space.large : gap(above: index, in: rest))
+                    .fades()
+            }
+            unplaced(month)
         }
     }
 
@@ -306,7 +313,7 @@ struct JournalView: View {
         return hasPhoto || rows[index - 1].visit.moment != nil ? Space.large : isLarge ? Space.medium : Space.row
     }
 
-    /// Three upright photos to a row, and nothing else.
+    /// Three upright photos to a row. What has no photo follows as rows.
     private func grid(_ month: JournalMonth) -> some View {
         PhotoGrid(photos: month.viewed, viewing: $viewing, namespace: photos) { photo in
             Button("Open the visit", systemImage: "text.below.photo") { path.append(.visit(photo.id)) }

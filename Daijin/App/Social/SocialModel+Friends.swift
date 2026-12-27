@@ -121,6 +121,11 @@ extension SocialModel {
 
     // MARK: - Want to go
 
+    /// A friend went there because they had seen it at the user's visit.
+    func isBecauseOfMe(_ visit: SharedVisit.ID) -> Bool {
+        activity.contains { $0.kind == .went && $0.visit?.id == visit }
+    }
+
     /// Whether a friend still believes the user wants to go to this place.
     func isWanted(_ place: Place) async -> Bool {
         await !wantedVisits(at: place).isEmpty

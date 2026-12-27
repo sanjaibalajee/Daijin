@@ -11,8 +11,10 @@ struct ProfileView: View {
     var town: Town?
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var counts: Counts?
     @State private var page: TogetherRoute?
+    @State private var openTown: Town.ID?
     @State private var isMakingGuide = false
     @State private var isSendingWanted = false
     #if DEBUG
@@ -33,7 +35,7 @@ struct ProfileView: View {
         /// Areas of the city the user has been to.
         var areas = 0
         /// Towns they have been to, home among them.
-        var towns = 0
+        var towns: [TownStampRow.Stop] = []
     }
 
     private enum Route: Hashable { case settings }
@@ -53,13 +55,17 @@ struct ProfileView: View {
                         .navigationLinkIndicatorVisibility(.hidden)
                         .accessibilityHint("Shows your page as friends see it")
                         .accessibilityIdentifier("profile-header")
-                    friends("@\(app.social.handle)") { openAccount() }
+                    friends("\(app.social.friends.count)") { openAccount() }
                     if app.social.phase == .ready {
-                        Button { page = .favourites } label: { FigureRow(name: "Favourites", figure: "\(app.social.favourites.count)", icon: "heart") }
+                        Button { page = .favourites } label: { opening(FigureRow(name: "Favourites", figure: "\(app.social.favourites.count)", icon: "heart")) }
                             .buttonStyle(PressableStyle())
                             .accessibilityElement(children: .combine)
                             .accessibilityIdentifier("profile-favourites")
                     }
+                }
+                // Home alone is no journey.
+                if let towns = counts?.towns, towns.count > 1 {
+                    TownStampRow(towns: towns) { openTown = $0 }.padding(.vertical, Space.small).fades()
                 }
                 NavigationLink {
                     NeighbourhoodsView(city: counts?.city ?? city) { dismiss() }
@@ -71,7 +77,7 @@ struct ProfileView: View {
                 NavigationLink {
                     CitiesView { dismiss() }
                 } label: {
-                    FigureRow(name: "Cities", figure: counts.map { "\($0.towns)" } ?? "", icon: "suitcase")
+                    FigureRow(name: "Cities", figure: counts.map { "\($0.towns.count)" } ?? "", icon: "suitcase")
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("profile-cities")
@@ -117,6 +123,9 @@ struct ProfileView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("profile-settings")
+                if !typeSize.isAccessibilitySize {
+                    CatMotion(.sleep).frame(width: 104).frame(maxWidth: .infinity).padding(.vertical, Space.large).accessibilityHidden(true)
+                }
             }
             .ledgerDestinations()
             .navigationDestination(for: Route.self) { _ in SettingsPage { dismiss() } }
@@ -143,6 +152,7 @@ struct ProfileView: View {
             }
             .task(id: app.journalRevision) { await load() }
             .togetherSheet($page)
+            .navigationDestination(item: $openTown) { TownView(id: $0) { dismiss() } }
             .navigationDestination(isPresented: $isMakingGuide) { guide }
             .sheet(isPresented: $isSendingWanted) { SendWantedView() }
             #if DEBUG
@@ -195,11 +205,22 @@ struct ProfileView: View {
             dismiss()
             action()
         } label: {
-            FigureRow(name: "Friends", figure: figure, icon: "person.2")
+            opening(FigureRow(name: "Friends", figure: figure, icon: "person.2"))
         }
         .buttonStyle(PressableStyle())
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("profile-friends")
+    }
+
+    /// With the arrow the links on the page have, for a row that is a button.
+    private func opening(_ row: FigureRow) -> some View {
+        HStack(spacing: Space.small) {
+            row
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
     }
 
     private func openAccount() {
@@ -274,7 +295,9 @@ struct ProfileView: View {
                 company: company,
                 saved: pins.count { $0.isSaved },
                 areas: areas.count { $0.name != nil && $0.visitedCount > 0 },
-                towns: travels.towns.count
+                towns: travels.towns.map {
+                    .init(id: $0.id, name: $0.town.name, facts: [$0.visitCount == 1 ? "1 visit" : "\($0.visitCount) visits"])
+                }
             )
         } catch {
             // The header then says nothing about counts, and Settings still works.

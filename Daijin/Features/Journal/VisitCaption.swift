@@ -6,15 +6,16 @@ import SwiftUI
 struct VisitCaption: View {
     var row: JournalRow
     var payment: VisitPayment?
+    @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             NameThenTime {
                 Text(row.placeName).fontWeight(.semibold).foregroundStyle(.primary)
-                Text(row.visit.startedAt.stamp).type(.sub)
+                Text(app.photoTime(row.visit.startedAt)).type(.sub)
             }
-            if let detail { detail.type(.sub).monospacedDigit() }
+            detail.type(.sub).monospacedDigit()
         }
         .multilineTextAlignment(.leading)
         .accessibilityElement(children: .ignore)
@@ -22,18 +23,31 @@ struct VisitCaption: View {
     }
 
     /// "Chai · Mylapore · ✓ ₹40"
-    private var detail: Text? {
+    @ViewBuilder
+    private var detail: some View {
         let words = [row.visit.note, row.place?.neighbourhood ?? ""].filter { !$0.isEmpty }.joined(separator: typeSize.factSeparator)
-        guard let payment else { return words.isEmpty ? nil : Text(words) }
-        let check = Text(Image(systemName: "checkmark")).font(TextRole.stamp.font)
-        let lead = words.isEmpty ? "" : "\(words)\(typeSize.factSeparator)"
-        guard let amount = payment.besideAPhoto else { return Text("\(lead)\(check)") }
-        return Text("\(lead)\(check)\u{00A0}\(amount)")
+        if let payment {
+            let check = Text(Image(systemName: "checkmark")).font(TextRole.stamp.font)
+            let paid = payment.besideAPhoto.map { Text("\(check)\u{00A0}\($0)") } ?? check
+            let separator = words.isEmpty ? "" : typeSize.factSeparator
+            if typeSize.isAccessibilitySize {
+                Text("\(words)\(separator)\(paid)")
+            } else {
+                // A long line gives up the end of the area, never the amount.
+                HStack(spacing: 0) {
+                    Text(words).truncationMode(.tail)
+                    Text("\(separator)\(paid)").fixedSize()
+                }
+                .lineLimit(1)
+            }
+        } else if !words.isEmpty {
+            Text(words)
+        }
     }
 
     /// The same for VoiceOver, where the check is a word and the amount still comes last.
     private var spoken: String {
-        [row.placeName, row.visit.startedAt.stamp, row.visit.note, row.place?.neighbourhood, payment?.spoken]
+        [row.placeName, app.photoTime(row.visit.startedAt), row.visit.note, row.place?.neighbourhood, payment?.spoken]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }

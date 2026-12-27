@@ -9,6 +9,8 @@ struct JournalSearchView: View {
     @State private var search: JournalSearch?
     /// What was written most, worked out with the search.
     @State private var dishes: [Dish] = []
+    /// The newest photo of each.
+    @State private var pictures: [Dish.ID: JournalRow] = [:]
     /// Counts questions. Only the last one may answer.
     @State private var turn = 0
     @State private var result: Result?
@@ -80,7 +82,19 @@ struct JournalSearchView: View {
                 typed = dish.name
                 isWriting = false
             } label: {
-                FigureRow(name: dish.name, figure: "\(dish.visitCount)", icon: "fork.knife")
+                HStack(spacing: Space.medium) {
+                    // The dish as it last looked.
+                    Group {
+                        if let row = pictures[dish.id], let moment = row.visit.moment {
+                            MomentPhoto(moment: moment, place: row.placeName, radius: Radius.thumbnail)
+                        } else {
+                            IconSlot("fork.knife").foregroundStyle(Color.secondaryInk)
+                        }
+                    }
+                    .frame(width: 42, height: 56)
+                    FigureRow(name: dish.name, figure: "\(dish.visitCount)")
+                }
+                .padding(.vertical, Space.half)
             }
             .buttonStyle(PressableStyle())
             .accessibilityElement(children: .ignore)
@@ -132,7 +146,8 @@ struct JournalSearchView: View {
             let written = await Self.usual(in: ready)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             search = ready
-            dishes = written
+            dishes = written.map(\.dish)
+            pictures = Dictionary(uniqueKeysWithValues: written.compactMap { usual in usual.row.map { (usual.dish.id, $0) } })
             // Asked again, with the visits as they are now.
             await ask()
         } catch is CancellationError {
@@ -170,5 +185,7 @@ struct JournalSearchView: View {
     private nonisolated static func find(_ typed: String, in search: JournalSearch) async -> JournalSearch.Found? { search.find(typed) }
 
     @concurrent
-    private nonisolated static func usual(in search: JournalSearch) async -> [Dish] { search.usual() }
+    private nonisolated static func usual(in search: JournalSearch) async -> [(dish: Dish, row: JournalRow?)] {
+        search.usual().map { ($0, search.find($0.name)?.rows.first { $0.visit.moment != nil }) }
+    }
 }

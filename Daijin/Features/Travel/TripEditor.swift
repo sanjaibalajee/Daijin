@@ -71,7 +71,7 @@ struct TripEditor: View {
         .presentsProblems()
     }
 
-    /// The large one is the chosen one, so nothing marks it here but that it steps back.
+    /// The chosen one has a ring.
     private var choices: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: Space.small) {
@@ -80,7 +80,9 @@ struct TripEditor: View {
                     Button { withAnimation(Motion.gentle(Motion.fade)) { cover = photo.id } } label: {
                         MomentPhoto(moment: photo.moment, place: photo.place, radius: Radius.thumbnail)
                             .frame(width: 72, height: 96)
-                            .opacity(isChosen ? 0.35 : 1)
+                            .overlay {
+                                if isChosen { RoundedRectangle(cornerRadius: Radius.thumbnail, style: .continuous).strokeBorder(.primary, lineWidth: 3) }
+                            }
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(photo.place), \(photo.time.formatted(.dateTime.day().month(.wide)))")

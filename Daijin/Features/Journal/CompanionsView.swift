@@ -65,6 +65,7 @@ struct CompanionView: View {
     @State private var merging: CompanionSummary?
     @State private var isMerging = false
     @State private var isLeaving = false
+    @State private var isSharing = false
     @Namespace private var photos
 
     var body: some View {
@@ -103,7 +104,19 @@ struct CompanionView: View {
         .navigationBarTitleDisplayMode(.inline)
         // The name is the heading.
         .toolbar(removing: .title)
-        .toolbar { if page != nil { ToolbarItem(placement: .topBarTrailing) { menu } } }
+        .toolbar {
+            if let page {
+                if !CompanyShareView.moments(of: page).isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Share", systemImage: "square.and.arrow.up") { isSharing = true }
+                            .accessibilityHint("Makes a picture of the two of you to send")
+                            .accessibilityIdentifier("companion-share")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { menu }
+            }
+        }
+        .sheet(isPresented: $isSharing) { if let page { CompanyShareView(page: page) } }
         .photoViewer($viewing, in: photos)
         .alert("Name", isPresented: $isRenaming) {
             TextField("Name", text: $name).textInputAutocapitalization(.words)

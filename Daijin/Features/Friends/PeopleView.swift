@@ -311,7 +311,7 @@ struct BlockedView: View {
                 }
             }
         }
-        .overlay { if social.blocked.isEmpty { Nobody("Nobody is blocked").accessibilityIdentifier("blocked-empty") } }
+        .overlay { if social.blocked.isEmpty { CatNote("Nobody is blocked", .napping).accessibilityIdentifier("blocked-empty") } }
         .navigationTitle("Blocked")
         .navigationBarTitleDisplayMode(.inline)
         .task { await social.refreshBlocked() }
@@ -331,7 +331,7 @@ struct HiddenView: View {
                 }
             }
         }
-        .overlay { if social.hidden.isEmpty { Nobody("Nobody is hidden").accessibilityIdentifier("hidden-empty") } }
+        .overlay { if social.hidden.isEmpty { CatNote("Nobody is hidden", .napping).accessibilityIdentifier("hidden-empty") } }
         .navigationTitle("Hidden")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -372,15 +372,5 @@ private struct LeftOutRow: View {
         }
         .padding(.vertical, isLarge ? Space.row : 0)
         .frame(minHeight: Row.height)
-    }
-}
-
-private struct Nobody: View {
-    var words: String
-
-    init(_ words: String) { self.words = words }
-
-    var body: some View {
-        Text(words).foregroundStyle(Color.secondaryInk).multilineTextAlignment(.center)
     }
 }

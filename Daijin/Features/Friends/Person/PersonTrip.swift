@@ -100,16 +100,22 @@ struct PersonTripPage: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: Space.medium) {
-                    PersonWayMap(spots: trip.visits.compactMap(\.facts.coordinate), isWay: true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(trip.trip.name).type(.display).shrinksToFit(.display, lines: 2)
                             .accessibilityAddTraits(.isHeader).accessibilityIdentifier("person-trip-name")
                         Facts(trip.facts).type(.sub)
                         if trip.hasMe { Text("You were there too").font(TextRole.sub.font).fontWeight(.semibold) }
                     }
+                    if let cover = trip.photos.first {
+                        TravelPhoto(photo: cover) { viewing = PhotoViewing(photos: trip.photos, first: cover.id) }
+                    }
                 }
-                .padding(.bottom, Space.medium)
+                .padding(.bottom, Space.large)
                 .inPage()
+                if !stops.isEmpty {
+                    TravelMapBand(map: TravelMap(dots: dots, way: stops.map(\.coordinate), spoken: "Map of \(trip.trip.name), \(Counted.places(dots.count))"), height: 240)
+                        .padding(.bottom, Space.medium)
+                }
                 ForEach(lines) { line in
                     row(line).inPage()
                 }
@@ -125,6 +131,19 @@ struct PersonTripPage: View {
         .toolbar(removing: .title)
         .photoViewer($viewing, in: photos)
         .sheet(item: $spotShown) { SpotSheet(spot: $0) }
+    }
+
+    /// Where they went, one after the other.
+    private var stops: [(name: String, coordinate: Coordinate)] {
+        trip.visits.compactMap { visit in visit.facts.coordinate.map { (visit.facts.name, $0) } }
+    }
+
+    private var dots: [TravelDot] {
+        var seen: Set<String> = []
+        return trip.visits.compactMap { visit in
+            guard let coordinate = visit.facts.coordinate, seen.insert(visit.item.place.id.rawValue).inserted else { return nil }
+            return TravelDot(id: visit.item.place.id.rawValue, name: visit.facts.name, coordinate: coordinate)
+        }
     }
 
     private var lines: [Line] {
@@ -145,36 +164,6 @@ struct PersonTripPage: View {
             PersonPartView(part: part, isMe: isMe, photos: photos) { viewing = PhotoViewing(photos: trip.photos, first: $0) } show: { spot in
                 if !app.showOnMap(spot) { spotShown = spot }
             }
-        }
-    }
-}
-
-/// A few places on a muted map that stands still, with the way between them when it was one.
-struct PersonWayMap: View {
-    var spots: [Coordinate]
-    var isWay = false
-
-    var body: some View {
-        if !spots.isEmpty {
-            Map(initialPosition: .rect(MKMapRect(around: spots, least: 1_500)), interactionModes: []) {
-                WorldWash()
-                if isWay, spots.count > 1 {
-                    MapPolyline(coordinates: spots.map(\.location))
-                        .stroke(.primary, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [1, 5]))
-                }
-                ForEach(Array(Set(spots)), id: \.self) { spot in
-                    Annotation("", coordinate: spot.location) { PersonDotMark(isKnown: false, placeCount: 1) }
-                }
-            }
-            .leavesTabBarAlone()
-            .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
-            .mapControlVisibility(.hidden)
-            // Drawn again when Apple's answers bring more of the places.
-            .id(spots.count)
-            .allowsHitTesting(false)
-            .frame(height: 240)
-            .clipShape(.rect(cornerRadius: Radius.photo, style: .continuous))
-            .accessibilityHidden(true)
         }
     }
 }

@@ -53,6 +53,8 @@ private struct MapScreen: View {
         }
         .overlay { MapChrome(map: map, locate: locate) }
         .overlay { CatLooking(isOut: map.isCatLooking) }
+        // The sheet is glass, and the bar would show through its foot.
+        .toolbarVisibility(map.sheet == .place || map.sheet == .round ? .hidden : .automatic, for: .tabBar)
         .sheet(item: $map.sheet, onDismiss: map.sheetGone) { sheet in
             switch sheet {
             case .place: PlaceSheet(map: map)

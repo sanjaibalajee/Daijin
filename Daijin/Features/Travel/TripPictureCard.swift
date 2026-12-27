@@ -1,7 +1,7 @@
 import DaijinCore
 import SwiftUI
 
-/// A trip as one white picture for a chat or a story: up to three of its
+/// A trip, or two people's photos together, as one white picture for a chat or a story: up to three of its
 /// photos, a small map with the way, and the words of `TripPicture`. That type
 /// has no field for an amount, a day or a place's name, so none can be drawn.
 struct TripPictureCard: View {

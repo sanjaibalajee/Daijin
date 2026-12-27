@@ -112,39 +112,49 @@ struct PersonTownPage: View {
     /// Three rows of photos. The rest would push the places far down.
     private static let few = 9
 
+    /// Where the user has been too it is a ring.
+    private var dots: [TravelDot] {
+        town.places.compactMap { place in
+            place.facts.coordinate.map { TravelDot(id: place.id.rawValue, name: place.facts.name, coordinate: $0, isRing: place.isKnown) }
+        }
+    }
+
+    private func show(_ spot: SharedSpot) {
+        if !app.showOnMap(spot) { spotShown = spot }
+    }
+
     var body: some View {
         let all = town.photos, shown = showsAll || all.count <= Self.few ? all : Array(all.prefix(Self.few))
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: Space.medium) {
-                    PersonWayMap(spots: town.places.compactMap(\.facts.coordinate))
-                    HStack(spacing: Space.medium) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(town.name).type(.display).shrinksToFit(.display, lines: 2)
-                                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("person-town-name")
-                            Facts(town.facts).type(.sub)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        TownStamp(town: town.id, width: 76)
+                HStack(spacing: Space.medium) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(town.name).type(.display).shrinksToFit(.display, lines: 2)
+                            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("person-town-name")
+                        Facts(town.facts + (isMe || town.knownCount == 0 ? [] : ["you know \(town.knownCount)"])).type(.sub)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    TownStamp(town: town.id, width: 76)
                 }
                 .padding(.bottom, Space.medium)
                 .inPage()
-                if !all.isEmpty {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.half), count: 3), spacing: Space.half) {
-                        ForEach(shown) { photo in
-                            PersonThumb(photo: photo, photos: photos) { viewing = PhotoViewing(photos: shown, first: photo.id) }
-                        }
+                if !dots.isEmpty {
+                    TravelMapBand(map: TravelMap(dots: dots, spoken: "Map of \(town.name), \(Counted.places(town.places.count))")) { id in
+                        if let place = town.places.first(where: { $0.id.rawValue == id }) { show(place.spot) }
                     }
-                    .inPage()
+                    .padding(.bottom, Space.large)
+                }
+                if !all.isEmpty {
+                    TravelMosaic(photos: shown, namespace: photos) { viewing = PhotoViewing(photos: shown, first: $0.id) }.inPage()
                 }
                 if shown.count < all.count {
                     MoreButton("All \(all.count) photos") { showsAll = true }.inPage()
                 }
                 if !town.places.isEmpty { GroupHeading("Places").inPage() }
                 ForEach(town.places) { place in
-                    PersonPlaceRow(place: place, identifier: "person-place") { if !app.showOnMap(place.spot) { spotShown = place.spot } }.inPage()
+                    PersonPlaceRow(place: place, identifier: "person-place") { show(place.spot) }.inPage()
                 }
+                if !isMe { SaveTown(places: town.places).inPage() }
                 if !town.trips.isEmpty { GroupHeading("Trips").inPage() }
                 ForEach(town.trips) { trip in
                     NavigationLink { PersonTripPage(trip: trip, isMe: isMe) } label: { FigureRow(name: trip.trip.name, figure: trip.facts[1]) }
@@ -163,6 +173,54 @@ struct PersonTownPage: View {
         .toolbar(removing: .title)
         .photoViewer($viewing, in: photos)
         .sheet(item: $spotShown) { SpotSheet(spot: $0) }
+    }
+}
+
+/// Puts every place of a friend's town that is new to the user on "Want to go".
+private struct SaveTown: View {
+    var places: [PersonPlace]
+    @Environment(AppModel.self) private var app
+    /// `nil` until the journal has answered.
+    @State private var left: [Place]?
+    @State private var isSaving = false
+    @State private var saves = 0
+
+    private struct Key: Equatable {
+        var journal: Int
+        var friends: Int
+        var answers: Int
+    }
+
+    var body: some View {
+        ZStack {
+            if let left, !left.isEmpty || saves > 0 {
+                Button { save(left) } label: {
+                    ActionRow(
+                        symbol: left.isEmpty ? "bookmark.fill" : "bookmark",
+                        title: left.isEmpty ? "All on your list" : left.count == 1 ? "Save the 1 new to you" : "Save the \(left.count) new to you"
+                    )
+                }
+                .buttonStyle(PressableStyle())
+                .disabled(isSaving || left.isEmpty)
+                .accessibilityHint(left.isEmpty ? "" : "Puts them on Want to go")
+                .accessibilityIdentifier("person-town-save")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sensoryFeedback(Haptic.saved, trigger: saves)
+        .task(id: Key(journal: app.journalRevision, friends: app.social.revision, answers: app.social.appleAnswers.count)) {
+            let saved = Set(((try? await app.journal?.savedPlaces()) ?? []).map(\.id))
+            left = places.filter { !$0.isKnown }.compactMap { app.social.keepable($0.spot) }.filter { !saved.contains($0.id) }
+        }
+    }
+
+    private func save(_ places: [Place]) {
+        isSaving = true
+        Task {
+            for place in places { guard await app.wantToGo(place) else { break } }
+            saves += 1
+            isSaving = false
+        }
     }
 }
 

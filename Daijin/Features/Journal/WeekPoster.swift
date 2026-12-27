@@ -91,7 +91,7 @@ struct WeekPoster: View {
                 .padding(.bottom, Space.half)
             // Four to a row leave no room for a name.
             if content.columns < 4 {
-                Text(content.photos[index].place).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(content.photos[index].place).font(.system(size: 13, weight: .semibold)).lineLimit(2)
             }
             Text(content.photos[index].day).font(.system(size: 13)).foregroundStyle(Self.gray).lineLimit(1)
         }

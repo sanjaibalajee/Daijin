@@ -286,7 +286,7 @@ final class MapFlowTests: XCTestCase {
         XCTAssertEqual(app.buttons["start-open"].label, "Add 2 to my map")
         capture("first-places")
         tap(app.buttons["start-open"])
-        XCTAssertTrue(app.buttons["round-strip"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["first-photo"].waitForExistence(timeout: 90))
         capture("first-map")
         tap(app.buttons["map-profile"])
         let saved = app.descendants(matching: .any)["profile-saved"].firstMatch

@@ -38,6 +38,9 @@ struct PersonView: View {
     @State private var noteSpot: TogetherPlace?
     @State private var asked = 0
     @State private var rings = 0
+    /// What they shared since the user last looked, the oldest first, and when that was.
+    @State private var news: [ViewedPhoto] = []
+    @State private var lastLook: Date?
     @Namespace private var photos
     @Namespace private var map
 
@@ -139,11 +142,21 @@ struct PersonView: View {
         let next = await app.person(profile.id)
         guard !Task.isCancelled else { return }
         let isFirst = content == nil
+        if isFirst, !isMe, let next, opens { noteLook(at: next) }
         withAnimation(isFirst ? Motion.fade : nil) { content = next }
         loaded = key
         #if DEBUG
         if isFirst, let next { showAsked(next) }
         #endif
+    }
+
+    /// Once for each opening of the page, so it doesn't change while they read.
+    private func noteLook(at content: PersonContent) {
+        let now = app.social.clock
+        lastLook = app.social.looks.look(at: profile.id, now: now, isSample: app.isDemo)
+        guard let lastLook else { return }
+        let new = Set(content.page.visits.filter { $0.visit.visibleAt > lastLook }.map(\.photoID))
+        news = content.photos.filter { new.contains($0.id) }.reversed()
     }
 
     #if DEBUG
@@ -198,6 +211,14 @@ struct PersonView: View {
         case .journal:
             PersonJournal(content: content, photos: photos) { viewing = PhotoViewing(photos: content.photos, first: $0) } show: { show($0) } openTrip: { page = .trip($0) }
         case .cities:
+            if !content.favourites.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Favourites").fontWeight(.semibold).frame(minHeight: Row.target).accessibilityAddTraits(.isHeader)
+                    FavouritesStrip(spots: content.favourites) { content.faces[$0.place.id] }
+                }
+                .padding(.bottom, Space.large)
+                .inPage()
+            }
             PersonCities(content: content, photos: photos, viewing: $viewing) { page = .town($0) }
         case .together:
             PersonTogetherPage(content: content, photos: photos, viewing: $viewing, together: $together) { show($0) }
@@ -232,14 +253,9 @@ struct PersonView: View {
                 identity
                 if isHidden { hiddenRow } else if !isMe, tie != .friend { answer(tie) }
                 if isMuted { muted }
+                if opens, !news.isEmpty { newsRow.fades() }
+                if opens, let content, !content.towns.isEmpty { TownStampRow(towns: content.towns.map { .init(id: $0.id, name: $0.name, facts: $0.facts) }) { page = .town($0) }.fades() }
                 if opens { actions(isMuted: isMuted) }
-                if opens, let content, !content.favourites.isEmpty {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Favourites").fontWeight(.semibold).frame(minHeight: Row.target).accessibilityAddTraits(.isHeader)
-                        FavouritesStrip(spots: content.favourites) { content.faces[$0.place.id] }
-                    }
-                    .fades()
-                }
             }
             .padding(.bottom, Space.medium)
             .inPage()
@@ -273,6 +289,41 @@ struct PersonView: View {
                 Facts(content.summary).type(.sub).padding(.top, Space.half).accessibilityIdentifier("person-summary").fades()
             }
         }
+    }
+
+    // MARK: - What is new, and where they have been
+
+    /// "2 new since Friday", with the photos. It pages through them in the order they came.
+    private var newsRow: some View {
+        Button { viewing = PhotoViewing(photos: news, first: news[0].id) } label: {
+            HStack(spacing: Space.half) {
+                ForEach(news.suffix(3)) { photo in
+                    MomentPhoto(moment: photo.moment, place: photo.place, radius: Radius.small).frame(width: 36, height: 48)
+                }
+                Text(newsLine).fontWeight(.semibold).multilineTextAlignment(.leading).padding(.leading, Space.small)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: Row.height)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(newsLine)
+        .accessibilityHint("Opens the photos")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("person-news")
+    }
+
+    private var newsLine: String {
+        guard let lastLook else { return "" }
+        let days = app.calendar.dateComponents([.day], from: app.calendar.startOfDay(for: lastLook), to: app.calendar.startOfDay(for: app.social.clock)).day ?? 0
+        let since = switch days {
+        case ...0: "today"
+        case 1: "since yesterday"
+        case ..<7: "since \(lastLook.formatted(.dateTime.weekday(.wide)))"
+        default: "since \(lastLook.formatted(.dateTime.day().month(.wide)))"
+        }
+        return "\(news.count) new \(since)"
     }
 
     /// Their own line about themselves.

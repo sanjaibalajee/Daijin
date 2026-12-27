@@ -48,6 +48,17 @@ final class RememberFlowTests: XCTestCase {
         XCTAssertTrue(element("companion-heading").label.hasPrefix("Meenakshi"), element("companion-heading").label)
         XCTAssertTrue(element("companion-place").exists)
         capture("someone")
+        // A picture of the two of them, seen before it goes anywhere.
+        if app.buttons["companion-share"].waitForExistence(timeout: 10) {
+            app.buttons["companion-share"].tap()
+            let picture = app.images["company-picture"]
+            XCTAssertTrue(picture.waitForExistence(timeout: 90))
+            XCTAssertTrue(picture.label.hasPrefix("Meenakshi and me"), picture.label)
+            XCTAssertFalse(picture.label.contains("₹"), picture.label)
+            capture("someone-and-me")
+            tap(app.buttons["company-share-close"])
+            XCTAssertTrue(picture.waitForNonExistence(timeout: 90))
+        }
 
         tap(app.buttons["companion-more"])
         tap(app.buttons["Rename"])

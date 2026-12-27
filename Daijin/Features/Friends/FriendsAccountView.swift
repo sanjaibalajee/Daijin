@@ -25,7 +25,7 @@ struct FriendsAccountView: View {
                 .accessibilityIdentifier("account-own")
             OwnFavourites()
             NavigationLink(value: FriendsRoute.shares) {
-                count("What friends see", social.me?.sharedVisitCount ?? 0)
+                count("Shared visits", social.me?.sharedVisitCount ?? 0)
             }
             .accessibilityIdentifier("account-shares")
             NavigationLink(value: FriendsRoute.close) { count("Close friends", social.closeFriends.count) }

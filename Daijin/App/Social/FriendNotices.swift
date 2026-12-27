@@ -184,6 +184,7 @@ extension SocialActivity {
         switch kind {
         case .paw: "\(profile.firstName) left a paw" + (place.map { " at \($0)" } ?? "")
         case .want: place.map { "\(profile.firstName) wants to go to \($0)" } ?? "\(profile.firstName) wants to go where you went"
+        case .went: "\(profile.firstName) went" + (place.map { " to \($0)" } ?? "") + " because of you"
         case .friend: "You and \(profile.firstName) are friends"
         // Never where: whoever reads over a shoulder isn't in the plan.
         case .planAsked: "\(profile.firstName) asked you to a plan"

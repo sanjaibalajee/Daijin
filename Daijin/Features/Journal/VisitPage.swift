@@ -145,7 +145,8 @@ struct VisitPage: View {
             do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
             saveTime()
         }
-        .confirmationDialog("Remove the photo?", isPresented: $isRemovingPhoto, titleVisibility: .visible) {
+        // An alert, because a dialog hangs from the page and its words would lie on the photo.
+        .alert("Remove the photo?", isPresented: $isRemovingPhoto) {
             Button("Remove photo", role: .destructive) { Task { await app.removePhoto(from: visitID) } }
         } message: {
             Text(friendsSee ? "The visit stays in your journal. Friends no longer see it." : "The visit stays in your journal.")
@@ -338,7 +339,7 @@ struct VisitPage: View {
         .accessibilityIdentifier("visit-change-place")
 
         if let place = loaded.place, place.isAddedByUser {
-            Button { sheet = .editPlace } label: { ActionRow(symbol: "pencil", title: "Edit the place") }
+            Button { sheet = .editPlace } label: { ActionRow(symbol: "pencil", title: "Edit \(place.name)") }
                 .buttonStyle(PressableStyle())
                 .accessibilityIdentifier("visit-edit-place")
         }

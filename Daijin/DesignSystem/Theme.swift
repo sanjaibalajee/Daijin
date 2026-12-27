@@ -18,6 +18,8 @@ enum Space {
 enum Radius {
     /// Bars in a chart and the marks that name them.
     static let bar: CGFloat = 4
+    /// Photos no larger than a word or two.
+    static let small: CGFloat = 8
     /// Thumbnails, up to 72 pt across.
     static let thumbnail: CGFloat = 12
     /// Photos and payment cards, always continuous.

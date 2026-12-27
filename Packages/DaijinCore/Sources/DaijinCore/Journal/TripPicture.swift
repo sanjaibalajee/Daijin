@@ -1,11 +1,11 @@
 import Foundation
 
-/// The words on a picture of a trip. There is no field for what it cost, for a
+/// The words on a picture of a trip, or of the user and somebody they go out with. There is no field for what it cost, for a
 /// day or for the name of a place, so none of them can be drawn. People are on
 /// it only when the user put them there.
 public struct TripPicture: Hashable, Codable, Sendable {
     public var title: String
-    /// "April 2026", and never finer.
+    /// "April 2026" or "Since April 2026", and never finer.
     public var month: String
     /// "4 days", "3 places"
     public var counts: [String]
@@ -20,6 +20,13 @@ public struct TripPicture: Hashable, Codable, Sendable {
         let days = story.trip.dayCount, places = story.trip.placeCount
         counts = [days == 1 ? "1 day" : "\(days) days", places == 1 ? "1 place" : "\(places) places"]
         with = names.isEmpty ? nil : "With \(names.formatted(.list(type: .and).locale(locale)))"
+    }
+
+    /// "Amma and me", for the photos of the two together.
+    public init(of name: String, visits: Int, places: Int, since: Date, calendar: Calendar, locale: Locale = .autoupdatingCurrent) {
+        title = "\(VisitPicture.withoutPrices(name)) and me"
+        month = "Since \(Self.months(from: since, to: since, calendar: calendar, locale: locale))"
+        counts = [visits == 1 ? "1 visit" : "\(visits) visits", places == 1 ? "1 place" : "\(places) places"]
     }
 
     /// Every word on the picture, for VoiceOver.

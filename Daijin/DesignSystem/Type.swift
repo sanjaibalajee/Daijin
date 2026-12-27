@@ -104,7 +104,9 @@ struct Facts: View {
 
     var body: some View {
         if !parts.isEmpty {
-            Text(parts.joined(separator: typeSize.factSeparator))
+            // The dot stays with the word before it, so no line begins with one.
+            Text(parts.joined(separator: typeSize.isAccessibilitySize ? "\n" : "\u{00A0}· "))
+                .accessibilityLabel(parts.joined(separator: typeSize.factSeparator))
                 .monospacedDigit()
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)

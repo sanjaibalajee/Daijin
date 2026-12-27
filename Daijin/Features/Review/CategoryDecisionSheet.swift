@@ -7,6 +7,8 @@ struct CategoryDecisionSheet: View {
     /// Purchases from one merchant.
     var rows: [EntryRow]
     var suggestion: SpendingCategory.ID?
+    /// Asked by Review, where it stays until it is answered.
+    var isQuestion = false
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -36,7 +38,7 @@ struct CategoryDecisionSheet: View {
             .navigationTitle(name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(isQuestion ? "Later" : "Cancel") { dismiss() } }
             }
             .bottomAction {
                 Button(action: save) {

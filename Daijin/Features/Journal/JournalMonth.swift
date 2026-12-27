@@ -9,6 +9,8 @@ struct JournalMonth: Equatable {
     var rows: [JournalRow] = []
     /// The ledger's answer for these visits. A visit nobody paid for isn't in it.
     var payments: [Visit.ID: VisitPayment] = [:]
+    /// What these visits cost together, by the ledger's one spending query.
+    var spent: SpendingTotal?
     /// Eating-out payments of the month that no visit stands for, newest first.
     var unplaced: [WaitingPayment] = []
     /// There is a visit before this month to step back to, or a payment that
@@ -31,9 +33,9 @@ struct JournalMonth: Equatable {
     var photoRows: [JournalRow] { rows.filter { $0.visit.moment != nil } }
     var placeCount: Int { Set(rows.compactMap(\.visit.placeID)).count }
 
-    /// "9 visits · 6 places"
-    var counts: [String] {
-        placeCount == 0 ? [Counted.visits(rows.count)] : [Counted.visits(rows.count), Counted.places(placeCount)]
+    /// "9 visits · 6 places · ₹1,835"
+    var counts: [String?] {
+        [Counted.visits(rows.count), placeCount == 0 ? nil : Counted.places(placeCount), spent?.besideAPhoto]
     }
 
     /// The month's photos as the viewer pages through them, newest first.
@@ -47,6 +49,7 @@ struct JournalMonth: Equatable {
         var month = JournalMonth(period: period)
         month.rows = try await journal.journal(in: period.interval, calendar: calendar).flatMap(\.rows)
         month.payments = try await ledger.visitPayments(for: month.rows.map(\.id))
+        month.spent = try await ledger.visitSpending(for: month.rows.map(\.id))
         let visits = try await journal.visits()
         let oldest = visits.last?.startedAt
         month.lost = visits.filter { $0.placeID == nil && $0.moment != nil }.map { JournalRow(visit: $0, place: nil) }

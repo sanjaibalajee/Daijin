@@ -9,6 +9,25 @@ enum SourceRoute: Hashable {
     case messages(SourceChannel)
 }
 
+/// Sources on their own, for a ledger that has none yet.
+struct SourcesSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SourcesView {
+                dismiss()
+                model.openReview()
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentsProblems()
+    }
+}
+
 /// What fills the ledger. Every source is optional and stands on its own.
 struct SourcesView: View {
     /// Closes Settings and shows Review.

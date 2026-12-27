@@ -35,6 +35,20 @@ extension SampleFriends {
             await server.addSampleVisit(of: "asha", at: loft, on: away.startedAt + 25 * 60, note: "Croissant", photo: "croissant")
         }
 
+        // Whoever went somewhere for the first time after the sample person had wanted to since.
+        let own = await server.rows(of: me)
+        for handle in ["meera_eats", "kabir", "asha"] {
+            let theirs = await server.rows(of: id(of: handle)).sorted { $0.visitedAt < $1.visitedAt }
+            let pair = theirs.lazy.compactMap { visit -> (SharedVisit, SharedVisit)? in
+                guard theirs.first(where: { $0.placeID == visit.placeID })?.id == visit.id,
+                      let mine = own.first(where: { $0.placeID == visit.placeID && $0.visitedAt < visit.visitedAt - 2 * 86_400 }) else { return nil }
+                return (mine, visit)
+            }.first
+            guard let (mine, visit) = pair else { continue }
+            await server.addSampleWish(of: handle, on: mine.id, at: visit.visitedAt - 86_400)
+            break
+        }
+
         // The three know each other too, so one of them can ask the others.
         await server.introduce([id(of: "asha"), id(of: "kabir"), id(of: "meera_eats")])
         let dinner = PlanDraft(

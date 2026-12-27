@@ -31,7 +31,7 @@ struct OwnSharesView: View {
                 .accessibilityIdentifier("shares-empty")
             }
         }
-        .navigationTitle("What friends see")
+        .navigationTitle("Shared visits")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await app.social.refresh() }
         .photoViewer($viewing, in: photos)

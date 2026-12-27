@@ -2,7 +2,7 @@ import DaijinCore
 import SwiftUI
 
 /// What friends did that is about the user: paws, who wants to go where they
-/// went, who became a friend, and plans, notes and replies.
+/// went and who then did, who became a friend, and plans, notes and replies.
 struct FriendActivityView: View {
     @Environment(AppModel.self) private var app
     @State private var opened: VisitRef?
@@ -54,7 +54,7 @@ struct FriendActivityView: View {
                 FriendActivityRow(activity: activity)
             }
             .buttonStyle(PressableStyle())
-            .accessibilityHint("Opens your visit")
+            .accessibilityHint(activity.kind == .went ? "Opens their photo" : "Opens your visit")
         } else {
             NavigationLink(value: FriendsRoute.person(activity.profile)) { FriendActivityRow(activity: activity) }
                 .navigationLinkIndicatorVisibility(.hidden)
@@ -103,6 +103,7 @@ private struct FriendActivityRow: View {
         switch activity.kind {
         case .paw: "pawprint"
         case .want: "bookmark"
+        case .went: "bookmark.fill"
         case .friend: "person.2"
         case .planAsked, .planSettled, .planCancelled, .planAnswered: "calendar"
         case .noteLeft, .noteThanked: "envelope"

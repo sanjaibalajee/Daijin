@@ -82,7 +82,7 @@ private struct FirstPlaces: View {
                         .frame(height: 128)
                         .motion(Motion.move, value: town.city)
                 }
-                Text("Where do you want to go?")
+                Text("Pick places you want to try")
                     .type(.display)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)

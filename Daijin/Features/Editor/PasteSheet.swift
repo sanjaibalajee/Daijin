@@ -45,6 +45,13 @@ struct PasteSheet: View {
                     Text(problem).padding(.vertical, Space.medium).accessibilityIdentifier("paste-problem")
                 }
             }
+            .overlay {
+                if payment == nil, problem == nil {
+                    // Made up, and what a bank's message looks like.
+                    CatNote("“INR 425.00 spent on Axis Bank Card XX0027 at KAAPI KADAI”", .letter, width: 148)
+                        .accessibilityLabel("For example: INR 425 spent on Axis Bank card ending 0027 at Kaapi Kadai")
+                }
+            }
             .navigationTitle(payment == nil ? "Paste a bank message" : "Read correctly?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

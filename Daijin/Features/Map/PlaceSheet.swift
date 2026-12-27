@@ -183,9 +183,15 @@ private struct PlaceCard: View {
         #if DEBUG
         .task(id: loaded == nil) {
             guard let loaded else { return }
-            // A height asked for while the sheet is still coming up is ignored.
             try? await Task.sleep(for: .milliseconds(1500))
             if !Task.isCancelled { applyDebug(loaded) }
+            // A height asked for while the sheet is still coming up is ignored, and a busy Mac takes its time.
+            for _ in 0..<5 where MapDebug.detent != nil && !Task.isCancelled && sheetHeight < lowHeight + 48 {
+                detent = low
+                try? await Task.sleep(for: .milliseconds(1500))
+                if !Task.isCancelled { applyDebug(loaded) }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
         }
         #endif
         .presentsProblems()
