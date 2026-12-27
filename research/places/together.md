@@ -1,0 +1,79 @@
+# Together: what gets friends to the same table
+
+Brief of 2026-12-27, from an audit of every screen, an earlier social audit, and research into the social apps of 2026.
+It adds to [`README.md`](README.md), whose decisions stand unless this page changes one by name.
+
+## Why
+
+Until now a friend could see a visit, leave a paw or say "want to go". Then nothing happened. Friends-only photo sharing is
+crowded by the end of 2026 (Frenzy, Yope, Retro, Locket, Instagram's Instants), and so is paying as the check-in (Zest).
+What none of them does is turn what friends have eaten into the next meal together. That is what this adds:
+
+> see it, want it, plan it, eat it, remember it.
+
+No streaks, no scores, no ranking of friends, no contacts upload, no public feed. Missing a week costs nothing.
+
+## On the server
+
+Four things, all between friends. The phone reads them whole with one call, `together()`, after each `changes_since`.
+
+| | Plan | Left note | Reply | Favourites |
+| --- | --- | --- | --- | --- |
+| What | One to three places, one time, up to eleven friends. Everyone says In or Can't and votes for a place. The maker settles it | A line left at a place for one friend. It is sealed until they have been there | A private line about one visit, between its author and one friend | Up to four places on a profile |
+| Free text | None | 1 to 140 characters | 1 to 200 characters | None |
+| Seen by | The people in it | Writer: all of it. Reader: who and where, and the words once opened | The two of them | Friends |
+| Gone | A day after its time, or when called off | Taken back by the writer, or removed by either | Deleted by whoever wrote it, or with the visit | When changed |
+
+Rules that hold for all four:
+
+- **No amount, no payment, no live location.** A plan says where people *mean* to go, to the people asked and nobody else.
+- **Friends only.** The maker, writer or sender must be an accepted friend of the other at that moment. Blocking someone or
+  ending the friendship takes away everything between the two: their notes and replies both ways, and each other's part in a
+  plan the other made. In a plan made by a third person two people who blocked each other are never shown to one another.
+- **People in a plan see each other's name, handle and picture**, also when they are not friends. The agreement says so.
+- **Text goes through the word list** and can be reported, like a visit's note. Three different reporters can't exist for a
+  private line, so one report hides it from the reporter at once and mails the moderator.
+- **Daily limits:** 20 plans, 20 notes, 200 replies.
+
+**A note never says where someone is.** The phone opens it when the journal holds a visit with a photo at that place, made
+after the note was left. The server hands over the words and stores that it was opened, for the reader's other phone only.
+The writer is *not* told: that would say "Asha is there now", and would give away an "Only me" visit. If the reader wants to,
+they send thanks, and only then does the writer see "Asha read your note".
+
+**Taking part in a plan is not a visit.** Nothing lands in anyone's journal without a photo or a payment.
+
+**Suspending someone.** `private.suspend(user, reason)` and `private.unsuspend(user)`, run by the owner in the SQL editor:
+nobody sees a suspended person or anything of theirs, and they can't write, only read their own, sign out and delete.
+
+## On the phone only
+
+No server, no upload, and all of it works in the sample.
+
+- **Friends on the map.** Places where friends have been show as a small round picture of theirs, on by default once there is a
+  friend, switched in the city menu. The user's own pins win where both exist.
+- **Same table.** Two or more visits (the user's own and friends') at one place, begun within three hours of each other, are one
+  table: the feed and the visit's page show the photos together. Worked out from what was already shared.
+- **In common.** A friend's page says which places both go back to and which are new to the user. Words, never a match score.
+- **Both want to go.** When a friend said "want to go" on a visit the user can see and the user wants the same place, Friends says
+  so, and one tap starts a plan.
+- **Mute.** A friend stays a friend, and their visits leave the feed, the round, the map and the notices. They aren't told.
+- **Neighbourhoods.** Indiranagar, 4 of 14: the areas of a city, filled by real visits.
+- **The year.** The monthly recap for a whole year, with a poster.
+- **A visit or place to share.** A picture for WhatsApp or a story, made on the phone after a look, without any amount.
+- **Widget.** A friend's latest visit that is already two hours old, today's pick, or the cat.
+
+## Wire
+
+`together()` answers `{plans, notes, replies, favourites, server_time}`, whole lists each time.
+
+- plan: `id, owner_id, starts_at, status (open|settled|cancelled), settled_option_id, updated_at, options[{id, place}], people[{profile,
+  answer (null|in|out), votes[option_id]}]`. `place` is a `SharedPlace` as `changes_since` sends it, with `place_label`, `lat`, `lng` for an
+  Apple place when the maker had them.
+- note: `id, author, reader (profiles), place, place_label, lat, lng, text (null for the reader while sealed), created_at, opened_at (reader only),
+  thanked_at`
+- reply: `id, visit_id, guest_id (the one of the two who isn't the visit's author), sender_id, text, created_at`
+- favourites: `user_id, position (0 to 3), place, place_label, lat, lng`
+
+Up: `save_plan`, `answer_plan(plan, answer, votes)`, `settle_plan(plan, option)`, `cancel_plan`, `leave_plan`, `leave_note`, `open_note`,
+`thank_note`, `remove_note`, `send_reply`, `remove_reply`, `set_favourites`. Identifiers are made on the phone, so sending twice is
+sending once.
