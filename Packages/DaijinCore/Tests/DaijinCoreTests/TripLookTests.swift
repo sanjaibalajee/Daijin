@@ -218,5 +218,9 @@ struct TripLookTests {
         #expect(atlas.towns(matching: "mala").map(\.name) == ["Málaga"])
         #expect(atlas.towns(matching: "  ").isEmpty && atlas.towns(matching: "zz").isEmpty)
         #expect(atlas.towns(matching: "g", limit: 1).count == 1)
+        // One country only, as at the first start: all of it by name before anything is typed.
+        #expect(atlas.towns(in: "IN").map(\.name) == ["Chennai", "Goa", "New Delhi"])
+        #expect(atlas.towns(in: "IN", matching: "delhi").map(\.name) == ["New Delhi"])
+        #expect(atlas.towns(in: "IN", matching: "goodyear").isEmpty)
     }
 }

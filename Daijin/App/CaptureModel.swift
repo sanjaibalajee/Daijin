@@ -197,10 +197,13 @@ final class CaptureModel {
         open(CaptureSession(model: self, app: app, kind: window == nil ? app.ledger : .personal, window: window), isAnimated: isAnimated)
     }
 
-    /// Opens the camera for a visit of today that has no photo. The photo goes
-    /// to that visit, whatever payment has a window open.
+    /// Opens the camera for a visit of today, for the photo it hasn't got or in
+    /// place of the one it has. The photo goes to that visit, whatever payment
+    /// has a window open.
     func begin(for visit: Visit, at place: Place?) {
-        guard session == nil, let app, visit.canStillBePhotographed(on: app.now, calendar: app.calendar) else { return }
+        guard session == nil, let app,
+              visit.canStillBePhotographed(on: app.now, calendar: app.calendar) || visit.canStillBeRetaken(on: app.now, calendar: app.calendar)
+        else { return }
         let session = CaptureSession(model: self, app: app, kind: app.ledger, window: nil, visit: visit, place: place)
         clearSheets { [weak self] in self?.open(session, isAnimated: true) }
     }

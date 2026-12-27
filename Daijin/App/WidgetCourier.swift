@@ -49,7 +49,7 @@ final class WidgetCourier {
     /// had there goes now, and what is left to show is worked out after.
     func forgetFriends() {
         stop()
-        if let shelf, let old = shelf.read(), old.friend != nil { put(old.withoutFriends, on: shelf) }
+        if let shelf, let old = shelf.read(), old.hasFriends { put(old.withoutFriends, on: shelf) }
         changed()
     }
 
@@ -76,7 +76,7 @@ final class WidgetCourier {
     private func write(_ turn: Int) async {
         guard let shelf else { return }
         let old = shelf.read() ?? WidgetSnapshot()
-        guard let draft = await draft(after: old) else { return }
+        guard let draft = await draft(after: old, asked: await askedFriends()) else { return }
         for (name, moment) in draft.moments where !shelf.hasPicture(name) {
             guard let image = await picture(of: moment), let data = await Self.jpeg(image) else { continue }
             guard self.turn == turn, isPersonal else { return }
@@ -106,31 +106,57 @@ final class WidgetCourier {
     /// where the sample shows its own and nothing is written.
     func preview() async -> (content: WidgetSnapshot.Content, picture: UIImage?) {
         guard let app, let draft = await draft(after: WidgetSnapshot()) else { return (.cat, nil) }
-        let content = draft.snapshot.content(at: app.isDemo ? app.now : .now, calendar: app.calendar)
+        #if DEBUG
+        let choice = WidgetDebug.choice(from: draft.snapshot)
+        #else
+        let choice = WidgetChoice.newest
+        #endif
+        let content = draft.snapshot.content(choice, at: app.isDemo ? app.now : .now, calendar: app.calendar)
         guard let moment = content.photo.flatMap({ draft.moments[$0] }) else { return (content, nil) }
         return (content, await picture(of: moment))
     }
 
-    /// - Parameter old: What stands there, for the parts nobody knows yet, such
-    ///   as friends while their file is still being opened.
-    private func draft(after old: WidgetSnapshot) async -> Draft? {
+    /// The friends that widgets on the Home Screen are about.
+    private func askedFriends() async -> Set<SocialProfile.ID> {
+        let placed: [WidgetInfo] = await withCheckedContinuation { answer in
+            WidgetCenter.shared.getCurrentConfigurations { answer.resume(returning: (try? $0.get()) ?? []) }
+        }
+        return Set(placed.compactMap { widget in
+            guard case .friend(let id)? = widget.widgetConfigurationIntent(of: VisitWidgetIntent.self)?.choice else { return nil }
+            return id
+        })
+    }
+
+    /// - Parameters:
+    ///   - old: What stands there, for the parts nobody knows yet, such as
+    ///     friends while their file is still being opened.
+    ///   - asked: Friends a widget is about, whose pictures come first.
+    private func draft(after old: WidgetSnapshot, asked: Set<SocialProfile.ID> = []) async -> Draft? {
         guard let app, let journal = app.isDemo ? app.journal : app.personalJournal else { return nil }
         let now = app.isDemo ? app.now : .now, today = app.calendar.startOfDay(for: now)
         guard let visits = try? await journal.visits(), let places = try? await journal.places() else { return nil }
-        var draft = Draft(snapshot: WidgetSnapshot(friend: old.friend, picks: old.picks))
+        var draft = Draft(snapshot: WidgetSnapshot(friend: old.friend, picks: old.picks, friends: old.friends))
 
         // Somebody else may be looking at this screen, so only what every friend may see is on it. An "Only me"
         // visit stays in the app, also one that is so by itself, such as a bar, and one for close friends too.
         let shown = visits.filter { $0.audience == .friends }
         let names = Dictionary(places.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         for offset in 0..<WidgetSnapshot.days {
-            guard let day = app.calendar.date(byAdding: .day, value: offset, to: today),
-                  let memory = PhotoMemory.find(in: shown, on: day, calendar: app.calendar), let moment = memory.visit.moment else { continue }
+            guard let day = app.calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+            let ofThisDay = PhotoMemory.find(in: shown, on: day, calendar: app.calendar)
+            guard let memory = ofThisDay ?? PhotoMemory.findAround(in: shown, on: day, calendar: app.calendar), let moment = memory.visit.moment
+            else { continue }
             let picture = Self.name(moment)
             draft.moments[picture] = moment
-            draft.snapshot.memories.append(.init(
+            let entry = WidgetSnapshot.Memory(
                 id: memory.visit.id, monthsAgo: memory.monthsAgo, place: memory.visit.placeID.flatMap { names[$0] }, photo: picture, day: day
-            ))
+            )
+            if ofThisDay == nil { draft.snapshot.around.append(entry) } else { draft.snapshot.memories.append(entry) }
+        }
+        if let newest = WidgetSnapshot.newestOwn(in: shown, now: now), let moment = newest.moment {
+            let picture = Self.name(moment)
+            draft.moments[picture] = moment
+            draft.snapshot.own = .init(id: newest.id, place: newest.placeID.flatMap { names[$0] }, photo: picture, startedAt: newest.startedAt)
         }
 
         if app.round.loaded == journal.kind {
@@ -140,29 +166,40 @@ final class WidgetCourier {
         switch app.social.phase {
         case .ready where app.social.me != nil:
             draft.snapshot.friend = nil
-            await add(friendsOf: app.social, to: &draft, now: now)
+            draft.snapshot.friends = []
+            await add(friendsOf: app.social, asked: asked, to: &draft, now: now)
         case .opening, .ready:
             break
         case .unavailable, .signedOut, .unfinished, .unreachable:
             draft.snapshot.friend = nil
+            draft.snapshot.friends = []
         }
         return draft
     }
 
-    /// The newest visit whose picture is here, or can be fetched now.
-    private func add(friendsOf social: SocialModel, to draft: inout Draft, now: Date) async {
-        let candidates = WidgetSnapshot.candidates(
-            in: social.weeks.flatMap(\.items), friends: Set(social.friends.map(\.id)), leavingOut: social.muted.union(social.blocked.map(\.id)), now: now
-        )
-        for item in candidates.prefix(3) {
-            guard let moment = item.moment, await picture(of: moment) != nil else { continue }
-            let picture = Self.name(moment)
-            draft.moments[picture] = moment
-            draft.snapshot.friend = .init(
-                id: item.id, firstName: item.author.firstName, place: placeName(of: item, social), photo: picture, visibleAt: item.visit.visibleAt
-            )
-            return
+    /// The newest visit whose picture is here, or can be fetched now, and the
+    /// newest of each friend for widgets about one of them.
+    private func add(friendsOf social: SocialModel, asked: Set<SocialProfile.ID>, to draft: inout Draft, now: Date) async {
+        let feed = social.weeks.flatMap(\.items), friends = Set(social.friends.map(\.id)), hidden = social.muted.union(social.blocked.map(\.id))
+        for item in WidgetSnapshot.candidates(in: feed, friends: friends, leavingOut: hidden, now: now).prefix(3) {
+            guard let visit = await visit(item, social, in: &draft) else { continue }
+            draft.snapshot.friend = visit
+            break
         }
+        let recent = WidgetSnapshot.candidates(in: feed, friends: friends, leavingOut: hidden, now: now, freshFor: WidgetSnapshot.friendFreshness)
+        var visits: [SocialProfile.ID: WidgetSnapshot.FriendVisit] = [:]
+        for item in WidgetSnapshot.newestByFriend(recent, asked: asked) { visits[item.author.id] = await visit(item, social, in: &draft) }
+        draft.snapshot.friends = social.friends.filter { !hidden.contains($0.id) }
+            .sorted { ($0.firstName, $0.id.rawValue) < ($1.firstName, $1.id.rawValue) }
+            .map { .init(id: $0.id, firstName: $0.firstName, visit: visits[$0.id]) }
+    }
+
+    /// `nil` while its picture can't be had.
+    private func visit(_ item: FeedItem, _ social: SocialModel, in draft: inout Draft) async -> WidgetSnapshot.FriendVisit? {
+        guard let moment = item.moment, await picture(of: moment) != nil else { return nil }
+        let picture = Self.name(moment)
+        draft.moments[picture] = moment
+        return .init(id: item.id, firstName: item.author.firstName, place: placeName(of: item, social), photo: picture, visibleAt: item.visit.visibleAt)
     }
 
     /// The place as the user, the author or the starter places call it. What
@@ -221,3 +258,17 @@ final class WidgetCourier {
         }
     }
 }
+
+#if DEBUG
+/// `-widgetShows memories`, or `friend`, or a friend's first name: what the
+/// widget in Settings is about.
+enum WidgetDebug {
+    static func choice(from snapshot: WidgetSnapshot) -> WidgetChoice {
+        guard let asked = UserDefaults.standard.string(forKey: "widgetShows") else { return .newest }
+        if asked == "memories" { return .memories }
+        let friend = snapshot.friends.first { $0.firstName.localizedCaseInsensitiveCompare(asked) == .orderedSame }
+            ?? snapshot.friends.first { $0.visit != nil } ?? snapshot.friends.first
+        return friend.map { .friend($0.id) } ?? .newest
+    }
+}
+#endif

@@ -399,6 +399,34 @@ final class FriendsFlowTests: XCTestCase {
         XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Nobody is called @nobody_here'")).firstMatch.waitForExistence(timeout: 90))
     }
 
+    /// The scanner goes the way of an opened link, and says why it can't read.
+    func testScanningACode() {
+        opensSample(screen: "scan")
+        // The Simulator has no camera to read codes with.
+        XCTAssertTrue(any("scan-unsupported").firstMatch.waitForExistence(timeout: 90))
+        capture("scan-unsupported")
+        tap(app.buttons["scan-close"])
+        XCTAssertTrue(app.buttons["invite-scan"].waitForExistence(timeout: 90))
+        app.terminate()
+
+        app.launchArguments += ["-scanShows", "upi://pay?pa=shop@bank"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["That isn’t a Daijin code"].waitForExistence(timeout: 90))
+        capture("scan-other")
+        app.terminate()
+
+        app.launchArguments[app.launchArguments.count - 1] = "refused"
+        app.launch()
+        XCTAssertTrue(app.buttons["Open Settings"].waitForExistence(timeout: 90))
+        capture("scan-refused")
+        app.terminate()
+
+        // The sample's friends are made up, so there it only says that the invite waits.
+        app.launchArguments[app.launchArguments.count - 1] = "daijin://add/nikhil"
+        app.launch()
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS '@nikhil'")).firstMatch.waitForExistence(timeout: 90))
+    }
+
     /// Turning earlier visits off says how many friends lose, and does nothing until that is confirmed.
     func testTakingEarlierVisitsBackIsAskedFirst() {
         opensSample()

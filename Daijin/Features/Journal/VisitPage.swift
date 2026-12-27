@@ -31,6 +31,7 @@ struct VisitPage: View {
     /// As the time is set, until the journal has it.
     @State private var time: Date?
     @State private var isLeaving = false
+    @State private var isRemovingPhoto = false
     @State private var sheet: Sheet?
     @State private var viewing: PhotoViewing?
     @FocusState private var isWriting: Bool
@@ -106,6 +107,7 @@ struct VisitPage: View {
         // The place is the headline.
         .toolbar(removing: .title)
         .toolbar {
+            if let visit = loaded?.visit, let moment = visit.moment { ToolbarItem(placement: .topBarTrailing) { photoMenu(visit, moment) } }
             if isSheet {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }.accessibilityIdentifier("visit-done")
@@ -143,10 +145,40 @@ struct VisitPage: View {
             do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
             saveTime()
         }
+        .confirmationDialog("Remove the photo?", isPresented: $isRemovingPhoto, titleVisibility: .visible) {
+            Button("Remove photo", role: .destructive) { Task { await app.removePhoto(from: visitID) } }
+        } message: {
+            Text(friendsSee ? "The visit stays in your journal. Friends no longer see it." : "The visit stays in your journal.")
+        }
+        // Over a sheet the Journal's own message is out of sight.
+        .modifier(OwnUndoBar(isShown: isSheet))
         .presentsProblems()
     }
 
+    /// Whether the photo is with friends, or on its way there.
+    private var friendsSee: Bool { app.social.offersAudience && loaded.map { $0.visit.audience != .onlyMe } == true }
+
     // MARK: - Photo, place and time
+
+    /// What can be done with the photo besides looking at it.
+    private func photoMenu(_ visit: Visit, _ moment: Moment) -> some View {
+        Menu {
+            // The sample's pictures belong to the app.
+            if !moment.isSample {
+                Button("Save to Photos", systemImage: "square.and.arrow.down") { Task { await app.saveToPhotos(moment) } }
+                    .accessibilityIdentifier("visit-save-photo")
+            }
+            if visit.canStillBeRetaken(on: app.now, calendar: app.calendar) {
+                Button("Retake photo", systemImage: "camera") { takePhoto() }.accessibilityIdentifier("visit-retake")
+            }
+            Button("Remove photo", systemImage: "trash", role: .destructive) { isRemovingPhoto = true }.accessibilityIdentifier("visit-remove-photo")
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("More about this photo")
+        .accessibilityIdentifier("visit-more")
+    }
 
     private func photo(_ moment: Moment, _ loaded: Loaded) -> some View {
         Button {
@@ -461,10 +493,20 @@ struct VisitPage: View {
         case "place": sheet = .place
         case "edit": if loaded?.place?.isAddedByUser == true { sheet = .editPlace }
         case "share": isSharing = VisitRef(id: visitID)
+        case "removephoto": isRemovingPhoto = loaded?.visit.moment != nil
         default: break
         }
     }
     #endif
+}
+
+/// The Undo of what was done on this page, where nothing behind it shows one.
+private struct OwnUndoBar: ViewModifier {
+    var isShown: Bool
+
+    func body(content: Content) -> some View {
+        if isShown { content.visitUndoBar() } else { content }
+    }
 }
 
 private extension String {

@@ -92,6 +92,7 @@ struct BackupTests {
             settings.notices = NoticeChoices()
             settings.notices?.quiet = .suggested
             settings.homeTowns = [.init("IN/Chennai")]
+            settings.town = .init("IN/Pune")
             let written = try await old.write(file, money: true, password: password, settings: settings)
 
             #expect(try Backup.needsPassword(at: file) == (password != nil))
@@ -359,6 +360,16 @@ struct BackupTests {
             #expect(try await old.journal.companions(at: .init("second")).map(\.name) == ["Asha"])
             #expect(old.files.count == 4)
             #expect(try await old.journal.filesToSweep(discardedBefore: Fixture.now + 60).isEmpty, "Its files aren't swept again")
+        }
+    }
+
+    @Test("A visit added by hand comes back as one")
+    func byHand() async throws {
+        try await withPhones { old, new, file in
+            let visit = try await old.journal.addByHand(at: Spots.kiosk, startedAt: Fixture.date(14, 9), latest: Fixture.now, now: Fixture.now).visit
+            try await old.write(file)
+            try await new.take(file)
+            #expect(try await new.journal.visit(visit.id)?.origin == .manual)
         }
     }
 

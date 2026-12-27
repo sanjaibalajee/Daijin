@@ -17,6 +17,9 @@ struct GetStartedView: View {
                 .toolbarVisibility(.hidden, for: .navigationBar)
                 .navigationDestination(for: Step.self) { _ in FirstPlaces() }
         }
+        #if DEBUG
+        .onAppear { if StartDebug.screen != nil, path.isEmpty { path = [.places] } }
+        #endif
     }
 
     private var welcome: some View {
@@ -56,11 +59,12 @@ struct GetStartedView: View {
     }
 }
 
-/// A city, and its best known places to tick. Ticked ones are "Want to go" and
+/// A town, and in the two cities with a list their best known places to tick. Ticked ones are "Want to go" and
 /// never a visit: only a photo or a payment makes one of those.
 private struct FirstPlaces: View {
     @Environment(AppModel.self) private var model
-    @State private var city = City.chennai
+    @State private var town = City.chennai.town
+    @State private var isPickingTown = false
     @State private var chosen: [SeedPlace] = []
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isWorking = false
@@ -71,22 +75,29 @@ private struct FirstPlaces: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.medium) {
                 if !typeSize.isAccessibilitySize {
-                    CatView(pose: city == .chennai ? .chennai : .bengaluru)
-                        .id(city)
+                    CatView(pose: town.city == .chennai ? .chennai : town.city == .bengaluru ? .bengaluru : .pickPlaces)
+                        .id(town.city)
                         .transition(.opacity)
                         .frame(maxWidth: .infinity)
                         .frame(height: 128)
-                        .motion(Motion.move, value: city)
+                        .motion(Motion.move, value: town.city)
                 }
                 Text("Where do you want to go?")
                     .type(.display)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Picker("City", selection: $city) {
-                    ForEach(City.allCases) { Text($0.name).tag($0) }
+                // Neither is chosen while it is another town.
+                Picker("City", selection: Binding<City?> { town.city } set: { if let city = $0 { town = city.town } }) {
+                    ForEach(City.allCases) { Text($0.name).tag(City?.some($0)) }
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("start-city")
+                Button { isPickingTown = true } label: {
+                    if town.city == nil { ChoiceRow(name: town.name, isChosen: true).contentShape(.rect) } else { ActionRow(symbol: "magnifyingglass", title: "Another town") }
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityHint("Finds any town in India")
+                .accessibilityIdentifier("start-town")
                 VStack(spacing: 0) {
                     ForEach(places) { row($0) }
                 }
@@ -102,7 +113,7 @@ private struct FirstPlaces: View {
             WideButton(chosen.isEmpty ? "Open my map" : "Add \(chosen.count) to my map") {
                 isWorking = true
                 Task {
-                    await model.startPersonal(in: city, saving: chosen.map { $0.place(now: .now) })
+                    await model.startPersonal(in: town, saving: chosen.map { $0.place(now: .now) })
                     isWorking = false
                 }
             }
@@ -111,10 +122,25 @@ private struct FirstPlaces: View {
             .accessibilityIdentifier("start-open")
         }
         .sensoryFeedback(Haptic.selection, trigger: chosen)
+        .sheet(isPresented: $isPickingTown) { TownPicker(chosen: town.id) { town = $0 } }
+        .task { await model.loadAtlas() }
+        #if DEBUG
+        .onAppear {
+            guard StartDebug.screen == "town", !StartDebug.isTownSpent else { return }
+            StartDebug.isTownSpent = true
+            isPickingTown = true
+        }
+        .task {
+            guard let name = StartDebug.town else { return }
+            await model.loadAtlas()
+            if let asked = model.atlas.towns(in: "IN", matching: name).first { town = asked }
+        }
+        #endif
     }
 
     private var places: [SeedPlace] {
-        Array(model.catalogue.places(in: city).filter { !$0.isChain }.sorted { ($1.score, $0.id) < ($0.score, $1.id) }.prefix(Self.shown))
+        guard let city = town.city else { return [] }
+        return Array(model.catalogue.places(in: city).filter { !$0.isChain }.sorted { ($1.score, $0.id) < ($0.score, $1.id) }.prefix(Self.shown))
     }
 
     private func row(_ place: SeedPlace) -> some View {
@@ -138,3 +164,55 @@ private struct FirstPlaces: View {
         .accessibilityIdentifier("start-place")
     }
 }
+
+/// Any town in India, by name.
+private struct TownPicker: View {
+    var chosen: Town.ID
+    var onPick: (Town) -> Void
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+
+    var body: some View {
+        let towns = model.atlas.towns(in: "IN", matching: text)
+        NavigationStack {
+            Page {
+                ForEach(towns) { town in
+                    Button {
+                        onPick(town)
+                        dismiss()
+                    } label: {
+                        ChoiceRow(name: town.name, isChosen: town.id == chosen).contentShape(.rect)
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityAddTraits(town.id == chosen ? .isSelected : [])
+                    .accessibilityIdentifier("town")
+                }
+            }
+            .overlay {
+                if towns.isEmpty { Text("No towns found").foregroundStyle(Color.secondaryInk).accessibilityIdentifier("towns-none") }
+            }
+            .navigationTitle("Town")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("town-close")
+                }
+            }
+            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Town")
+            .autocorrectionDisabled()
+            .task { await model.loadAtlas() }
+        }
+        .presentationDetents([.large])
+    }
+}
+
+#if DEBUG
+/// Debug launch arguments for the first launch, without tapping there: `-startScreen places`,
+/// or `town` for the search of towns. `-startTown Pune` has that one chosen.
+private enum StartDebug {
+    static var isTownSpent = false
+    static var screen: String? { UserDefaults.standard.string(forKey: "startScreen") }
+    static var town: String? { UserDefaults.standard.string(forKey: "startTown") }
+}
+#endif

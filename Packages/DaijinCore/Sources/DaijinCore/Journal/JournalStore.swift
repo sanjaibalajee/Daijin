@@ -263,17 +263,26 @@ public final class JournalStore: Sendable {
             // The file keeps milliseconds. `undo` compares with what is stored,
             // not with the clock's finer reading.
             guard let stored = try Visit.fetchOne(db, key: id)?.deletedAt else { throw JournalError.visitNotFound }
-            return JournalUndo(visitID: id, deletedAt: stored)
+            return JournalUndo(visitID: id, step: .deleted(at: stored))
         }
     }
 
-    /// Brings a deleted visit back with its photo. Refused once `filesToSweep`
-    /// has handed the delete's files out, and when the visit was deleted again
-    /// since.
+    /// Takes one step back: a deleted visit returns with its photo, a removed
+    /// photo to its visit, and a visit added by hand goes again. Refused once
+    /// `filesToSweep` has handed the files out, and when the visit changed since
+    /// in a way that would be lost.
     public func undo(_ undo: JournalUndo, now: Date = .now) async throws {
+        switch undo.step {
+        case .deleted(let date): try await bringBack(undo.visitID, deletedAt: date, now: now)
+        case .photoRemoved(let moment): try await putBack(moment, on: undo.visitID, now: now)
+        case .added: try await takeBackAdded(undo.visitID)
+        }
+    }
+
+    private func bringBack(_ id: Visit.ID, deletedAt: Date, now: Date) async throws {
         try await writer.write { db in
-            guard var visit = try Visit.fetchOne(db, key: undo.visitID), visit.deletedAt == undo.deletedAt,
-                  try Bool.fetchOne(db, sql: "SELECT sweptAt IS NULL FROM visit WHERE id = ?", arguments: [undo.visitID]) == true
+            guard var visit = try Visit.fetchOne(db, key: id), visit.deletedAt == deletedAt,
+                  try Bool.fetchOne(db, sql: "SELECT sweptAt IS NULL FROM visit WHERE id = ?", arguments: [id]) == true
             else { throw JournalError.changedSinceUndo }
             visit.deletedAt = nil
             visit.updatedAt = now
@@ -303,6 +312,8 @@ public final class JournalStore: Sendable {
                 try db.execute(sql: "UPDATE visit SET sweptAt = ? WHERE id = ?", arguments: [moment, visit.id])
             }
             if !passed.isEmpty { try Self.forgetCompanionsOfSweptVisits(db) }
+            // A photo taken off a visit can't be put back from here on either.
+            try db.execute(sql: "UPDATE discardedFile SET handedAt = ? WHERE discardedAt <= ? AND handedAt IS NULL", arguments: [moment, moment])
             return names
         }
     }
@@ -319,7 +330,7 @@ public final class JournalStore: Sendable {
     }
 
     /// A demo photo is part of the app, so it is never swept.
-    private static func discard(_ moment: Moment, keeping kept: Moment?, now: Date, _ db: Database) throws {
+    static func discard(_ moment: Moment, keeping kept: Moment?, now: Date, _ db: Database) throws {
         guard !moment.isSample else { return }
         for name in Set([moment.fileName, moment.thumbName]).subtracting([kept?.fileName, kept?.thumbName].compactMap { $0 }) {
             try DiscardedFile(name: name, discardedAt: now).save(db)
@@ -530,12 +541,23 @@ public final class JournalStore: Sendable {
     }
 }
 
-/// Reverses one delete. Kept in memory only, as `LedgerUndo` is, and good
-/// until `JournalStore.filesToSweep` passes the delete it reverses.
+/// Reverses one step. Kept in memory only, as `LedgerUndo` is, and good until
+/// `JournalStore.filesToSweep` passes the files of what it reverses.
 public struct JournalUndo: Sendable {
+    enum Step: Sendable {
+        /// When, as the journal stored it.
+        case deleted(at: Date)
+        case photoRemoved(Moment)
+        /// Added by hand.
+        case added
+    }
+
     public let visitID: Visit.ID
-    /// As the journal stored it.
-    let deletedAt: Date
+    let step: Step
+
+    /// It takes a visit away again instead of bringing something back, so its
+    /// payment may be a visit by itself after it.
+    public var removesVisit: Bool { if case .added = step { true } else { false } }
 }
 
 struct JournalContents: Equatable, Sendable {

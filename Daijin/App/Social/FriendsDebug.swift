@@ -4,7 +4,7 @@ import Foundation
 
 /// Debug launch arguments for looking at a Friends screen without tapping there:
 /// `-startTab friends`, and `-friendsScreen` with `people`, `search`, `person`,
-/// `stranger`, `account`, `edit`, `shares`, `close` (the close friends), `suspended`, `blocked`, `activity`, `invite`, `agreement`, `photo`,
+/// `stranger`, `account`, `edit`, `shares`, `close` (the close friends), `suspended`, `blocked`, `activity`, `invite`, `scan` (see `ScanDebug`), `agreement`, `photo`,
 /// `visit`, `spot`, `report`, `muted` (somebody's page, muted), `own` (the user's own page),
 /// `friendSearch` (what friends shared; `-friendsQuery dosa` types into it), one side of Asha's
 /// page, or with `-friendsQuery Meera` of Meera's: `common` (Together), `personCities`, `personMap`
@@ -48,7 +48,7 @@ enum FriendsDebug {
         case "account", "edit": [.account]
         case "activity": [.activity]
         case "plans": [.together]
-        case "invite": [.people, .invite]
+        case "invite", "scan": [.people, .invite]
         case "shares": [.account, .shares]
         case "blocked": await blocked(social)
         case "close": [.account, .close]

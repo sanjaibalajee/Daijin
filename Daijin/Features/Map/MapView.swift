@@ -60,7 +60,7 @@ private struct MapScreen: View {
             case .search:
                 PlacePicker(title: "Search", purpose: .look, city: map.city, town: map.town, known: map.known, onCatPick: { map.letTheCatPick() }) { map.show($0) }
                     .grows(from: .search)
-            case .profile: ProfileView(city: map.city).grows(from: .profile)
+            case .profile: ProfileView(city: map.city, town: map.town).grows(from: .profile)
             }
         }
         .onChange(of: map.sheet) { map.sheetChanged() }
@@ -172,15 +172,18 @@ private struct MapScreen: View {
 
 #if DEBUG
 /// Debug launch arguments for looking at a screen without tapping there:
-/// `-mapCity bengaluru`, `-mapSpan 1500` (metres across), `-mapPlace "Kaapi Kadai"`,
+/// `-mapCity bengaluru` or an Indian town such as `Pune`, `-mapSpan 1500` (metres across), `-mapPlace "Kaapi Kadai"`,
 /// `-mapDetent medium|large`, `-mapPhoto 1`, `-mapSheet search|profile|round`, `-mapQuery text`,
 /// `-mapFriend 1` or a name (a place only friends have been to), `-mapCatPick 1` (the cat picks from
 /// Want to go), `-mapPairAt 0.4` (the first photo and the one a finger that far across would show).
+/// `-mapWasHere 1` (with `mapPlace`, asks when the user was there).
 /// `-mapPlace "Adyar Brew Works"` is the sample's place that shut.
 enum MapDebug {
     /// They apply to the first map of a launch only.
     static var isSpent = false
     static var isFriendSpent = false
+    static var isWasHereSpent = false
+    static var saysWasHere: Bool { UserDefaults.standard.bool(forKey: "mapWasHere") }
     static var friend: String? { UserDefaults.standard.string(forKey: "mapFriend") }
     static var detent: String? { UserDefaults.standard.string(forKey: "mapDetent") }
     static var opensPhoto: Bool { UserDefaults.standard.bool(forKey: "mapPhoto") }

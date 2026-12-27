@@ -131,7 +131,7 @@ enum JournalLayout: String {
 /// Debug launch arguments for looking at a Journal screen without tapping there:
 /// `-journalLayout grid`, `-journalBack 2` (months before now), `-journalVisit "Pasta"`
 /// (opens the page of the first visit in that month whose place or note has the
-/// text), `-journalSheet recap|year|photo|payment|place|edit|share|unplaced|search|week|weekpicture`
+/// text), `-journalSheet recap|year|photo|payment|place|edit|share|removephoto|unplaced|search|week|weekpicture`
 /// (`edit` for a place the user added, `week` for the sheet of the last months),
 /// `-journalSearch "filter coffee"` (typed already, with `search`), `-recapPage 3`, `-recapCompanion Asha`
 /// (a friend for the year's recap), `-profilePage stamps|saved|areas|with`,
