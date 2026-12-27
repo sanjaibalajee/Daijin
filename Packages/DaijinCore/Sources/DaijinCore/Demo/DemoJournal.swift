@@ -42,6 +42,11 @@ enum DemoJournal {
                     },
                     createdAt: startedAt
                 ).insert(db)
+                for (position, name) in stay.with.enumerated() {
+                    let companion = Companion(id: .init("demo.companion.\(Companion.key(of: name))"), name: name, createdAt: reference)
+                    if try !Companion.exists(db, key: companion.id) { try companion.insert(db) }
+                    try VisitCompanion(visitID: visitID(stay.id), companionID: companion.id, position: position).insert(db)
+                }
             }
         }
 
@@ -98,6 +103,8 @@ enum DemoJournal {
         var note = ""
         /// One of the sample pictures the app ships.
         var photo: String?
+        /// Who was there too.
+        var with: [String] = []
     }
 
     /// Ten in Chennai and three in Bengaluru. The names are invented; the
@@ -126,23 +133,23 @@ enum DemoJournal {
     /// pictures the later visits use too. The three oldest are always in the
     /// year before, or by January in the one before that.
     private static let beforeTheLedger: [Stay] = [
-        .init(id: "early-pizzeria-1", spot: "pizzeria", day: -380, hour: 20, minute: 10, note: "Margherita", photo: "pizza"),
-        .init(id: "early-thinnai-1", spot: "thinnai", day: -372, hour: 9, minute: 15, note: "Masala dosa", photo: "masala-dosa"),
+        .init(id: "early-pizzeria-1", spot: "pizzeria", day: -380, hour: 20, minute: 10, note: "Margherita", photo: "pizza", with: ["Karthik", "Divya"]),
+        .init(id: "early-thinnai-1", spot: "thinnai", day: -372, hour: 9, minute: 15, note: "Masala dosa", photo: "masala-dosa", with: ["Amma"]),
         .init(id: "early-biryani-1", spot: "biryani", day: -364, hour: 13, minute: 30, note: "Mutton biryani", photo: "biryani"),
-        .init(id: "early-thinnai-2", spot: "thinnai", day: -338, hour: 13, minute: 5, note: "Mini meals", photo: "thali"),
-        .init(id: "early-park-cafe-1", spot: "park-cafe", day: -325, hour: 11, minute: 20, note: "Cappuccino", photo: "cappuccino"),
+        .init(id: "early-thinnai-2", spot: "thinnai", day: -338, hour: 13, minute: 5, note: "Mini meals", photo: "thali", with: ["Amma", "Appa"]),
+        .init(id: "early-park-cafe-1", spot: "park-cafe", day: -325, hour: 11, minute: 20, note: "Cappuccino", photo: "cappuccino", with: ["Divya"]),
         .init(id: "early-bakehouse-1", spot: "bakehouse", day: -309, hour: 16, minute: 45, note: "Croissant", photo: "croissant"),
         .init(id: "early-burger-1", spot: "burger", day: -296, hour: 20, minute: 0, note: "Smash burger", photo: "burger"),
         .init(id: "early-poonga-1", spot: "poonga", day: -281, hour: 17, minute: 10, note: "Banana cake", photo: "cake"),
-        .init(id: "early-biryani-2", spot: "biryani", day: -262, hour: 14, minute: 0, note: "Chicken biryani", photo: "biryani"),
-        .init(id: "early-neithal-1", spot: "neithal", day: -247, hour: 13, minute: 25, note: "Fish curry meals", photo: "thali"),
+        .init(id: "early-biryani-2", spot: "biryani", day: -262, hour: 14, minute: 0, note: "Chicken biryani", photo: "biryani", with: ["Karthik"]),
+        .init(id: "early-neithal-1", spot: "neithal", day: -247, hour: 13, minute: 25, note: "Fish curry meals", photo: "thali", with: ["Amma", "Appa"]),
         .init(id: "early-thinnai-3", spot: "thinnai", day: -233, hour: 8, minute: 50, note: "Idli, filter coffee", photo: "idli"),
         .init(id: "early-bakehouse-2", spot: "bakehouse", day: -221, hour: 17, minute: 30, note: "Croissant, chai", photo: "chai"),
         .init(id: "early-park-cafe-2", spot: "park-cafe", day: -209, hour: 10, minute: 40, note: "Filter coffee", photo: "filter-coffee"),
         .init(id: "early-brew-1", spot: "brew", day: -197, hour: 20, minute: 35, note: "Wheat beer", photo: "craft-beer"),
-        .init(id: "early-poonga-2", spot: "poonga", day: -190, hour: 19, minute: 45, note: "Pasta", photo: "pasta"),
+        .init(id: "early-poonga-2", spot: "poonga", day: -190, hour: 19, minute: 45, note: "Pasta", photo: "pasta", with: ["Divya"]),
         .init(id: "early-bakehouse-3", spot: "bakehouse", day: -156, hour: 16, minute: 20, note: "Croissant", photo: "croissant"),
-        .init(id: "early-burger-2", spot: "burger", day: -148, hour: 20, minute: 25, note: "Smash burger, fries", photo: "burger"),
+        .init(id: "early-burger-2", spot: "burger", day: -148, hour: 20, minute: 25, note: "Smash burger, fries", photo: "burger", with: ["Karthik"]),
     ]
 
     /// Twenty-five visits over the months the demo ledger covers. Fourteen have
@@ -153,34 +160,34 @@ enum DemoJournal {
         .init(id: "kaapi-1", spot: "kaapi", payment: "kaapi-1", note: "Filter coffee", photo: "filter-coffee"),
         .init(id: "kaapi-2", spot: "kaapi", payment: "kaapi-2", note: "Filter coffee, idli", photo: "idli"),
         .init(id: "kaapi-3", spot: "kaapi", payment: "kaapi-3", note: "Filter coffee"),
-        .init(id: "kaapi-4", spot: "kaapi", payment: "kaapi-4", minutesBeforePaying: 25, note: "Masala dosa, filter coffee", photo: "masala-dosa"),
+        .init(id: "kaapi-4", spot: "kaapi", payment: "kaapi-4", minutesBeforePaying: 25, note: "Masala dosa, filter coffee", photo: "masala-dosa", with: ["Amma"]),
         .init(id: "kaapi-5", spot: "kaapi", payment: "kaapi-5", note: "Filter coffee"),
         .init(id: "kaapi-6", spot: "kaapi", payment: "kaapi-6", note: "Filter coffee, vada"),
         // Paid in cash and typed in as "Tea stall".
-        .init(id: "kaapi-7", spot: "kaapi", payment: "chai", note: "Chai", photo: "chai"),
+        .init(id: "kaapi-7", spot: "kaapi", payment: "chai", note: "Chai", photo: "chai", with: ["Amma"]),
 
         .init(id: "bakehouse-1", spot: "bakehouse", payment: "bakehouse-1", note: "Croissant, cold coffee", photo: "croissant"),
         .init(id: "bakehouse-2", spot: "bakehouse", payment: "bakehouse-2", note: "Sourdough loaf"),
 
-        .init(id: "thinnai-1", spot: "thinnai", payment: "thinnai-1", minutesBeforePaying: 35, note: "Mini meals", photo: "thali"),
+        .init(id: "thinnai-1", spot: "thinnai", payment: "thinnai-1", minutesBeforePaying: 35, note: "Mini meals", photo: "thali", with: ["Amma"]),
         .init(id: "thinnai-2", spot: "thinnai", payment: "thinnai-2", note: "Ghee roast"),
-        .init(id: "thinnai-3", spot: "thinnai", payment: "thinnai-3", note: "Mini meals"),
+        .init(id: "thinnai-3", spot: "thinnai", payment: "thinnai-3", note: "Mini meals", with: ["Amma"]),
 
-        .init(id: "brew-1", spot: "brew", payment: "brew-1", minutesBeforePaying: 80, note: "Wheat beer, fries", photo: "craft-beer"),
+        .init(id: "brew-1", spot: "brew", payment: "brew-1", minutesBeforePaying: 80, note: "Wheat beer, fries", photo: "craft-beer", with: ["Karthik"]),
         .init(id: "brew-2", spot: "brew", payment: "brew-2", note: "Stout"),
 
         .init(id: "neithal-1", spot: "neithal", payment: "neithal-1", note: "Fish curry meals"),
 
         .init(id: "poonga-1", spot: "poonga", payment: "poonga-1", note: "Cappuccino and banana cake", photo: "cake"),
         // A friend paid.
-        .init(id: "poonga-2", spot: "poonga", day: -12, hour: 17, minute: 0, note: "Pasta", photo: "pasta"),
+        .init(id: "poonga-2", spot: "poonga", day: -12, hour: 17, minute: 0, note: "Pasta", photo: "pasta", with: ["Divya"]),
 
-        .init(id: "sakkarai-1", spot: "sakkarai", payment: "sakkarai-1", note: "Two scoops", photo: "ice-cream"),
+        .init(id: "sakkarai-1", spot: "sakkarai", payment: "sakkarai-1", note: "Two scoops", photo: "ice-cream", with: ["Amma", "Divya"]),
 
-        .init(id: "pizzeria-1", spot: "pizzeria", payment: "pizzeria-1", minutesBeforePaying: 45, note: "Margherita", photo: "pizza"),
+        .init(id: "pizzeria-1", spot: "pizzeria", payment: "pizzeria-1", minutesBeforePaying: 45, note: "Margherita", photo: "pizza", with: ["Karthik"]),
         .init(id: "pizzeria-2", spot: "pizzeria", payment: "pizzeria-2", note: "Farmhouse pizza"),
 
-        .init(id: "biryani-1", spot: "biryani", payment: "biryani-1", minutesBeforePaying: 40, note: "Mutton biryani", photo: "biryani"),
+        .init(id: "biryani-1", spot: "biryani", payment: "biryani-1", minutesBeforePaying: 40, note: "Mutton biryani", photo: "biryani", with: ["Karthik"]),
         .init(id: "biryani-2", spot: "biryani", payment: "biryani-2", note: "Chicken biryani"),
 
         .init(id: "burger-1", spot: "burger", payment: "burger-1", minutesBeforePaying: 30, note: "Smash burger, fries", photo: "burger"),

@@ -149,7 +149,7 @@ public struct YearRecap: Hashable, Sendable {
             .compactMap { id, visits in byID[id].map { Found(place: $0, moment: Self.newestPhoto(visits)) } }
         newPlaces = new.count < byPlace.count ? new : []
 
-        if let top = JournalStore.dishes(in: year).first, top.count >= Self.often { dish = Dish(name: top.text, visitCount: top.count) }
+        if let top = JournalStore.dishes(in: year).first, top.visitCount >= Self.often { dish = Dish(name: top.name, visitCount: top.visitCount) }
 
         var seen: Set<String> = []
         let shots = year.reversed().compactMap { visit in visit.moment.map { (visit: visit, moment: $0) } }.filter { seen.insert($0.moment.fileName).inserted }

@@ -355,6 +355,11 @@ public enum JournalKeeper {
             if !bare.note.isEmpty, kept.note.range(of: bare.note, options: [.caseInsensitive, .diacriticInsensitive]) == nil {
                 try await journal.setNote(kept.note.isEmpty ? bare.note : "\(kept.note), \(bare.note)", for: keptID, now: now)
             }
+            // And whoever the user named was there.
+            let company = try await journal.companions(at: bare.id).map(\.name)
+            if !company.isEmpty {
+                try await journal.setCompanions(try await journal.companions(at: keptID).map(\.name) + company, at: keptID, now: now)
+            }
             // And "Only me" is not undone by a photo.
             if bare.isAudienceChosen, bare.audience == .onlyMe, kept.audience != .onlyMe {
                 try await journal.setAudience(.onlyMe, for: keptID, now: now)

@@ -27,7 +27,7 @@ extension JournalStore {
     /// beside it. Refused for any other visit: see `canStillBePhotographed`.
     @discardableResult
     public func addPhoto(
-        _ moment: Moment, to id: Visit.ID, at placeID: Place.ID?, note: String, calendar: Calendar, now: Date = .now
+        _ moment: Moment, to id: Visit.ID, at placeID: Place.ID?, note: String, with names: [String]? = nil, calendar: Calendar, now: Date = .now
     ) async throws -> Visit {
         try await change(id, now: now) { visit, db in
             guard visit.canStillBePhotographed(on: now, calendar: calendar) else { throw JournalError.visitNotFound }
@@ -40,6 +40,8 @@ extension JournalStore {
             visit.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
             visit.moment = moment
             try Self.keep(moment, db)
+            // Left out, whoever was named stays named.
+            if let names { try Self.setCompanions(names, at: id, now: now, db) }
         }
     }
 

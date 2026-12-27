@@ -83,6 +83,7 @@ public final class JournalStore: Sendable {
     ///   - audience: Left out, it follows the kind of place.
     ///   - window: The capture window this photo answers, marked as used in the
     ///     same step.
+    ///   - names: Who was there.
     @discardableResult
     public func addVisit(
         id: Visit.ID = .make(),
@@ -93,6 +94,7 @@ public final class JournalStore: Sendable {
         audience: Visit.Audience? = nil,
         moment: Moment? = nil,
         window: String? = nil,
+        with names: [String] = [],
         now: Date = .now
     ) async throws -> Visit {
         try await writer.write { db in
@@ -108,6 +110,7 @@ public final class JournalStore: Sendable {
             )
             try visit.insert(db)
             if let moment { try Self.keep(moment, db) }
+            if !names.isEmpty { try Self.setCompanions(names, at: id, now: now, db) }
             if let window {
                 try db.execute(
                     sql: "UPDATE captureWindow SET visitID = ? WHERE sourceItemID = ? AND visitID IS NULL", arguments: [id, window]
@@ -275,6 +278,7 @@ public final class JournalStore: Sendable {
                 }
                 try db.execute(sql: "UPDATE visit SET sweptAt = ? WHERE id = ?", arguments: [moment, visit.id])
             }
+            if !passed.isEmpty { try Self.forgetCompanionsOfSweptVisits(db) }
             return names
         }
     }
@@ -492,7 +496,9 @@ public final class JournalStore: Sendable {
                 saved: try SavedPlace.order(Column("placeID")).fetchAll(db),
                 shops: try ShopPlace.order(Column("merchantKey")).fetchAll(db),
                 windows: try CaptureWindow.order(Column("sourceItemID")).fetchAll(db),
-                discarded: try DiscardedFile.order(Column("name")).fetchAll(db)
+                discarded: try DiscardedFile.order(Column("name")).fetchAll(db),
+                companions: try Companion.order(Column("key")).fetchAll(db),
+                company: try VisitCompanion.order(Column("visitID"), Column("position")).fetchAll(db)
             )
         }
     }
@@ -513,6 +519,8 @@ struct JournalContents: Equatable, Sendable {
     var shops: [ShopPlace]
     var windows: [CaptureWindow]
     var discarded: [DiscardedFile]
+    var companions: [Companion]
+    var company: [VisitCompanion]
 
-    var isEmpty: Bool { places.isEmpty && visits.isEmpty && saved.isEmpty && shops.isEmpty && windows.isEmpty && discarded.isEmpty }
+    var isEmpty: Bool { places.isEmpty && visits.isEmpty && saved.isEmpty && shops.isEmpty && windows.isEmpty && discarded.isEmpty && companions.isEmpty }
 }

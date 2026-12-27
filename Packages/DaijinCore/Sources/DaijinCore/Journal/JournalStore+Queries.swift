@@ -62,25 +62,22 @@ extension JournalStore {
 
     /// What the notes of these visits name most often, split where people put
     /// a comma or an "and". The newest spelling is the one shown.
-    static func usual(in visits: [Visit], limit: Int = 4) -> [String] { dishes(in: visits).prefix(limit).map(\.text) }
+    static func usual(in visits: [Visit], limit: Int = 4) -> [String] { dishes(in: visits).prefix(limit).map(\.name) }
 
     /// Everything the notes name and in how many visits, most often first.
-    static func dishes(in visits: [Visit]) -> [(text: String, count: Int)] {
-        var counts: [String: (count: Int, text: String, order: Int)] = [:]
-        var order = 0
-        for visit in visits.sorted(by: { $0.startedAt > $1.startedAt }) {
-            let note = visit.note.replacingOccurrences(of: " and ", with: ",", options: .caseInsensitive)
+    static func dishes(in visits: [Visit]) -> [Dish] {
+        var found: [String: (dish: Dish, order: Int)] = [:]
+        for visit in visits.sorted(by: { $0.startedAt > $1.startedAt }) where !visit.note.isEmpty {
             // A dish named twice in one note is still one visit's worth.
             var seen: Set<String> = []
-            for part in note.split(whereSeparator: { ",;&+/\n".contains($0) }) {
-                let text = part.trimmingCharacters(in: .whitespaces)
-                let key = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            for text in Dish.parts(of: visit.note) {
+                let key = Dish.key(text)
                 guard !key.isEmpty, seen.insert(key).inserted else { continue }
-                counts[key, default: (0, text, order)].count += 1
-                order += 1
+                let order = found.count
+                found[key, default: (Dish(id: key, name: text, visitCount: 0), order)].dish.visitCount += 1
             }
         }
-        return counts.values.sorted { ($1.count, $0.order) < ($0.count, $1.order) }.map { ($0.text, $0.count) }
+        return found.values.sorted { ($1.dish.visitCount, $0.order) < ($0.dish.visitCount, $1.order) }.map(\.dish)
     }
 
     // MARK: - Journal
