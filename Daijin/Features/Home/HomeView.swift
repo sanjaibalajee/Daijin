@@ -25,9 +25,7 @@ struct HomeView: View {
                             PeriodControl(period: report.period)
                             SpentSoFar(report: report) { sheet = .budget }
                         }
-                        // A finger's day belongs to one period only.
                         PeriodFigures(report: report) { sheet = .limit }
-                            .id(report.period)
                         // Limits and bills are about today, not about a past period.
                         if isCurrent, !model.cards.isEmpty {
                             HomeSection("Cards") {
@@ -64,6 +62,13 @@ struct HomeView: View {
             }
         }
         .onChange(of: model.wantsWeek || model.wantsBills, initial: true) { openReminder() }
+        #if DEBUG
+        .onAppear {
+            guard SettingsDebug.screen != nil, !SettingsDebug.isSpent else { return }
+            SettingsDebug.isSpent = true
+            sheet = .settings
+        }
+        #endif
     }
 
     /// What has to be paid soon stands above everything. Otherwise only the next
@@ -146,6 +151,7 @@ private struct PeriodControl: View {
                     .fontWeight(.semibold)
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
+                    .contentTransition(.opacity)
                     .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
                     .contentShape(.rect)
             }
@@ -328,17 +334,27 @@ private struct PeriodFigures: View {
     var report: SpendingReport
     var editLimit: () -> Void
     @Environment(AppModel.self) private var model
-    @State private var selection: Int?
+    @State private var picked: Picked?
+
+    /// A finger's day belongs to one period only.
+    private struct Picked: Equatable {
+        var period: SpendingPeriod
+        var day: Int
+    }
 
     private var period: SpendingPeriod { report.period }
+
+    private var selection: Binding<Int?> {
+        Binding { picked?.period == period ? picked?.day : nil } set: { day in picked = day.map { Picked(period: period, day: $0) } }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             switch period.unit {
             case .week: WeekBars(days: report.days).padding(.bottom, Space.small).stepsThroughTime(from: period)
-            case .month: MonthLine(report: report, selection: $selection)
+            case .month: MonthLine(report: report, selection: selection)
             }
-            if let selection, let day = DayInMonth(report, day: selection) {
+            if let selected = selection.wrappedValue, let day = DayInMonth(report, day: selected) {
                 NavigationLink(value: LedgerRoute.evidence(.day(DateInterval(start: day.date, end: end(of: day.date))))) {
                     FigureRow(
                         name: day.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)),
