@@ -100,6 +100,15 @@
 				<string>CA92.1</string>
 			</array>
 		</dict>
+		<!-- When a file Daijin itself wrote was made, to clear out old ones. Only files in its own folders. -->
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>
