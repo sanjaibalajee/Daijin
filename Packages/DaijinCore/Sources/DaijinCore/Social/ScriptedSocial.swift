@@ -1285,6 +1285,13 @@ public actor ScriptedSocial: SocialBackend {
         )
     }
 
+    /// One of the cast wants to go where `visit` was, since `date`.
+    public func addSampleWish(of handle: String, on visit: SharedVisit.ID, at date: Date) {
+        let author = Self.userID(for: "scripted.\(handle)")
+        guard castIDs.contains(author), visits[visit] != nil else { return }
+        reactions[visit, default: [:]][Given(user: author, kind: .want)] = date
+    }
+
     struct SamplePerson: Sendable {
         enum Tie: Sendable {
             case friend, askedYou, youAsked, stranger

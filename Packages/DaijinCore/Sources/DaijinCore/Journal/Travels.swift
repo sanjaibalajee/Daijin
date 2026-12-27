@@ -186,21 +186,24 @@ public struct Travels: Hashable, Sendable {
         return towns.filter { seen.insert($0.id).inserted }
     }
 
-    /// The town with the most days, and a second one gone back to all the
+    /// The town with visits in the most weeks, or on the most days where that is even: ten days
+    /// of holiday are two weeks, and a home comes back in every one. And a second one gone back to all the
     /// time: a third as many days, in at least three months.
     static func homes(of stops: [TravelStop], calendar: Calendar) -> [Town] {
         struct Seen {
             var town: Town
             var days: Set<Date> = []
+            var weeks: Set<Date> = []
             var months: Set<Date> = []
         }
         var seen: [Town.ID: Seen] = [:]
         for stop in stops {
             guard let town = stop.town else { continue }
             seen[town.id, default: Seen(town: town)].days.insert(calendar.startOfDay(for: stop.at))
+            if let week = calendar.dateInterval(of: .weekOfYear, for: stop.at)?.start { seen[town.id]?.weeks.insert(week) }
             if let month = calendar.dateInterval(of: .month, for: stop.at)?.start { seen[town.id]?.months.insert(month) }
         }
-        let ranked = seen.values.sorted { ($1.days.count, $0.town) < ($0.days.count, $1.town) }
+        let ranked = seen.values.sorted { ($1.weeks.count, $1.days.count, $0.town) < ($0.weeks.count, $0.days.count, $1.town) }
         guard let first = ranked.first else { return [] }
         guard let second = ranked.dropFirst().first, second.months.count >= 3, second.days.count * 3 >= first.days.count else { return [first.town] }
         return [first.town, second.town]

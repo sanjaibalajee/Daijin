@@ -249,6 +249,39 @@ struct FriendsOnThePhoneTests {
         #expect(try await me.store.table(of: own, at: Spots.kiosk, asOf: Fixture.date(16, 14)).isEmpty)
     }
 
+    @Test("A friend who wanted to go where the user went and then went is said once, and only for their first time there")
+    func becauseOfTheUser() async throws {
+        let server = ScriptedSocial(now: t, cast: .none)
+        let me = try await Handset.joined("me", on: server), asha = try await Handset.joined("asha", on: server)
+        try await server.befriend(me, asha)
+        let own = try await me.visit(at: Spots.garage, on: t - 3_600, note: "Burger", photo: "p1")
+        try await me.visit(on: t - 3_600, note: "Vada", photo: "p2")
+        try await asha.visit(on: t - 86_400, note: "Idli", photo: "p3")
+        try await me.share()
+        try await asha.share()
+        await server.passTwoHours()
+        try await asha.sync.pull(now: t)
+        // Both places, and Asha knew one of them before.
+        for visit in try await asha.store.friendVisits(at: Spots.garage) + asha.store.friendVisits(at: Spots.kiosk) where visit.author.id == me.me {
+            try await asha.sync.setWant(true, on: visit.id, now: t + 7_200)
+        }
+        #expect(try await asha.sync.push(now: t + 7_200).stoppedBy == nil)
+        try await me.sync.pull(now: t + 7_200)
+        #expect(try await me.store.activity().count { $0.kind == .want } == 2)
+        #expect(try await me.store.activity().allSatisfy { $0.kind != .went })
+
+        let went = try await asha.visit(at: Spots.garage, on: t + 86_400, note: "Burger too", photo: "p4")
+        try await asha.visit(on: t + 90_000, note: "Idli again", photo: "p5")
+        await server.setNow(t + 90_000)
+        try await asha.share(now: t + 90_000)
+        await server.passTwoHours()
+        try await me.sync.pull(now: t + 100_000)
+        let told = try await me.store.activity().filter { $0.kind == .went }
+        #expect(told.map(\.visit?.id) == [SocialPaths.remoteID(for: went.id)])
+        #expect(told.first?.profile.id == asha.me && told.first?.isNew == true && told.first?.kind.notice == .wants)
+        #expect(own.id != went.id)
+    }
+
     @Test("What the user wants is found by its place, also of a muted friend")
     func wants() async throws {
         let (_, me, asha, _) = try await world()

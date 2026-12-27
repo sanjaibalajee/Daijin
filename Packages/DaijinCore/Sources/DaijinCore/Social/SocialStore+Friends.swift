@@ -63,7 +63,7 @@ extension SocialStore {
     // MARK: - Friends' visits by place
 
     /// Every visit of a friend that may show outside their own page, newest first.
-    private static func friendItems(_ db: Database) throws -> [FeedItem] {
+    static func friendItems(_ db: Database) throws -> [FeedItem] {
         guard let me = try SignedIn.fetchOne(db)?.userID else { return [] }
         return try items(
             try SharedVisit.filter(Column("userID") != me && Column("hidden") == false).filter(sql: isNotMuted)

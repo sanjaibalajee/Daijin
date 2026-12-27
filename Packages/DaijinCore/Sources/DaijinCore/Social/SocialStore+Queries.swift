@@ -122,6 +122,8 @@ public struct SocialActivity: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable {
         case paw
         case want
+        /// They wanted to go where the user went, and since then they did.
+        case went
         /// The two became friends.
         case friend
         /// They asked the user to a plan.
@@ -142,7 +144,8 @@ public struct SocialActivity: Identifiable, Hashable, Sendable {
     public var id: String
     public var kind: Kind
     public var profile: SocialProfile
-    /// The visit it is about: the user's own, or for a reply either one's.
+    /// The visit it is about: the user's own, the friend's when they went
+    /// where the user had been, or for a reply either one's.
     public var visit: FeedItem?
     public var plan: PlanItem?
     public var note: NoteItem?
@@ -258,6 +261,7 @@ extension SocialStore {
                 visit: item, at: given.createdAt, isNew: given.createdAt > seen
             )
         }
+        all += went(afterWanting: all, friendItems: try friendItems(db), seen: seen)
         for friendship in try Friendship.filter(Column("status") == Friendship.Status.accepted.rawValue).fetchAll(db) {
             guard let who = profiles[friendship.userID], let at = friendship.acceptedAt else { continue }
             // News only to the one who asked. The other said yes themselves.
@@ -273,6 +277,23 @@ extension SocialStore {
             all += scene.activity(since: seen) { items[$0] }
         }
         return Array(all.sorted { ($1.at, $0.id) < ($0.at, $1.id) }.prefix(limit))
+    }
+
+    /// Friends who wanted to go where the user went, and then went: their
+    /// first visit there, if it came after the wish. Said once for each place.
+    /// Worked out here from what they shared, so a visit for "Only me" says nothing.
+    private static func went(afterWanting activity: [SocialActivity], friendItems: [FeedItem], seen: Date) -> [SocialActivity] {
+        let byFriend = Dictionary(grouping: friendItems, by: \.author.id)
+        var said: Set<SharedVisit.ID> = []
+        return activity.filter { $0.kind == .want }.sorted { ($0.at, $0.id) < ($1.at, $1.id) }.compactMap { want in
+            guard let place = want.visit.map(PlaceIdentity.init),
+                  // Newest first, so the last one is their first time there.
+                  let first = byFriend[want.profile.id]?.last(where: { PlaceIdentity($0).isSame(as: place) }),
+                  first.visit.visitedAt > want.at, said.insert(first.id).inserted else { return nil }
+            return SocialActivity(
+                id: "went.\(first.id.rawValue)", kind: .went, profile: want.profile, visit: first, at: first.visit.visibleAt, isNew: first.visit.visibleAt > seen
+            )
+        }
     }
 
     // MARK: - A place

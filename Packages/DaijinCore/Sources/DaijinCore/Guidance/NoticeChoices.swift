@@ -128,7 +128,7 @@ extension SocialActivity.Kind {
     public var notice: NoticeChoices.Kind {
         switch self {
         case .paw: .paws
-        case .want: .wants
+        case .want, .went: .wants
         case .friend: .requests
         case .planAsked, .planSettled, .planCancelled, .planAnswered: .plans
         case .noteLeft, .noteThanked: .notes
