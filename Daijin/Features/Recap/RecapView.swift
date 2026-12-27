@@ -23,6 +23,8 @@ enum RecapLink {
     case place(Place.ID)
     /// Its neighbourhood, over the recap.
     case area(AreaRef)
+    /// The trip, in the Journal.
+    case trip(Trip.ID)
 }
 
 extension View {
@@ -136,6 +138,9 @@ struct RecapView: View {
             leave(id)
             dismiss()
         case .area(let ref): area = ref
+        case .trip(let id):
+            app.tripToShow = id
+            dismiss()
         }
     }
 
@@ -200,7 +205,7 @@ struct RecapView: View {
         // Only what stands behind a visit. A payment without a place isn't in it.
         case .cost: CostPage(title: "Your visits cost", spent: month.spent)
         case .share: SharePage(content: month.poster, poster: poster, file: posterFile)
-        case .first, .returned, .home, .busiest, .dish, .wall, .together: EmptyView()
+        case .first, .returned, .home, .busiest, .dish, .wall, .travels, .together: EmptyView()
         }
     }
 
@@ -220,6 +225,7 @@ struct RecapView: View {
         case .busiest: if let busiest = recap.busiest { BusiestPage(months: year.months, busiest: busiest) }
         case .dish: if let dish = recap.dish { DishPage(dish: dish) }
         case .wall: WallPage(photos: recap.wall, count: recap.photos.count, width: width, isSeen: isSeen)
+        case .travels: TravelsPage(year: year, width: width, open: open)
         case .together: if let companion = recap.companion { TogetherPage(companion: companion) }
         // The same figure as its line in Money, visits or not.
         case .cost: CostPage(title: "Eating out cost", spent: year.spent)
@@ -240,7 +246,8 @@ struct RecapView: View {
             if let name = JournalDebug.companion { companions = { _ in [.init(name: name, visitCount: 6)] } }
             #endif
             return .year(try await RecapYear.load(
-                containing: request.date, journal: journal, ledger: ledger, catalogue: app.catalogue, companions: companions, calendar: app.calendar
+                containing: request.date, journal: journal, ledger: ledger, catalogue: app.catalogue, travels: try await app.travels(),
+                companions: companions, calendar: app.calendar
             ))
         }
     }

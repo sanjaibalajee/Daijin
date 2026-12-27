@@ -22,9 +22,19 @@ final class MapModel {
         var spent: SpendingTotal
     }
 
-    private(set) var city = City.chennai {
-        didSet { canvas.view.accessibilityLabel = "Map of \(city.name)" }
+    private(set) var city = City.chennai { didSet { nameMap() } }
+    /// The map stands over a town that is neither city. `city` is then the last one it stood over.
+    private(set) var town: Town? { didSet { nameMap() } }
+    /// Where the user has been beside the cities, the newest first.
+    private(set) var towns: [Town] = []
+    /// What the menu says.
+    var name: String { town?.name ?? city.name }
+    /// What can be chosen in the menu.
+    enum Area: Hashable {
+        case city(City), town(Town)
     }
+
+    var area: Area { town.map(Area.town) ?? .city(city) }
     var sheet: Sheet? {
         didSet {
             if sheet != nil { isCovered = true } else if oldValue != nil { expectGone() }
@@ -90,7 +100,7 @@ final class MapModel {
             if let self, hasAskedWhere { here = Coordinate($0) }
         }
         canvas.onCatLanded = { [weak self] in self?.catLandings += 1 }
-        canvas.view.accessibilityLabel = "Map of \(city.name)"
+        nameMap()
     }
 
     // MARK: - Loading
@@ -104,6 +114,7 @@ final class MapModel {
             let now = app.now
             let mine = try await journal.mapPins(), shut = try await journal.closedPins()
             let last = try await journal.lastVisit(asOf: now)
+            let been = try await app.travels().towns.map(\.town).filter { $0.city == nil }
             let summary = try await journal.weekSummary(containing: now, calendar: app.calendar)
             let spent = try await ledger.visitSpending(for: summary.visitIDs)
             // Together with the user's own, so a place both have been to never stands there twice.
@@ -111,6 +122,7 @@ final class MapModel {
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             known = mine
             closed = shut
+            towns = been
             if let friends { friendPins = friends }
             // A visit added just now lands, once.
             var landing: Place.ID?
@@ -248,6 +260,10 @@ final class MapModel {
             city = lastCity
             // Somewhere out of the opening view: open on the place instead.
             if last.coordinate.distance(to: Coordinate(lastCity.heart)) > 3_200 { centre = last.coordinate.location }
+        } else if let last, let away = app.atlas.town(at: last.coordinate) {
+            // Away from both cities: the map opens where the user is, and not at home.
+            town = away
+            centre = last.coordinate.location
         } else if app.locator.access == .allowed, let here = app.locator.lastKnown, let near = City.nearest(to: here) {
             city = near
         } else if let chosen = app.chosenCity {
@@ -258,6 +274,7 @@ final class MapModel {
         // To look at a screen without tapping there: `-mapCity`, `-mapSpan` (metres across).
         if let name = UserDefaults.standard.string(forKey: "mapCity"), let asked = City(rawValue: name) {
             city = asked
+            town = nil
             centre = nil
         }
         let span = UserDefaults.standard.double(forKey: "mapSpan")
@@ -267,19 +284,53 @@ final class MapModel {
         canvas.look(at: centre ?? city.heart, width: width, animated: false)
     }
 
+    private func nameMap() { canvas.view.accessibilityLabel = "Map of \(name)" }
+
     // MARK: - City
+
+    func choose(_ area: Area) {
+        switch area {
+        case .city(let city): choose(city)
+        case .town(let town): choose(town)
+        }
+    }
+
+    /// Flies to the user's own places in a town, and to its middle where they have none.
+    func choose(_ town: Town) {
+        if let city = town.city { return choose(city) }
+        close()
+        self.town = town
+        let spots = known.map(\.place.coordinate).filter { app?.atlas.town(at: $0)?.id == town.id }.map { MKMapPoint($0.location) }
+        guard let first = spots.first else { return canvas.look(at: town.centre.location, width: City.openingWidth) }
+        let all = spots.reduce(MKMapRect(origin: first, size: MKMapSize())) { $0.union(MKMapRect(origin: $1, size: MKMapSize())) }
+        // The screen is about half as wide as it is high.
+        let width = max(all.width, all.height / 2) * 1.5 / MKMapPointsPerMeterAtLatitude(first.coordinate.latitude)
+        canvas.look(at: MKMapPoint(x: all.midX, y: all.midY).coordinate, width: max(width, City.openingWidth))
+    }
+
+    /// Whether a place is where the map is.
+    func isHere(_ place: Place) -> Bool {
+        if let town { app?.atlas.town(at: place.coordinate)?.id == town.id } else { place.city == city }
+    }
 
     func choose(_ city: City) {
         self.city = city
+        town = nil
         app?.chosenCity = city
         close()
         canvas.look(at: city.heart, width: City.openingWidth)
         if !hasLastVisit { canvas.sitCat(on: nil, at: city.heart) }
     }
 
-    /// The label follows the map when it is carried to the other city.
+    /// The label follows the map when it is carried to the other city, or to a town the user knows.
     private func settled(at centre: CLLocationCoordinate2D) {
-        if let here = City.containing(Coordinate(centre)), here != city { city = here }
+        let spot = Coordinate(centre)
+        if let here = City.containing(spot) {
+            if here != city { city = here }
+            if town != nil { town = nil }
+        } else if let here = towns.first(where: { $0.centre.distance(to: spot) <= $0.reach }), here != town {
+            town = here
+        }
     }
 
     // MARK: - Selection

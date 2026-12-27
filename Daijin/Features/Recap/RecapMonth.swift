@@ -64,7 +64,7 @@ struct RecapMonth: Equatable {
             case .cost: spent.confirmed.minorUnits > 0 || spent.awaiting.minorUnits > 0
             case .share: recap.visitCount > 0
             // The year's own.
-            case .first, .returned, .home, .busiest, .dish, .wall, .together: false
+            case .first, .returned, .home, .busiest, .dish, .wall, .travels, .together: false
             }
         }
     }
@@ -115,7 +115,7 @@ struct RecapMonth: Equatable {
 /// Every page a recap may have, in the order they come. A month and a year each
 /// have their own, and leave out those with nothing to say.
 enum RecapPage: Int, CaseIterable, Identifiable {
-    case opening, first, newPlaces, top, areas, stamps, returned, home, busiest, dish, wall, together, cost, share
+    case opening, first, newPlaces, top, areas, stamps, returned, home, busiest, dish, wall, travels, together, cost, share
 
     var id: Int { rawValue }
 }

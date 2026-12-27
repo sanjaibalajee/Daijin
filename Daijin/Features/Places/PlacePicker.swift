@@ -1,4 +1,5 @@
 import DaijinCore
+import MapKit
 import SwiftUI
 
 /// The one search for places: over the map to look at one, and wherever a
@@ -21,6 +22,8 @@ struct PlacePicker: View {
     var hint = ""
     /// Where Apple is asked. Left out, the city of the last visit.
     var city: City?
+    /// The same for a town that is neither city.
+    var town: Town?
     /// Whose places are listed. Left out, those of the ledger on screen.
     var kind: LedgerKind?
     /// Where a new place would be, such as where the photo was taken.
@@ -41,12 +44,14 @@ struct PlacePicker: View {
     @State private var own: [DaijinCore.MapPin]?
     @State private var hasLoaded = false
     @State private var searchCity: City
+    /// Somewhere that is neither city, where Apple is asked instead.
+    @State private var searchTown: Town?
     @State private var apple = AppleSearch()
     @State private var resolving: AppleSearch.Suggestion.ID?
     @State private var draft: PlaceDraft?
 
     init(
-        title: String, purpose: Purpose = .choose, hint: String = "", city: City? = nil, kind: LedgerKind? = nil, spot: Coordinate? = nil,
+        title: String, purpose: Purpose = .choose, hint: String = "", city: City? = nil, town: Town? = nil, kind: LedgerKind? = nil, spot: Coordinate? = nil,
         startsTyping: Bool = true, known: [DaijinCore.MapPin]? = nil, onCatPick: (() -> Void)? = nil,
         onPick: @escaping (Place) -> Void
     ) {
@@ -54,6 +59,7 @@ struct PlacePicker: View {
         self.purpose = purpose
         self.hint = hint
         self.city = city
+        self.town = town
         self.kind = kind
         self.spot = spot
         self.startsTyping = startsTyping
@@ -64,6 +70,7 @@ struct PlacePicker: View {
         _isTyping = State(initialValue: startsTyping)
         _own = State(initialValue: known)
         _searchCity = State(initialValue: city ?? .chennai)
+        _searchTown = State(initialValue: town)
     }
 
     var body: some View {
@@ -102,7 +109,7 @@ struct PlacePicker: View {
         }
         .presentationDetents([.large])
         .presentsProblems()
-        .onChange(of: typed) { apple.suggest(typed, in: searchCity) }
+        .onChange(of: typed) { apple.suggest(typed, in: region) }
         #if DEBUG
         .onAppear { if !hasLoaded, purpose == .look { text = MapDebug.query } }
         #endif
@@ -257,10 +264,24 @@ struct PlacePicker: View {
         }
     }
 
+    /// Where Apple looks: around the photo or in the town when that is away from
+    /// both cities, else in the whole city.
+    private var region: MKCoordinateRegion {
+        if let spot, City.containing(spot) == nil { return MKCoordinateRegion(center: spot.location, latitudinalMeters: 30_000, longitudinalMeters: 30_000) }
+        guard let searchTown else { return searchCity.searchRegion }
+        // A town may be a whole island group. Beyond this Apple's answers are from anywhere.
+        let side = min(max(searchTown.reach * 2, 20_000), 200_000)
+        return MKCoordinateRegion(center: searchTown.centre.location, latitudinalMeters: side, longitudinalMeters: side)
+    }
+
     /// Where a place without a spot starts: at the photo, else where the user
     /// is or was last, as long as that is in this city.
     private var ground: Coordinate {
         if let spot { return spot }
+        if let searchTown {
+            if let here = app.locator.lastKnown, here.distance(to: searchTown.centre) <= searchTown.reach { return here }
+            return searchTown.centre
+        }
         if let here = app.locator.lastKnown, City.containing(here) == searchCity { return here }
         return Coordinate(searchCity.heart)
     }
@@ -291,6 +312,11 @@ struct PlacePicker: View {
         }
         let last = city == nil ? try? await journal.lastVisit(asOf: app.now) : nil
         searchCity = city ?? last?.place.city ?? app.chosenCity ?? .chennai
+        // The last visit was on a trip, so this one is there too.
+        if town == nil, let last, last.place.city == nil, City.containing(last.place.coordinate) == nil {
+            await app.loadAtlas()
+            searchTown = app.atlas.town(at: last.place.coordinate)
+        }
         do {
             own = try await journal.mapPins()
         } catch {
@@ -299,7 +325,7 @@ struct PlacePicker: View {
             app.problem = "Your places couldn’t be loaded. Unlock your iPhone and try again."
         }
         hasLoaded = true
-        if !typed.isEmpty { apple.suggest(typed, in: searchCity) }
+        if !typed.isEmpty { apple.suggest(typed, in: region) }
         #if DEBUG
         // To look at the page that adds a place without typing: `-pickerAdd "Amma Kitchen"`.
         if let name = UserDefaults.standard.string(forKey: "pickerAdd") {
@@ -325,7 +351,7 @@ struct PlacePicker: View {
     private func pick(_ suggestion: AppleSearch.Suggestion) async {
         resolving = suggestion.id
         defer { resolving = nil }
-        guard let found = await apple.place(for: suggestion, in: searchCity) else {
+        guard let found = await apple.place(for: suggestion, in: region) else {
             app.problem = "This place couldn’t be found. Check your connection and try again."
             return
         }

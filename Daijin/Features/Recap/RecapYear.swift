@@ -12,6 +12,11 @@ struct RecapYear: Equatable {
     /// Every payment for eating out, with a visit or without. Never leaves this iPhone.
     var spent = SpendingTotal.zero
 
+    /// The trips that began in it, the first of the year first.
+    var trips: [TripSpreadContent] = []
+    /// Towns away from home, the one last gone to at the end.
+    var towns: [Town] = []
+
     struct Month: Identifiable, Equatable {
         var id: Int
         /// "December"
@@ -33,6 +38,7 @@ struct RecapYear: Equatable {
             case .busiest: recap.busiest != nil
             case .dish: recap.dish != nil
             case .wall: !recap.wall.isEmpty
+            case .travels: !towns.isEmpty
             case .together: recap.companion != nil
             case .cost: spent.confirmed.minorUnits > 0 || spent.awaiting.minorUnits > 0
             case .share: recap.visitCount > 0
@@ -61,7 +67,7 @@ struct RecapYear: Equatable {
 
     /// Two files, two questions: the journal counts, the ledger says what it cost.
     static func load(
-        containing date: Date, journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue,
+        containing date: Date, journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue, travels: Travels,
         companions: ((DateInterval) async -> [YearRecap.Companion])? = nil, calendar: Calendar
     ) async throws -> RecapYear {
         var friends: [YearRecap.Companion] = []
@@ -75,7 +81,9 @@ struct RecapYear: Equatable {
         }
         return RecapYear(
             title: recap.interval.start.formatted(.dateTime.year()), recap: recap, months: months,
-            spent: try await ledger.eatingOutSpending(in: recap.interval)
+            spent: try await ledger.eatingOutSpending(in: recap.interval),
+            trips: try await journal.stories(of: travels.trips(beginningIn: recap.interval).reversed()).map(TripSpreadContent.init),
+            towns: travels.away(during: recap.interval).reversed()
         )
     }
 }

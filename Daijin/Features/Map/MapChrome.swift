@@ -52,8 +52,11 @@ struct MapChrome: View {
 
     private var cityMenu: some View {
         Menu {
-            Picker("City", selection: Binding { map.city } set: { map.choose($0) }) {
-                ForEach(City.allCases) { Text($0.name).tag($0) }
+            Picker("City", selection: Binding { map.area } set: { map.choose($0) }) {
+                ForEach(City.allCases) { Text($0.name).tag(MapModel.Area.city($0)) }
+                // Wherever else they have been, the newest first. The one the map stands over is always there.
+                ForEach(map.towns.prefix(12)) { Text($0.name).tag(MapModel.Area.town($0)) }
+                if let town = map.town, !map.towns.prefix(12).contains(town) { Text(town.name).tag(MapModel.Area.town(town)) }
             }
             if map.offersFriends {
                 Section {
@@ -64,7 +67,7 @@ struct MapChrome: View {
             }
         } label: {
             HStack(spacing: Space.half) {
-                Text(map.city.name).fontWeight(.semibold)
+                Text(map.name).fontWeight(.semibold)
                 // Every screen of the sample says so.
                 if app.isDemo { Text("Sample").foregroundStyle(Color.secondaryInk) }
                 Image(systemName: "chevron.down").font(TextRole.stamp.font).foregroundStyle(Color.secondaryInk)
@@ -79,8 +82,8 @@ struct MapChrome: View {
         }
         .menuOrder(.fixed)
         .layoutPriority(1)
-        .accessibilityShowsLargeContentViewer { Text(map.city.name) }
-        .accessibilityLabel(app.isDemo ? "City, \(map.city.name), sample data" : "City, \(map.city.name)")
+        .accessibilityShowsLargeContentViewer { Text(map.name) }
+        .accessibilityLabel(app.isDemo ? "City, \(map.name), sample data" : "City, \(map.name)")
         .accessibilityIdentifier("map-city")
     }
 
