@@ -94,6 +94,19 @@ public protocol SocialBackend: Sendable {
     func blockedProfiles() async throws -> [BlockedProfile]
     /// Reporting the same thing twice counts once.
     func report(_ report: SocialReport) async throws
+
+    // MARK: Together
+
+    /// Every plan, note, reply and favourite this user may see, whole each time.
+    func together() async throws -> Together
+    /// Sends one change to them. The same change again is harmless, and taking
+    /// away what is already gone is not an error. `.notFound` when the plan,
+    /// note, visit or friend isn't there any more, `.refused` for a word that
+    /// isn't allowed or a day's limit.
+    func send(_ change: TogetherChange) async throws
+    /// Says that the reader has been there, and returns the words. The writer
+    /// is not told.
+    func openNote(_ id: LeftNote.ID) async throws -> String
 }
 
 /// Hands over the two JPEGs of a kept photo when the outbox is ready for them.
@@ -178,6 +191,9 @@ public enum SocialPaths {
         }
         return "\(part(0, 8))-\(part(8, 4))-\(part(12, 4))-\(part(16, 4))-\(part(20, 12))"
     }
+
+    /// A new identifier for something this phone makes, in the server's shape.
+    public static func newID() -> String { UUID().uuidString.lowercased() }
 
     /// Twelve letters and digits, new for every photo, so a file is never
     /// replaced and a path can't be guessed from the visit.

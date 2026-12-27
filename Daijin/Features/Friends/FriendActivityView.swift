@@ -40,7 +40,8 @@ struct FriendActivityView: View {
 
     @ViewBuilder
     private func row(_ activity: SocialActivity) -> some View {
-        if let visit = activity.visit {
+        // A reply may be about the friend's own visit.
+        if let visit = activity.visit, visit.visit.userID == app.social.me?.session.userID {
             Button { Task { if let id = await app.social.ownVisit(visit.id) { opened = VisitRef(id: id) } } } label: {
                 FriendActivityRow(activity: activity)
             }
@@ -83,6 +84,9 @@ private struct FriendActivityRow: View {
         case .paw: "pawprint"
         case .want: "bookmark"
         case .friend: "person.2"
+        case .planAsked, .planSettled, .planCancelled, .planAnswered: "calendar"
+        case .noteLeft, .noteThanked: "envelope"
+        case .reply: "bubble.left"
         }
     }
 }

@@ -5,7 +5,8 @@ import UIKit
 @preconcurrency import UserNotifications
 
 /// Says on the lock screen what friends did while Daijin was closed: who asks,
-/// who left a paw or wants to go, and who was somewhere new. Off until the
+/// who left a paw or wants to go, who was somewhere new, and what they did
+/// with plans, notes and replies. Off until the
 /// user turns it on.
 ///
 /// Nothing is pushed: iOS lets the app look now and then, and it looks. No
@@ -90,6 +91,16 @@ extension SocialActivity {
         case .paw: "\(profile.firstName) left a paw" + (place.map { " at \($0)" } ?? "")
         case .want: place.map { "\(profile.firstName) wants to go to \($0)" } ?? "\(profile.firstName) wants to go where you went"
         case .friend: "You and \(profile.firstName) are friends"
+        // Never where: whoever reads over a shoulder isn't in the plan.
+        case .planAsked: "\(profile.firstName) asked you to a plan"
+        case .planSettled: "\(profile.firstName) settled the plan"
+        case .planCancelled: "\(profile.firstName) called off the plan"
+        case .planAnswered(.in): "\(profile.firstName) is in"
+        case .planAnswered(.out): "\(profile.firstName) can’t make it"
+        // Never what it says.
+        case .noteLeft: "\(profile.firstName) left you a note"
+        case .noteThanked: "\(profile.firstName) read your note"
+        case .reply: "\(profile.firstName) replied"
         }
     }
 

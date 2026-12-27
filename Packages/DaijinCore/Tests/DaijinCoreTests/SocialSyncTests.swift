@@ -373,7 +373,7 @@ struct SocialSyncTests {
         await server.forgetCalls()
         let outcome = try await me.sync.pull(now: t)
         #expect(outcome.pageCount == 3 && outcome.visitCount == 5 && outcome.tombstoneCount == 0)
-        #expect(await server.calls == [.changes, .changes, .changes])
+        #expect(await server.calls == [.changes, .changes, .changes, .together])
         #expect(try await me.feedNotes() == ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"])
         #expect(try await me.sync.pull(now: t) == SocialSync.PullOutcome(pageCount: 1))
 

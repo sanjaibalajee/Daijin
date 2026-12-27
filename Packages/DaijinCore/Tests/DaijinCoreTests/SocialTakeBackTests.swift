@@ -51,7 +51,7 @@ struct SocialTakeBackTests {
         // Doing it again changes nothing.
         await server.forgetCalls()
         #expect(try await me.sync.refresh(journal: me.journal, now: t).push == SocialSync.PushOutcome())
-        #expect(await server.calls == [.changes])
+        #expect(await server.calls == [.changes, .together])
 
         // "Not my earlier visits" at the next sign-in leaves the ones already up where they are.
         try await me.sync.signOut(now: t)
@@ -116,14 +116,14 @@ struct SocialTakeBackTests {
             let again = try #require(try await me.store.outboxRow(visit.id))
             #expect(round.push == SocialSync.PushOutcome(confirmed: 2))
             #expect(await server.calls == [
-                .changes, .push(row.remoteID), .removePhotos, .upload(again.wanted.photoPath), .upload(again.wanted.thumbPath), .push(row.remoteID),
+                .changes, .together, .push(row.remoteID), .removePhotos, .upload(again.wanted.photoPath), .upload(again.wanted.thumbPath), .push(row.remoteID),
             ])
             #expect(await server.storedPaths() == [again.wanted.photoPath, again.wanted.thumbPath].sorted())
             #expect(again.wanted.photoPath != row.wanted.photoPath)
             #expect(await server.rows(of: me.me).first.map { $0.visibleAt > t + 7_200 } == true)
         } else {
             #expect(round.push == SocialSync.PushOutcome(confirmed: 1))
-            #expect(await server.calls == [.changes, .push(row.remoteID), .removePhotos])
+            #expect(await server.calls == [.changes, .together, .push(row.remoteID), .removePhotos])
             #expect(await server.rows(of: me.me).isEmpty)
             #expect(await server.storedPaths().isEmpty)
         }
@@ -309,7 +309,7 @@ struct SocialTakeBackTests {
         let round = try await sync.refresh(journal: me.journal, now: t + 300)
         // Nobody took "New" back, so it stays; nobody shared "Old", so it stays home.
         #expect(round.pull?.visitCount == 1 && round.push == SocialSync.PushOutcome())
-        #expect(await server.calls == [.changes])
+        #expect(await server.calls == [.changes, .together])
         #expect(await server.rows(of: me.me).map(\.note) == ["New"])
         #expect(try await store.shareStatus(of: new.id) == .shared)
         #expect(try await store.shareStatus(of: old.id) == .notShared)

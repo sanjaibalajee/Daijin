@@ -379,6 +379,54 @@ actor SupabaseSocial: SocialBackend {
         _ = try await call(.report, SupabaseRows.ReportArguments(report))
     }
 
+    // MARK: - Together
+
+    func together() async throws -> Together {
+        _ = try userID()
+        return try await attempt {
+            try SupabaseRows.together(from: try await self.body(self.database.rpc(SupabaseRows.Function.together.rawValue)))
+        }
+    }
+
+    func send(_ change: TogetherChange) async throws {
+        switch change {
+        case .savePlan(let draft):
+            let places = try await placeIDs(of: draft.options.map(\.spot))
+            _ = try await call(.savePlan, SupabaseRows.PlanArguments(draft, placeIDs: places))
+        case .answerPlan(let id, let answer, let votes): _ = try await call(.answerPlan, SupabaseRows.AnswerArguments(id, answer, votes: votes))
+        case .settlePlan(let id, let option): _ = try await call(.settlePlan, SupabaseRows.SettleArguments(id, option))
+        case .cancelPlan(let id): _ = try await call(.cancelPlan, SupabaseRows.PlanArgument(id))
+        case .leavePlan(let id): _ = try await call(.leavePlan, SupabaseRows.PlanArgument(id))
+        case .leaveNote(let draft):
+            guard let place = try await placeIDs(of: [draft.spot]).first else { throw SocialError.refused }
+            _ = try await call(.leaveNote, SupabaseRows.NoteArguments(draft, placeID: place))
+        case .openNote(let id): _ = try await openNote(id)
+        case .thankNote(let id): _ = try await call(.thankNote, SupabaseRows.NoteArgument(id))
+        case .removeNote(let id): _ = try await call(.removeNote, SupabaseRows.NoteArgument(id))
+        case .sendReply(let draft): _ = try await call(.sendReply, SupabaseRows.ReplyArguments(draft))
+        case .removeReply(let id): _ = try await call(.removeReply, SupabaseRows.ReplyArgument(id))
+        case .setFavourites(let spots):
+            let places = try await placeIDs(of: spots)
+            _ = try await call(.setFavourites, SupabaseRows.FavouritesArguments(spots, placeIDs: places))
+        }
+    }
+
+    func openNote(_ id: LeftNote.ID) async throws -> String {
+        let answer = try await call(.openNote, SupabaseRows.NoteArgument(id))
+        return try await attempt { try SupabaseRows.noteText(from: answer) }
+    }
+
+    /// Each place through `upsert_place`, as for a visit, so a friend's place
+    /// becomes one this user may name.
+    private func placeIDs(of spots: [TogetherPlace]) async throws -> [SharedPlace.ID] {
+        var ids: [SharedPlace.ID] = []
+        for spot in spots {
+            let answer = try await call(.upsertPlace, SupabaseRows.PlaceArguments(spot.place.reference))
+            ids.append(try await attempt { try SupabaseRows.placeID(from: answer) })
+        }
+        return ids
+    }
+
     // MARK: - Carrying
 
     /// Calls a function and hands back its answer unread. An answer that

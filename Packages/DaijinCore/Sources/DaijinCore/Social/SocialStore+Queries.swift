@@ -104,7 +104,7 @@ public struct MyProfile: Hashable, Sendable {
     public var friendCount: Int
     /// Visits friends can see or soon will.
     public var sharedVisitCount: Int
-    /// Visits and paws not yet confirmed by the server.
+    /// Visits, paws and changes to plans, notes, replies and favourites not yet confirmed by the server.
     public var waitingCount: Int
     /// Earlier visits stay private from this moment back, unless picked one by one.
     public var sharingSince: Date?
@@ -117,13 +117,28 @@ public struct SocialActivity: Identifiable, Hashable, Sendable {
         case want
         /// The two became friends.
         case friend
+        /// They asked the user to a plan.
+        case planAsked
+        /// They picked the place of a plan the user is asked to.
+        case planSettled
+        case planCancelled
+        /// They answered a plan the user made.
+        case planAnswered(SharedPlan.Answer)
+        /// They left the user a note. What it says is not in here.
+        case noteLeft
+        /// They thanked the user for a note.
+        case noteThanked
+        /// They wrote about a visit, theirs or the user's.
+        case reply
     }
 
     public var id: String
     public var kind: Kind
     public var profile: SocialProfile
-    /// The user's own visit it is about.
+    /// The visit it is about: the user's own, or for a reply either one's.
     public var visit: FeedItem?
+    public var plan: PlanItem?
+    public var note: NoteItem?
     public var at: Date
     /// Since the list was last looked at.
     public var isNew: Bool
@@ -133,7 +148,8 @@ public struct SocialBadge: Hashable, Sendable {
     public var requestCount = 0
     /// Friends' visits that became visible since the feed was last looked at.
     public var newVisitCount = 0
-    /// Paws, wants and new friends since that list was last looked at.
+    /// Everything else friends did since that list was last looked at: paws,
+    /// wants, new friends, plans, notes and replies.
     public var newActivityCount = 0
 
     public init(requestCount: Int = 0, newVisitCount: Int = 0, newActivityCount: Int = 0) {
@@ -179,7 +195,7 @@ extension SocialStore {
 
     /// Visits with their author, place and paws. One whose author or place
     /// this phone doesn't hold is left out.
-    private static func items(_ visits: [SharedVisit], me: SocialProfile.ID, _ db: Database) throws -> [FeedItem] {
+    static func items(_ visits: [SharedVisit], me: SocialProfile.ID, _ db: Database) throws -> [FeedItem] {
         let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
         let places = Dictionary(uniqueKeysWithValues: try SharedPlace.fetchAll(db).map { ($0.id, $0) })
         let reactions = Dictionary(
@@ -205,13 +221,13 @@ extension SocialStore {
 
     // MARK: - What friends did
 
-    /// Paws and wants on the user's own visits, and people who became
-    /// friends, newest first.
+    /// Paws and wants on the user's own visits, people who became friends, and
+    /// what they did with plans, notes and replies, newest first.
     public func activity(limit: Int = 100) async throws -> [SocialActivity] {
         try await writer.read { db in try Self.activity(limit: limit, db) }
     }
 
-    private static func activity(limit: Int, _ db: Database) throws -> [SocialActivity] {
+    static func activity(limit: Int, _ db: Database) throws -> [SocialActivity] {
         guard let account = try SignedIn.fetchOne(db) else { return [] }
         let me = account.userID, seen = account.activitySeenAt ?? account.signedInAt
         let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
@@ -231,6 +247,13 @@ extension SocialStore {
             all.append(SocialActivity(
                 id: "friend.\(who.id.rawValue)", kind: .friend, profile: who, visit: nil, at: at, isNew: friendship.isRequestedByMe && at > seen
             ))
+        }
+        if let scene = try TogetherScene(db) {
+            let talked = Set(scene.together.replies.map(\.visitID))
+            let items = Dictionary(
+                uniqueKeysWithValues: try items(try SharedVisit.filter(keys: talked).fetchAll(db), me: me, db).map { ($0.id, $0) }
+            )
+            all += scene.activity(since: seen) { items[$0] }
         }
         return Array(all.sorted { ($1.at, $0.id) < ($0.at, $1.id) }.prefix(limit))
     }
@@ -350,7 +373,7 @@ extension SocialStore {
                         SELECT remoteID FROM outbox WHERE removal = 0
                     )
                     """, arguments: [account.userID]) ?? 0,
-                waitingCount: try OutboxRow.filter(Column("pendingSince") != nil).fetchCount(db) + PawRow.fetchCount(db)
+                waitingCount: try OutboxRow.filter(Column("pendingSince") != nil).fetchCount(db) + PawRow.fetchCount(db) + TogetherRow.fetchCount(db)
                     + OwedRemoval.filter(Column("userID") == account.userID).fetchCount(db),
                 sharingSince: account.sharingSince
             )
@@ -422,6 +445,9 @@ extension SocialStore {
                 outbox: try OutboxRow.order(Column("visitID")).fetchAll(db),
                 paws: try PawRow.order(Column("visitID")).fetchAll(db),
                 owed: try OwedRemoval.order(Column("userID"), Column("remoteID")).fetchAll(db),
+                together: try Self.answer(db),
+                waitingChanges: try TogetherRow.order(Column("number")).fetchAll(db).map(\.change),
+                repliesSeen: try ReplySeen.fetchCount(db),
                 isSignedIn: try SignedIn.fetchCount(db) > 0
             )
         }
@@ -438,6 +464,9 @@ struct SocialContents: Equatable, Sendable {
     var paws: [PawRow]
     /// What the server is still owed from sessions that ended.
     var owed: [OwedRemoval]
+    var together: Together?
+    var waitingChanges: [TogetherChange]
+    var repliesSeen: Int
     var isSignedIn: Bool
 
     /// Nothing at all, owed removals included.
@@ -446,6 +475,6 @@ struct SocialContents: Equatable, Sendable {
     /// Nothing of a session: no person, friend, visit or queue.
     var hasNoSession: Bool {
         profiles.isEmpty && friendships.isEmpty && places.isEmpty && visits.isEmpty && reactions.isEmpty && outbox.isEmpty && paws.isEmpty
-            && !isSignedIn
+            && together == nil && waitingChanges.isEmpty && repliesSeen == 0 && !isSignedIn
     }
 }

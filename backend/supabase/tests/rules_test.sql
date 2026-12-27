@@ -291,9 +291,10 @@ select t.is(
   (select string_agg(p.proname, ', ' order by p.proname)
    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')),
-  'accept_friend, block_user, blocked_profiles, changes_since, find_profiles, handle_status, '
-    || 'remove_friend, report, request_friend, unblock_user, upsert_place',
-  'a signed-in user can call exactly the eleven app functions'
+  'accept_friend, answer_plan, block_user, blocked_profiles, cancel_plan, changes_since, find_profiles, handle_status, '
+    || 'leave_note, leave_plan, open_note, remove_friend, remove_note, remove_reply, report, request_friend, '
+    || 'save_plan, send_reply, set_favourites, settle_plan, thank_note, together, unblock_user, upsert_place',
+  'a signed-in user can call exactly the twenty-four app functions'
 );
 
 select t.is(
@@ -1690,6 +1691,291 @@ select t.is(t.yash($$select public.request_friend('00000000-0000-4000-8000-00000
 select t.is(t.zoya($$select public.accept_friend('00000000-0000-4000-8000-0000000000a2')$$), '', 'and she accepts');
 select t.ok((select pg_get_constraintdef(c.oid) ~ 'paw.*want' from pg_constraint c where c.conname = 'reactions_kind_check'),
   'a reaction is a paw or a want');
+
+-- ===========================================================================
+-- Part 10: plans, left notes, replies, favourites, suspending
+-- ===========================================================================
+-- Maya is friends with Omar and Pia, who aren't friends with each other. Raj knows nobody.
+insert into t.ids (name, id) values
+  ('maya', '00000000-0000-4000-8000-0000000000b1'), ('omar', '00000000-0000-4000-8000-0000000000b2'),
+  ('pia', '00000000-0000-4000-8000-0000000000b3'), ('raj', '00000000-0000-4000-8000-0000000000b4'),
+  ('plan', '00000000-0000-4000-8000-0000000000c1'), ('plan2', '00000000-0000-4000-8000-0000000000c2'), ('plan3', '00000000-0000-4000-8000-0000000000c3'),
+  ('opt1', '00000000-0000-4000-8000-0000000000d1'), ('opt2', '00000000-0000-4000-8000-0000000000d2'), ('opt3', '00000000-0000-4000-8000-0000000000d3'),
+  ('note', '00000000-0000-4000-8000-0000000000e1'), ('note2', '00000000-0000-4000-8000-0000000000e2'),
+  ('r1', '00000000-0000-4000-8000-0000000000f1'), ('r2', '00000000-0000-4000-8000-0000000000f2'), ('r3', '00000000-0000-4000-8000-0000000000f3'),
+  ('v_maya', '00000000-0000-4000-8000-00000000aa01'), ('v_omar', '00000000-0000-4000-8000-00000000aa02');
+insert into auth.users (id) select id from t.ids where name in ('maya', 'omar', 'pia', 'raj');
+insert into public.profiles (id, handle, display_name, adult_confirmed_at, consent_at)
+select id, name || '_ten', initcap(name), now(), now() from t.ids where name in ('maya', 'omar', 'pia', 'raj');
+insert into public.friendships (user_a, user_b, requested_by, status) values
+  (t.id('maya'), t.id('omar'), t.id('maya'), 'accepted'), (t.id('maya'), t.id('pia'), t.id('pia'), 'accepted');
+insert into t.ids select 'p_ten_apple', t.value('maya', $$select public.upsert_place('apple', 'ITENAPPLE', null, null, null)$$)::uuid;
+insert into t.ids select 'p_ten_own', t.value('maya', $$select public.upsert_place('manual', null, 'Maya''s Mess', 12.95, 77.61)$$)::uuid;
+insert into t.ids select 'p_raj', t.value('raj', $$select public.upsert_place('manual', null, 'Raj''s Corner', 12.91, 77.62)$$)::uuid;
+insert into public.visits (id, user_id, place_id, visited_at, note, photo_path, thumb_path)
+select t.id('v_' || w), t.id(w), t.id('p_seed'), now() - interval '1 day', 'Dosa', t.path(w, 'v_' || w, 'Ten000001.jpg'), t.path(w, 'v_' || w, 'Ten000001-t.jpg')
+from unnest(array['maya', 'omar']) w;
+select t.age('v_maya', interval '1 day');
+select t.age('v_omar', interval '1 day');
+
+create function t.together(who text, part text) returns jsonb language sql as $$
+  select t.value(who, 'select public.together()')::jsonb -> part;
+$$;
+-- [{id, place_id, ...}] for these options, all at the starter place but the last.
+create function t.options(variadic names text[]) returns jsonb language sql stable as $$
+  select jsonb_agg(jsonb_build_object(
+    'id', t.id(x), 'place_id', case x when 'opt3' then t.id('p_ten_apple') when 'opt2' then t.id('p_ten_own') else t.id('p_seed') end,
+    'place_label', 'Where we met', 'lat', 12.9, 'lng', 77.6) order by n)
+  from unnest(names) with ordinality o (x, n);
+$$;
+
+select t.is(
+  (select string_agg(c.relname, ', ' order by c.relname)
+   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relname in ('plans', 'plan_options', 'plan_people', 'plan_votes', 'left_notes', 'replies', 'favourites')
+     and (has_table_privilege('authenticated', c.oid, 'select, insert, update, delete')
+       or has_any_column_privilege('authenticated', c.oid, 'select, insert, update'))),
+  null, 'a signed-in user holds no right on the seven new tables: the functions are the only door');
+select t.is(t.err('anon', 'select public.together()'), '42501', 'nobody reads together() without a session');
+select t.is(t.err('anon', $$select public.open_note(t.id('note'))$$), '42501', 'or opens a note');
+
+-- Plans ---------------------------------------------------------------------
+select t.is(t.err('maya', $$select public.save_plan(t.id('plan'), now() + interval '2 days', t.options('opt1', 'opt2', 'opt3'), array[t.id('omar'), t.id('pia'), t.id('raj')])$$),
+  null, 'maya asks two friends and someone who is none');
+select t.is((select count(*) from public.plan_people where plan_id = t.id('plan')), 3::bigint, 'only the friends are asked, and she is in it');
+select t.is(t.err('maya', $$select public.save_plan(t.id('plan'), now() + interval '2 days', t.options('opt1', 'opt2', 'opt3'), array[t.id('omar'), t.id('pia')])$$),
+  null, 'the same plan again is fine');
+select t.is((select count(*) || '/' || (select n from private.daily_counts where user_id = t.id('maya') and what = 'plans') from public.plans where owner_id = t.id('maya')),
+  '1/1', 'and is one plan, counted once');
+select t.is(jsonb_array_length(t.together('omar', 'plans')) || '/' || jsonb_array_length(t.together('raj', 'plans')), '1/0', 'who is asked sees it, and nobody else');
+select t.is(
+  (select string_agg(p -> 'profile' ->> 'handle', ',' order by p -> 'profile' ->> 'handle') from jsonb_array_elements(t.together('omar', 'plans') -> 0 -> 'people') p),
+  'maya_ten,omar_ten,pia_ten', 'people in a plan see each other, friends or not');
+select t.is(
+  (select string_agg(coalesce(o ->> 'place_label', '-') || coalesce(o ->> 'lat', '-'), ' ' order by n)
+   from jsonb_array_elements(t.together('omar', 'plans') -> 0 -> 'options') with ordinality x (o, n)),
+  '-- -- Where we met12.9', 'a label and a spot are kept only at an Apple place');
+select t.is(t.together('omar', 'plans') -> 0 -> 'options' -> 2 -> 'place' ->> 'provider_place_id', 'ITENAPPLE', 'and each place is told whole');
+
+select t.is(
+  concat_ws('/',
+    t.err('maya', $$select public.save_plan(t.id('plan2'), now() - interval '1 hour', t.options('opt1'), array[t.id('omar')])$$),
+    t.err('maya', $$select public.save_plan(t.id('plan2'), now() + interval '91 days', t.options('opt1'), array[t.id('omar')])$$),
+    t.err('maya', $$select public.save_plan(t.id('plan2'), now() + interval '1 day', '[]', array[t.id('omar')])$$),
+    t.err('maya', $$select public.save_plan(t.id('plan2'), now() + interval '1 day', t.options('opt1', 'opt1'), array[t.id('omar')])$$),
+    t.err('maya', $$select public.save_plan(t.id('plan2'), now() + interval '1 day', t.options('opt1'), array[t.id('omar')])$$),
+    t.err('maya', $$select public.save_plan(t.id('plan2'), now() + interval '1 day', jsonb_build_array(jsonb_build_object('id', gen_random_uuid(), 'place_id', t.id('p_seed'))), array[t.id('maya')])$$)),
+  '22023/22023/22023/22023/22023/22023', 'a past time, one too far off, no place, one twice, another plan''s and nobody to ask are refused');
+select t.is(t.err('maya', $$select public.save_plan(t.id('plan2'), now() + interval '1 day', jsonb_build_array(jsonb_build_object('id', gen_random_uuid(), 'place_id', t.id('p_seed'))), array(select gen_random_uuid() from generate_series(1, 12)))$$),
+  '22023', 'twelve people are too many');
+select t.is(t.err('maya', $$select public.save_plan(t.id('plan2'), now() + interval '1 day', jsonb_build_array(jsonb_build_object('id', gen_random_uuid(), 'place_id', t.id('p_seed'))), array[t.id('raj')])$$),
+  'P0002', 'a plan with no friend in it is none');
+select t.is(t.err('maya', $$select public.save_plan(t.id('plan2'), now() + interval '1 day', jsonb_build_array(jsonb_build_object('id', gen_random_uuid(), 'place_id', t.id('p_raj'))), array[t.id('omar')])$$),
+  'P0002', 'a stranger''s own place can''t be named');
+select t.is(t.err('maya', $$select public.save_plan(t.id('plan2'), now() + interval '1 day', jsonb_build_array(jsonb_build_object('id', gen_random_uuid(), 'place_id', t.id('p_ten_apple'), 'place_label', 'M0r0n house')), array[t.id('omar')])$$),
+  '23514', 'and a label goes through the word list');
+select t.is(t.err('omar', $$select public.save_plan(t.id('plan'), now() + interval '3 days', t.options('opt1'), array[t.id('maya')])$$), '42501', 'nobody changes someone else''s plan');
+
+select t.is(t.err('omar', $$select public.answer_plan(t.id('plan'), 'in', array[t.id('opt1'), t.id('opt3'), gen_random_uuid()])$$), null, 'omar is in, for two of the places');
+select t.is(t.err('raj', $$select public.answer_plan(t.id('plan'), 'in', '{}')$$), 'P0002', 'who wasn''t asked can''t answer');
+select t.is(t.err('maya', $$select public.answer_plan(t.id('plan'), 'out', '{}')$$), '22023', 'the maker is in, or calls it off');
+select t.is(t.err('maya', $$select public.answer_plan(t.id('plan'), 'in', array[t.id('opt1')])$$), null, 'and may vote');
+select t.is(
+  (select jsonb_array_length(p -> 'votes') || (p ->> 'answer') from jsonb_array_elements(t.together('pia', 'plans') -> 0 -> 'people') p where p -> 'profile' ->> 'handle' = 'omar_ten'),
+  '2in', 'pia sees his answer and his votes');
+select t.is(t.err('omar', $$select public.answer_plan(t.id('plan'), 'maybe', '{}')$$), '22023', 'there is no maybe');
+select t.is(t.err('omar', $$select public.answer_plan(t.id('plan'), 'out', array[t.id('opt1')])$$), null, 'omar is out');
+select t.is((select count(*) from public.plan_votes where user_id = t.id('omar')), 0::bigint, 'which takes his votes away');
+select t.is(t.err('omar', $$select public.answer_plan(t.id('plan'), 'in', array[t.id('opt1'), t.id('opt2')])$$), null, 'and he can change his mind');
+
+select t.is(t.err('maya', $$select public.save_plan(t.id('plan'), now() + interval '2 days', t.options('opt1', 'opt3'), array[t.id('omar'), t.id('pia')])$$), null, 'maya drops a place');
+select t.is((select string_agg(answer, ',') || count(*) from public.plan_people p join public.plan_votes v using (plan_id, user_id) where user_id = t.id('omar')), 'in1',
+  'his answer stays, and his vote for the place that is left');
+select t.is(t.err('maya', $$select public.save_plan(t.id('plan'), now() + interval '3 days', t.options('opt1', 'opt3'), array[t.id('omar'), t.id('pia')])$$), null, 'and moves it a day');
+select t.is((select string_agg(coalesce(answer, 'null'), ',' order by user_id) from public.plan_people where plan_id = t.id('plan')), 'in,null,null', 'which asks everyone else again');
+
+select t.is(t.err('pia', $$select public.leave_plan(t.id('plan'))$$), null, 'pia leaves');
+select t.is(jsonb_array_length(t.together('pia', 'plans')) || '/' || jsonb_array_length(t.together('maya', 'plans') -> 0 -> 'people'), '0/2', 'it is gone for her, and she from it');
+select t.is(t.err('maya', $$select public.save_plan(t.id('plan'), now() + interval '3 days', t.options('opt1', 'opt3'), array[t.id('omar'), t.id('pia')])$$), null, 'an old copy of the plan');
+select t.is(jsonb_array_length(t.together('pia', 'plans')), 0, 'doesn''t put her back');
+select t.is(t.err('maya', $$select public.leave_plan(t.id('plan'))$$), '22023', 'the maker can''t leave');
+select t.is(t.err('omar', $$select public.settle_plan(t.id('plan'), t.id('opt1'))$$), 'P0002', 'only the maker settles');
+select t.is(t.err('maya', $$select public.settle_plan(t.id('plan'), t.id('opt2'))$$), '22023', 'and only on a place of the plan');
+select t.is(t.err('maya', $$select public.settle_plan(t.id('plan'), t.id('opt3'))$$) , null, 'maya settles it');
+select t.is(concat_ws('/', coalesce(t.err('maya', $$select public.settle_plan(t.id('plan'), t.id('opt3'))$$), 'fine'), t.err('maya', $$select public.settle_plan(t.id('plan'), t.id('opt1'))$$)),
+  'fine/22023', 'once: again is fine, another place is not');
+select t.is(concat_ws('/', coalesce(t.err('maya', $$select public.save_plan(t.id('plan'), now() + interval '3 days', t.options('opt1', 'opt3'), array[t.id('omar')])$$), 'fine'),
+  t.err('maya', $$select public.save_plan(t.id('plan'), now() + interval '4 days', t.options('opt1', 'opt3'), array[t.id('omar')])$$)),
+  'fine/22023', 'a settled plan sent again is fine, changed it is not');
+select t.is(t.together('omar', 'plans') -> 0 ->> 'settled_option_id', t.id('opt3')::text, 'omar sees where');
+select t.is(t.err('omar', $$select public.cancel_plan(t.id('plan'))$$), null, 'omar calling it off');
+select t.is(t.together('omar', 'plans') -> 0 ->> 'status', 'settled', 'does nothing');
+select t.is(t.err('maya', $$select public.cancel_plan(t.id('plan'))$$), null, 'maya calls it off');
+select t.is((t.together('omar', 'plans') -> 0 ->> 'status') || jsonb_array_length(t.together('omar', 'plans') -> 0 -> 'options'), 'cancelled0', 'he hears of that, and no longer where');
+select t.is(t.err('omar', $$select public.answer_plan(t.id('plan'), 'in', '{}')$$), '22023', 'and can''t answer it any more');
+update public.plans set starts_at = now() - interval '23 hours' where id = t.id('plan');
+select t.is(jsonb_array_length(t.together('omar', 'plans')), 1, 'a plan is there for a day after its time');
+update public.plans set starts_at = now() - interval '25 hours' where id = t.id('plan');
+select t.is(jsonb_array_length(t.together('omar', 'plans')), 0, 'and then it isn''t');
+update private.limits set value = 1 where name = 'plans_per_day';
+select t.is(t.err('maya', $$select public.save_plan(t.id('plan2'), now() + interval '1 day', t.options('opt1'), array[t.id('omar')])$$), '54000', 'a day has its limit of plans');
+update private.limits set value = 20 where name = 'plans_per_day';
+
+-- Left notes -----------------------------------------------------------------
+select t.is(t.err('maya', $$select public.leave_note(t.id('note'), t.id('omar'), t.id('p_ten_apple'), '  Try the podi  ', 'My corner', 12.9, 77.6)$$), null, 'maya leaves omar a note');
+select t.is(t.err('maya', $$select public.leave_note(t.id('note'), t.id('omar'), t.id('p_ten_apple'), 'Other words')$$), null, 'sent again');
+select t.is((select text from public.left_notes where id = t.id('note')), 'Try the podi', 'it is the same note');
+select t.is(
+  concat_ws('/', t.err('maya', $$select public.leave_note(t.id('note2'), t.id('raj'), t.id('p_seed'), 'Hello')$$), t.err('maya', $$select public.leave_note(t.id('note2'), t.id('maya'), t.id('p_seed'), 'Hello')$$),
+    t.err('maya', $$select public.leave_note(t.id('note2'), t.id('omar'), t.id('p_seed'), '   ')$$), t.err('maya', $$select public.leave_note(t.id('note2'), t.id('omar'), t.id('p_seed'), repeat('a', 141))$$),
+    t.err('maya', $$select public.leave_note(t.id('note2'), t.id('omar'), t.id('p_seed'), 'You id-iot')$$), t.err('maya', $$select public.leave_note(t.id('note2'), t.id('omar'), t.id('p_raj'), 'Hello')$$)),
+  'P0002/P0002/22023/22023/23514/P0002', 'not to a stranger or oneself, not empty, too long or rude, and not at a stranger''s own place');
+select t.is(t.together('omar', 'notes') -> 0 ->> 'text', null, 'sealed, omar gets no words');
+select t.is((t.together('omar', 'notes') -> 0 -> 'author' ->> 'handle') || ' ' || (t.together('omar', 'notes') -> 0 -> 'place' ->> 'provider_place_id'), 'maya_ten ITENAPPLE', 'only who and where');
+select t.is(t.together('maya', 'notes') -> 0 ->> 'text', 'Try the podi', 'maya has her own words');
+select t.is(jsonb_array_length(t.together('pia', 'notes')), 0, 'and pia has nothing');
+select t.is(t.err('omar', $$select public.thank_note(t.id('note'))$$), '22023', 'no thanks for a sealed note');
+select t.is(concat_ws('/', t.err('pia', $$select public.open_note(t.id('note'))$$), t.err('maya', $$select public.open_note(t.id('note'))$$)), 'P0002/P0002', 'only the reader opens it');
+select t.is(t.value('omar', $$select public.open_note(t.id('note'))$$), 'Try the podi', 'omar opens it and gets the words');
+select t.is(t.value('omar', $$select public.open_note(t.id('note'))$$), 'Try the podi', 'as often as his phone asks');
+select t.is((t.together('omar', 'notes') -> 0 ->> 'text') || (t.together('omar', 'notes') -> 0 ->> 'opened_at' is not null), 'Try the poditrue', 'his other phone has them too');
+select t.is(jsonb_strip_nulls(t.together('maya', 'notes') -> 0) ? 'opened_at', false, 'maya is not told that it was opened');
+select t.is(t.err('omar', $$select public.thank_note(t.id('note'))$$), null, 'omar says thanks');
+select t.ok(t.together('maya', 'notes') -> 0 ->> 'thanked_at' is not null and t.together('maya', 'notes') -> 0 ->> 'opened_at' is null, 'and only that reaches her');
+select t.is(t.err('pia', $$select public.remove_note(t.id('note'))$$), null, 'pia can''t remove it');
+select t.is((select count(*) from public.left_notes where id = t.id('note')), 1::bigint, 'it is still there');
+select t.is(t.err('omar', $$select public.remove_note(t.id('note'))$$), null, 'the reader can');
+select t.is(jsonb_array_length(t.together('maya', 'notes')), 0, 'and then it is gone for both');
+update private.limits set value = 1 where name = 'notes_per_day';
+select t.is(t.err('maya', $$select public.leave_note(t.id('note2'), t.id('omar'), t.id('p_seed'), 'One more')$$), '54000', 'a day has its limit of notes');
+update private.limits set value = 20 where name = 'notes_per_day';
+
+-- Replies --------------------------------------------------------------------
+select t.is(t.err('omar', $$select public.send_reply(t.id('r1'), t.id('v_maya'), t.id('omar'), ' Without me? ')$$), null, 'omar writes about maya''s visit');
+select t.is(t.err('omar', $$select public.send_reply(t.id('r1'), t.id('v_maya'), t.id('omar'), 'Without me?')$$), null, 'twice is once');
+select t.is(t.err('maya', $$select public.send_reply(t.id('r2'), t.id('v_maya'), t.id('omar'), 'Saturday')$$), null, 'and she writes back');
+select t.is((select string_agg(r ->> 'text', '|') from jsonb_array_elements(t.together('omar', 'replies')) r), 'Without me?|Saturday', 'he reads both');
+select t.is((select count(*) from jsonb_array_elements(t.together('maya', 'replies'))), 2::bigint, 'so does she');
+select t.is(jsonb_array_length(t.together('pia', 'replies')), 0, 'and pia, who sees the same visit, reads neither');
+select t.is(
+  concat_ws('/', t.err('pia', $$select public.send_reply(t.id('r3'), t.id('v_maya'), t.id('omar'), 'Me too')$$), t.err('pia', $$select public.send_reply(t.id('r3'), t.id('v_omar'), t.id('pia'), 'Hello')$$),
+    t.err('maya', $$select public.send_reply(t.id('r3'), t.id('v_maya'), t.id('maya'), 'Me')$$), t.err('maya', $$select public.send_reply(t.id('r3'), t.id('v_maya'), t.id('raj'), 'Hello')$$),
+    t.err('omar', $$select public.send_reply(t.id('r3'), t.id('v_maya'), t.id('omar'), '')$$), t.err('omar', $$select public.send_reply(t.id('r3'), t.id('v_maya'), t.id('omar'), repeat('a', 201))$$),
+    t.err('omar', $$select public.send_reply(t.id('r3'), t.id('v_maya'), t.id('omar'), 'M O R O N')$$)),
+  'P0002/P0002/P0002/P0002/22023/22023/23514', 'nobody joins in, writes to a stranger or oneself, and the text has its rules');
+select t.is(t.err('omar', $$select public.remove_reply(t.id('r2'))$$), null, 'omar can''t remove her line');
+select t.is(t.err('omar', $$select public.remove_reply(t.id('r1'))$$), null, 'only his own');
+select t.is((select string_agg(r ->> 'text', '|') from jsonb_array_elements(t.together('omar', 'replies')) r), 'Saturday', 'and that is what is left');
+update private.limits set value = 1 where name = 'replies_per_day';
+select t.is(t.err('maya', $$select public.send_reply(t.id('r3'), t.id('v_omar'), t.id('maya'), 'One more')$$), '54000', 'a day has its limit of replies');
+update private.limits set value = 200 where name = 'replies_per_day';
+
+-- Reports --------------------------------------------------------------------
+select t.is(concat_ws('/', t.err('pia', $$select public.report('reply', t.id('r2'), 'Rude')$$), t.err('maya', $$select public.report('reply', t.id('r2'), 'Rude')$$)), 'P0002/22023', 'only who can read a line reports it, and not one''s own');
+select t.is(t.err('omar', $$select public.report('reply', t.id('r2'), 'Rude')$$), null, 'omar reports hers');
+select t.is(jsonb_array_length(t.together('omar', 'replies')) || '/' || jsonb_array_length(t.together('maya', 'replies')), '0/1', 'one report hides it from him at once, and tells her nothing');
+select t.is(t.err('maya', $$select public.leave_note(t.id('note2'), t.id('omar'), t.id('p_seed'), 'Read this')$$), null, 'another note');
+select t.is(concat_ws('/', t.err('pia', $$select public.report('note', t.id('note2'), 'Rude')$$), t.err('maya', $$select public.report('note', t.id('note2'), 'Rude')$$), coalesce(t.err('omar', $$select public.report('note', t.id('note2'), 'Rude')$$), 'taken')),
+  'P0002/22023/taken', 'the same for a note');
+select t.is(jsonb_array_length(t.together('omar', 'notes')) || '/' || jsonb_array_length(t.together('maya', 'notes')), '0/1', 'which leaves his screens too');
+select t.is((select string_agg(target_type, ',' order by target_type) from public.reports where target_user = t.id('maya')), 'note,reply', 'the moderator finds whose they are');
+
+-- A deleted visit takes its replies along.
+select t.is(t.err('omar', $$select public.send_reply(t.id('r3'), t.id('v_omar'), t.id('maya'), 'Come next time')$$), null, 'omar writes to maya about his own visit');
+select t.is(t.err('omar', $$update public.visits set deleted_at = now() where id = t.id('v_omar')$$), null, 'and deletes the visit');
+select t.is((select count(*) from public.replies where id = t.id('r3')), 0::bigint, 'the line went with it');
+
+-- Favourites -----------------------------------------------------------------
+select t.is(t.err('maya', $$select public.set_favourites(t.options('opt3', 'opt1', 'opt3', 'opt2'))$$), null, 'maya has favourites');
+select t.is((select string_agg((f ->> 'position') || coalesce(f ->> 'place_label', '-'), ',') from jsonb_array_elements(t.together('omar', 'favourites')) f), '0Where we met,1-,2-', 'in her order, each once, for friends to see');
+select t.is(jsonb_array_length(t.together('raj', 'favourites')) || '/' || jsonb_array_length(t.together('maya', 'favourites')), '0/3', 'not for others, and for herself');
+select t.is(concat_ws('/', t.err('maya', $$select public.set_favourites(t.options('opt1', 'opt1', 'opt1', 'opt1', 'opt1'))$$), t.err('maya', $$select public.set_favourites('{}')$$),
+  t.err('maya', $$select public.set_favourites(jsonb_build_array(jsonb_build_object('place_id', t.id('p_raj'))))$$)), '22023/22023/P0002', 'four at most, a list, and no stranger''s own place');
+select t.is(jsonb_array_length(t.together('maya', 'favourites')), 3, 'a refusal leaves them as they were');
+
+-- What ends with a friendship, and with a block -------------------------------
+create function t.meet() returns void language plpgsql as $$
+begin
+  delete from public.plans; delete from public.left_notes; delete from public.replies; delete from public.reports where target_type in ('note', 'reply');
+  insert into public.friendships (user_a, user_b, requested_by, status) values
+    (t.id('maya'), t.id('omar'), t.id('maya'), 'accepted'), (t.id('maya'), t.id('pia'), t.id('pia'), 'accepted'), (t.id('omar'), t.id('pia'), t.id('pia'), 'accepted')
+  on conflict do nothing;
+  insert into public.plans (id, owner_id, starts_at) values (t.id('plan'), t.id('maya'), now() + interval '1 day'), (t.id('plan2'), t.id('omar'), now() + interval '1 day'), (t.id('plan3'), t.id('pia'), now() + interval '1 day');
+  insert into public.plan_options (id, plan_id, position, place_id) values (t.id('opt1'), t.id('plan'), 0, t.id('p_seed')), (t.id('opt2'), t.id('plan2'), 0, t.id('p_seed')), (t.id('opt3'), t.id('plan3'), 0, t.id('p_seed'));
+  insert into public.plan_people (plan_id, user_id, answer) select p, u, 'in' from unnest(array[t.id('plan'), t.id('plan2'), t.id('plan3')]) p, unnest(array[t.id('maya'), t.id('omar'), t.id('pia')]) u;
+  insert into public.plan_votes (option_id, plan_id, user_id) select o.id, o.plan_id, u from public.plan_options o, unnest(array[t.id('maya'), t.id('omar'), t.id('pia')]) u;
+  insert into public.left_notes (id, author_id, reader_id, place_id, text) values
+    (t.id('note'), t.id('maya'), t.id('omar'), t.id('p_seed'), 'One'), (t.id('note2'), t.id('omar'), t.id('maya'), t.id('p_seed'), 'Two'), (gen_random_uuid(), t.id('pia'), t.id('maya'), t.id('p_seed'), 'Three');
+  insert into public.replies (id, visit_id, guest_id, sender_id, text) values
+    (t.id('r1'), t.id('v_maya'), t.id('omar'), t.id('omar'), 'One'), (t.id('r2'), t.id('v_maya'), t.id('omar'), t.id('maya'), 'Two'), (t.id('r3'), t.id('v_maya'), t.id('pia'), t.id('pia'), 'Three');
+end $$;
+create function t.left_over() returns text language sql as $$
+  select (select string_agg(n.text, ',' order by n.text) from public.left_notes n) || ' ' || (select string_agg(r.text, ',' order by r.text) from public.replies r)
+    || ' ' || (select string_agg(i.name || ':' || x.c || '+' || x.v, ' ' order by i.name)
+      from (select p.plan_id, count(*) c, (select count(*) from public.plan_votes v where v.plan_id = p.plan_id) v from public.plan_people p group by p.plan_id) x join t.ids i on i.id = x.plan_id);
+$$;
+select t.meet();
+select t.is(t.value('maya', $$select public.remove_friend(t.id('omar'))$$), 'true', 'maya and omar are friends no longer');
+select t.is(t.left_over(), 'Three Three plan:2+2 plan2:2+2 plan3:3+3',
+  'their notes and replies are gone both ways, and each from the other''s plan; what is with pia stays');
+select t.is((select count(*) from jsonb_array_elements(t.together('maya', 'plans')) p, jsonb_array_elements(p -> 'people') x where p ->> 'id' = t.id('plan3')::text), 3::bigint,
+  'in pia''s plan they still see each other');
+select t.is(jsonb_array_length(t.together('omar', 'favourites')), 0, 'and her favourites are no longer his to see');
+
+select t.meet();
+select t.is(t.err('omar', $$select public.block_user(t.id('maya'))$$), null, 'omar blocks maya');
+select t.is(t.left_over(), 'Three Three plan:2+2 plan2:2+2 plan3:3+3', 'a block removes as much');
+select t.is(
+  (select string_agg(x -> 'profile' ->> 'handle', ',' order by x -> 'profile' ->> 'handle') from jsonb_array_elements(t.together('maya', 'plans')) p, jsonb_array_elements(p -> 'people') x where p ->> 'id' = t.id('plan3')::text)
+  || '/' || (select string_agg(x -> 'profile' ->> 'handle', ',' order by x -> 'profile' ->> 'handle') from jsonb_array_elements(t.together('omar', 'plans')) p, jsonb_array_elements(p -> 'people') x where p ->> 'id' = t.id('plan3')::text),
+  'maya_ten,pia_ten/omar_ten,pia_ten', 'and in pia''s plan neither is shown to the other');
+select t.is(t.err('maya', $$select public.leave_note(gen_random_uuid(), t.id('omar'), t.id('p_seed'), 'Still here')$$), 'P0002', 'nothing new gets across');
+delete from public.blocks where blocker = t.id('omar');
+
+-- Suspending -------------------------------------------------------------------
+select t.meet();
+select t.is(concat_ws('/', t.err('maya', $$select private.suspend(t.id('omar'), 'No')$$), t.err('service', $$select private.suspend(t.id('omar'), 'No')$$)), '42501/42501', 'only the owner suspends someone');
+insert into public.reactions (visit_id, user_id) values (t.id('v_maya'), t.id('omar'));
+select private.suspend(t.id('omar'), 'Made up');
+select t.is(
+  (select count(*) from jsonb_array_elements(t.value('maya', 'select public.changes_since()')::jsonb -> 'friendships') f where f ->> 'user_id' = t.id('omar')::text)
+  + (select count(*) from jsonb_array_elements(t.value('maya', 'select public.changes_since()')::jsonb -> 'profiles') f where f ->> 'id' = t.id('omar')::text)
+  + t.rows('maya', $$select 1 from public.reactions where user_id = t.id('omar')$$)
+  + t.rows('maya', $$select 1 from public.find_profiles('omar_ten')$$)
+  + (select count(*) from jsonb_array_elements(t.together('maya', 'plans')) p where p ->> 'owner_id' = t.id('omar')::text)
+  + (select count(*) from jsonb_array_elements(t.together('maya', 'plans')) p, jsonb_array_elements(p -> 'people') x where x -> 'profile' ->> 'handle' = 'omar_ten'),
+  0::bigint, 'nobody sees a suspended person: not as a friend, by a paw, in a search or in a plan');
+select t.is((select string_agg(n ->> 'text', ',') from jsonb_array_elements(t.together('maya', 'notes')) n where n -> 'reader' ->> 'handle' = 'omar_ten' or n -> 'author' ->> 'handle' = 'omar_ten'), null, 'nor any note of theirs');
+select t.is(
+  concat_ws('/', t.err('omar', $$update public.profiles set display_name = 'Omar Two' where id = t.id('omar')$$), t.err('omar', $$select public.upsert_place('manual', null, 'New', 12.9, 77.6)$$),
+    t.err('omar', $$insert into public.visits (id, user_id, place_id, visited_at) values (gen_random_uuid(), t.id('omar'), t.id('p_seed'), now() - interval '1 day')$$),
+    t.err('omar', $$select public.request_friend(t.id('raj'))$$), t.err('omar', $$select public.block_user(t.id('raj'))$$), t.err('omar', $$select public.report('profile', t.id('omar'), 'x')$$),
+    t.err('omar', $$select public.set_favourites('[]')$$), t.err('omar', $$select public.cancel_plan(t.id('plan2'))$$), t.err('omar', $$select public.remove_note(t.id('note'))$$),
+    t.err('omar', $$insert into storage.objects (bucket_id, name) values ('moments', t.id('omar')::text || '/avatar-Ten00009.jpg')$$)),
+  '42501/42501/42501/P0002/42501/22023/42501/42501/42501/42501', 'and they can write nothing, not even a picture');
+select t.is(t.rows('omar', $$select 1 from public.profiles$$) || '/' || t.rows('omar', $$select 1 from public.visits where user_id <> t.id('omar')$$) || '/' || t.rows('omar', $$select 1 from public.friendships$$), '1/0/0', 'they read their own and nobody else''s');
+select t.is(t.err('omar', $$delete from public.push_tokens where user_id = t.id('omar')$$), null, 'and can sign out');
+select private.unsuspend(t.id('omar'));
+select t.is((select count(*) from jsonb_array_elements(t.together('maya', 'plans')) p where p ->> 'owner_id' = t.id('omar')::text), 1::bigint, 'taken back, everything is there again');
+select t.ok((select accepted_at > now() from public.friendships where user_a = t.id('maya') and user_b = t.id('omar')), 'and the friendship is new to both phones, which dropped each other''s visits');
+select t.is(t.err('omar', $$select public.set_favourites('[]')$$), null, 'and they can write');
+
+-- Housekeeping and leaving -------------------------------------------------------
+update public.places set created_at = now() - interval '2 days' where id in (t.id('p_ten_apple'), t.id('p_ten_own'));
+update public.plans set starts_at = now() - interval '25 hours' where id = t.id('plan');
+select t.is(t.err('omar', $$select public.report('note', t.id('note'), 'Gone soon')$$), null, 'a report about a note');
+delete from public.left_notes where id = t.id('note');
+select t.is(t.err('service', $$select public.purge_expired()$$), null, 'the daily clean-up runs');
+select t.is((select count(*) from public.plans) || '/' || (select count(*) from public.reports where target_type = 'note') || '/' || (select count(*) from public.places where id in (t.id('p_ten_apple'), t.id('p_ten_own'))),
+  '2/0/2', 'it takes plans a day past and reports about nothing, and keeps the places favourites are at');
+select private.suspend(t.id('maya'), 'And then she leaves');
+delete from auth.users where id = t.id('maya');
+select t.is(
+  (select count(*) from public.plans where owner_id = t.id('maya')) + (select count(*) from public.plan_people where user_id = t.id('maya')) + (select count(*) from public.plan_votes where user_id = t.id('maya'))
+  + (select count(*) from public.left_notes where t.id('maya') in (author_id, reader_id)) + (select count(*) from public.replies) + (select count(*) from public.favourites where user_id = t.id('maya'))
+  + (select count(*) from private.suspended),
+  0::bigint, 'a deleted account takes its plans, answers, votes, notes, replies and favourites with it, suspended or not');
+select t.is((select count(*) from public.plan_people where plan_id = t.id('plan2')), 2::bigint, 'and the plans of others go on without them');
 
 select t.finish();
 rollback;

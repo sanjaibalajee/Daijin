@@ -480,11 +480,14 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-/// Telling the moderator about a visit or a person.
+/// Telling the moderator about a visit, a person, or a line someone wrote to
+/// the user alone.
 public struct SocialReport: Hashable, Codable, Sendable {
     public enum TargetType: String, Codable, Sendable {
         case visit
         case profile
+        case note
+        case reply
     }
 
     /// The server takes reasons from one character up to this many.
@@ -500,6 +503,14 @@ public struct SocialReport: Hashable, Codable, Sendable {
 
     public static func profile(_ id: SocialProfile.ID, reason: String) -> SocialReport {
         SocialReport(targetType: .profile, targetID: id.rawValue, reason: reason)
+    }
+
+    public static func note(_ id: LeftNote.ID, reason: String) -> SocialReport {
+        SocialReport(targetType: .note, targetID: id.rawValue, reason: reason)
+    }
+
+    public static func reply(_ id: VisitReply.ID, reason: String) -> SocialReport {
+        SocialReport(targetType: .reply, targetID: id.rawValue, reason: reason)
     }
 
     private enum CodingKeys: String, CodingKey {
