@@ -43,7 +43,7 @@ extension JournalStore {
         _ moment: Moment, to id: Visit.ID, at placeID: Place.ID?, note: String, with names: [String]? = nil, isRetake: Bool = false,
         calendar: Calendar, now: Date = .now
     ) async throws -> Visit {
-        let defaults = audienceDefaults
+        let defaults = audienceDefaults, offset = currentZone?().secondsFromGMT(for: now)
         return try await change(id, now: now) { visit, db in
             guard visit.canStillBePhotographed(on: now, calendar: calendar) || isRetake && visit.canStillBeRetaken(on: now, calendar: calendar)
             else { throw JournalError.visitNotFound }
@@ -53,6 +53,8 @@ extension JournalStore {
             visit.placeID = placeID
             visit.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
             visit.moment = moment
+            // The iPhone is there now, which a payment alone couldn't say.
+            visit.utcOffset = offset ?? visit.utcOffset
             defaults.settle(&visit, at: place?.category)
             try Self.keep(moment, db)
             // Left out, whoever was named stays named.

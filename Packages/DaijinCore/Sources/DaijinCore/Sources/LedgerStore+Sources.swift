@@ -267,7 +267,7 @@ extension LedgerStore {
             func count(_ sql: String) throws -> Int { try Int.fetchOne(db, sql: sql, arguments: key) ?? 0 }
             let items = "SELECT COUNT(*) FROM sourceItem WHERE source = ? AND sourceScope = ?"
 
-            let isPayment = "outcome IN ('created', 'attached', 'review', 'held', 'draft')"
+            let isPayment = "outcome IN ('created', 'attached', 'review', 'held', 'draft', 'deleted')"
 
             let checks = try count("""
                 SELECT COUNT(DISTINCT o.entryID) FROM observation o
@@ -313,7 +313,7 @@ extension LedgerStore {
             let removed = try PaymentObservation
                 .filter(Column("source") == source.rawValue && Column("sourceScope") == scope)
                 .fetchAll(db)
-            for table in ["observation", "heldObservation", "paymentDraft", "sourceItem", "accountBinding", "cardSnapshot", "cardBillSource"] {
+            for table in ["observation", "heldObservation", "paymentDraft", "sourceItem", "accountBinding", "cardSnapshot", "cardBillSource", "deletedPayment"] {
                 try db.execute(
                     sql: "DELETE FROM \(table) WHERE source = ? AND sourceScope = ?",
                     arguments: [source.rawValue, scope]

@@ -200,13 +200,6 @@ public protocol PullingObservationSource: Sendable {
     func disconnect() async throws
 }
 
-/// Turns one delivered text into a candidate, or `nil` when it is not a payment
-/// (an OTP, an advert, a reminder). Used by SMS, paste and email. (Phases 2, 3, 5)
-public protocol ObservationParsing: Sendable {
-    var version: String { get }
-    func candidate(from text: String, receivedAt: Date, accountID: Account.ID?) throws -> ObservationCandidate?
-}
-
 /// Reads a statement file in memory and reports what it could not read. (Phase 4)
 /// The file and its password are used once and never kept.
 public protocol StatementReading: Sendable {

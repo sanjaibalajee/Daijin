@@ -11,18 +11,52 @@ extension SocialSync {
         case sent
         /// It shows here, and goes up when the server can be reached.
         case waiting
+        /// The server won't take it, or the session is over. It no longer
+        /// shows, but for a reply the server refused: that is kept as not sent.
+        case failed(SocialError)
+    }
+
+    /// Writes a change down, tries to send it at once, and says how that went.
+    ///
+    /// - Parameter shown: Runs once it is written down, before the server is
+    ///   asked, so the screens can read it.
+    public func deliver(_ change: TogetherChange, now: Date = .now, shown: (@Sendable () async -> Void)? = nil) async -> Delivery {
+        do {
+            return try await send(change, now: now, shown: shown)
+        } catch let error as SocialError {
+            return .failed(error)
+        } catch {
+            // Called off on its way, or this phone's own file couldn't be read.
+            let isKept = try? await Task { try await self.store.waitingChanges().contains { $0.change == change && $0.refusedAt == nil } }.value
+            return isKept == true ? .waiting : .failed(.offline)
+        }
+    }
+
+    /// Sends a reply the server refused once more, as it is. To do away with
+    /// it, send `.removeReply`.
+    public func retryReply(_ id: VisitReply.ID, now: Date = .now, shown: (@Sendable () async -> Void)? = nil) async -> Delivery {
+        do {
+            guard let row = try await store.retry(id), let number = row.number else { return .failed(.notFound) }
+            return try await send(row.change, as: number, shown: shown)
+        } catch {
+            return .failed(error as? SocialError ?? .offline)
+        }
     }
 
     /// Writes a change down and tries to send it at once, after any that wait.
     ///
     /// Throws the server's answer when it won't take it: then it no longer
-    /// shows either. Being offline is not an error.
+    /// shows either, but for a refused reply. Being offline is not an error.
     ///
     /// - Parameter shown: Runs once it is written down, before the server is
     ///   asked, so the screens can read it.
     @discardableResult
     public func send(_ change: TogetherChange, now: Date = .now, shown: (@Sendable () async -> Void)? = nil) async throws -> Delivery {
         guard let number = try await store.queue(change, now: now) else { return .sent }
+        return try await send(change, as: number, shown: shown)
+    }
+
+    private func send(_ change: TogetherChange, as number: Int64, shown: (@Sendable () async -> Void)?) async throws -> Delivery {
         awaited.insert(number)
         defer {
             awaited.remove(number)
@@ -94,6 +128,8 @@ extension SocialSync {
         /// Refused, and gone from this phone. Not those whose sender is
         /// waiting to hear it.
         var refused: [(change: TogetherChange, error: SocialError)] = []
+        /// Refused too, and kept as not sent.
+        var refusedReplies: [ReplyDraft] = []
         /// `.offline` or `.signedOut`. The rest still waits.
         var stoppedBy: SocialError?
     }
@@ -112,7 +148,14 @@ extension SocialSync {
 
     private func drain(onlyRemovals: Bool, epoch started: Int) async throws -> LaneRun {
         var run = LaneRun()
-        for row in try await store.waitingChanges() where !onlyRemovals || row.change.isRemoval {
+        // Today's limit is reached for these, and what is about the same thing waits with them.
+        var full: Set<String> = [], held: Set<String> = []
+        for row in try await store.waitingChanges() where row.refusedAt == nil && (!onlyRemovals || row.change.isRemoval) {
+            let isAwaited = row.number.map(awaited.contains) == true
+            if held.contains(row.change.subject) || (!isAwaited && full.contains(row.change.limited)) {
+                held.insert(row.change.subject)
+                continue
+            }
             // Taken back, or said anew, since the list was read.
             guard let number = row.number, try await store.markTouched(change: number, now: row.queuedAt) else { continue }
             do {
@@ -127,6 +170,17 @@ extension SocialSync {
                 if error == .offline || error == .signedOut || epoch != started {
                     run.stoppedBy = epoch == started ? error : .signedOut
                     return run
+                }
+                if error == .tooMany, !awaited.contains(number) {
+                    // Tomorrow has a new day's worth.
+                    full.insert(row.change.limited)
+                    held.insert(row.change.subject)
+                    continue
+                }
+                if case .sendReply(let draft) = row.change, error != .notFound {
+                    try await store.refuse(change: number, now: .now)
+                    if awaited.contains(number) { refusals[number] = error } else { run.refusedReplies.append(draft) }
+                    continue
                 }
                 try await store.drop(change: number)
                 if awaited.contains(number) { refusals[number] = error } else { run.refused.append((row.change, error)) }

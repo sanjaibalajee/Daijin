@@ -115,6 +115,9 @@ public struct MyProfile: Hashable, Sendable {
     /// Whether people who search for the handle find the user. Friends and an
     /// invitation do either way.
     public var isFindable = true
+    /// A read has run to its end since signing in. Before that an empty list
+    /// of friends says nothing.
+    public var hasRead = false
 }
 
 /// Something a friend did that is about the user.
@@ -217,9 +220,10 @@ extension SocialStore {
     static func items(_ visits: [SharedVisit], me: SocialProfile.ID, _ db: Database) throws -> [FeedItem] {
         let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
         let places = Dictionary(uniqueKeysWithValues: try SharedPlace.fetchAll(db).map { ($0.id, $0) })
-        let reactions = Dictionary(
-            grouping: try StoredReaction.order(Column("createdAt"), Column("userID")).fetchAll(db), by: \.visitID
-        )
+        // Only those of the visits asked for, unless that is a list too long for a query.
+        let ids = visits.map(\.id)
+        let theirs = ids.count <= 500 ? StoredReaction.filter(ids.contains(Column("visitID"))) : StoredReaction.all()
+        let reactions = Dictionary(grouping: try theirs.order(Column("createdAt"), Column("userID")).fetchAll(db), by: \.visitID)
         let reported = try reported(db), hiddenPeople = try hiddenIDs(db)
         return visits.compactMap { visit in
             guard !reported.contains(visit.id), !hiddenPeople.contains(visit.userID), let author = profiles[visit.userID], let place = places[visit.placeID] else { return nil }
@@ -388,45 +392,93 @@ extension SocialStore {
                     )
                     """, arguments: [account.userID]) ?? 0,
                 waitingCount: try OutboxRow.filter(Column("pendingSince") != nil && Column("refusedAt") == nil).fetchCount(db)
-                    + PawRow.fetchCount(db) + TogetherRow.fetchCount(db)
-                    + OwedRemoval.filter(Column("userID") == account.userID).fetchCount(db),
+                    + PawRow.fetchCount(db) + TogetherRow.filter(Column("refusedAt") == nil).fetchCount(db)
+                    + OwedRemoval.filter(Column("userID") == account.userID).fetchCount(db)
+                    + OwedChange.filter(Column("userID") == account.userID).fetchCount(db),
                 sharingSince: account.sharingSince,
                 about: account.about,
                 isSuspended: account.isSuspended,
-                isFindable: account.isFindable
+                isFindable: account.isFindable,
+                hasRead: account.pulledAt != nil
             )
         }
     }
 
     /// What the Friends tab shows as its number.
     public func badge() async throws -> SocialBadge {
-        try await writer.read { db in
-            guard let account = try SignedIn.fetchOne(db) else { return SocialBadge() }
-            return SocialBadge(
-                requestCount: try Friendship
-                    .filter(Column("status") == Friendship.Status.pending.rawValue && Column("requestedByMe") == false)
-                    .filter(sql: "userID NOT IN (SELECT personID FROM hiddenPerson WHERE hiddenPerson.userID = (SELECT signedIn.userID FROM signedIn))")
-                    .fetchCount(db),
-                newVisitCount: try SharedVisit
-                    .filter(Column("userID") != account.userID && Column("hidden") == false)
-                    .filter(sql: Self.isNotMuted)
-                    .filter(Column("visibleAt") > (account.feedSeenAt ?? account.signedInAt))
-                    .filter(sql: "id NOT IN (SELECT visitID FROM reportedVisit WHERE userID = (SELECT userID FROM signedIn))")
-                    .fetchCount(db),
-                newActivityCount: try Self.activity(limit: 100, db).count(where: \.isNew)
-            )
-        }
+        try await writer.read { db in try Self.badge(activity: try Self.activity(limit: 100, db), db) }
+    }
+
+    /// The same for a screen that has just read `activity()`, which is most of the work.
+    public func badge(activity: [SocialActivity]) async throws -> SocialBadge {
+        try await writer.read { db in try Self.badge(activity: activity, db) }
+    }
+
+    private static func badge(activity: [SocialActivity], _ db: Database) throws -> SocialBadge {
+        guard let account = try SignedIn.fetchOne(db) else { return SocialBadge() }
+        return SocialBadge(
+            requestCount: try Friendship
+                .filter(Column("status") == Friendship.Status.pending.rawValue && Column("requestedByMe") == false)
+                .filter(sql: "userID NOT IN (SELECT personID FROM hiddenPerson WHERE hiddenPerson.userID = (SELECT signedIn.userID FROM signedIn))")
+                .fetchCount(db),
+            newVisitCount: try SharedVisit
+                .filter(Column("userID") != account.userID && Column("hidden") == false)
+                .filter(sql: isNotMuted)
+                .filter(Column("visibleAt") > (account.feedSeenAt ?? account.signedInAt))
+                .filter(sql: "id NOT IN (SELECT visitID FROM reportedVisit WHERE userID = (SELECT userID FROM signedIn))")
+                .fetchCount(db),
+            newActivityCount: activity.count(where: \.isNew)
+        )
     }
 
     /// Whether one of the journal's visits is with friends, for its switch.
     public func shareStatus(of visitID: Visit.ID) async throws -> ShareStatus {
+        try await writer.read { db in try Self.shareStatuses(db, of: visitID)[visitID] ?? .notShared }
+    }
+
+    /// The same for all of them at once. One that isn't in here is `.notShared`.
+    public func shareStatuses() async throws -> [Visit.ID: ShareStatus] {
+        try await writer.read { db in try Self.shareStatuses(db) }
+    }
+
+    /// - Parameter only: Just this one, or every visit there is anything to say about.
+    private static func shareStatuses(_ db: Database, of only: Visit.ID? = nil) throws -> [Visit.ID: ShareStatus] {
+        let isSuspended = try SignedIn.fetchOne(db)?.isSuspended == true
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT o.visitID AS visitID, o.removal AS isRemoval, o.pendingSince IS NOT NULL AS isPending, o.refusedAt IS NOT NULL AS isRefused, coalesce(v.hidden, 0) AS isHidden
+            FROM outbox o LEFT JOIN sharedVisit v ON v.id = o.remoteID
+            WHERE ? IS NULL OR o.visitID = ?
+            """, arguments: [only, only])
+        var statuses: [Visit.ID: ShareStatus] = [:]
+        for row in rows {
+            let id: Visit.ID = row["visitID"]
+            let isPending: Bool = row["isPending"], isRemoval: Bool = row["isRemoval"], isHidden: Bool = row["isHidden"], isRefused: Bool = row["isRefused"]
+            let status: ShareStatus = if isRemoval {
+                isPending ? .removing : .notShared
+            } else if isSuspended {
+                .suspended
+            } else if isHidden {
+                .hidden
+            } else if isRefused {
+                .refused
+            } else {
+                isPending ? .waiting : .shared
+            }
+            statuses[id] = status
+        }
+        return statuses
+    }
+
+    /// The user's own visits that friends see or soon will, those from another
+    /// phone and those the server refused included.
+    func sharedIDs() async throws -> Set<SharedVisit.ID> {
         try await writer.read { db in
-            guard let row = try OutboxRow.fetchOne(db, key: visitID) else { return .notShared }
-            if row.removal { return row.isPending ? .removing : .notShared }
-            if try SignedIn.fetchOne(db)?.isSuspended == true { return .suspended }
-            if try SharedVisit.fetchOne(db, key: row.remoteID)?.isHidden == true { return .hidden }
-            if row.refusedAt != nil { return .refused }
-            return row.isPending ? .waiting : .shared
+            try SharedVisit.ID.fetchSet(db, sql: """
+                SELECT id FROM sharedVisit
+                WHERE userID = (SELECT userID FROM signedIn) AND id NOT IN (SELECT remoteID FROM outbox WHERE removal = 1)
+                UNION
+                SELECT remoteID FROM outbox WHERE removal = 0
+                """)
         }
     }
 
@@ -477,6 +529,7 @@ extension SocialStore {
                 outbox: try OutboxRow.order(Column("visitID")).fetchAll(db),
                 paws: try PawRow.order(Column("visitID")).fetchAll(db),
                 owed: try OwedRemoval.order(Column("userID"), Column("remoteID")).fetchAll(db),
+                owedChanges: try OwedChange.order(Column("number")).fetchAll(db).map(\.change),
                 together: try Self.answer(db),
                 waitingChanges: try TogetherRow.order(Column("number")).fetchAll(db).map(\.change),
                 repliesSeen: try ReplySeen.fetchCount(db),
@@ -496,13 +549,14 @@ struct SocialContents: Equatable, Sendable {
     var paws: [PawRow]
     /// What the server is still owed from sessions that ended.
     var owed: [OwedRemoval]
+    var owedChanges: [TogetherChange]
     var together: Together?
     var waitingChanges: [TogetherChange]
     var repliesSeen: Int
     var isSignedIn: Bool
 
-    /// Nothing at all, owed removals included.
-    var isEmpty: Bool { hasNoSession && owed.isEmpty }
+    /// Nothing at all, what is owed included.
+    var isEmpty: Bool { hasNoSession && owed.isEmpty && owedChanges.isEmpty }
 
     /// Nothing of a session: no person, friend, visit or queue.
     var hasNoSession: Bool {

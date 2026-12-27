@@ -264,4 +264,41 @@ struct MigrationTests {
         _ = try await store.delete(coffee.id)
         #expect(try await store.visitLinks().isEmpty)
     }
+
+    /// A ledger from before Daijin remembered what was deleted or answered.
+    @Test("Payments stay as they were, and what is deleted or answered from now on is remembered")
+    func upgradesToAnswers() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "old.sqlite")
+        let coffee = MatchingTests.candidate("m1"), later = MatchingTests.candidate("s1", source: .sms, at: Fixture.date(15, 13, 1))
+        do {
+            let old = try DatabaseQueue(path: url.path(percentEncoded: false))
+            try LedgerSchema.migrator.migrate(old, upTo: "v10.visits")
+            try await old.write { db in
+                try LedgerInfo(kind: .personal, createdAt: Fixture.now).insert(db)
+                try LedgerSchema.insertEssentials(db, now: Fixture.now)
+                try Fixture.card.insert(db)
+                try LedgerEntry(
+                    id: .init("e1"), accountID: Fixture.card.id, kind: .purchase, lifecycle: .confirmed, amount: coffee.amount,
+                    merchantName: "Cafe Mocha", merchantKey: "cafe mocha", categoryID: SpendingCategory.cafes, categorySource: .explicit,
+                    paymentMethod: .card, occurredAt: coffee.eventAt, createdAt: Fixture.now
+                ).insert(db)
+                try coffee.observation(for: .init("e1"), reason: "").insert(db)
+                #expect(try !db.tableExists("deletedPayment"))
+            }
+            try old.close()
+        }
+        let store = try LedgerStore(url: url, kind: .personal, now: Fixture.now)
+        #expect(try await store.spending().confirmed == .inr(paise: 425_00))
+        #expect(try await store.payeeRules().isEmpty)
+        #expect(try await store.shopsWithoutVisits().isEmpty)
+
+        _ = try await store.neverVisit(shopOf: .init("e1"), now: Fixture.now)
+        #expect(try await store.unlinkedEatingOutPayments().isEmpty)
+        _ = try await store.delete(.init("e1"), now: Fixture.now)
+        #expect(try await store.ingest(later) == .replay)
+        #expect(try await store.entryCount() == 0)
+    }
 }

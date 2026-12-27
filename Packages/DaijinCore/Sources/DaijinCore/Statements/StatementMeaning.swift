@@ -48,14 +48,16 @@ struct StatementMeaning {
             return .init(.refund, .credits, .card, details, isUncertain: true)
         }
         if words.starts(with: ["cash", "advance"]) || words.starts(with: ["cash", "withdrawal"]) || set.contains("atm") {
-            // Its fee has the same words and one more.
-            if set.isDisjoint(with: ["fee", "charge", "charges"]) { return .init(.ownTransfer, .cash, .card, details) }
+            if set.isDisjoint(with: fees) { return .init(.ownTransfer, .cash, .card, details) }
         }
         if let charge = charge(words) {
             return .init(.fee, charge.isInterest ? .interest : .fees, .card, details, isUncertain: charge.isUncertain)
         }
         return .init(.purchase, .purchases, .card, details)
     }
+
+    /// What a bank charges for cash is worded like the cash, with one of these.
+    private static let fees: Set<String> = ["fee", "fees", "charge", "charges"]
 
     // MARK: - Bank accounts
 
@@ -87,7 +89,8 @@ struct StatementMeaning {
         guard isDebit else {
             return isReversal ? .init(.refund, group, .bankTransfer, details) : .init(.income, group, .bankTransfer, details)
         }
-        if let first = words.first, ["atm", "atw", "nwd", "eaw"].contains(first) || words.starts(with: ["cash", "wdl"]) || words.starts(with: ["cash", "withdrawal"]) {
+        if let first = words.first, set.isDisjoint(with: fees),
+           ["atm", "atw", "nwd", "eaw"].contains(first) || words.starts(with: ["cash", "wdl"]) || words.starts(with: ["cash", "withdrawal"]) {
             return .init(.ownTransfer, group, .card, details)
         }
         if let first = words.first, ["pos", "ecom", "pur", "purchase"].contains(first) {

@@ -53,7 +53,7 @@ extension LedgerStore {
     }
 
     /// One text may leave out the seconds, or print when it was sent.
-    private static let printedTolerance: TimeInterval = 2 * 60
+    static let printedTolerance: TimeInterval = 2 * 60
 
     // MARK: - Cards
 
@@ -76,8 +76,7 @@ extension LedgerStore {
               [.purchase, .refund].contains(candidate.kind) else { return crossing }
         let word = CardWord(candidate), span: TimeInterval = 5 * 60
         let others = try LedgerEntry
-            .filter(Column("accountID") != accountID && Column("amountMinor") == candidate.amount.minorUnits)
-            .filter(Column("currencyCode") == candidate.amount.currencyCode && Column("kind") == candidate.kind.rawValue)
+            .filter(Column("accountID") != accountID && Column("kind") == candidate.kind.rawValue)
             .filter(!["failed", "scheduled"].contains(Column("lifecycle")))
             .filter((candidate.eventAt - span...candidate.eventAt + span).contains(Column("occurredAt")))
             .order(Column("occurredAt"), Column("id"))
@@ -89,7 +88,7 @@ extension LedgerStore {
             let evidence = try evidence(db, for: entry.id), known = CardWord(evidence)
             // Two cards that were both named are two purchases, and so is what
             // this source has reported before.
-            guard known != word, evidence.contains(where: \.isTimely), !evidence.contains(where: {
+            guard known != word, reported(candidate.amount, by: entry, evidence), evidence.contains(where: \.isTimely), !evidence.contains(where: {
                 $0.source == .manual || $0.source == candidate.source && $0.sourceScope == candidate.sourceScope
             }), try !overrides(db, for: entry.id).contains(.account) else { continue }
             let isSameShop = shopLikeness(candidate, entry, evidence, aliases).isSameShop

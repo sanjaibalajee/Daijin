@@ -104,33 +104,3 @@ enum BankSender {
 
     private static let signature = Pattern("dkim=pass[^;]*?header\\.(?:i=@?|d=)(?<domain>[a-z0-9.-]+)")
 }
-
-/// Adapts one email to the parser boundary shared with SMS and paste.
-public struct BankEmailParser: ObservationParsing {
-    public struct Unreadable: Error {}
-
-    public var version: String { BankEmailReader.version }
-    var mail: BankEmail
-    var reader: BankEmailReader
-
-    public init(mail: BankEmail, reader: BankEmailReader = .init()) {
-        self.mail = mail
-        self.reader = reader
-    }
-
-    public func candidate(from text: String, receivedAt: Date, accountID: Account.ID?) throws -> ObservationCandidate? {
-        var mail = mail
-        mail.plainText = text
-        mail.html = nil
-        mail.receivedAt = receivedAt
-        switch reader.read(mail) {
-        case .payment(var candidate):
-            candidate.accountID = accountID
-            return candidate
-        case .ignored(.unreadable):
-            throw Unreadable()
-        case .ignored, .bill:
-            return nil
-        }
-    }
-}

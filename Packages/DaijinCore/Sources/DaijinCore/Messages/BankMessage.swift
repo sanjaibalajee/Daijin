@@ -52,29 +52,3 @@ enum BankName {
 
     private static let promotion = Pattern("^[A-Z]{2}-[A-Z0-9]+-P$")
 }
-
-/// Adapts one SMS to the parser boundary shared with email and paste.
-public struct BankMessageParser: ObservationParsing {
-    public struct Unreadable: Error {}
-
-    public var version: String { BankMessageReader.version }
-    var sender: String?
-    var reader: BankMessageReader
-
-    public init(sender: String? = nil, reader: BankMessageReader = .init()) {
-        self.sender = sender
-        self.reader = reader
-    }
-
-    public func candidate(from text: String, receivedAt: Date, accountID: Account.ID?) throws -> ObservationCandidate? {
-        switch reader.read(BankMessage(text: text, sender: sender, receivedAt: receivedAt)) {
-        case .payment(var candidate):
-            candidate.accountID = accountID
-            return candidate
-        case .ignored(.unreadable):
-            throw Unreadable()
-        case .ignored, .bill:
-            return nil
-        }
-    }
-}

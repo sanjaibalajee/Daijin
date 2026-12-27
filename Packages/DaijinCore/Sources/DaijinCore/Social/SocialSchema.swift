@@ -327,6 +327,23 @@ enum SocialSchema {
                 ) STRICT;
                 """)
         }
+        migrator.registerMigration("owed.social") { db in
+            try db.execute(sql: """
+                -- What the user took back of plans, notes and replies and the
+                -- server hadn't heard when their session ended. Like
+                -- owedRemoval it holds identifiers only and is sent at the next sign-in.
+                CREATE TABLE owedChange (
+                    number INTEGER PRIMARY KEY AUTOINCREMENT,
+                    userID TEXT NOT NULL,
+                    change TEXT NOT NULL,
+                    queuedAt TEXT NOT NULL
+                ) STRICT;
+
+                -- The server won't take this reply. It is kept as not sent,
+                -- until the user sends it again or deletes it.
+                ALTER TABLE togetherOutbox ADD COLUMN refusedAt TEXT;
+                """)
+        }
         return migrator
     }
 
@@ -351,6 +368,7 @@ enum SocialSchema {
         try db.execute(sql: "DELETE FROM mutedFriend")
         try db.execute(sql: "DELETE FROM hiddenPerson")
         try db.execute(sql: "DELETE FROM owedRemoval")
+        try db.execute(sql: "DELETE FROM owedChange")
     }
 }
 
@@ -424,6 +442,13 @@ struct OutboxRow: Codable, Hashable, FetchableRecord, PersistableRecord {
     var refusedAt: Date?
 
     var isPending: Bool { pendingSince != nil }
+    var turn: OutboxTurn { OutboxTurn(visitID: visitID, revision: revision) }
+}
+
+/// One version of one visit, as a run of the outbox tries it.
+struct OutboxTurn: Hashable, Sendable {
+    var visitID: Visit.ID
+    var revision: Int
 }
 
 /// Something the server still has to be told after the session that knew it
@@ -467,12 +492,27 @@ struct TogetherRow: Codable, Hashable, FetchableRecord, MutablePersistableRecord
     var change: TogetherChange
     var queuedAt: Date
     var touchedAt: Date?
+    /// A reply the server won't take. It shows as not sent, and isn't sent.
+    var refusedAt: Date?
 
     mutating func didInsert(_ inserted: InsertionSuccess) { number = inserted.rowID }
 
     // Whole dates, as for the visits' outbox.
     static func databaseJSONEncoder(for column: String) -> JSONEncoder { JSONEncoder() }
     static func databaseJSONDecoder(for column: String) -> JSONDecoder { JSONDecoder() }
+}
+
+/// Something the user took back of a plan, a note or a reply, which the server
+/// still has to be told after the session that knew it ended.
+struct OwedChange: Codable, Hashable, FetchableRecord, MutablePersistableRecord {
+    static let databaseTableName = "owedChange"
+
+    var number: Int64?
+    var userID: SocialProfile.ID
+    var change: TogetherChange
+    var queuedAt: Date
+
+    mutating func didInsert(_ inserted: InsertionSuccess) { number = inserted.rowID }
 }
 
 /// The single row with what the user wants to hear of.

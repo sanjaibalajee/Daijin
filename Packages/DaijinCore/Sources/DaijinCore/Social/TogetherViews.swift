@@ -9,7 +9,7 @@ public struct PlanItem: Identifiable, Hashable, Sendable {
     public struct Option: Identifiable, Hashable, Sendable {
         public var id: SharedPlan.Option.ID
         public var spot: TogetherPlace
-        /// Who would like this one. Blocked people are left out, as everywhere.
+        /// Who would like this one. Blocked and hidden people are left out, as everywhere.
         public var voters: [SocialProfile]
         public var isVotedByMe: Bool
 
@@ -35,7 +35,17 @@ public struct PlanItem: Identifiable, Hashable, Sendable {
     public var isPast: Bool
     /// Something about it is still on its way to the server.
     public var isWaiting: Bool
+    /// People in it whom the user hid: they are in none of the lists here.
+    /// Whoever changes the plan has to ask them again (`PlanDraft.people`), or
+    /// they are out of it.
+    public var hiddenIDs: [SocialProfile.ID] = []
+    /// How many of those are coming.
+    public var hiddenGoingCount = 0
+    /// Somebody the user blocked is in it too, in a plan someone else made.
+    /// That person isn't told, and is in none of the lists here.
+    public var hasBlockedPerson = false
 
+    public var hiddenCount: Int { hiddenIDs.count }
     /// Everyone who said they are coming, the maker included.
     public var going: [SocialProfile] { people.filter { $0.answer == .in }.map(\.profile) }
     /// The place with the most votes, the earlier one when it is a draw. `nil` before anyone voted.
@@ -94,6 +104,9 @@ public struct ReplyThread: Identifiable, Hashable, Sendable {
         /// The other one's, and not looked at yet.
         public var isNew: Bool
         public var isWaiting: Bool
+        /// The server wouldn't take it. Only the user has it, until
+        /// `SocialSync.retryReply` or `.removeReply`.
+        public var isNotSent = false
     }
 
     public var visitID: SharedVisit.ID

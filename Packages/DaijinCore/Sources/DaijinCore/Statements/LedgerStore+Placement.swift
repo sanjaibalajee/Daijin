@@ -104,8 +104,7 @@ extension LedgerStore {
 
         func days(to row: StatementRowRecord) -> Int { BankDate.days(from: entry.occurredAt, to: row.day) }
 
-        /// The user may count only a part of what was paid.
-        func has(_ amount: Money) -> Bool { entry.amount == amount || evidence.contains { $0.amount == amount } }
+        func has(_ amount: Money) -> Bool { LedgerStore.reported(amount, by: entry, evidence) }
 
         func shares(_ candidate: ObservationCandidate) -> Bool {
             candidate.referenceKind != nil && isSameDirection(candidate)
@@ -215,7 +214,8 @@ extension LedgerStore {
         _ candidate: ObservationCandidate, to id: LedgerEntry.ID, reason: String, isSettled: Bool = false, now: Date, _ db: Database
     ) throws -> LedgerEntry.Kind? {
         let isReported = try evidence(db, for: id).contains { $0.amount == candidate.amount }
-        try attach(candidate.observation(for: id, reason: reason), now: now, db)
+        let report = candidate.observation(for: id, reason: reason)
+        try attach(report, now: now, db)
         var replaced: LedgerEntry.Kind?
         if var entry = try LedgerEntry.fetchOne(db, key: id) {
             var edited = try overrides(db, for: id)
@@ -242,7 +242,7 @@ extension LedgerStore {
             entry.updatedAt = now
             try entry.update(db)
         }
-        try reconcileChecks(on: id, now: now, db)
+        try reconcileChecks(on: id, joining: report.id, now: now, db)
         return replaced
     }
 

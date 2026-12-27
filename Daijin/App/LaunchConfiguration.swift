@@ -18,6 +18,8 @@ struct LaunchConfiguration {
     /// The iPhone's camera, or one that hands back pictures the app ships.
     var camera = CameraChoice.whatIsThere
     var defaults: UserDefaults
+    /// Who opens Money when it is locked: Face ID or the passcode, or a test's answer.
+    var asksOwner = MoneyLock.owner
     /// Whether the Home Screen widget and Spotlight hear of this ledger. Never of a test's.
     var feedsWidget = false
     var gmail: GmailModel
@@ -40,6 +42,8 @@ struct LaunchConfiguration {
             if ProcessInfo.processInfo.environment["DAIJIN_OPEN_SAMPLE"] != nil {
                 UserDefaults(suiteName: "uitests.\(name)")?.set("demo", forKey: "activeLedger")
             }
+            let defaults = UserDefaults(suiteName: "uitests.\(name)") ?? .standard
+            applyMoneyArguments(to: defaults, opensOnMoney: start.tab == .money)
             return LaunchConfiguration(
                 ledgerDirectory: base.appending(path: "UITests/\(name)", directoryHint: .isDirectory),
                 journalDirectory: base.appending(path: "UITests/\(name)-journal", directoryHint: .isDirectory),
@@ -48,7 +52,8 @@ struct LaunchConfiguration {
                 location: pretendLocation,
                 // Tests never open a real camera, wherever they run.
                 camera: .scripted,
-                defaults: UserDefaults(suiteName: "uitests.\(name)") ?? .standard,
+                defaults: defaults,
+                asksOwner: MoneyLock.rehearsed ?? MoneyLock.owner,
                 // Tests never reach Google, whatever they tap.
                 gmail: .rehearsal(ProcessInfo.processInfo.environment["DAIJIN_FAKE_GMAIL"] ?? ""),
                 wallet: wallet(in: base.appending(path: "UITests/\(name)-wallet", directoryHint: .isDirectory)),
@@ -107,6 +112,19 @@ struct LaunchConfiguration {
     }
 
     #if DEBUG
+    /// `-moneyPart on`, `hidden` or `undecided`, and `-showsAmounts 1`, for a test's
+    /// ledger. One that opens on Money has turned it on, unless it says otherwise.
+    private static func applyMoneyArguments(to defaults: UserDefaults, opensOnMoney: Bool) {
+        if let part = UserDefaults.standard.string(forKey: "moneyPart").flatMap(MoneyPart.init) {
+            defaults.set(part.rawValue, forKey: Preferences.moneyKey)
+        } else if opensOnMoney, defaults.string(forKey: Preferences.moneyKey) == nil {
+            defaults.set(MoneyPart.on.rawValue, forKey: Preferences.moneyKey)
+        }
+        if UserDefaults.standard.object(forKey: "showsAmounts") != nil {
+            defaults.set(UserDefaults.standard.bool(forKey: "showsAmounts"), forKey: Preferences.amountsKey)
+        }
+    }
+
     /// `DAIJIN_FAKE_LOCATION=12.97,77.59`: where the iPhone pretends to be.
     private static var pretendLocation: Coordinate? {
         let parts = (ProcessInfo.processInfo.environment["DAIJIN_FAKE_LOCATION"] ?? "").split(separator: ",").compactMap { Double($0) }

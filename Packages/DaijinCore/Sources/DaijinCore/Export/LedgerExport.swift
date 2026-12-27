@@ -16,6 +16,7 @@ public struct LedgerExport: Codable, Equatable, Sendable {
     public var links: [EntryLink]
     public var overrides: [EntryOverride]
     public var merchantRules: [MerchantRule]
+    public var payeeRules: [PayeeRule]
     /// Payments still waiting to be told which account they belong to.
     public var heldPayments: [ObservationCandidate]
     /// Payments still waiting for their amount.
@@ -28,6 +29,10 @@ public struct LedgerExport: Codable, Equatable, Sendable {
     public var cardBills: [CardBill]
     /// Which entry paid for which visit. The visits are in the journal's own file.
     public var visitLinks: [VisitLink]
+    public var notVisits: [NotVisit]
+    public var shopsWithoutVisits: [ShopWithoutVisits]
+    /// What is remembered of deleted payments, for 30 days, so they stay deleted.
+    public var deletedPayments: [DeletedPayment]
 
     public func jsonData() throws -> Data {
         let encoder = JSONEncoder()
@@ -88,13 +93,17 @@ extension LedgerStore {
                 links: try EntryLink.order(Column("id")).fetchAll(db),
                 overrides: try EntryOverride.order(Column("entryID"), Column("field")).fetchAll(db),
                 merchantRules: try MerchantRule.order(Column("merchantKey")).fetchAll(db),
+                payeeRules: try PayeeRule.order(Column("payeeKey")).fetchAll(db),
                 heldPayments: try HeldObservation.order(Column("sourceItemID")).fetchAll(db).map(\.candidate),
                 drafts: try PaymentDraft.order(Column("eventAt"), Column("sourceItemID")).fetchAll(db),
                 statements: try StatementImport.order(Column("importedAt"), Column("id")).fetchAll(db),
                 creditLimits: try CreditLimit.order(Column("id")).fetchAll(db),
                 creditLimitCards: Dictionary(uniqueKeysWithValues: try CreditLimitCard.fetchAll(db).map { ($0.accountID, $0.limitID) }),
                 cardBills: try CardBill.order(Column("dueAt"), Column("id")).fetchAll(db),
-                visitLinks: try VisitLink.order(Column("visitID")).fetchAll(db)
+                visitLinks: try VisitLink.order(Column("visitID")).fetchAll(db),
+                notVisits: try NotVisit.order(Column("entryID")).fetchAll(db),
+                shopsWithoutVisits: try ShopWithoutVisits.order(Column("merchantKey")).fetchAll(db),
+                deletedPayments: try DeletedPayment.order(Column("deletedAt"), Column("source"), Column("sourceScope"), Column("sourceItemID")).fetchAll(db)
             )
         }
     }

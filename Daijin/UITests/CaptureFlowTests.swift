@@ -290,7 +290,7 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["keep"].waitForExistence(timeout: 90))
         XCTAssertEqual(app.buttons["look-place"].label, "Third Wave Coffee")
         // The amount is known, small and last, and says the bank has yet to confirm it.
-        XCTAssertEqual(label(of: "look-facts"), "Indiranagar · ₹425 awaiting")
+        XCTAssertEqual(label(of: "look-facts"), "Indiranagar · ₹425 not counted yet")
         capture("look-paid")
         app.buttons["keep"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["stamp-earned"].waitForExistence(timeout: 90))
@@ -311,7 +311,7 @@ final class CaptureFlowTests: XCTestCase {
         // Paid, and like the line above it not counted yet. Someone who can't
         // see the gray word next to the amount has to hear it.
         XCTAssertTrue(row.label.contains("paid ₹425"), row.label)
-        XCTAssertTrue(row.label.contains("awaiting"), row.label)
+        XCTAssertTrue(row.label.contains("not counted yet"), row.label)
         capture("place-paid")
         tap(app.buttons["place-close"])
         XCTAssertTrue(app.buttons["capture"].waitForExistence(timeout: 90))
@@ -342,7 +342,7 @@ final class CaptureFlowTests: XCTestCase {
         capture("choices-paid")
         jannal.tap()
         XCTAssertTrue(app.buttons["look-place"].waitForExistence(timeout: 90))
-        XCTAssertEqual(label(of: "look-facts"), "Mylapore · ₹425 awaiting")
+        XCTAssertEqual(label(of: "look-facts"), "Mylapore · ₹425 not counted yet")
         app.buttons["keep"].tap()
         tap(app.buttons["stamp-done"])
 

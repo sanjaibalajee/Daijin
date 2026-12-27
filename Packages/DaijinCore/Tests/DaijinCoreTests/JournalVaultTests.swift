@@ -72,6 +72,7 @@ struct JournalVaultTests {
     @Test("A demo file cannot be opened as the personal journal, seeded into it, or tied to real payments")
     func wrongKind() async throws {
         try await withVaults { vault, ledgers, directory in
+            #expect(vault.demo.kind == .demo)
             #expect(throws: JournalError.wrongJournalKind) {
                 try JournalStore(url: directory.appending(path: JournalVault.demoFileName), kind: .personal)
             }
@@ -97,12 +98,16 @@ struct JournalVaultTests {
         }
     }
 
-    @Test("The journal's folder holds two files and is never kept out of backups")
+    @Test("The journal's folder is never kept out of backups, and holds the sample's file once somebody looks at it")
     func folder() async throws {
         try await withVaults { vault, _, directory in
             try await fill(vault.personal)
-            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
-            #expect(Set(names).isSuperset(of: ["journal.sqlite", "journal-demo.sqlite"]))
+            func names() throws -> Set<String> {
+                Set(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)))
+            }
+            #expect(try names().contains("journal.sqlite") && !names().contains("journal-demo.sqlite"))
+            #expect(vault.demo === vault.demo)
+            #expect(try names().contains("journal-demo.sqlite"))
             #expect(try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == false)
         }
         let memory = try JournalVault.inMemory(now: Fixture.now)

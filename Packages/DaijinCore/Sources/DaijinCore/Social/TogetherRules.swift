@@ -55,6 +55,18 @@ extension TogetherChange {
         }
     }
 
+    /// What a day's limit on the server counts together.
+    var limited: String {
+        switch self {
+        case .savePlan: "plan"
+        case .answerPlan: "answer"
+        case .leaveNote: "note"
+        case .sendReply: "reply"
+        case .setFavourites: "favourites"
+        case .settlePlan, .cancelPlan, .leavePlan, .openNote, .thankNote, .removeNote, .removeReply: subject
+        }
+    }
+
     /// Takes something away from others. Sent also while signing out.
     var isRemoval: Bool {
         switch self {

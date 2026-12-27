@@ -57,6 +57,31 @@ extension LedgerStore {
         if decision.source == .explicit {
             try EntryOverride(entryID: id, field: .category, createdAt: now).insert(db)
         }
+        if [.purchase, .refund].contains(entry.kind) { try askAboutReported(entry, now: now, db) }
+    }
+
+    /// What the user types may be here already, reported by a source. The nearest
+    /// one that could be it is asked about, as when the report comes second.
+    private static func askAboutReported(_ typed: LedgerEntry, now: Date, _ db: Database) throws {
+        let day: TimeInterval = 86_400
+        let reported = try LedgerEntry
+            .filter(Column("accountID") == typed.accountID && Column("id") != typed.id)
+            .filter(!["failed", "scheduled"].contains(Column("lifecycle")))
+            .filter((typed.occurredAt - 3 * day...typed.occurredAt + 5 * day).contains(Column("occurredAt")))
+            .order(Column("occurredAt"), Column("id"))
+            .fetchAll(db)
+            .filter { entry in
+                let evidence = try evidence(db, for: entry.id)
+                guard !entry.kind.isMovement, evidence.contains(where: { $0.source != .manual }),
+                      Self.reported(typed.amount, by: entry, evidence) else { return false }
+                // A statement gives the day a payment was posted.
+                return isPostedOnly(evidence)
+                    ? (-2...4).contains(BankDate.days(from: typed.occurredAt, to: entry.occurredAt))
+                    : abs(entry.occurredAt.timeIntervalSince(typed.occurredAt)) <= day
+            }
+        if let nearest = nearest(to: typed.occurredAt, of: reported) {
+            try ask(whether: nearest.id, is: typed.id, now: now, db)
+        }
     }
 
     private static func insertMovement(
@@ -124,12 +149,22 @@ extension LedgerStore {
     /// Linked transfers keep their accounts and kind; both sides move together.
     public func update(_ id: LedgerEntry.ID, with draft: EntryDraft, now: Date = .now) async throws -> LedgerChange {
         try Self.validate(amount: draft.amount)
-        let undo = try await mutate(scope: { db in UndoScope(entryIDs: try Self.withCounterparts(db, id)) }) { db in
+        let undo = try await mutate(scope: { db in
+            let ids = try Self.withCounterparts(db, id)
+            return UndoScope(entryIDs: try Self.reversalPartners(of: Array(ids), db)
+                .union(Self.reversalPartners(ofAmount: draft.amount, on: draft.accountID, db)).union(ids))
+        }) { db in
             guard let existing = try LedgerEntry.fetchOne(db, key: id) else { throw LedgerError.entryNotFound }
             if existing.kind.isMovement {
                 try Self.updateMovement(existing, with: draft, now: now, db)
             } else {
+                let before = try Self.returnKeys(of: existing, db)
                 try Self.updateEntry(existing, with: draft, now: now, db)
+                // Money that came back follows the payment to its new amount or
+                // account.
+                if existing.amountMinor < 0, let edited = try LedgerEntry.fetchOne(db, key: id) {
+                    try Self.settleReversals(before.union(Self.returnKeys(of: edited, db)), now: now, db)
+                }
             }
         }
         return LedgerChange(entryID: id, undo: undo)
@@ -217,9 +252,12 @@ extension LedgerStore {
             guard try LedgerEntry.exists(db, key: id) else { throw LedgerError.entryNotFound }
             for legID in try Self.withCounterparts(db, id) {
                 guard let leg = try LedgerEntry.fetchOne(db, key: legID) else { continue }
+                let evidence = try Self.evidence(db, for: legID), keys = try Self.returnKeys(of: leg, db)
+                try Self.rememberDeletion(of: leg, evidence, now: now, db)
                 try leg.delete(db)
+                try Self.reopenPayments(returnedBy: evidence, on: leg.accountID, now: now, db)
                 // Nothing is left to take money back off.
-                try Self.settleReversals(of: leg.amount, on: leg.accountID, now: now, db)
+                try Self.settleReversals(keys, now: now, db)
             }
         }
         return LedgerChange(entryID: id, undo: undo)

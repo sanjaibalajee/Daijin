@@ -4,9 +4,8 @@
 // The webhook's body is only a pointer: the report is read again from the
 // database, so a forged body cannot put words into the email.
 //
-// One email per reporter per day. Somebody who reports twenty things in an
-// hour gets the owner one email, which says how many more are waiting in the
-// table; the rest are held, unmarked, and never mailed by themselves.
+// Five emails per reporter per day. What comes after that is held, unmarked,
+// and named in the one mail a day that lists every open report never mailed.
 
 export interface ReportRow {
   id: string
@@ -15,6 +14,8 @@ export interface ReportRow {
   target_type: 'visit' | 'profile' | 'note' | 'reply'
   target_id: string
   reason: string
+  /** What was reported, as it was then. Null for one made before that was kept. */
+  evidence: string | null
   created_at: string
   notified_at: string | null
 }
@@ -31,9 +32,19 @@ export interface ReportBackend {
   markNotified(id: string): Promise<void>
 }
 
+/** An open report nobody was mailed about. */
+export type WaitingReport = Pick<ReportRow, 'id' | 'target_type' | 'created_at'>
+
+export interface WaitingBackend {
+  /** How many there are, and the oldest `limit` of them. */
+  waiting(limit: number): Promise<{ count: number; reports: WaitingReport[] }>
+}
+
 export type NotifyOutcome = 'sent' | 'held' | 'already_sent' | 'not_a_report' | 'not_found'
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const MAILS_PER_DAY = 5
+const LISTED = 50
 
 // Where the owner looks, and what they can do there.
 const NEXT: Record<ReportRow['target_type'], string[]> = {
@@ -84,7 +95,7 @@ export async function notifyReport(
   let waiting = 0
   if (report.reporter !== null) {
     const since = new Date(now().getTime() - DAY_MS).toISOString()
-    if (await backend.mailedSince(report.reporter, since) > 0) return 'held'
+    if (await backend.mailedSince(report.reporter, since) >= MAILS_PER_DAY) return 'held'
     waiting = await backend.waitingFrom(report.reporter, report.id)
   }
 
@@ -100,15 +111,42 @@ export async function notifyReport(
     `Reporters: ${reporters}`,
     `Hidden:    ${hidden ? 'yes, automatically (three reporters)' : 'no'}`,
     `When:      ${report.created_at}`,
-    ...(waiting > 0 ? [`Waiting:   ${waiting} more from the same person, not mailed`] : []),
+    ...(waiting > 0 ? [`Waiting:   ${waiting} more from the same person, not mailed yet`] : []),
     '',
     'Reason given:',
     report.reason,
     '',
+    ...(report.evidence ? ['What was reported, as it was then:', report.evidence, ''] : []),
     ...NEXT[report.target_type],
   ].join('\n')
 
   await send(`Daijin report: ${report.target_type}${hidden ? ' (hidden)' : ''}`, text)
   await backend.markNotified(report.id)
+  return 'sent'
+}
+
+/** What the daily call sends: `{ "type": "DAILY" }`. */
+export function isDaily(payload: unknown): boolean {
+  return (payload as { type?: unknown } | null)?.type === 'DAILY'
+}
+
+/** Names what was held or never got through, each day until it is closed. */
+export async function remindOfReports(
+  backend: WaitingBackend,
+  send: (subject: string, text: string) => Promise<void>,
+): Promise<'sent' | 'nothing_waiting'> {
+  const { count, reports } = await backend.waiting(LISTED)
+  if (count === 0) return 'nothing_waiting'
+
+  const text = [
+    `${count} open ${count === 1 ? 'report has' : 'reports have'} not been mailed.`,
+    '',
+    ...reports.map((report) => `${report.created_at}  ${report.target_type}  ${report.id}`),
+    ...(count > reports.length ? [`and ${count - reports.length} more`] : []),
+    '',
+    'Look at them in the Supabase dashboard (table "reports"). One leaves this list',
+    'when its status is "reviewed" or "dismissed".',
+  ].join('\n')
+  await send(`Daijin reports waiting: ${count}`, text)
   return 'sent'
 }

@@ -20,7 +20,7 @@ import {
 import { sendMail } from '../../functions/_shared/mail.ts'
 import { BadRequest, storeAppleToken } from '../../functions/apple-token/handler.ts'
 import { deleteAccount } from '../../functions/delete-account/handler.ts'
-import { notifyReport } from '../../functions/report-notify/handler.ts'
+import { isDaily, notifyReport, remindOfReports } from '../../functions/report-notify/handler.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -309,6 +309,7 @@ function fakeReports(overrides = {}, { mailedToday = 0, waiting = 0 } = {}) {
           target_type: 'visit',
           target_id: visitId,
           reason: 'Not a real place',
+          evidence: 'Fake Cafe\nCome here',
           created_at: '2026-12-25T10:00:00+00:00',
           notified_at: null,
           ...overrides,
@@ -340,6 +341,7 @@ test('report-notify mails the report as the database has it, then marks it', asy
   assert.equal(mails.length, 1)
   assert.match(mails[0].subject, /visit \(hidden\)/)
   assert.match(mails[0].text, /Not a real place/)
+  assert.ok(mails[0].text.includes('What was reported, as it was then:\nFake Cafe\nCome here'))
   assert.match(mails[0].text, /Reporters: 3/)
   assert.ok(mails[0].text.includes(visitId))
   assert.ok(!mails[0].text.includes('FORGED TEXT'))
@@ -358,14 +360,26 @@ test('report-notify says where to find a private line, and never calls it hidden
   }
 })
 
-test('report-notify mails once a day for each reporter and holds the rest', async () => {
+test('report-notify says nothing of evidence for a report that has none', async () => {
+  const { backend } = fakeReports({ evidence: null })
+  const mails = []
+  await notifyReport(insertEvent, backend, async (subject, text) => void mails.push(text))
+  assert.ok(!mails[0].includes('as it was then') && !mails[0].includes('\nnull'))
+})
+
+test('report-notify mails five times a day for each reporter and holds the rest', async () => {
   const noon = () => new Date('2026-12-25T12:00:00Z')
   const never = async () => assert.fail('must not mail')
 
-  const second = fakeReports({}, { mailedToday: 1 })
-  assert.equal(await notifyReport(insertEvent, second.backend, never, noon), 'held')
-  assert.deepEqual(second.marked, [])
-  assert.deepEqual(second.asked, [{ reporter: 'reporter-1', since: '2026-12-24T12:00:00.000Z' }])
+  // A silly name in the morning doesn't hold back a threat in the evening.
+  const fifth = fakeReports({}, { mailedToday: 4 })
+  assert.equal(await notifyReport(insertEvent, fifth.backend, async () => {}, noon), 'sent')
+  assert.deepEqual(fifth.marked, [reportId])
+
+  const sixth = fakeReports({}, { mailedToday: 5 })
+  assert.equal(await notifyReport(insertEvent, sixth.backend, never, noon), 'held')
+  assert.deepEqual(sixth.marked, [])
+  assert.deepEqual(sixth.asked, [{ reporter: 'reporter-1', since: '2026-12-24T12:00:00.000Z' }])
 
   const first = fakeReports({}, { waiting: 4 })
   const mails = []
@@ -377,6 +391,27 @@ test('report-notify mails once a day for each reporter and holds the rest', asyn
   const orphan = fakeReports({ reporter: null }, { mailedToday: 9 })
   assert.equal(await notifyReport(insertEvent, orphan.backend, async () => {}, noon), 'sent')
   assert.deepEqual(orphan.asked, [])
+})
+
+test('once a day report-notify lists what was never mailed, and nothing when there is nothing', async () => {
+  assert.deepEqual([{ type: 'DAILY' }, insertEvent, null, {}].map(isDaily), [true, false, false, false])
+
+  const mails = []
+  const send = async (subject, text) => void mails.push({ subject, text })
+  assert.equal(await remindOfReports({ waiting: async () => ({ count: 0, reports: [] }) }, send), 'nothing_waiting')
+  assert.equal(mails.length, 0)
+
+  const report = { id: reportId, target_type: 'note', created_at: '2026-12-25T10:00:00+00:00' }
+  const backend = {
+    async waiting(limit) {
+      assert.equal(limit, 50)
+      return { count: 52, reports: Array(50).fill(report) }
+    },
+  }
+  assert.equal(await remindOfReports(backend, send), 'sent')
+  assert.equal(mails[0].subject, 'Daijin reports waiting: 52')
+  assert.ok(mails[0].text.includes(`note  ${reportId}`))
+  assert.match(mails[0].text, /and 2 more/)
 })
 
 test('report-notify does not mail twice', async () => {

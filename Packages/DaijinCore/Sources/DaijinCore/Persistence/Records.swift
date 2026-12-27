@@ -31,6 +31,22 @@ extension MerchantRule: FetchableRecord, PersistableRecord {
     public static let databaseTableName = "merchantRule"
 }
 
+extension PayeeRule: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "payeeRule"
+}
+
+extension DeletedPayment: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "deletedPayment"
+}
+
+extension NotVisit: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "notVisit"
+}
+
+extension ShopWithoutVisits: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "shopWithoutVisits"
+}
+
 /// The single row that says which ledger a file is.
 struct LedgerInfo: Codable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "ledgerInfo"

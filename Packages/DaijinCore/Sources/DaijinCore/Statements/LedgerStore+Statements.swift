@@ -97,6 +97,7 @@ extension LedgerStore {
             try StatementImport.deleteOne(db, key: id)
             try Self.withdraw(removed, now: now, db)
             for (entryID, kind) in kinds { try Self.giveBack(kind, to: entryID, now: now, db) }
+            for (entryID, _) in kinds { try Self.settleReversals(like: entryID, now: now, db) }
             try Self.linkMovements(now: now, db)
         }
     }
@@ -153,6 +154,7 @@ extension LedgerStore {
         try entry.update(db)
         try EntryLink.filter(Column("kind") == EntryLink.Kind.transferCounterpart.rawValue)
             .filter(Column("fromEntryID") == id || Column("toEntryID") == id).deleteAll(db)
+        try applyPayeeRule(to: id, now: now, db)
     }
 
     // MARK: - Questions

@@ -32,6 +32,7 @@ struct PeopleSafetyTests {
         try await asha.sync.push(now: t)
         try await asha.sync.send(.leaveNote(NoteDraft(readerID: me.me, spot: TogetherPlace(Spots.tiffin), text: "Try the podi")), now: t)
         try await asha.sync.send(.setFavourites([TogetherPlace(Spots.kiosk)]), now: t)
+        await server.passTwoHours()
         try await me.sync.pull(now: t)
         #expect(try await Set(me.feedNotes()) == ["Idli", "Vada"])
         #expect(try await me.store.notes().sealed.count == 1)

@@ -1,11 +1,14 @@
 import Foundation
 import GRDB
+import Synchronization
 
 /// One ledger backed by one SQLite file. The personal ledger and the demo are
 /// separate `LedgerStore`s over separate files, so no query can mix them.
 public final class LedgerStore: Sendable {
     public let kind: LedgerKind
     let writer: any DatabaseWriter
+    /// See `pastLines(_:in:)`.
+    let pastSpending = Mutex<PastSpending?>(nil)
 
     /// Opens or creates the ledger at `url`. Refuses a file of another kind.
     public convenience init(url: URL, kind: LedgerKind, now: Date = .now) throws {

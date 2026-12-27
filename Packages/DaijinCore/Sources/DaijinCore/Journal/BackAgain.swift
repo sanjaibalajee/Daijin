@@ -15,8 +15,9 @@ public enum BackAgain {
     public static func words(at placeID: Place.ID, on date: Date, leavingOut visitID: Visit.ID? = nil, among visits: [Visit], calendar: Calendar) -> String? {
         let there = visits.filter { !$0.isDeleted && $0.placeID == placeID && $0.id != visitID }
         // A visit written down for later than this one means the user has been back already.
-        guard there.count >= leastVisits, let last = there.map(\.startedAt).max(), last < date,
-              let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: last), to: calendar.startOfDay(for: date)).day, days >= leastDays
+        guard there.count >= leastVisits, let newest = there.max(by: { $0.startedAt < $1.startedAt }), newest.startedAt < date else { return nil }
+        let last = newest.localStart(in: calendar)
+        guard let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: last), to: calendar.startOfDay(for: date)).day, days >= leastDays
         else { return nil }
         return "Back after \(length(from: last, to: date, days: days, calendar))"
     }

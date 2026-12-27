@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 /// Keeps the journal and the ledger in step.
 ///
@@ -53,6 +54,8 @@ public enum JournalKeeper {
     /// A join older than this is left as it is. Statements come monthly, and
     /// what they add shouldn't take an amount off a photo from last season.
     static let settledAfter: TimeInterval = 45 * 86_400
+    /// A bank writes down India's time, wherever the iPhone is.
+    private static let bankClock = 19_800
 
     /// Everything, in the order that lets each step see the one before. One
     /// call reaches the end: a second one right after changes nothing.
@@ -62,22 +65,69 @@ public enum JournalKeeper {
     ) async throws -> Changes {
         try check(journal, ledger)
         var changes = Changes()
+        try await keepVisitsOfLostLedger(journal: journal, ledger: ledger, now: now)
         changes.linked = try await linkCaptures(journal: journal, ledger: ledger, now: now)
-        try await clearDeadLinks(journal: journal, ledger: ledger)
-        changes.moved = try await moveDeclined(journal: journal, ledger: ledger, now: now)
+        // From here on what was read is handed from step to step.
+        var reading = Reading(journal: journal, ledger: ledger, now: now)
+        try await clearDeadLinks(&reading)
+        changes.moved = try await moveDeclined(&reading)
         // Evidence is settled before anything is worked out from it: a photo
         // that loses its payment here is one the joins below may still pair.
-        let settled = try await foldDoubles(journal: journal, ledger: ledger, evidenceOnly: true, now: now)
-        let joins = try await joinPayments(journal: journal, ledger: ledger, catalogue: catalogue, now: now)
+        let settled = try await foldDoubles(&reading, evidenceOnly: true)
+        let joins = try await joinPayments(&reading, catalogue: catalogue)
         // A payment that was a row by itself and has just been joined to its photo.
-        let folds = try await foldDoubles(journal: journal, ledger: ledger, now: now)
-        let adoptions = try await adoptPayments(journal: journal, ledger: ledger, catalogue: catalogue, now: now)
+        let folds = try await foldDoubles(&reading)
+        let adoptions = try await adoptPayments(&reading, catalogue: catalogue)
         changes.joined = joins.joined
         changes.folded = settled.folded + folds.folded
         changes.adopted = adoptions.adopted
         changes.removed = adoptions.removed
         changes.unlinked = settled.unlinked + joins.unlinked + folds.unlinked + adoptions.unlinked
         return changes
+    }
+
+    /// Where both stores stood at some moment. While it stays the same there is
+    /// nothing for a run to do.
+    public struct Standing: Hashable, Sendable {
+        fileprivate var journal: StoreMark
+        fileprivate var ledger: StoreMark
+        /// More of it may place more payments.
+        fileprivate var starterCount: Int
+        /// Some ties are waited for, and some settle, with the days.
+        fileprivate var day: Int
+    }
+
+    /// `run`, unless nothing was written to either store since `last`, on the
+    /// same day. Keep the standing returned for the next call, in memory only.
+    public static func run(
+        after last: Standing?, journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue = .empty, now: Date = .now
+    ) async throws -> (changes: Changes, standing: Standing) {
+        let standing = Standing(
+            journal: try await StoreMark(of: journal, journal.writer), ledger: try await StoreMark(of: ledger, ledger.writer),
+            starterCount: catalogue.places.count, day: Int((now.timeIntervalSinceReferenceDate / 86_400).rounded(.down))
+        )
+        if standing == last { return (Changes(), standing) }
+        // As it was before the run, since others may write during it. So a run that
+        // changed something is followed by one more, which finds nothing to do.
+        return (try await run(journal: journal, ledger: ledger, catalogue: catalogue, now: now), standing)
+    }
+
+    // MARK: - Another ledger
+
+    /// After an iPhone is restored without its payments, the ledger is a new
+    /// one and the visits made from the old one's payments have nothing behind
+    /// them. They were visits all the same, so they become the user's: touched,
+    /// which keeps `adoptPayments` from taking them away.
+    private static func keepVisitsOfLostLedger(journal: JournalStore, ledger: LedgerStore, now: Date) async throws {
+        guard let begun = try await ledger.begunAt() else { return }
+        let known = try await journal.ledgerBegunAt()
+        if let known, abs(known.timeIntervalSince(begun)) < 1 { return }
+        // Before this was kept, a ledger younger than the visit gives it away.
+        let made = try await journal.visits().filter { $0.isAdopted && $0.isUntouched && (known != nil || $0.createdAt < begun) }
+        let there = try await ledger.entries(among: made.compactMap(\.adoptedEntryID))
+        try await journal.setLedger(
+            begunAt: begun, keeping: made.filter { visit in visit.adoptedEntryID.map(there.contains) != true }.map(\.id), now: now
+        )
     }
 
     // MARK: - The user's own word
@@ -172,20 +222,19 @@ public enum JournalKeeper {
     /// the payment is not made into a visit again, and what pays for the visit
     /// again when the delete is undone. Such a visit is on no screen and adds
     /// to no total.
-    static func clearDeadLinks(journal: JournalStore, ledger: LedgerStore) async throws {
-        let known = Set(try await journal.allVisits().map(\.id))
-        for link in try await ledger.visitLinks() where !known.contains(link.visitID) {
-            try await ledger.unlinkVisit(link.visitID)
-        }
+    private static func clearDeadLinks(_ reading: inout Reading) async throws {
+        let dead = try await reading.ties().deadLinks
+        for visitID in dead { try await reading.ledger.unlinkVisit(visitID) }
+        if !dead.isEmpty { reading.forget() }
     }
 
     /// A photo taken after a card was declined belongs to the payment that
     /// went through: the one retry at the same shop within minutes. Without
     /// this the photo shows nothing paid and the retry becomes a second visit.
-    static func moveDeclined(journal: JournalStore, ledger: LedgerStore, now: Date) async throws -> [Visit.ID] {
-        let declined = try await ledger.declinedLinkedEntries()
+    private static func moveDeclined(_ reading: inout Reading) async throws -> [Visit.ID] {
+        let ledger = reading.ledger, declined = try await ledger.declinedLinkedEntries()
         guard !declined.isEmpty else { return [] }
-        let ties = try await Ties(journal: journal, ledger: ledger, now: now)
+        let ties = try await reading.ties()
         var moved: [Visit.ID] = []
         for entryID in declined.sorted(by: { $0.rawValue < $1.rawValue }) {
             // Ties the keeper worked out are worked out again further down.
@@ -198,6 +247,7 @@ public enum JournalKeeper {
                 moved.append(visit.id)
             }
         }
+        if !moved.isEmpty { reading.forget() }
         return moved
     }
 
@@ -224,7 +274,15 @@ public enum JournalKeeper {
         journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue = .empty, now: Date = .now
     ) async throws -> (joined: [Visit.ID], unlinked: [Visit.ID]) {
         try check(journal, ledger)
-        let ties = try await Ties(journal: journal, ledger: ledger, now: now)
+        var reading = Reading(journal: journal, ledger: ledger, now: now)
+        return try await joinPayments(&reading, catalogue: catalogue)
+    }
+
+    private static func joinPayments(
+        _ reading: inout Reading, catalogue: SeedCatalogue
+    ) async throws -> (joined: [Visit.ID], unlinked: [Visit.ID]) {
+        let journal = reading.journal, ledger = reading.ledger, now = reading.now
+        let ties = try await reading.ties()
         // The tap behind these is still on its way to the ledger.
         let waiting = Set(try await journal.windowsAwaitingLink().filter { $0.openedAt > now - tapPatience }.compactMap(\.visitID))
         let open = ties.live
@@ -239,7 +297,7 @@ public enum JournalKeeper {
         let places = try await journal.places()
         // Payments no visit holds by evidence. One the keeper tied before is
         // among them: its tie is decided again here.
-        var free = try await ledger.eatingOutPayments().filter { ties.isFree($0.entryID) }
+        var free = try await reading.payments().filter { ties.isFree($0.entryID) }
         let paid = try await ledger.outgoingPayments(from: first.startedAt - sameDay, to: last.startedAt + max(joinWindow, sameDay))
         var photos = open
         var wanted: [Visit.ID: LedgerEntry.ID] = [:]
@@ -275,9 +333,13 @@ public enum JournalKeeper {
         for visit in open {
             let current = ties.link(of: visit.id)?.entryID
             guard current != wanted[visit.id] else {
-                if current == nil, visit.pairing == .keeper { try await journal.setPairing(nil, for: visit.id) }
+                if current == nil, visit.pairing == .keeper {
+                    try await journal.setPairing(nil, for: visit.id)
+                    reading.forget()
+                }
                 continue
             }
+            reading.forget()
             if current != nil { try await ledger.unlinkVisit(visit.id) }
             if let entryID = wanted[visit.id] {
                 try await journal.setPairing(.keeper, for: visit.id)
@@ -327,17 +389,18 @@ public enum JournalKeeper {
     ///
     /// - Parameter evidenceOnly: Leaves out photos the keeper joined itself,
     ///   whose ties are about to be decided again.
-    static func foldDoubles(
-        journal: JournalStore, ledger: LedgerStore, evidenceOnly: Bool = false, now: Date = .now
+    private static func foldDoubles(
+        _ reading: inout Reading, evidenceOnly: Bool = false
     ) async throws -> (folded: [Visit.ID], unlinked: [Visit.ID]) {
-        try check(journal, ledger)
-        let ties = try await Ties(journal: journal, ledger: ledger, now: now)
+        let journal = reading.journal, ledger = reading.ledger, now = reading.now
+        let ties = try await reading.ties()
         var folded: [Visit.ID] = [], unlinked: [Visit.ID] = []
         for entryID in ties.entries {
             let visits = ties.holders(of: entryID).filter { !$0.isDeleted && !(evidenceOnly && ties.isSoft($0)) }.sorted {
                 (ties.rank($0), $0.createdAt, $0.id.rawValue) < (ties.rank($1), $1.createdAt, $1.id.rawValue)
             }
             guard visits.count > 1 else { continue }
+            reading.forget()
             for visit in visits.dropFirst() {
                 if visit.isBare {
                     try await fold(visit, into: visits[0].id, journal: journal, ledger: ledger, now: now)
@@ -368,7 +431,7 @@ public enum JournalKeeper {
             }
             // And "Only me", or "Close friends", is not undone by a photo.
             if bare.isAudienceChosen, bare.audience == .onlyMe && kept.audience != .onlyMe || bare.audience == .closeFriends && kept.audience == .friends {
-                try await journal.setAudience(bare.audience, for: keptID, now: now)
+                try await journal.setAudience(bare.audience, chosenAt: bare.audienceChosenAt, for: keptID, now: now)
             }
         }
         try await journal.removeBareVisit(bare.id)
@@ -396,8 +459,15 @@ public enum JournalKeeper {
         journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue = .empty, now: Date = .now
     ) async throws -> (adopted: [Visit.ID], removed: [Visit.ID], unlinked: [Visit.ID]) {
         try check(journal, ledger)
-        let payments = try await ledger.eatingOutPayments()
-        let ties = try await Ties(journal: journal, ledger: ledger, now: now)
+        var reading = Reading(journal: journal, ledger: ledger, now: now)
+        return try await adoptPayments(&reading, catalogue: catalogue)
+    }
+
+    private static func adoptPayments(
+        _ reading: inout Reading, catalogue: SeedCatalogue
+    ) async throws -> (adopted: [Visit.ID], removed: [Visit.ID], unlinked: [Visit.ID]) {
+        let journal = reading.journal, ledger = reading.ledger, now = reading.now
+        let payments = try await reading.payments(), ties = try await reading.ties()
         let made = ties.live.filter { $0.isAdopted && $0.pairing != .settled }.sorted { $0.id.rawValue < $1.id.rawValue }
         guard !payments.isEmpty || !made.isEmpty else { return ([], [], []) }
 
@@ -476,7 +546,9 @@ public enum JournalKeeper {
             if let own = ties.visits[visitID], !removed.contains(visitID), !own.isDeleted { continue }
             if let seed = starters[payment.entryID] { try await journal.upsertPlace(seed.place(now: now)) }
             guard try await journal.place(placeID) != nil else { continue }
-            try await journal.addVisit(id: visitID, at: placeID, startedAt: payment.occurredAt, origin: .payment, now: now)
+            try await journal.addVisit(
+                id: visitID, at: placeID, startedAt: payment.occurredAt, origin: .payment, utcOffset: bankClock, now: now
+            )
             try await ledger.linkVisit(visitID, to: payment.entryID, now: now)
             adopted.append(visitID)
         }
@@ -491,13 +563,49 @@ public enum JournalKeeper {
 
 // MARK: - What stands behind what
 
-/// The visits and the ledger's links to them, read once for a step.
+/// What a run has read so far. A step that writes forgets it, and the next one
+/// that asks reads it again.
+private struct Reading {
+    let journal: JournalStore, ledger: LedgerStore, now: Date
+    private var knownTies: Ties?
+    private var knownPayments: [EatingOutPayment]?
+
+    init(journal: JournalStore, ledger: LedgerStore, now: Date) {
+        self.journal = journal
+        self.ledger = ledger
+        self.now = now
+    }
+
+    mutating func ties() async throws -> Ties {
+        if let knownTies { return knownTies }
+        let ties = try await Ties(journal: journal, ledger: ledger, now: now)
+        knownTies = ties
+        return ties
+    }
+
+    /// Every eating-out payment that counts.
+    mutating func payments() async throws -> [EatingOutPayment] {
+        if let knownPayments { return knownPayments }
+        let payments = try await ledger.eatingOutPayments()
+        knownPayments = payments
+        return payments
+    }
+
+    mutating func forget() {
+        knownTies = nil
+        knownPayments = nil
+    }
+}
+
+/// The visits and the ledger's links to them.
 private struct Ties {
     /// Every visit the journal has, deleted ones too.
     let visits: [Visit.ID: Visit]
     private let links: [Visit.ID: VisitLink]
     private let byEntry: [LedgerEntry.ID: [Visit]]
     private let now: Date
+    /// Links to visits the journal no longer has.
+    let deadLinks: [Visit.ID]
 
     init(journal: JournalStore, ledger: LedgerStore, now: Date) async throws {
         let visits = Dictionary(uniqueKeysWithValues: try await journal.allVisits().map { ($0.id, $0) })
@@ -507,6 +615,7 @@ private struct Ties {
         self.byEntry = Dictionary(grouping: links.filter { visits[$0.visitID] != nil }, by: \.entryID)
             .mapValues { $0.compactMap { visits[$0.visitID] }.sorted { $0.id.rawValue < $1.id.rawValue } }
         self.now = now
+        deadLinks = links.map(\.visitID).filter { visits[$0] == nil }
     }
 
     /// Visits that weren't deleted, in a fixed order.
@@ -539,6 +648,52 @@ private struct Ties {
         if visit.pairing == .settled { return 0 }
         if visit.isBare { return 3 }
         return links[visit.id]?.sourceItemID != nil ? 1 : 2
+    }
+}
+
+// MARK: - Whether anything moved
+
+/// How far one store has come. Each has a single connection, which counts the
+/// rows it changed; SQLite says when another one wrote.
+private struct StoreMark: Hashable, Sendable {
+    var store: ObjectIdentifier
+    var changes: Int
+    var version: Int
+
+    init(of store: some AnyObject & Sendable, _ writer: any DatabaseWriter) async throws {
+        self.store = ObjectIdentifier(store)
+        changes = try await writer.read { db in db.totalChangesCount }
+        version = try await writer.read { db in try Int.fetchOne(db, sql: "PRAGMA data_version") ?? 0 }
+    }
+}
+
+extension LedgerStore {
+    /// Tells this ledger from another one in its place.
+    fileprivate func begunAt() async throws -> Date? {
+        try await writer.read { db in try LedgerInfo.fetchOne(db)?.createdAt }
+    }
+
+    /// Those of these entries that are here.
+    fileprivate func entries(among ids: [LedgerEntry.ID]) async throws -> Set<LedgerEntry.ID> {
+        try await writer.read { db in Set(try LedgerEntry.filter(ids.contains(Column("id"))).fetchAll(db).map(\.id)) }
+    }
+}
+
+extension JournalStore {
+    fileprivate func ledgerBegunAt() async throws -> Date? {
+        try await writer.read { db in try JournalInfo.fetchOne(db)?.ledgerBegunAt }
+    }
+
+    /// Notes the ledger the journal goes with now, and in the same step makes
+    /// these visits the user's own.
+    fileprivate func setLedger(begunAt date: Date, keeping ids: [Visit.ID], now: Date) async throws {
+        try await writer.write { db in
+            for var visit in try Self.liveVisits(db, where: ids.contains(Column("id"))) {
+                visit.updatedAt = max(now, visit.createdAt + 1)
+                try visit.update(db)
+            }
+            try db.execute(sql: "UPDATE journalInfo SET ledgerBegunAt = ?", arguments: [date])
+        }
     }
 }
 

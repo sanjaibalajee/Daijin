@@ -173,10 +173,9 @@ public struct Neighbourhood: Identifiable, Hashable, Sendable {
 
 extension JournalStore {
     /// The areas of a city and how much of each the user has seen.
-    public func neighbourhoods(of city: City, catalogue: SeedCatalogue) async throws -> [Neighbourhood] {
-        let places = try await places(), visits = try await visits()
-        let saved = Set(try await savedPlaces().map(\.id))
-        return Neighbourhood.areas(of: city, places: places, visits: visits, saved: saved, catalogue: catalogue)
+    public func neighbourhoods(of city: City, catalogue: SeedCatalogue, records: JournalRecords? = nil) async throws -> [Neighbourhood] {
+        let records = try await known(records), saved = Set(try await savedPlaces().map(\.id))
+        return Neighbourhood.areas(of: city, places: records.places, visits: records.visits, saved: saved, catalogue: catalogue)
     }
 
     /// For the page after a photo is kept: the area this visit was the first

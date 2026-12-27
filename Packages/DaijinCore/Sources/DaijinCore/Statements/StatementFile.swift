@@ -7,6 +7,8 @@ import Foundation
 /// Each printed line is either understood, known to be unimportant, or reported
 /// as unread. Nothing that looks like money is dropped quietly.
 public struct StatementFile: StatementReading {
+    static let largestText = 3_000_000
+
     public init() {}
 
     public func read(_ file: Data, password: String? = nil, now: Date = .now) throws -> StatementReadout {
@@ -16,6 +18,9 @@ public struct StatementFile: StatementReading {
         if !isPDF, file.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) || file.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
             throw StatementError.spreadsheet
         }
+        // Read as text, a file takes many times its size in memory. Years of rows
+        // are well under this.
+        guard isPDF || file.count <= Self.largestText else { throw StatementError.tooLarge }
         let pages: [[StatementLine]]
         if isPDF {
             pages = try StatementText.pdfPages(file, password: password)

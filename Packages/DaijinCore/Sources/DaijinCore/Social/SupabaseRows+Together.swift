@@ -364,17 +364,20 @@ extension SupabaseRows {
         var notes: [NoteRow]
         var replies: [ReplyRow]
         var favourites: [FavouriteRow]
+        /// A server from before it was told has none.
+        var plansWithBlocked: [String]?
         var serverTime: Timestamp
 
         var together: Together {
             Together(
                 plans: plans.compactMap(\.plan), notes: notes.map(\.note), replies: replies.map(\.reply), favourites: favourites.map(\.favourite),
-                serverTime: serverTime.date
+                plansWithBlocked: Set((plansWithBlocked ?? []).map { SharedPlan.ID($0) }), serverTime: serverTime.date
             )
         }
 
         private enum CodingKeys: String, CodingKey {
             case plans, notes, replies, favourites
+            case plansWithBlocked = "plans_with_blocked"
             case serverTime = "server_time"
         }
     }

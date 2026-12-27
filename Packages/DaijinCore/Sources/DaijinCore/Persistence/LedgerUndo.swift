@@ -18,6 +18,9 @@ public struct LedgerUndo: Sendable {
 struct UndoScope: Sendable {
     var entryIDs: Set<LedgerEntry.ID>
     var ruleKeys: Set<String> = []
+    var payeeKeys: Set<String> = []
+    /// Shops said to be no visits.
+    var shopKeys: Set<String> = []
     /// The statement row an answer was about.
     var question: StatementQuestion?
     /// The change is about limits and bills.
@@ -31,6 +34,9 @@ struct LedgerCapture: Equatable, Sendable {
     var links: [EntryLink]
     var overrides: [EntryOverride]
     var rules: [MerchantRule]
+    var payeeRules: [PayeeRule]
+    var notVisits: [NotVisit]
+    var shopsWithoutVisits: [ShopWithoutVisits]
     /// Rows waiting for an answer about these entries.
     var statementRows: [StatementRowRecord]
     /// The evidence its source still remembers. Removing a source forgets it.
@@ -53,6 +59,11 @@ struct LedgerCapture: Equatable, Sendable {
             .filter(scope.ruleKeys.sorted().contains(Column("merchantKey")))
             .order(Column("merchantKey"))
             .fetchAll(db)
+        payeeRules = try PayeeRule
+            .filter(scope.payeeKeys.sorted().contains(Column("payeeKey"))).order(Column("payeeKey")).fetchAll(db)
+        notVisits = try NotVisit.filter(ids.contains(Column("entryID"))).order(Column("entryID")).fetchAll(db)
+        shopsWithoutVisits = try ShopWithoutVisits
+            .filter(scope.shopKeys.sorted().contains(Column("merchantKey"))).order(Column("merchantKey")).fetchAll(db)
         statementRows = try StatementRowRecord
             .filter(ids.contains(Column("suggestedEntryID"))
                 || Column("importID") == scope.question?.importID && Column("ordinal") == scope.question?.ordinal)
@@ -78,12 +89,17 @@ struct LedgerCapture: Equatable, Sendable {
         try EntryOverride.filter(ids.contains(Column("entryID"))).deleteAll(db)
         try LedgerEntry.filter(ids.contains(Column("id"))).deleteAll(db)
         try MerchantRule.filter(Array(scope.ruleKeys).contains(Column("merchantKey"))).deleteAll(db)
+        try PayeeRule.filter(Array(scope.payeeKeys).contains(Column("payeeKey"))).deleteAll(db)
+        try ShopWithoutVisits.filter(Array(scope.shopKeys).contains(Column("merchantKey"))).deleteAll(db)
 
         for entry in entries { try entry.insert(db) }
         for observation in observations { try observation.insert(db) }
         for link in links { try link.insert(db) }
         for override in overrides { try override.insert(db) }
         for rule in rules { try rule.insert(db) }
+        for rule in payeeRules { try rule.insert(db) }
+        for payment in notVisits { try payment.insert(db) }
+        for shop in shopsWithoutVisits { try shop.insert(db) }
         for row in statementRows { try row.update(db) }
         try cards?.restore(db)
     }
@@ -109,6 +125,7 @@ extension LedgerStore {
             do {
                 try undo.before.restore(db, scope: undo.scope)
                 try VisitLink.restore(before: undo.visitsBefore, after: undo.visitsAfter, current: visits, db)
+                try Self.forgetDeletion(of: undo.before.entries.map(\.id), db)
             } catch let error as DatabaseError where error.resultCode == .SQLITE_CONSTRAINT {
                 // An account or linked entry this change relied on is gone.
                 throw LedgerError.changedSinceUndo

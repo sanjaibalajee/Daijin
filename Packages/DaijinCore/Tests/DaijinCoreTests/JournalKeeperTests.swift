@@ -328,6 +328,49 @@ struct JournalKeeperTests {
         #expect(try await ledger.visitSpending(for: [shot, bare(lunch)]) == SpendingTotal(confirmed: .inr(paise: 640_00), awaiting: .inr(paise: 180_00)))
     }
 
+    // MARK: - Another ledger, and nothing new
+
+    /// As after an iPhone was restored without its payments.
+    @Test("Visits made from payments stay when the ledger they came from is gone", arguments: [true, false])
+    func lostLedger(isLedgerKnown: Bool) async throws {
+        let journal = try await JournalStore.fixture(), ledger = try await LedgerStore.fixture()
+        let lunch = try await typed(ledger, "Mango Tree Tiffin Room", at: Fixture.date(14, 13))
+        try await remember(lunch, in: ledger, at: Spots.tiffin, journal)
+        #expect(try await JournalKeeper.run(journal: journal, ledger: ledger, now: Fixture.now) == Changes(adopted: [bare(lunch)]))
+        if !isLedgerKnown {
+            // A journal from before it took note of its ledger.
+            try await journal.writer.write { db in try db.execute(sql: "UPDATE journalInfo SET ledgerBegunAt = NULL") }
+        }
+
+        let later = Fixture.now + 86_400
+        let fresh = try LedgerStore.inMemory(kind: .personal, now: later)
+        #expect(try await JournalKeeper.run(journal: journal, ledger: fresh, now: later).isEmpty)
+        #expect(try await live(journal) == [bare(lunch)])
+        #expect(try await JournalKeeper.run(journal: journal, ledger: fresh, now: later + 60).isEmpty)
+        #expect(try await live(journal) == [bare(lunch)])
+    }
+
+    @Test("Nothing is gone through again until one of the two stores was written to")
+    func standing() async throws {
+        let journal = try await JournalStore.fixture(), ledger = try await LedgerStore.fixture()
+        let lunch = try await typed(ledger, "Mango Tree Tiffin Room", at: Fixture.date(14, 13))
+        try await remember(lunch, in: ledger, at: Spots.tiffin, journal)
+        let first = try await JournalKeeper.run(after: nil, journal: journal, ledger: ledger, now: Fixture.now)
+        #expect(first.changes == Changes(adopted: [bare(lunch)]))
+        let second = try await JournalKeeper.run(after: first.standing, journal: journal, ledger: ledger, now: Fixture.now)
+        #expect(second.changes.isEmpty && second.standing != first.standing, "The run before wrote")
+        let third = try await JournalKeeper.run(after: second.standing, journal: journal, ledger: ledger, now: Fixture.now)
+        #expect(third.changes.isEmpty && third.standing == second.standing)
+
+        let dinner = try await typed(ledger, "Mango Tree Tiffin Room", paise: 420_00, at: Fixture.date(15, 20))
+        let fourth = try await JournalKeeper.run(after: third.standing, journal: journal, ledger: ledger, now: Fixture.now)
+        #expect(fourth.changes == Changes(adopted: [bare(dinner)]))
+        // Some ties wait for days to pass.
+        let settled = try await JournalKeeper.run(after: fourth.standing, journal: journal, ledger: ledger, now: Fixture.now).standing
+        let tomorrow = try await JournalKeeper.run(after: settled, journal: journal, ledger: ledger, now: Fixture.now + 86_400).standing
+        #expect(tomorrow != settled)
+    }
+
     @Test("A journal is kept in step only with the ledger of its own kind")
     func kinds() async throws {
         let demo = try await JournalStore.fixture(kind: .demo), personal = try await LedgerStore.fixture()

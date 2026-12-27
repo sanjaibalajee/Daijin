@@ -78,7 +78,8 @@ extension JournalStore {
     ///
     /// Nothing is doubled: a visit is known by its identifier, a starter place
     /// and an Apple place also by theirs, and a person by their name. What is
-    /// here already stays as it is.
+    /// here already stays as it is. A restore never shows a visit to more
+    /// people than could see it before.
     ///
     /// - Parameters:
     ///   - replacing: Removes everything that was here first.
@@ -87,6 +88,10 @@ extension JournalStore {
         _ rows: BackupRows, replacing: Bool, hasPayment: (Visit.ID) throws -> Bool, now: Date, _ db: Database
     ) throws -> Restored {
         var restored = Restored()
+        // Every visit as it is here, before anything goes.
+        let here = Dictionary(
+            try Visit.fetchAll(db).map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first }
+        )
         if replacing {
             restored.obsoleteFiles = Set(try String.fetchAll(db, sql: """
                 SELECT fileName FROM visit WHERE fileName IS NOT NULL UNION SELECT thumbName FROM visit WHERE thumbName IS NOT NULL
@@ -114,26 +119,19 @@ extension JournalStore {
             }
         }
 
-        // Visits. Here, whether each was deleted.
-        let here = Dictionary(
-            try Row.fetchAll(db, sql: "SELECT id, deletedAt IS NOT NULL AS isGone FROM visit").map { ($0["id"] as String, $0["isGone"] as Bool) },
-            uniquingKeysWith: { first, _ in first }
-        )
         var added: Set<String> = []
         for old in rows["visit"] {
             guard let id = old.text("id") else { throw BackupError.damaged }
             var visit = old.pointing("placeID", by: places)
             let isGone = visit.text("deletedAt") != nil
-            if let wasDeleted = here[id] {
-                guard wasDeleted, !isGone else { continue }
-                // Deleted here since. It comes back to the user, and not to
-                // friends, who lost it when it was deleted.
+            if !replacing, let known = here[id] {
+                guard known.isDeleted, !isGone else { continue }
                 try db.execute(sql: "DELETE FROM visit WHERE id = ?", arguments: [id])
-                visit["audience"] = Visit.Audience.onlyMe.rawValue.databaseValue
-                visit["forCloseFriends"] = false.databaseValue
-                visit["audienceChosen"] = true.databaseValue
-                visit["updatedAt"] = now.databaseValue
-            } else if !isGone, id.hasPrefix(Visit.adopted(from: .init("")).rawValue), try !hasPayment(.init(id)) {
+            }
+            if !isGone, let known = here[id], known.isDeleted || !known.isUntouched {
+                keepPrivate(&visit, as: known, now: now)
+            }
+            if !isGone, id.hasPrefix(Visit.adopted(from: .init("")).rawValue), try !hasPayment(.init(id)) {
                 // Made from a payment that isn't here. Touched, it is the
                 // user's, or `JournalKeeper` would take it away again; should
                 // the payment come later, the keeper ties the two.
@@ -166,6 +164,24 @@ extension JournalStore {
             of: rows, besides: ["place", "visit", "companion", "visitCompanion", "savedPlace", "shopPlace", "captureWindow", "discardedFile"], db
         ) { $0.pointing("placeID", by: places) }
         return restored
+    }
+
+    /// Lets a visit out of a backup be seen by no more people than see it here.
+    /// One that was deleted here since, or lost its photo, comes back to the
+    /// user alone: friends lost it then.
+    private static func keepPrivate(_ visit: inout BackupRows.Values, as known: Visit, now: Date) {
+        let named = visit.text("audience").flatMap(Visit.Audience.init(rawValue:)) ?? .onlyMe
+        let old: Visit.Audience = visit.number("forCloseFriends") == 1 ? .closeFriends : named
+        let isLost = known.isDeleted || known.moment == nil && visit.text("fileName") != nil
+        let next: Visit.Audience = isLost ? .onlyMe : known.audience
+        // As private, and by the user's own word: that stays theirs.
+        guard isLost || next.reach < old.reach || next == old && known.isAudienceChosen else { return }
+        visit["audience"] = (next == .friends ? Visit.Audience.friends : Visit.Audience.onlyMe).rawValue.databaseValue
+        visit["forCloseFriends"] = (next == .closeFriends).databaseValue
+        visit["audienceChosen"] = true.databaseValue
+        let chosenAt = isLost ? nil : known.audienceChosenAt
+        visit["audienceChosenAt"] = chosenAt?.databaseValue ?? DatabaseValue.null
+        if isLost || next != old { visit["updatedAt"] = now.databaseValue }
     }
 }
 

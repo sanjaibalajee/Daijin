@@ -62,7 +62,7 @@ extension JournalStore {
                 exportedAt: now,
                 places: try Place.order(Column("name"), Column("id")).fetchAll(db),
                 visits: try Visit.filter(Column("deletedAt") == nil).order(Column("startedAt"), Column("id")).fetchAll(db),
-                wantToGo: try SavedPlace.order(Column("savedAt"), Column("placeID")).fetchAll(db)
+                wantToGo: try Self.wishes(db)
                     .map { .init(placeID: $0.placeID, savedAt: $0.savedAt) },
                 shopAnswers: try ShopPlace.order(Column("merchantKey"), Column("placeID")).fetchAll(db)
                     .map { .init(merchantKey: $0.merchantKey, placeID: $0.placeID, answeredAt: $0.answeredAt) },

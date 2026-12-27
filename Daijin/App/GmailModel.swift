@@ -40,7 +40,12 @@ final class GmailModel {
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Telling Google in the background that a connection is over.
     @ObservationIgnored private var goodbye: Task<Void, Never>?
+    /// When it last checked by itself, so that a failure isn't repeated at once.
+    @ObservationIgnored private var triedAt: Date?
     @ObservationIgnored weak var app: AppModel?
+
+    /// Mail read less long ago than this is new enough.
+    private static let freshness: TimeInterval = 15 * 60
 
     init(authorizer: (any GmailAuthorizing)?, makeClient: @escaping (String) -> (any GmailFetching)?) {
         self.authorizer = authorizer
@@ -59,18 +64,18 @@ final class GmailModel {
     // MARK: - Reading
 
     func load() async {
+        do { try await read() } catch { app?.report(error) }
+    }
+
+    private func read() async throws {
         guard let store else { return }
-        do {
-            summary = try await store.sourceSummary(.email)
-            var known: [AccountHint: Account.ID] = [:]
-            let hints = (summary?.bindings.map(\.hint) ?? []) + (preview?.accounts ?? [])
-            if let scope = summary?.connection.sourceScope {
-                for hint in hints { known[hint] = try await store.account(for: hint, in: scope, of: .email) }
-            }
-            accounts = known
-        } catch {
-            app?.report(error)
+        summary = try await store.sourceSummary(.email)
+        var known: [AccountHint: Account.ID] = [:]
+        let hints = (summary?.bindings.map(\.hint) ?? []) + (preview?.accounts ?? [])
+        if let scope = summary?.connection.sourceScope {
+            for hint in hints { known[hint] = try await store.account(for: hint, in: scope, of: .email) }
         }
+        accounts = known
     }
 
     // MARK: - Connecting
@@ -83,7 +88,7 @@ final class GmailModel {
             await goodbye?.value
             let existing = summary.map { GmailAccount(id: $0.connection.sourceScope, email: $0.connection.label) }
             do {
-                let account = try await authorizer.connect(expecting: existing)
+                let account = try await SystemQuestion.during { try await authorizer.connect(expecting: existing) }
                 do {
                     try await store.connectSource(.email, scope: account.id, label: account.email)
                 } catch {
@@ -180,6 +185,23 @@ final class GmailModel {
         start(.checking(0)) { [self] in try await check() }
     }
 
+    /// Checks by itself, after launch and whenever the app comes forward, if the
+    /// last check is a while ago. Nobody asked, so nothing pops up when it
+    /// fails: the status in Settings says why, and the next time tries again.
+    func refreshIfStale(now: Date = .now) {
+        guard isAvailable, activity == nil, triedAt.map({ now.timeIntervalSince($0) > 60 }) ?? true else { return }
+        triedAt = now
+        Task {
+            // Read even when nothing is due: Money asks whether Gmail is connected.
+            do { try await read() } catch { return }
+            guard let connection = summary?.connection, connection.hasImported, preview == nil, app?.isErasing == false else { return }
+            // Only the user can mend these.
+            if let problem = connection.problem, [.accessExpired, .accessMissing, .apiDisabled].contains(problem) { return }
+            if let last = connection.lastSuccessAt, last <= now, now.timeIntervalSince(last) < Self.freshness { return }
+            start(.checking(0), isQuiet: true) { [self] in try await check() }
+        }
+    }
+
     /// For pull to refresh, which shows its own progress until this returns.
     func refreshAndWait() async {
         refresh()
@@ -249,7 +271,7 @@ final class GmailModel {
     // MARK: - Work
 
     /// Runs one thing at a time. A second tap while busy does nothing.
-    private func start(_ activity: Activity, _ work: @escaping () async throws -> Void) {
+    private func start(_ activity: Activity, isQuiet: Bool = false, _ work: @escaping () async throws -> Void) {
         guard self.activity == nil else { return }
         self.activity = activity
         task = Task {
@@ -260,7 +282,7 @@ final class GmailModel {
             } catch is CancellationError {
             } catch LedgerError.sourceSessionEnded {
             } catch {
-                app?.report(error)
+                if !isQuiet { app?.report(error) }
             }
             // Stopped: whoever stopped it has already tidied up.
             guard !Task.isCancelled else { return }

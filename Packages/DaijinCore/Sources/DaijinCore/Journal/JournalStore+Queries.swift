@@ -16,7 +16,7 @@ extension JournalStore {
         try await writer.read { db in
             let places = try Place.fetchAll(db).filter { city == nil || $0.city == city }
             let visits = Dictionary(grouping: try Self.liveVisits(db).filter { $0.placeID != nil }) { $0.placeID! }
-            let saved = Set(try SavedPlace.fetchAll(db).map(\.placeID))
+            let saved = Set(try Self.wishes(db).map(\.placeID))
             return places.compactMap { place -> MapPin? in
                 let here = visits[place.id] ?? []
                 let isSaved = saved.contains(place.id) && !place.isClosed
@@ -38,26 +38,26 @@ extension JournalStore {
 
     // MARK: - Place
 
-    public func placePage(_ id: Place.ID) async throws -> PlacePage? {
+    public func placePage(_ id: Place.ID, calendar: Calendar = .current) async throws -> PlacePage? {
         try await writer.read { db in
             guard let place = try Place.fetchOne(db, key: id) else { return nil }
             let visits = try Self.liveVisits(db, where: Column("placeID") == id)
             return PlacePage(
                 place: place,
-                isSaved: try !place.isClosed && SavedPlace.exists(db, key: id),
+                isSaved: try !place.isClosed && Self.wishes(db).contains { $0.placeID == id },
                 visits: visits,
                 firstVisitAt: visits.last?.startedAt,
                 usual: Self.usual(in: visits),
-                stamps: Stamp.stamps(from: visits)
+                stamps: Stamp.stamps(from: visits, calendar: calendar)
             )
         }
     }
 
     /// What a visit that was just added earned.
-    public func stampsEarned(by visitID: Visit.ID) async throws -> [Stamp] {
+    public func stampsEarned(by visitID: Visit.ID, calendar: Calendar = .current) async throws -> [Stamp] {
         try await writer.read { db in
             guard let placeID = try Visit.fetchOne(db, key: visitID)?.placeID else { return [] }
-            return Stamp.earned(by: visitID, among: try Self.liveVisits(db, where: Column("placeID") == placeID))
+            return Stamp.earned(by: visitID, among: try Self.liveVisits(db, where: Column("placeID") == placeID), calendar: calendar)
         }
     }
 
@@ -87,9 +87,9 @@ extension JournalStore {
     /// isn't known yet are in here too.
     public func journal(in interval: DateInterval, calendar: Calendar) async throws -> [JournalDay] {
         try await writer.read { db in
-            let visits = try Self.liveVisits(db, in: interval)
+            let visits = try Self.liveVisits(db, in: interval, by: calendar)
             let places = Dictionary(uniqueKeysWithValues: try Place.fetchAll(db).map { ($0.id, $0) })
-            let days = Dictionary(grouping: visits) { calendar.startOfDay(for: $0.startedAt) }
+            let days = Dictionary(grouping: visits) { calendar.startOfDay(for: $0.localStart(in: calendar)) }
             return days.keys.sorted(by: >).map { day in
                 JournalDay(date: day, rows: (days[day] ?? []).map { JournalRow(visit: $0, place: $0.placeID.flatMap { places[$0] }) })
             }
@@ -103,7 +103,7 @@ extension JournalStore {
     /// The newest visit with a place, as of `moment`.
     public func lastVisit(asOf moment: Date = .distantFuture) async throws -> LastVisit? {
         try await writer.read { db in
-            guard let visit = try Self.liveVisits(db, where: Column("placeID") != nil && Column("startedAt") <= moment).first,
+            guard let visit = try Self.liveVisits(db, where: Column("placeID") != nil && Column("startedAt") <= moment, limit: 1).first,
                   let place = try Place.fetchOne(db, key: visit.placeID) else { return nil }
             return LastVisit(place: place, visit: visit)
         }
@@ -119,11 +119,11 @@ extension JournalStore {
     public func weekSummary(containing date: Date, calendar: Calendar) async throws -> WeekSummary {
         let week = Self.interval(of: .weekOfYear, containing: date, calendar)
         return try await writer.read { db in
-            let visits = try Self.liveVisits(db, in: week)
+            let visits = try Self.liveVisits(db, in: week, by: calendar)
             return WeekSummary(
                 interval: week,
                 placeCount: Set(visits.compactMap(\.placeID)).count,
-                newPlaceCount: try Self.newPlaces(db, in: week).count,
+                newPlaceCount: try Self.newPlaces(db, in: week, by: calendar),
                 visitIDs: visits.map(\.id)
             )
         }
@@ -132,7 +132,7 @@ extension JournalStore {
     public func recap(monthContaining date: Date, calendar: Calendar) async throws -> Recap {
         let month = Self.interval(of: .month, containing: date, calendar)
         return try await writer.read { db in
-            let visits = try Self.liveVisits(db, in: month)
+            let visits = try Self.liveVisits(db, in: month, by: calendar)
             let counts = Dictionary(grouping: visits.compactMap(\.placeID)) { $0 }.mapValues(\.count)
             let places = try Place.filter(Array(counts.keys).contains(Column("id"))).fetchAll(db)
             // Most visits first, and of two alike the one visited last.
@@ -146,7 +146,7 @@ extension JournalStore {
                 interval: month,
                 visitCount: visits.count,
                 placeCount: counts.count,
-                newPlaceCount: try Self.newPlaces(db, in: month).count,
+                newPlaceCount: try Self.newPlaces(db, in: month, by: calendar),
                 topPlaces: Array(top.prefix(3)),
                 neighbourhoodCount: Set(places.compactMap(\.neighbourhood)).count,
                 visitIDs: visits.map(\.id)
@@ -157,23 +157,25 @@ extension JournalStore {
     // MARK: - Shared pieces
 
     /// Visits that weren't deleted, newest first.
-    static func liveVisits(_ db: Database, where condition: (any SQLSpecificExpressible)? = nil) throws -> [Visit] {
+    static func liveVisits(_ db: Database, where condition: (any SQLSpecificExpressible)? = nil, limit: Int? = nil) throws -> [Visit] {
         var request = Visit.filter(Column("deletedAt") == nil)
         if let condition { request = request.filter(condition) }
-        return try request.order(Column("startedAt").desc, Column("createdAt").desc, Column("id")).fetchAll(db)
+        request = request.order(Column("startedAt").desc, Column("createdAt").desc, Column("id"))
+        if let limit { request = request.limit(limit) }
+        return try request.fetchAll(db)
     }
 
-    /// Half-open, like every period in Daijin.
-    static func liveVisits(_ db: Database, in interval: DateInterval) throws -> [Visit] {
-        try liveVisits(db, where: Column("startedAt") >= interval.start && Column("startedAt") < interval.end)
+    /// Those of a stretch of days, each by the clock where it was.
+    static func liveVisits(_ db: Database, in interval: DateInterval, by calendar: Calendar) throws -> [Visit] {
+        let start = interval.start - Visit.widestClock, end = interval.end + Visit.widestClock
+        return try liveVisits(db, where: Column("startedAt") >= start && Column("startedAt") < end).filter { $0.isIn(interval, by: calendar) }
     }
 
-    /// Places whose first visit ever falls in `interval`.
-    private static func newPlaces(_ db: Database, in interval: DateInterval) throws -> [Place.ID] {
-        try Place.ID.fetchAll(db, sql: """
-            SELECT placeID FROM visit WHERE deletedAt IS NULL AND placeID IS NOT NULL
-            GROUP BY placeID HAVING MIN(startedAt) >= ? AND MIN(startedAt) < ?
-            """, arguments: [interval.start, interval.end])
+    /// How many places had their first visit ever in `interval`.
+    private static func newPlaces(_ db: Database, in interval: DateInterval, by calendar: Calendar) throws -> Int {
+        // Beside MIN, SQLite gives the other columns of the row it was found in.
+        try Visit.fetchAll(db, sql: "SELECT *, MIN(startedAt) FROM visit WHERE deletedAt IS NULL AND placeID IS NOT NULL GROUP BY placeID")
+            .count { $0.isIn(interval, by: calendar) }
     }
 
     private static func interval(of unit: Calendar.Component, containing date: Date, _ calendar: Calendar) -> DateInterval {

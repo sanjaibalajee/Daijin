@@ -19,7 +19,8 @@ extension PlacePage {
     /// that shut. The years are those of the visits. Empty for one that is open.
     public func closedFacts(calendar: Calendar) -> [String] {
         guard place.isClosed else { return [] }
-        guard let first = visits.map(\.startedAt).min(), let last = visits.map(\.startedAt).max() else { return ["Closed"] }
+        let dates = visits.map { $0.localStart(in: calendar) }
+        guard let first = dates.min(), let last = dates.max() else { return ["Closed"] }
         let years = (calendar.component(.year, from: first), calendar.component(.year, from: last))
         return ["Closed", visits.count == 1 ? "1 visit" : "\(visits.count) visits", years.0 == years.1 ? "\(years.0)" : "\(years.0)–\(years.1)"]
     }

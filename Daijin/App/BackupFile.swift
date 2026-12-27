@@ -9,7 +9,7 @@ extension UTType {
 }
 
 /// A backup the user picked, wherever they keep it. It stays readable for as
-/// long as this is held.
+/// long as this is held. A copy iOS made for it goes with it.
 final class BackupFile: Identifiable {
     let url: URL
     private let isBorrowed: Bool
@@ -19,7 +19,10 @@ final class BackupFile: Identifiable {
         isBorrowed = url.startAccessingSecurityScopedResource()
     }
 
-    deinit { if isBorrowed { url.stopAccessingSecurityScopedResource() } }
+    deinit {
+        if isBorrowed { url.stopAccessingSecurityScopedResource() }
+        LeftoverFiles.removeIfCopy(url)
+    }
 
     /// Fetches it first where it is only in iCloud Drive or another service.
     @concurrent

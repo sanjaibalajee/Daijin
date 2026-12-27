@@ -6,6 +6,8 @@
 	<string>Takes the photo of a place you visit, and reads a friend’s code. A photo stays on your iPhone until you tap Keep.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saves your photos and pictures from Daijin to Photos. Daijin can’t see the photos that are there.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Opens Money when it sees you, if you lock it. Your face stays with iOS and never reaches Daijin.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Shows where you are on your map and finds the place you’re at when you take a photo. Daijin never shows other people where you are right now.</string>
 	<key>UIBackgroundModes</key>
@@ -64,6 +66,19 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>com.sanjaibalajee.daijin.backup</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Bank statement</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.adobe.pdf</string>
+				<string>public.comma-separated-values-text</string>
 			</array>
 		</dict>
 	</array>

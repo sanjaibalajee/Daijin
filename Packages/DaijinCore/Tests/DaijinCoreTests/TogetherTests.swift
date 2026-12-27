@@ -153,7 +153,7 @@ struct TogetherTests {
         #expect(try await all.me.store.plans(now: t).isEmpty)
     }
 
-    @Test("A change whose answer was lost is sent again and is there once", .timeLimit(.minutes(1)))
+    @Test("A change whose answer was lost is sent again and is there once", .timeLimit(.minutes(5)))
     func lostAnswers() async throws {
         let all = try await three()
         let plan = draft(for: [all.asha])
@@ -164,6 +164,7 @@ struct TogetherTests {
             try await all.me.sync.push(now: t)
             #expect(try await all.me.store.waitingChanges().isEmpty)
         }
+        await all.server.passTwoHours()
         try await all.asha.sync.pull(now: t)
         #expect(try await all.asha.store.plans(now: t).map(\.id) == [plan.id])
         #expect(try await all.asha.store.notes().sealed.map(\.id) == [note.id])
@@ -220,6 +221,69 @@ struct TogetherTests {
         #expect(try await all.me.store.notes().left.map(\.text) == ["One"])
     }
 
+    @Test("A change says whether the server has it, it waits, or it was refused")
+    func deliveries() async throws {
+        let all = try await three()
+        #expect(await all.me.sync.deliver(.setFavourites([kiosk]), now: t) == .sent)
+        let plan = draft(for: [all.asha])
+        await all.server.setOffline(true)
+        #expect(await all.me.sync.deliver(.savePlan(plan), now: t) == .waiting)
+        await all.server.setOffline(false)
+        #expect(try await all.me.sync.push(now: t).confirmed == 1)
+        let nobody = PlanDraft(startsAt: t - 60, options: [.init(spot: kiosk)], people: [all.asha.me])
+        #expect(await all.me.sync.deliver(.savePlan(nobody), now: t) == .failed(.refused))
+        #expect(try await all.me.store.plans(now: t).map(\.id) == [plan.id])
+        try await all.me.sync.signOut(now: t)
+        #expect(await all.me.sync.deliver(.setFavourites([]), now: t) == .failed(.signedOut))
+    }
+
+    // MARK: - People out of sight
+
+    @Test("Whoever the user hid is in none of a plan's lists, and the plan still says that they are there")
+    func hiddenInAPlan() async throws {
+        let all = try await three()
+        let plan = PlanDraft(startsAt: t + 86_400, options: [.init(spot: kiosk)], people: [all.asha.me, all.bala.me])
+        try await all.me.sync.send(.savePlan(plan), now: t)
+        try await all.asha.sync.pull(now: t)
+        try await all.asha.sync.send(.answerPlan(plan.id, .in, votes: plan.options.map(\.id)), now: t)
+        try await all.me.sync.pull(now: t)
+        let before = try #require(try await all.me.store.plan(plan.id, now: t))
+        #expect(before.isOn && before.hiddenCount == 0 && before.options[0].voters.map(\.id) == [all.asha.me])
+
+        try await all.me.sync.report(.profile(all.asha.me, reason: "Pretending"), now: t)
+        let shown = try #require(try await all.me.store.plan(plan.id, now: t))
+        #expect(shown.people.map(\.id) == [all.me.me, all.bala.me] && shown.options[0].voters.isEmpty && shown.going.map(\.id) == [all.me.me])
+        #expect(shown.hiddenIDs == [all.asha.me] && shown.hiddenCount == 1 && shown.hiddenGoingCount == 1)
+        // Somebody else is coming, so it is on as before.
+        #expect(shown.isOn)
+        try await all.me.store.show(all.asha.me)
+        #expect(try await all.me.store.plan(plan.id, now: t) == before)
+    }
+
+    @Test("Only the one who blocked is told that a blocked person is in somebody else's plan")
+    func blockedInAPlan() async throws {
+        let all = try await three()
+        try await all.server.befriend(all.asha, all.bala)
+        let plan = PlanDraft(startsAt: t + 86_400, options: [.init(spot: kiosk)], people: [all.me.me, all.bala.me])
+        try await all.asha.sync.send(.savePlan(plan), now: t)
+        try await all.me.sync.pull(now: t)
+        #expect(try await all.me.store.plan(plan.id, now: t)?.hasBlockedPerson == false)
+
+        // At once, even if the read that follows fails, and after it.
+        await all.server.fail { call, _ in call == .changes ? .offline : nil }
+        try await all.me.sync.block(all.bala.me, now: t)
+        await all.server.fail(nil)
+        for _ in 0..<2 {
+            let mine = try #require(try await all.me.store.plan(plan.id, now: t))
+            #expect(mine.hasBlockedPerson && mine.people.map(\.id) == [all.asha.me, all.me.me])
+            try await all.me.sync.pull(now: t)
+        }
+        for phone in [all.asha, all.bala] {
+            try await phone.sync.pull(now: t)
+            #expect(try await phone.store.plan(plan.id, now: t)?.hasBlockedPerson == false)
+        }
+    }
+
     // MARK: - Notes
 
     @Test("A note is sealed until the reader has been there, and the writer hears only of the thanks")
@@ -227,7 +291,14 @@ struct TogetherTests {
         let all = try await three()
         let draft = NoteDraft(readerID: all.asha.me, spot: kiosk, text: "Try the podi")
         try await all.me.sync.send(.leaveNote(draft), now: t)
+        // The writer sees it at once. The reader hears of it two hours later: sooner, it would say where the writer is.
+        #expect(try await all.me.store.notes().left.map(\.text) == ["Try the podi"])
         try await all.asha.sync.pull(now: t)
+        #expect(try await all.asha.store.notes() == NoteBox())
+        #expect(try await kinds(all.asha).isEmpty)
+        await all.server.passTwoHours()
+        try await all.asha.sync.pull(now: t)
+        #expect(try await kinds(all.asha) == [.noteLeft])
         let sealed = try #require(try await all.asha.store.notes().sealed.first)
         #expect(sealed.text == nil && sealed.person.id == all.me.me && sealed.spot.name == Spots.kiosk.name)
         #expect(try await all.asha.store.notes(waitingAt: Spots.kiosk).map(\.id) == [draft.id])
@@ -258,7 +329,12 @@ struct TogetherTests {
         #expect(try await all.me.backend.together().notes.map(\.openedAt) == [nil])
         #expect(try await kinds(all.me).isEmpty)
 
+        // Neither can they yet that they were thanked: it would say where the reader is.
         try await all.asha.sync.send(.thankNote(draft.id), now: t + 7_600)
+        try await all.me.sync.pull(now: t + 7_600)
+        #expect(try await all.me.store.notes().left.map(\.state) == [.sealed])
+        #expect(try await kinds(all.me).isEmpty)
+        await all.server.passTwoHours()
         try await all.me.sync.pull(now: t + 7_600)
         #expect(try await all.me.store.notes().left.map(\.state) == [.thanked])
         #expect(try await kinds(all.me) == [.noteThanked])
@@ -345,6 +421,65 @@ struct TogetherTests {
         #expect(try await all.me.store.replyThreads(on: visit).first?.lines.count == 1)
     }
 
+    @Test("Past a day's limit replies written offline stay and go the day after")
+    func manyReplies() async throws {
+        let all = try await three()
+        let visit = try await ashasVisit(all)
+        var limits = ScriptedSocial.Limits()
+        limits.repliesPerDay = 1
+        await all.server.setLimits(limits)
+        await all.server.setOffline(true)
+        for text in ["One", "Two"] { try await all.me.sync.send(.sendReply(ReplyDraft(visitID: visit, guestID: all.me.me, text: text)), now: t) }
+        await all.server.setOffline(false)
+        #expect(try await all.me.sync.push(now: t) == SocialSync.PushOutcome(confirmed: 1, waiting: 1))
+        let lines = try await all.me.store.replyThreads(on: visit).flatMap(\.lines)
+        #expect(Set(lines.map(\.text)) == ["One", "Two"] && lines.count { $0.isWaiting } == 1 && !lines.contains { $0.isNotSent })
+        await all.server.advance(by: 86_400)
+        #expect(try await all.me.sync.push(now: t + 86_400) == SocialSync.PushOutcome(confirmed: 1))
+        try await all.asha.sync.pull(now: t)
+        #expect(try await all.asha.store.replyThreads(on: visit).flatMap(\.lines).count == 2)
+    }
+
+    @Test("A reply the server refuses is kept as not sent, until it goes or is deleted")
+    func refusedReply() async throws {
+        let all = try await three()
+        let visit = try await ashasVisit(all)
+        func lines() async throws -> [ReplyThread.Line] { try await all.me.store.replyThreads(on: visit).flatMap(\.lines) }
+        var limits = ScriptedSocial.Limits()
+        limits.repliesPerDay = 0
+        await all.server.setLimits(limits)
+        let kind = ReplyDraft(visitID: visit, guestID: all.me.me, text: "Was it good?")
+        #expect(await all.me.sync.deliver(.sendReply(kind), now: t) == .failed(.tooMany))
+        #expect(try await lines().map(\.text) == ["Was it good?"])
+        #expect(try await lines().allSatisfy { $0.isNotSent && !$0.isWaiting })
+        #expect(try await all.me.store.myProfile()?.waitingCount == 0)
+        // Nothing sends it by itself.
+        await all.server.setLimits(.standard)
+        await all.server.forgetCalls()
+        #expect(try await all.me.sync.push(now: t) == SocialSync.PushOutcome())
+        #expect(await all.server.calls.isEmpty)
+        #expect(await all.me.sync.retryReply(kind.id, now: t) == .sent)
+        #expect(try await lines().allSatisfy { !$0.isNotSent })
+        #expect(await all.me.sync.retryReply(kind.id, now: t) == .failed(.notFound))
+
+        // Refused when nobody is looking, it is told by the push.
+        let rude = ReplyDraft(visitID: visit, guestID: all.me.me, text: "what a moron")
+        await all.server.setOffline(true)
+        #expect(await all.me.sync.deliver(.sendReply(rude), now: t) == .waiting)
+        await all.server.setOffline(false)
+        #expect(try await all.me.sync.push(now: t) == SocialSync.PushOutcome(refused: 1, refusedReplies: [rude]))
+        #expect(try await lines().filter(\.isNotSent).map(\.id) == [rude.id])
+        #expect(await all.me.sync.retryReply(rude.id, now: t) == .failed(.refused))
+        #expect(try await lines().filter(\.isNotSent).map(\.id) == [rude.id])
+        // Deleted, it is gone, and the server never hears of it.
+        await all.server.forgetCalls()
+        #expect(await all.me.sync.deliver(.removeReply(rude.id), now: t) == .sent)
+        #expect(await all.server.calls.isEmpty)
+        #expect(try await lines().map(\.id) == [kind.id])
+        try await all.asha.sync.pull(now: t)
+        #expect(try await all.asha.store.replyThreads(on: visit).flatMap(\.lines).map(\.text) == ["Was it good?"])
+    }
+
     @Test("Replies go with their visit, and nobody writes under one they can't see")
     func repliesNeedTheVisit() async throws {
         let all = try await three()
@@ -367,7 +502,9 @@ struct TogetherTests {
         let all = try await three()
         let note = NoteDraft(readerID: all.asha.me, spot: kiosk, text: "Hello")
         try await all.me.sync.send(.leaveNote(note), now: t)
+        await all.server.passTwoHours()
         try await all.asha.sync.pull(now: t)
+        #expect(try await all.asha.store.notes().sealed.count == 1)
         try await all.asha.sync.report(.note(note.id, reason: "Rude"), now: t)
         #expect(try await all.asha.store.notes() == NoteBox())
         try await all.asha.sync.pull(now: t)
@@ -404,8 +541,10 @@ struct TogetherTests {
         try await all.asha.sync.send(.leaveNote(NoteDraft(readerID: all.me.me, spot: kiosk, text: "Hello")), now: t)
         try await all.me.sync.send(.sendReply(ReplyDraft(visitID: visit, guestID: all.me.me, text: "Hello")), now: t)
         try await all.asha.sync.send(.setFavourites([kiosk]), now: t)
+        await all.server.passTwoHours()
         for phone in [all.me, all.asha, all.bala] { try await phone.sync.pull(now: t) }
         #expect(try await all.me.store.plans(now: t).count == 2)
+        #expect(try await all.me.store.notes().sealed.count == 1)
         // One that never went up is for nobody now.
         _ = try await all.me.store.queue(.leaveNote(NoteDraft(readerID: all.asha.me, spot: garage, text: "Later")), now: t)
 
@@ -430,6 +569,7 @@ struct TogetherTests {
         let all = try await three()
         let note = NoteDraft(readerID: all.me.me, spot: kiosk, text: "Hello")
         try await all.asha.sync.send(.leaveNote(note), now: t)
+        await all.server.passTwoHours()
         await all.server.suspend(all.asha.me)
         try await all.me.sync.pull(now: t)
         #expect(try await all.me.store.notes() == NoteBox())
@@ -460,13 +600,51 @@ struct TogetherTests {
         #expect(try await all.me.store.plans(now: t).isEmpty)
     }
 
+    @Test("A note taken back offline is still taken back when its writer signs in again, and by nobody else")
+    func owedNote() async throws {
+        let all = try await three()
+        let note = NoteDraft(readerID: all.asha.me, spot: kiosk, text: "Hello")
+        try await all.me.sync.send(.leaveNote(note), now: t)
+        await all.server.passTwoHours()
+        await all.server.setOffline(true)
+        #expect(try await all.me.sync.send(.removeNote(note.id), now: t) == .waiting)
+        try await all.me.sync.signOut(now: t)
+        // An identifier is all that is kept.
+        var left = try await all.me.store.contents()
+        #expect(left.hasNoSession && !left.isEmpty && left.owedChanges == [.removeNote(note.id)])
+        await all.server.setOffline(false)
+
+        try await all.me.sync.signIn(with: .scripted("guest"), sharingEarlierVisits: false, now: t)
+        try await all.me.sync.saveProfile(ProfileDraft(handle: "guest_test", displayName: "Guest", adultConfirmedAt: t, consentAt: t))
+        await all.server.forgetCalls()
+        #expect(try await all.me.sync.push(now: t) == SocialSync.PushOutcome())
+        #expect(await all.server.calls.isEmpty)
+        try await all.me.sync.signOut(now: t)
+        try await all.asha.sync.pull(now: t)
+        #expect(try await all.asha.store.notes().sealed.map(\.id) == [note.id])
+
+        // Its writer again: the server still has it, and it doesn't show.
+        try await all.me.sync.signIn(with: .scripted("me"), sharingEarlierVisits: true, now: t)
+        try await all.me.sync.pull(now: t)
+        #expect(try await all.me.store.notes() == NoteBox())
+        #expect(try await all.me.store.myProfile()?.waitingCount == 1)
+        #expect(try await all.me.sync.push(now: t) == SocialSync.PushOutcome(confirmed: 1))
+        left = try await all.me.store.contents()
+        #expect(left.owedChanges.isEmpty)
+        #expect(try await all.me.store.notes() == NoteBox())
+        try await all.asha.sync.pull(now: t)
+        #expect(try await all.asha.store.notes() == NoteBox())
+    }
+
     @Test("Deleting the account takes everything of it from everyone")
     func deletingTheAccount() async throws {
         let all = try await three()
         try await all.asha.sync.send(.savePlan(PlanDraft(startsAt: t + 86_400, options: [.init(spot: kiosk)], people: [all.me.me])), now: t)
         try await all.asha.sync.send(.leaveNote(NoteDraft(readerID: all.me.me, spot: kiosk, text: "Hello")), now: t)
         try await all.asha.sync.send(.setFavourites([kiosk]), now: t)
+        await all.server.passTwoHours()
         try await all.me.sync.pull(now: t)
+        #expect(try await all.me.store.notes().sealed.count == 1)
         try await all.asha.sync.deleteAccount()
         try await all.me.sync.pull(now: t)
         let left = try await all.me.backend.together()

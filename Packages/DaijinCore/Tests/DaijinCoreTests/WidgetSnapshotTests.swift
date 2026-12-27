@@ -229,6 +229,21 @@ struct WidgetSnapshotTests {
         #expect([1, 3, 12, 24].map(PhotoMemory.words) == ["A month ago", "3 months ago", "A year ago", "2 years ago"])
     }
 
+    @Test("A month ago is the same date, not the last day of a shorter month, and only 29 February moves")
+    func shortMonths() throws {
+        func date(_ year: Int, _ month: Int, _ day: Int) throws -> Date {
+            try #require(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)))
+        }
+        func days(_ date: Date) -> PhotoDays {
+            PhotoDays([Visit(id: .init("v"), placeID: nil, startedAt: date, origin: .photo, audience: .friends, moment: Spots.photo("v"), createdAt: date)], calendar: calendar)
+        }
+        let november = days(try date(2026, 11, 30))
+        #expect(november.memory(on: try date(2026, 12, 30))?.monthsAgo == 1)
+        #expect(november.memory(on: try date(2026, 12, 31)) == nil)
+        #expect(november.memory(around: try date(2026, 12, 31))?.monthsAgo == 1)
+        #expect(days(try date(2027, 2, 28)).memory(on: try date(2028, 2, 29))?.monthsAgo == 12)
+    }
+
     @Test("Copies made for friends go when their visit is no longer shared; friends' own pictures stay")
     func uploadCopies() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "daijin-copies-\(UUID().uuidString)", directoryHint: .isDirectory)

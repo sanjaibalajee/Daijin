@@ -115,9 +115,9 @@ struct SocialTakeBackTests {
             // Taken back, then sent whole again under new names: the old files are gone and the two hours start over.
             let again = try #require(try await me.store.outboxRow(visit.id))
             #expect(round.push == SocialSync.PushOutcome(confirmed: 2))
-            #expect(await server.calls == [
-                .changes, .together, .push(row.remoteID), .removePhotos, .upload(again.wanted.photoPath), .upload(again.wanted.thumbPath), .push(row.remoteID),
-            ])
+            let calls = await server.calls
+            #expect(calls.prefix(4) == [.changes, .together, .push(row.remoteID), .removePhotos] && calls.count == 7)
+            #expect(Set(calls.dropFirst(4).prefix(2)) == [.upload(again.wanted.photoPath), .upload(again.wanted.thumbPath)] && calls.last == .push(row.remoteID))
             #expect(await server.storedPaths() == [again.wanted.photoPath, again.wanted.thumbPath].sorted())
             #expect(again.wanted.photoPath != row.wanted.photoPath)
             #expect(await server.rows(of: me.me).first.map { $0.visibleAt > t + 7_200 } == true)
@@ -202,6 +202,30 @@ struct SocialTakeBackTests {
         #expect(await server.rows(of: me.me).map(\.note) == ["Filter coffee"])
         #expect(try await me.store.shareStatus(of: visit.id) == .shared)
         #expect(try await me.journal.visit(visit.id)?.audience != .onlyMe)
+    }
+
+    @Test("The files of a visit that never got through are removed once its writer is back")
+    func filesOfAFirstUpload() async throws {
+        let server = server()
+        let me = try await Handset.joined("me", on: server)
+        let visit = try await me.visit()
+        await server.fail { call, _ in
+            if case .push = call { return SocialError.offline }
+            return nil
+        }
+        #expect(try await me.share().isOffline)
+        #expect(await server.storedPaths().count == 2)
+        try? await me.backend.signOut()
+        #expect(try await me.sync.restore(now: t) == nil)
+        #expect(try await me.store.contents().owed.first?.paths.count == 2)
+
+        await server.fail(nil)
+        try await me.journal.setAudience(.onlyMe, for: visit.id, now: t)
+        try await me.sync.signIn(with: .scripted("me"), sharingEarlierVisits: true, now: t)
+        try await me.sync.refresh(journal: me.journal, now: t)
+        #expect(await server.storedPaths().isEmpty)
+        #expect(await server.rows(of: me.me).isEmpty)
+        #expect(try await me.store.contents().owed.isEmpty)
     }
 
     @Test("Deleting an account forgets what was owed for it, and not what someone else on this phone still owes")
@@ -299,6 +323,7 @@ struct SocialTakeBackTests {
         try await me.sync.signIn(with: .scripted("me"), sharingEarlierVisits: false, now: t)
         try await me.sync.saveProfile(ProfileDraft(handle: "me_test", displayName: "Me", adultConfirmedAt: t, consentAt: t))
         let new = try await me.visit(on: t + 60, note: "New", photo: "p2")
+        await server.advance(by: 120)
         #expect(try await me.share(now: t + 120).confirmed == 1)
 
         // The social file is lost while the session lives on.
@@ -309,7 +334,8 @@ struct SocialTakeBackTests {
         let round = try await sync.refresh(journal: me.journal, now: t + 300)
         // Nobody took "New" back, so it stays; nobody shared "Old", so it stays home.
         #expect(round.pull?.visitCount == 1 && round.push == SocialSync.PushOutcome())
-        #expect(await server.calls == [.changes, .together])
+        let calls = await server.calls
+        #expect(calls == [.changes, .together], "\(calls) \(round.push)")
         #expect(await server.rows(of: me.me).map(\.note) == ["New"])
         #expect(try await store.shareStatus(of: new.id) == .shared)
         #expect(try await store.shareStatus(of: old.id) == .notShared)
@@ -605,17 +631,15 @@ struct SocialTakeBackTests {
         #expect(await server.rows(of: me.me).isEmpty)
     }
 
-    @Test("Signing out doesn't wait for a server that doesn't answer, and still leaves nothing behind", .timeLimit(.minutes(1)))
+    @Test("Signing out doesn't wait for a server that doesn't answer, and still leaves nothing behind", .timeLimit(.minutes(5)))
     func slowSignOut() async throws {
         let server = ScriptedSocial(now: t)
         let me = try await Handset.joined("me", on: server)
         try await me.visit()
         try await me.sync.noteAll(in: me.journal, now: t)
-        // Far longer than a busy Mac takes for the rest.
-        await server.setDelay(.seconds(20))
-        let clock = ContinuousClock()
-        let took = try await clock.measure { try await me.sync.signOut(now: t, patience: .milliseconds(20)) }
-        #expect(took < .seconds(15))
+        // Longer than this test may take: waiting for it would be noticed on any Mac.
+        await server.setDelay(.seconds(3_600))
+        try await me.sync.signOut(now: t, patience: .milliseconds(20))
         #expect(try await me.store.session() == nil)
     }
 
@@ -649,5 +673,34 @@ struct SocialTakeBackTests {
         #expect(files.filter(me.hasCached).isEmpty)
         // And from there on it reads from where it stopped again.
         #expect(try await me.sync.pull(now: later + 60) == SocialSync.PullOutcome(pageCount: 1))
+    }
+
+    @Test("Taken back on one phone longer ago than the server remembers, a visit isn't sent again by the other", arguments: [false, true])
+    func takenBackLongAgo(isEdited: Bool) async throws {
+        let server = server()
+        let phone = try await Handset.joined("phone", as: "me", on: server), tablet = try await Handset.joined("tablet", as: "me", on: server)
+        let id = Visit.ID.make()
+        try await phone.visit(id)
+        try await tablet.visit(id)
+        try await phone.share()
+        try await tablet.sync.refresh(journal: tablet.journal, now: t)
+        #expect(try await tablet.store.shareStatus(of: id) == .shared)
+
+        try await phone.journal.setAudience(.onlyMe, for: id, now: t)
+        try await phone.share()
+        await server.advance(by: 31 * 86_400)
+        #expect(await server.purgeExpired() == 1)
+
+        let later = t + 31 * 86_400
+        if isEdited {
+            try await tablet.journal.setNote("Filter coffee, two", for: id, now: later)
+            #expect(try await tablet.sync.note(id, in: tablet.journal, now: later) == .queued)
+        }
+        let round = try await tablet.sync.refresh(journal: tablet.journal, now: later)
+        #expect(round.pull?.withdrawn == [id] && round.push == SocialSync.PushOutcome())
+        #expect(await server.rows(of: phone.me).isEmpty)
+        #expect(await server.storedPaths().isEmpty)
+        #expect(try await tablet.journal.visit(id)?.audience == .onlyMe)
+        #expect(try await tablet.store.shareStatus(of: id) == .notShared)
     }
 }

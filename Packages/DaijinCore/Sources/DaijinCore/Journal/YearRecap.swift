@@ -67,8 +67,11 @@ public struct YearRecap: Hashable, Sendable {
     /// Empty when every place is new: the count of places has said that.
     public var newPlaces: [Found]
     public var dish: Dish?
-    /// Every photo of the year, newest first, each picture once.
-    public var photos: [Moment]
+    /// Every photo of the year, newest first, each picture once, and which of
+    /// them a picture to share leaves out: see `shared(puttingBack:)`.
+    public var sharePhotos: [SharePhoto]
+    /// The same photos, for the user's own eyes.
+    public var photos: [Moment] { sharePhotos.map(\.moment) }
     /// From January to December, a few of each month and of as many places as
     /// there are.
     public var wall: [Moment]
@@ -96,7 +99,7 @@ public struct YearRecap: Hashable, Sendable {
     ) {
         let live = visits.filter { !$0.isDeleted }.sorted { ($0.startedAt, $0.id.rawValue) < ($1.startedAt, $1.id.rawValue) }
         // Oldest first from here on. Half-open, like every period in Daijin.
-        let year = live.filter { $0.startedAt >= interval.start && $0.startedAt < interval.end }
+        let year = live.filter { $0.isIn(interval, by: calendar) }
         let byID = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let byPlace = Dictionary(grouping: year.filter { $0.placeID.flatMap { byID[$0] } != nil }) { $0.placeID! }
 
@@ -135,7 +138,7 @@ public struct YearRecap: Hashable, Sendable {
 
         var months = Array(repeating: 0, count: 12)
         for visit in year {
-            let month = calendar.dateComponents([.month], from: interval.start, to: visit.startedAt).month ?? 0
+            let month = calendar.dateComponents([.month], from: interval.start, to: visit.localStart(in: calendar)).month ?? 0
             months[min(max(month, 0), 11)] += 1
         }
         self.months = months
@@ -143,7 +146,7 @@ public struct YearRecap: Hashable, Sendable {
         let peak = months.max() ?? 0
         if months.count(where: { $0 > 0 }) > 1, peak >= Self.often, months.count(where: { $0 == peak }) == 1 { busiest = months.firstIndex(of: peak) }
 
-        let before = Set(live.filter { $0.startedAt < interval.start }.compactMap(\.placeID))
+        let before = Set(live.filter { $0.localStart(in: calendar) < interval.start }.compactMap(\.placeID))
         let new = byPlace.filter { !before.contains($0.key) }
             .sorted { ($0.value[0].startedAt, $0.key.rawValue) < ($1.value[0].startedAt, $1.key.rawValue) }
             .compactMap { id, visits in byID[id].map { Found(place: $0, moment: Self.newestPhoto(visits)) } }
@@ -153,7 +156,7 @@ public struct YearRecap: Hashable, Sendable {
 
         var seen: Set<String> = []
         let shots = year.reversed().compactMap { visit in visit.moment.map { (visit: visit, moment: $0) } }.filter { seen.insert($0.moment.fileName).inserted }
-        photos = shots.map(\.moment)
+        sharePhotos = shots.compactMap { shot in SharePhoto(shot.visit, place: shot.visit.placeID.flatMap { byID[$0]?.name }) }
         wall = Self.wall(of: shots.reversed(), months: calendar)
         companion = companions.filter { $0.visitCount > 1 }.min { ($1.visitCount, $0.name) < ($0.visitCount, $1.name) }
     }
@@ -179,7 +182,7 @@ public struct YearRecap: Hashable, Sendable {
     private static func wall(of shots: [(visit: Visit, moment: Moment)], months calendar: Calendar) -> [Moment] {
         guard shots.count >= smallestWall else { return [] }
         let size = min(largestWall, shots.count / 3 * 3)
-        var left = Dictionary(grouping: shots.indices) { calendar.component(.month, from: shots[$0].visit.startedAt) }
+        var left = Dictionary(grouping: shots.indices) { calendar.component(.month, from: shots[$0].visit.localStart(in: calendar)) }
         var used: [Place.ID?: Int] = [:], picked: [Int] = []
         while picked.count < size {
             for month in left.keys.sorted() where picked.count < size {
@@ -196,11 +199,12 @@ public struct YearRecap: Hashable, Sendable {
 extension JournalStore {
     /// The year `date` is in.
     public func yearRecap(
-        containing date: Date, catalogue: SeedCatalogue, companions: [YearRecap.Companion] = [], calendar: Calendar
+        containing date: Date, catalogue: SeedCatalogue, companions: [YearRecap.Companion] = [], calendar: Calendar, records: JournalRecords? = nil
     ) async throws -> YearRecap {
         guard let year = calendar.dateInterval(of: .year, for: date) else { preconditionFailure("Every date belongs to a year") }
+        let records = try await known(records)
         return YearRecap(
-            year: year, visits: try await visits(), places: try await places(), catalogue: catalogue, companions: companions, calendar: calendar
+            year: year, visits: records.visits, places: records.places, catalogue: catalogue, companions: companions, calendar: calendar
         )
     }
 }

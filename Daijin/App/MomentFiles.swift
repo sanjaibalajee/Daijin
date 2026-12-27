@@ -9,12 +9,16 @@ import UniformTypeIdentifiers
 /// A name that starts with `sample-` is one of the pictures the app ships for
 /// the sample journal. Every other name is a file in `Moments/` inside the
 /// journal's folder. Pictures are decoded off the main thread, at the size
-/// asked for, and kept in memory while there is room.
+/// asked for, and the last ones are kept in memory.
 final class MomentFiles {
     /// `Journal/Moments/`, where the camera writes.
     let directory: URL
     private let bundle: Bundle
     private let cache = NSCache<NSString, UIImage>()
+    /// The sizes in which a picture may be in memory, by its name.
+    private var sizes: [String: Set<Int>] = [:]
+    /// Pictures on their way, for whoever asks for the same one meanwhile.
+    private var decoding: [String: Decoding] = [:]
     /// Finds a picture that isn't the journal's: a friend's, named by its path on
     /// the server and fetched the first time it is asked for.
     var elsewhere: ((String) async -> Fetched?)?
@@ -29,6 +33,8 @@ final class MomentFiles {
     init(journalDirectory: URL, bundle: Bundle = .main) {
         directory = journalDirectory.appending(path: "Moments", directoryHint: .isDirectory)
         self.bundle = bundle
+        // About fifteen photos across the whole screen, or a few hundred thumbnails.
+        cache.totalCostLimit = 96 << 20
     }
 
     // MARK: - Where
@@ -44,7 +50,6 @@ final class MomentFiles {
     }
 
     func photoURL(of moment: Moment) -> URL? { url(named: moment.fileName) }
-    func thumbURL(of moment: Moment) -> URL? { url(named: moment.thumbName) }
 
     /// Makes `Moments/` if it isn't there, for the camera to write into.
     func prepare() throws {
@@ -78,9 +83,47 @@ final class MomentFiles {
         if let image = cache.object(forKey: key) { return image }
         let remote = name.contains("/") ? await elsewhere?(name) : nil
         guard let url = remote?.url ?? url(named: name) else { return nil }
-        let image = await Task.detached(priority: .userInitiated) { Self.decode(url, pixels: pixels) }.value
-        if let image, remote?.isStandIn != true { cache.setObject(image, forKey: key, cost: pixels * pixels * 4) }
+        let image = await decoded(url, pixels: pixels)
+        if let image, remote?.isStandIn != true {
+            cache.setObject(image, forKey: key, cost: image.cgImage.map { $0.bytesPerRow * $0.height } ?? pixels * pixels * 4)
+            sizes[name, default: []].insert(pixels)
+        }
         return image
+    }
+
+    private final class Decoding {
+        let task: Task<UIImage?, Never>
+        /// How many still want it.
+        var askers = 0
+
+        init(_ task: Task<UIImage?, Never>) { self.task = task }
+    }
+
+    /// Decodes a picture once for everybody who asks at the same time. One that
+    /// nobody wants any more, such as a row scrolled past, isn't begun.
+    private func decoded(_ url: URL, pixels: Int) async -> UIImage? {
+        let key = "\(url.absoluteString)@\(pixels)"
+        let work = decoding[key] ?? Decoding(Task.detached(priority: .userInitiated) {
+            Task.isCancelled ? nil : Self.decode(url, pixels: pixels)
+        })
+        decoding[key] = work
+        work.askers += 1
+        let image = await withTaskCancellationHandler {
+            await work.task.value
+        } onCancel: {
+            Task { @MainActor in
+                work.askers -= 1
+                guard work.askers == 0 else { return }
+                work.task.cancel()
+                self.finish(work, key)
+            }
+        }
+        finish(work, key)
+        return image
+    }
+
+    private func finish(_ work: Decoding, _ key: String) {
+        if decoding[key] === work { decoding[key] = nil }
     }
 
     private static func pixels(_ side: CGFloat) -> Int { Int((side * UITraitCollection.current.displayScale).rounded(.up)) }
@@ -179,15 +222,20 @@ final class MomentFiles {
     func size() async -> Int64 { await FileSizes.total(of: directory) }
 
     /// Forgets what is in memory, after files were replaced or removed.
-    func forgetPictures() { cache.removeAllObjects() }
+    func forgetPictures() {
+        cache.removeAllObjects()
+        sizes = [:]
+    }
 
     // MARK: - Removing
 
     /// Removes these photos. Samples belong to the app and are left alone, and a
     /// name that is already gone is no error.
     func remove(_ names: some Sequence<String>) async throws {
-        let urls = Set(names).filter { !$0.hasPrefix(Moment.samplePrefix) }.compactMap(url(named:))
-        cache.removeAllObjects()
+        let names = Set(names).filter { !$0.hasPrefix(Moment.samplePrefix) }, urls = names.compactMap(url(named:))
+        for name in names {
+            for pixels in sizes.removeValue(forKey: name) ?? [] { cache.removeObject(forKey: Self.key(name, pixels)) }
+        }
         try await Task.detached {
             for url in urls where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 try FileManager.default.removeItem(at: url)
@@ -219,7 +267,7 @@ final class MomentFiles {
     /// Removes every photo taken on this iPhone.
     func removeAll() async throws {
         let directory = directory
-        cache.removeAllObjects()
+        forgetPictures()
         try await Task.detached {
             guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else { return }
             try FileManager.default.removeItem(at: directory)

@@ -107,6 +107,9 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
     public var audience: Audience
     /// The user set `audience`. Otherwise it follows the kind of place.
     public var isAudienceChosen: Bool
+    /// When the user said, for this one visit, who sees it. `nil` when it
+    /// follows the kind of place or a default of theirs.
+    public var audienceChosenAt: Date?
     public var moment: Moment?
     /// `nil` while the payment behind it is evidence's or the keeper's to find.
     public internal(set) var pairing: Pairing?
@@ -115,6 +118,9 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
     /// Deleted visits stay as a row, so their files can be swept and the delete
     /// undone.
     public var deletedAt: Date?
+    /// Seconds from Greenwich of the clock where the visit was. `nil` for a
+    /// visit from before this was kept, which is read by the iPhone's own.
+    public var utcOffset: Int?
 
     public var isDeleted: Bool { deletedAt != nil }
 
@@ -155,7 +161,8 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
         audience: Audience,
         isAudienceChosen: Bool = false,
         moment: Moment? = nil,
-        createdAt: Date
+        createdAt: Date,
+        utcOffset: Int? = nil
     ) {
         self.id = id
         self.placeID = placeID
@@ -167,6 +174,7 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
         self.moment = moment
         self.createdAt = createdAt
         self.updatedAt = createdAt
+        self.utcOffset = utcOffset
     }
 
     /// Friends for a place that shares by default: a café, a restaurant, a
@@ -193,10 +201,12 @@ extension Visit: FetchableRecord, PersistableRecord {
         let isForClose: Bool = row["forCloseFriends"] ?? false
         audience = isForClose ? .closeFriends : Audience(rawValue: row["audience"]) ?? .onlyMe
         isAudienceChosen = row["audienceChosen"]
+        audienceChosenAt = row["audienceChosenAt"]
         pairing = (row["pairing"] as String?).flatMap(Pairing.init(rawValue:))
         createdAt = row["createdAt"]
         updatedAt = row["updatedAt"]
         deletedAt = row["deletedAt"]
+        utcOffset = row["utcOffset"]
         if let fileName: String = row["fileName"] {
             let latitude: Double? = row["photoLatitude"], longitude: Double? = row["photoLongitude"]
             moment = Moment(
@@ -226,6 +236,7 @@ extension Visit: FetchableRecord, PersistableRecord {
         container["audience"] = audience == .friends ? Audience.friends.rawValue : Audience.onlyMe.rawValue
         container["forCloseFriends"] = audience == .closeFriends
         container["audienceChosen"] = isAudienceChosen
+        container["audienceChosenAt"] = audienceChosenAt
         container["pairing"] = pairing?.rawValue
         container["fileName"] = moment?.fileName
         container["thumbName"] = moment?.thumbName
@@ -241,5 +252,6 @@ extension Visit: FetchableRecord, PersistableRecord {
         container["createdAt"] = createdAt
         container["updatedAt"] = updatedAt
         container["deletedAt"] = deletedAt
+        container["utcOffset"] = utcOffset
     }
 }

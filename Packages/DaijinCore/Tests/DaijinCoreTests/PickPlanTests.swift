@@ -60,6 +60,64 @@ struct PickPlanTests {
         #expect(try JSONDecoder().decode(PickPlan.self, from: JSONEncoder().encode(plan)) == plan)
     }
 
+    @Test("A day knows why its place was picked, and a plan from before that is still read")
+    func reasons() throws {
+        let all = places("friend", 9, .friend) + places("saved", 9, .saved)
+        var plan = PickPlan()
+        plan.extend(from: all, now: now, calendar: calendar)
+        for day in plan.days { #expect(day.reason == all.first { $0.place == day.place }?.reason) }
+        #expect(plan.day(on: now, calendar: calendar) == plan.days.first)
+
+        var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(plan)) as? [String: Any])
+        let days = try #require(json["days"] as? [[String: Any]])
+        json["days"] = days.map { day in day.filter { ["date", "place"].contains($0.key) } }
+        var old = try JSONDecoder().decode(PickPlan.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(old.days.map(\.place) == plan.days.map(\.place) && old.days.allSatisfy { $0.reason == nil })
+        #expect(old.pick(on: now, calendar: calendar) == plan.days.first?.place)
+        old.extend(from: all, now: now, calendar: calendar)
+        #expect(old.days.map(\.place) == plan.days.map(\.place))
+    }
+
+    @Test("A plan holds when the iPhone flies to another time zone")
+    func flight() {
+        let all = places("starter", 30, .starter)
+        var plan = PickPlan(), away = calendar
+        plan.extend(from: all, now: now, calendar: calendar)
+        let planned = plan.days.map(\.place)
+        for zone in [8 * 3_600, -5 * 3_600] {
+            away.timeZone = TimeZone(secondsFromGMT: zone)!
+            // The same day in every one of them.
+            #expect(plan.pick(on: Fixture.date(16, 19), calendar: away) == planned[0])
+            plan.extend(from: all, now: Fixture.date(16, 19), calendar: away)
+            #expect(plan.days.map(\.place) == planned && plan.days[0].date == away.startOfDay(for: now))
+        }
+    }
+
+    @Test("Another place for today is a new one, and with nothing new left the days change places")
+    func another() throws {
+        let all = places("starter", 30, .starter)
+        var plan = PickPlan()
+        plan.extend(from: all, now: now, calendar: calendar)
+        let first = try #require(plan.pick(on: now, calendar: calendar)), rest = plan.days.dropFirst().map(\.place)
+        let isOther = plan.another(from: all, now: now, calendar: calendar)
+        #expect(isOther)
+        let second = try #require(plan.day(on: now, calendar: calendar))
+        #expect(second.place != first && second.reason == .starter && !rest.contains(second.place))
+        #expect(plan.days.dropFirst().map(\.place) == rest && !plan.days.contains { $0.place == first })
+
+        let few = places("saved", 3, .saved)
+        var short = PickPlan()
+        short.extend(from: few, now: now, calendar: calendar)
+        let before = short.days.map(\.place)
+        let isSwapped = short.another(from: few, now: now, calendar: calendar)
+        #expect(isSwapped && short.days[0].place == before[1] && Set(short.days.map(\.place)) == Set(before))
+
+        var single = PickPlan()
+        let alone = single.another(from: places("saved", 1, .saved), now: now, calendar: calendar)
+        let none = single.another(from: [], now: now, calendar: calendar)
+        #expect(!alone && !none)
+    }
+
     @Test("An invitation is a handle and nothing else", arguments: [
         ("daijin://add/asha", "asha"), ("DAIJIN://ADD/Asha_9", "asha_9"), ("daijin://add/ab", nil), ("daijin://add/asha/more", nil),
         ("daijin://add/asha?next=x", nil), ("daijin://remove/asha", nil), ("https://add/asha", nil), ("daijin://add/a%20sha", nil), ("daijin://add", nil),

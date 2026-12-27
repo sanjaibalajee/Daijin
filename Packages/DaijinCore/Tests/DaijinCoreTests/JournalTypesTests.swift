@@ -210,6 +210,17 @@ struct JournalTypesTests {
         #expect(Stamp.stamps(from: [unplaced]).isEmpty && Stamp.earned(by: unplaced.id, among: [unplaced]).isEmpty)
     }
 
+    @Test("Two visits on one day are one day of the five")
+    func stampsCountDays() {
+        let evening = Visit(id: .init("evening"), placeID: Spots.kiosk.id, startedAt: Fixture.date(4, 20), origin: .photo, audience: .friends, createdAt: Fixture.date(4, 20))
+        let four = visits(4) + [evening]
+        #expect(Stamp.stamps(from: four, calendar: Fixture.calendar).map(\.kind) == [.firstVisit])
+        #expect(Stamp.earned(by: evening.id, among: four, calendar: Fixture.calendar).isEmpty)
+        let five = visits(5) + [evening]
+        #expect(Stamp.stamps(from: five, calendar: Fixture.calendar).map(\.visitID.rawValue) == ["kiosk-1", "kiosk-5"])
+        #expect(Stamp.earned(by: .init("kiosk-5"), among: five, calendar: Fixture.calendar).map(\.kind) == [.regular])
+    }
+
     @Test("A visit just added earns a stamp only when it is the place's first or fifth")
     func earned() {
         let all = visits(6)

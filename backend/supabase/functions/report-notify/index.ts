@@ -1,8 +1,9 @@
 // POST /functions/v1/report-notify
-// Called by a Database Webhook on insert into public.reports, never by the
-// app. The webhook sends the project's secret key in the `apikey` header;
-// `auth: 'secret'` checks it. Emails the owner at REPORT_EMAIL_TO, at most once
-// a day for each person who reports.
+// Called by a Database Webhook on insert into public.reports, and once a day by
+// pg_cron with { "type": "DAILY" }; never by the app. Both send the project's
+// secret key in the `apikey` header; `auth: 'secret'` checks it. Emails the
+// owner at REPORT_EMAIL_TO, at most five times a day for each person who
+// reports, and once a day about all that is still waiting.
 //
 // Not runnable without a Supabase project and the mail secrets; the steps are
 // tested in tests/functions/handlers.test.mjs.
@@ -10,7 +11,7 @@
 import { withSupabase } from 'npm:@supabase/server@1'
 import { json, mailConfig } from '../_shared/env.ts'
 import { sendMail } from '../_shared/mail.ts'
-import { notifyReport, type ReportBackend, type ReportRow } from './handler.ts'
+import { isDaily, notifyReport, remindOfReports, type ReportBackend, type ReportRow, type WaitingBackend, type WaitingReport } from './handler.ts'
 
 export default {
   fetch: withSupabase({ auth: 'secret' }, async (req, ctx) => {
@@ -27,11 +28,11 @@ export default {
     }
 
     const admin = ctx.supabaseAdmin
-    const backend: ReportBackend = {
+    const backend: ReportBackend & WaitingBackend = {
       async report(id) {
         const { data, error } = await admin
           .from('reports')
-          .select('id, reporter, target_type, target_id, reason, created_at, notified_at')
+          .select('id, reporter, target_type, target_id, reason, evidence, created_at, notified_at')
           .eq('id', id)
           .maybeSingle()
         if (error) throw new Error('report_read_failed')
@@ -79,6 +80,17 @@ export default {
         if (error) throw new Error('report_count_failed')
         return count ?? 0
       },
+      async waiting(limit) {
+        const { data, count, error } = await admin
+          .from('reports')
+          .select('id, target_type, created_at', { count: 'exact' })
+          .is('notified_at', null)
+          .eq('status', 'open')
+          .order('created_at')
+          .limit(limit)
+        if (error) throw new Error('report_list_failed')
+        return { count: count ?? 0, reports: (data ?? []) as WaitingReport[] }
+      },
       async markNotified(id) {
         const { error } = await admin
           .from('reports')
@@ -88,12 +100,11 @@ export default {
       },
     }
 
+    const send = (subject: string, text: string) => sendMail({ ...mail, subject, text })
     try {
-      const outcome = await notifyReport(
-        payload,
-        backend,
-        (subject, text) => sendMail({ ...mail, subject, text }),
-      )
+      const outcome = isDaily(payload)
+        ? await remindOfReports(backend, send)
+        : await notifyReport(payload, backend, send)
       return json(outcome === 'not_a_report' ? 400 : 200, { outcome })
     } catch (error) {
       const message = error instanceof Error ? error.message : ''

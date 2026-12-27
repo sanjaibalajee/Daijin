@@ -48,7 +48,7 @@ final class AppModel {
     /// Everything is being erased, which can take a few seconds.
     private(set) var isErasing = false
     /// Changes whenever the journal might have. Map and Journal reload when it does.
-    private(set) var journalRevision = 0 { didSet { social.journalChanged(); widget.changed(); spotlight.changed() } }
+    private(set) var journalRevision = 0 { didSet { changes += 1; social.journalChanged(); widget.changed(); spotlight.changed() } }
     /// The starter places, read once from the app. Empty until then.
     private(set) var catalogue = SeedCatalogue.empty
     /// The towns of the world, read once from the app. Until then only the launch cities.
@@ -106,6 +106,12 @@ final class AppModel {
     var sampleAudience = AudienceDefaults()
     /// A backup opened from Files. The app shows what is in it and clears this.
     var backupToOpen: BackupFile?
+    /// A bank's statement opened from Mail or Files. Money reads it, shows it and clears this.
+    var statementToOpen: OpenedStatement?
+    /// Daijin closed by itself lately. The app offers once to send a report, and clears this.
+    var offersReport = false
+    /// Face ID or the passcode before Money, if the user wants that.
+    let moneyLock: MoneyLock
     let gmail: GmailModel
     let wallet: WalletModel
     let sms: MessageModel
@@ -141,7 +147,24 @@ final class AppModel {
     @ObservationIgnored private var openingJournal: Task<JournalVault, any Error>?
     @ObservationIgnored private var readingCatalogue: Task<SeedCatalogue, Never>?
     @ObservationIgnored private var readingAtlas: Task<TownAtlas, Never>?
+    @ObservationIgnored private var isOpening = false
+    /// Something may have made it possible to open while a try was still running.
+    @ObservationIgnored private var opensAgain = false
+    @ObservationIgnored private var hasSwept = false
+    @ObservationIgnored private var takingIn: Task<Void, Never>?
+    /// The sources that were on when last looked, to notice a new one.
+    @ObservationIgnored private var knownSources: Set<SourceChannel>?
     @ObservationIgnored private var isChanging = false
+    /// Changes that wait for the one under way, first come, first served.
+    @ObservationIgnored private var waitingForTurn: [CheckedContinuation<Void, Never>] = []
+    /// The change asked for last, to tell a double tap from a second change.
+    @ObservationIgnored private var lastTap: (tap: Tap, at: ContinuousClock.Instant, isWritten: Bool)?
+    /// Goes up whenever the ledger or the journal may have changed.
+    @ObservationIgnored private var changes = 0
+    /// Counts the times the summaries were asked for. Only the newest answer is shown.
+    @ObservationIgnored private var reads = 0
+    /// What the summaries on screen were read from, and when.
+    @ObservationIgnored private var shown: (changes: Int, at: Date)?
     @ObservationIgnored private let configuration: LaunchConfiguration
     /// The last period asked for, while it loads.
     @ObservationIgnored private var requestedPeriod: SpendingPeriod?
@@ -150,11 +173,13 @@ final class AppModel {
     private static let cityKey = "mapCity"
     private static let townKey = "mapTown"
     private static let friendsOnMapKey = "mapFriends"
+    private static let crashKey = "mentionedCrash"
 
     init(configuration: LaunchConfiguration) {
         self.configuration = configuration
         // First, so that everything after it knows the quiet hours.
         preferences = Preferences(defaults: configuration.defaults)
+        moneyLock = MoneyLock(defaults: configuration.defaults, ask: configuration.asksOwner)
         gmail = configuration.gmail
         wallet = configuration.wallet
         sms = configuration.sms
@@ -202,39 +227,99 @@ final class AppModel {
     /// Where real visits are written, even while the sample is on screen.
     var personalJournal: JournalStore? { journalVault?.personal }
 
+    /// What time it is for whoever looks at this ledger: the sample stands still. `now` is when Money was last read.
+    var clock: Date { isDemo ? now : .now }
+
     var spendingAccounts: [Account] { accounts.filter { !$0.isArchived } }
 
     // MARK: - Opening
 
+    /// Opens the files and shows the first screen. Whatever can wait comes after that.
     func open() async {
+        guard !isOpening else { return opensAgain = true }
+        guard phase == .opening || phase == .failed else { return }
+        isOpening = true
+        repeat {
+            opensAgain = false
+            await openScreen()
+        } while opensAgain && (phase == .opening || phase == .failed)
+        isOpening = false
+        await catchUp()
+    }
+
+    private func openScreen() async {
         do {
-            let vault = try await openVault()
-            try await openJournal()
+            async let ledgers = openVault(), journals = openJournal()
+            async let places: Void = loadCatalogue(), leftovers: Void = LeftoverFiles.clear()
+            let vault = try await ledgers
+            _ = try await journals
+            await places
+            await leftovers
             capture.forgetOldQuestions()
-            await sweepJournal()
-            await loadCatalogue()
-            await takeInWaiting()
             switch configuration.defaults.string(forKey: Self.ledgerKey).flatMap(LedgerKind.init) {
             case .demo?:
                 try await loadDemo(vault)
-                try await show(.demo)
+                try await enter(.demo, of: vault)
             case .personal?:
-                try await show(.personal)
+                try await enter(.personal, of: vault)
             case nil:
+                await takeInWaiting()
                 // A ledger with entries is never hidden behind onboarding.
-                if try await vault.personal.entryCount() > 0 {
-                    try await show(.personal)
-                } else {
-                    phase = .getStarted
-                }
+                guard try await vault.personal.entryCount() > 0 else { return phase = .getStarted }
+                try await enter(.personal, of: vault)
             }
+            try await reload()
         } catch {
             // An automation can start the app on a locked iPhone. That is no
             // failure: `unlocked` opens the ledger as soon as it can be read.
             phase = UIApplication.shared.isProtectedDataAvailable ? .failed : .opening
         }
+    }
+
+    /// Puts a ledger on screen before its figures were read: the map doesn't
+    /// need them, and Money shows them as they come.
+    private func enter(_ kind: LedgerKind, of vault: LedgerVault) async throws {
+        now = try await vault.store(for: kind).currentDate()
+        requestedPeriod = SpendingPeriod(wantsWeek ? .week : homeUnit, containing: now, calendar: calendar)
+        if kind == .personal { await settleMoney() }
+        moneyPath = configuration.startPath
+        ledger = kind
+        journalRevision += 1
+        settleIn()
+    }
+
+    /// The ledger on screen is another one, or the first.
+    private func settleIn() {
+        configuration.defaults.set(ledger.rawValue, forKey: Self.ledgerKey)
+        phase = .ready
+        social.show(ledger)
+        widget.changed()
+        widget.follow()
+        spotlight.changed()
+        spotlight.follow()
+    }
+
+    /// What waited until the first screen was there.
+    private func catchUp() async {
+        await takeInWaiting()
         await capture.refresh()
-        await nudge.extend(calendar: calendar)
+        await extendNudge()
+        guard phase == .ready || phase == .getStarted else { return }
+        if knownSources == nil { await noticeSources() }
+        mentionCrash()
+        gmail.refreshIfStale()
+        sweepLater()
+    }
+
+    /// Says once that Daijin closed by itself. While something else is open it
+    /// waits for the next launch, or for iOS to report it again.
+    func mentionCrash() {
+        guard phase == .ready, capture.session == nil, FrontScreen.covered == nil,
+              let newest = TroubleLog.shared.kept.filter({ $0.kind == .crash }).map(\.day).max(),
+              newest > configuration.defaults.object(forKey: Self.crashKey) as? Date ?? .distantPast
+        else { return }
+        configuration.defaults.set(newest, forKey: Self.crashKey)
+        offersReport = true
     }
 
     /// The iPhone was unlocked, so the ledger can be read again.
@@ -266,7 +351,6 @@ final class AppModel {
         if journalVault == nil {
             journalVault = opened
             opened.personal.audienceDefaults = preferences.audience
-            opened.demo.audienceDefaults = sampleAudience
         }
         return journalVault ?? opened
     }
@@ -301,7 +385,9 @@ final class AppModel {
     /// The sample ledger and the sample journal that stands on its payments.
     private func loadDemo(_ vault: LedgerVault) async throws {
         try await vault.loadDemo(calendar: calendar)
-        try await openJournal().loadDemo(alongside: vault.demo, calendar: calendar)
+        let journals = try await openJournal()
+        try await journals.loadDemo(alongside: vault.demo, calendar: calendar)
+        journals.demo.audienceDefaults = sampleAudience
     }
 
     /// Ties photos to the payments behind them and takes in eating-out payments at
@@ -318,8 +404,10 @@ final class AppModel {
         }
     }
 
-    /// Brings Review forward from anywhere, such as a source in Settings.
+    /// Brings Review forward from anywhere, such as a source in Settings. Not
+    /// while the user has put Money away.
     func openReview() {
+        guard isMoneyShown else { return }
         tab = .money
         moneyPath = [.review]
     }
@@ -388,19 +476,31 @@ final class AppModel {
 
     // Rows first, then files, always: `JournalStore` explains why.
 
-    /// Removes the files of photos that were deleted or replaced before this
-    /// launch, and any that no visit names. No undo from then is alive, so
-    /// every such delete is final.
+    /// Once in a launch, when nobody waits for the first screen any more, and
+    /// never beside a restore or an erase.
+    private func sweepLater() {
+        guard !hasSwept else { return }
+        hasSwept = true
+        Task(priority: .utility) {
+            try? await Task.sleep(for: .seconds(8))
+            await takeTurn()
+            await sweepJournal()
+            endTurn()
+        }
+    }
+
+    /// Removes the files of photos that were deleted or replaced more than
+    /// thirty days ago, which ends the way back for them, and any that no row
+    /// names. Whatever can still come back keeps its files.
     private func sweepJournal() async {
         guard let journal = journalVault?.personal, let sample = journalVault?.demo else { return }
         do {
-            let names = try await journal.filesToSweep(discardedBefore: .now)
+            let names = try await journal.filesToSweep(discardedBefore: .now - JournalStore.keptAfterDelete)
             if !names.isEmpty {
                 try await moments.remove(names)
                 try await journal.didSweep(names)
             }
-            let kept = try await journal.visits().compactMap(\.moment) + sample.visits().compactMap(\.moment)
-            try await moments.removeStrays(keeping: Set(kept.flatMap { [$0.fileName, $0.thumbName] }))
+            try await moments.removeStrays(keeping: journal.namedFiles().union(sample.namedFiles()))
             // A window that old is nobody's any more.
             try await journal.forgetTapSpots(openedBefore: .now - 2 * 86_400)
             try await journal.pruneWindows(openedBefore: .now - 30 * 86_400)
@@ -439,8 +539,18 @@ final class AppModel {
 
     /// Moves waiting taps, messages and notifications into the personal ledger. While the
     /// iPhone is locked they stay where they are, and the next unlock or launch
-    /// continues.
+    /// continues. One round after another: an automation can ask while the app opens.
     func takeInWaiting() async {
+        let before = takingIn
+        let round = Task {
+            await before?.value
+            await takeInNow()
+        }
+        takingIn = round
+        await round.value
+    }
+
+    private func takeInNow() async {
         guard UIApplication.shared.isProtectedDataAvailable else { return }
         do {
             let store = try await openVault().personal
@@ -451,6 +561,7 @@ final class AppModel {
             for messages in messages {
                 do { hasChanged = try await messages.takeIn(to: store) || hasChanged } catch { await messages.load() }
             }
+            if hasChanged { changes += 1 }
             if hasChanged, phase == .ready, ledger == .personal { try await reload() }
         } catch {
             // Still locked, or not readable now. The next launch tries again.
@@ -501,13 +612,8 @@ final class AppModel {
         toast = nil
         journalRevision += 1
         apply(summaries)
-        configuration.defaults.set(kind.rawValue, forKey: Self.ledgerKey)
-        phase = .ready
-        social.show(kind)
-        widget.changed()
-        widget.follow()
-        spotlight.changed()
-        spotlight.follow()
+        if kind == .personal { await settleMoney() }
+        settleIn()
     }
 
     private func returnToStart() {
@@ -529,19 +635,24 @@ final class AppModel {
 
     /// Picks up a new day or week when the app returns to the foreground.
     func refresh() async {
-        guard phase == .ready else { return }
+        // While it opens, everything is being read anyway.
+        guard phase == .ready, !isOpening else { return }
         social.comeForward()
         social.notices.clearDelivered()
         await checkNoticePermission()
-        await nudge.extend(calendar: calendar)
+        await extendNudge()
         await takeInWaiting()
         await capture.refresh()
-        await attempt { try await reload() }
+        await attempt { try await reloadIfOld() }
+        gmail.refreshIfStale()
         // A new day has its own photo and pick.
         widget.changed()
     }
 
     private struct Summaries {
+        /// `reads` and `changes` when the reading began.
+        var read: Int
+        var changes: Int
         var now: Date
         var today: TodaySummary
         var askedPeriod: SpendingPeriod?
@@ -553,7 +664,8 @@ final class AppModel {
     }
 
     private func loadSummaries(from store: LedgerStore) async throws -> Summaries {
-        let before = now, now = try await store.currentDate()
+        reads += 1
+        let read = reads, changes = changes, before = now, now = try await store.currentDate()
         let asked = requestedPeriod
         var period = asked ?? SpendingPeriod(homeUnit, containing: now, calendar: calendar)
         // Whoever was looking at the current month still is after it ends.
@@ -561,6 +673,8 @@ final class AppModel {
             period = SpendingPeriod(period.unit, containing: now, calendar: calendar)
         }
         return Summaries(
+            read: read,
+            changes: changes,
             now: now,
             today: try await store.today(now: now, calendar: calendar),
             askedPeriod: asked,
@@ -573,6 +687,7 @@ final class AppModel {
     }
 
     private func apply(_ summaries: Summaries) {
+        shown = (summaries.changes, .now)
         now = summaries.now
         today = summaries.today
         if let requestedPeriod, requestedPeriod != summaries.askedPeriod {
@@ -584,7 +699,7 @@ final class AppModel {
         }
         cards = summaries.cards
         // Reminders are about the user's own bills, never the sample's.
-        if ledger == .personal { Task { await dueReminder.follow(summaries.cards, calendar: calendar) } }
+        if ledger == .personal { Task { await dueReminder.follow(preferences.money == .hidden ? [] : summaries.cards, calendar: calendar) } }
         reviewItems = summaries.reviewItems
         accounts = summaries.accounts
         categories = summaries.categories
@@ -594,9 +709,23 @@ final class AppModel {
     private func reload() async throws {
         guard let store else { return }
         let summaries = try await loadSummaries(from: store)
-        // The user may have switched ledgers while these were loading.
-        guard store.kind == ledger else { return }
+        // The user may have switched ledgers while these were loading, or changed
+        // something else: then a newer reading is on its way.
+        guard store.kind == ledger, summaries.read == reads else { return }
         apply(summaries)
+        if ledger == .personal { await settleMoney() }
+    }
+
+    /// Reads again only if something changed since, the day is another one, or
+    /// an hour has passed: a payment dated later today counts from its time on.
+    private func reloadIfOld() async throws {
+        guard let store else { return }
+        let current = try await store.currentDate()
+        if let shown, shown.changes == changes, abs(shown.at.timeIntervalSinceNow) < 3_600, calendar.isDate(current, inSameDayAs: now) {
+            now = current
+            return
+        }
+        try await reload()
     }
 
     // MARK: - Home's period
@@ -631,23 +760,40 @@ final class AppModel {
 
     /// A source added or removed something, so the screens catch up.
     func ledgerChangedOutside() async {
+        changes += 1
         await attempt { try await vault?.updateBackupPolicy() }
+        await noticeSources()
         guard phase == .ready else { return }
         await attempt { try await reload() }
+    }
+
+    /// Whoever turns on a source wants Money, also after putting it away.
+    private func noticeSources() async {
+        guard let store = personalStore, let on = try? await connectedSources(of: store) else { return }
+        if let knownSources, !on.isSubset(of: knownSources) { preferences.money = .on }
+        knownSources = on
     }
 
     // MARK: - Changing
 
     /// Runs one change, reloads, and offers undo when there is one.
     ///
-    /// Returns whether the change was saved. A second tap while one is running
-    /// is ignored, so nothing is recorded twice.
+    /// Returns whether the change was saved. Another change that comes meanwhile
+    /// waits for its turn. A second tap on the same button is ignored, so nothing
+    /// is recorded twice: the same words from the same line of code, while the
+    /// first is being written or right after it was asked for.
     @discardableResult
     func perform(
         _ message: String?,
+        file: String = #fileID, line: Int = #line,
         _ change: @Sendable (LedgerStore) async throws -> LedgerUndo?
     ) async -> Bool {
-        if case .saved = await run(message, change) { true } else { false }
+        if case .saved = await run(message, tap: Tap(place: "\(file):\(line)", message: message), change) { true } else { false }
+    }
+
+    private struct Tap: Equatable {
+        var place: String
+        var message: String?
     }
 
     private enum Outcome {
@@ -655,29 +801,61 @@ final class AppModel {
         case failed(any Error)
     }
 
+    /// Two taps closer together than this are one.
+    private static let doubleTap: Duration = .milliseconds(600)
+
     private func run(
         _ message: String?,
+        tap: Tap? = nil,
         _ change: @Sendable (LedgerStore) async throws -> LedgerUndo?
     ) async -> Outcome {
-        guard let store, !isChanging else { return .ignored }
-        isChanging = true
-        defer { isChanging = false }
+        guard let kind = store?.kind else { return .ignored }
+        if let tap {
+            if let lastTap, lastTap.tap == tap, !lastTap.isWritten || lastTap.at.duration(to: .now) < Self.doubleTap { return .ignored }
+            lastTap = (tap, .now, false)
+        }
+        await takeTurn()
+        // Written or not, the same tap may come again later.
+        defer { if lastTap?.tap == tap { lastTap?.isWritten = true } }
+        // The ledger it was meant for may have been left or erased meanwhile.
+        guard phase == .ready, let store, store.kind == kind else {
+            endTurn()
+            return .ignored
+        }
 
         let undo: LedgerUndo?
         do {
             undo = try await change(store)
         } catch {
+            endTurn()
+            lastTap = nil
             failures += 1
             report(error)
             return .failed(error)
         }
-        // From here the change is saved, whatever happens to the screen.
+        // From here the change is saved, whatever happens to the screen, and the next one may begin.
+        changes += 1
+        endTurn()
         successes += 1
         if let message {
             toast = Toast(message: message, undo: undo, ledger: store.kind)
         }
         await refreshAfterSaving()
         return .saved
+    }
+
+    /// Waits until no other change is being written. Each turn is ended once.
+    private func takeTurn() async {
+        if isChanging {
+            await withCheckedContinuation { waitingForTurn.append($0) }
+        } else {
+            isChanging = true
+        }
+    }
+
+    /// Hands the turn to whoever waited longest.
+    private func endTurn() {
+        if waitingForTurn.isEmpty { isChanging = false } else { waitingForTurn.removeFirst().resume() }
     }
 
     private func refreshAfterSaving() async {
@@ -692,10 +870,6 @@ final class AppModel {
         // The offer goes at once, so a second tap finds nothing to undo.
         guard let undo = toast.undo, self.toast?.id == toast.id else { return }
         self.toast = nil
-        // The screens may still be catching up with the change itself.
-        while isChanging {
-            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-        }
         guard toast.ledger == ledger else { return }
         let outcome = await run("Undone") { store in
             try await store.undo(undo)
@@ -722,12 +896,10 @@ final class AppModel {
     /// For changes of a whole ledger. Waits for a running change instead of
     /// racing it, and holds back new ones until it is done.
     private func attemptAlone(ifInterrupted message: String? = nil, _ work: () async throws -> Void) async {
-        while isChanging {
-            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-        }
-        isChanging = true
-        defer { isChanging = false }
+        await takeTurn()
+        defer { endTurn() }
         await attempt(ifInterrupted: message, work)
+        changes += 1
     }
 
     func report(_ error: any Error, _ message: String? = nil) {
@@ -948,8 +1120,17 @@ final class AppModel {
             homeTowns = []
             HomeTowns.forget()
             configuration.defaults.removeObject(forKey: Self.friendsOnMapKey)
+            configuration.defaults.removeObject(forKey: Self.crashKey)
+            // The name this iPhone had for notices, which `PushDesk` makes up again.
+            configuration.defaults.removeObject(forKey: "social.pushDevice")
             preferences.forget()
             preferences.applyLook()
+            moneyLock.forget()
+            knownSources = nil
+            statementToOpen = nil
+            backupToOpen = nil
+            await LeftoverFiles.clear()
+            await LeftoverFiles.clearInbox()
             sampleAudience = AudienceDefaults()
             journals.personal.audienceDefaults = AudienceDefaults()
             journals.demo.audienceDefaults = AudienceDefaults()

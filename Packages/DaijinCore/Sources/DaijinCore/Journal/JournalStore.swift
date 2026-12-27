@@ -18,6 +18,14 @@ public final class JournalStore: Sendable {
         set { audiences.withLock { $0 = newValue } }
     }
 
+    /// Whose clock a new visit is written down by. `JournalVault` sets the
+    /// iPhone's. Left out, visits are read by the calendar they are shown with.
+    private let zone = Mutex<(@Sendable () -> TimeZone)?>(nil)
+    var currentZone: (@Sendable () -> TimeZone)? {
+        get { zone.withLock { $0 } }
+        set { zone.withLock { $0 = newValue } }
+    }
+
     /// Opens or creates the journal at `url`. Refuses a file of another kind.
     public convenience init(url: URL, kind: LedgerKind, now: Date = .now) throws {
         try self.init(
@@ -99,6 +107,7 @@ public final class JournalStore: Sendable {
     ///   - window: The capture window this photo answers, marked as used in the
     ///     same step.
     ///   - names: Who was there.
+    ///   - utcOffset: Of the clock there. Left out, it is the iPhone's.
     @discardableResult
     public func addVisit(
         id: Visit.ID = .make(),
@@ -110,9 +119,10 @@ public final class JournalStore: Sendable {
         moment: Moment? = nil,
         window: String? = nil,
         with names: [String] = [],
+        utcOffset: Int? = nil,
         now: Date = .now
     ) async throws -> Visit {
-        let defaults = audienceDefaults
+        let defaults = audienceDefaults, offset = utcOffset ?? currentZone?().secondsFromGMT(for: startedAt)
         return try await writer.write { db in
             if let existing = try Visit.fetchOne(db, key: id) { return existing }
             let place = try placeID.map { id in
@@ -122,8 +132,9 @@ public final class JournalStore: Sendable {
             var visit = Visit(
                 id: id, placeID: placeID, startedAt: startedAt, note: Self.tidy(note), origin: origin,
                 audience: audience ?? Visit.defaultAudience(at: place?.category), isAudienceChosen: audience != nil,
-                moment: moment, createdAt: now
+                moment: moment, createdAt: now, utcOffset: offset
             )
+            if audience != nil { visit.audienceChosenAt = now }
             defaults.settle(&visit, at: place?.category)
             try visit.insert(db)
             if let moment { try Self.keep(moment, db) }
@@ -213,9 +224,17 @@ public final class JournalStore: Sendable {
 
     @discardableResult
     public func setAudience(_ audience: Visit.Audience, for id: Visit.ID, now: Date = .now) async throws -> Visit {
+        try await setAudience(audience, chosenAt: now, for: id, now: now)
+    }
+
+    /// - Parameter date: When the user chose it, for a choice carried over from
+    ///   another visit. `nil` where it was a default's.
+    @discardableResult
+    func setAudience(_ audience: Visit.Audience, chosenAt date: Date?, for id: Visit.ID, now: Date) async throws -> Visit {
         try await change(id, now: now) { visit, _ in
             visit.audience = audience
             visit.isAudienceChosen = true
+            visit.audienceChosenAt = date
         }
     }
 
@@ -273,22 +292,22 @@ public final class JournalStore: Sendable {
     /// in a way that would be lost.
     public func undo(_ undo: JournalUndo, now: Date = .now) async throws {
         switch undo.step {
-        case .deleted(let date): try await bringBack(undo.visitID, deletedAt: date, now: now)
+        case .deleted(let date): _ = try await writer.write { db in try Self.bringBack(undo.visitID, deletedAt: date, now: now, db) }
         case .photoRemoved(let moment): try await putBack(moment, on: undo.visitID, now: now)
         case .added: try await takeBackAdded(undo.visitID)
         }
     }
 
-    private func bringBack(_ id: Visit.ID, deletedAt: Date, now: Date) async throws {
-        try await writer.write { db in
-            guard var visit = try Visit.fetchOne(db, key: id), visit.deletedAt == deletedAt,
-                  try Bool.fetchOne(db, sql: "SELECT sweptAt IS NULL FROM visit WHERE id = ?", arguments: [id]) == true
-            else { throw JournalError.changedSinceUndo }
-            visit.deletedAt = nil
-            visit.updatedAt = now
-            try visit.update(db)
-            if let moment = visit.moment { try Self.keep(moment, db) }
-        }
+    @discardableResult
+    static func bringBack(_ id: Visit.ID, deletedAt: Date, now: Date, _ db: Database) throws -> Visit {
+        guard var visit = try Visit.fetchOne(db, key: id), visit.deletedAt == deletedAt,
+              try Bool.fetchOne(db, sql: "SELECT sweptAt IS NULL FROM visit WHERE id = ?", arguments: [id]) == true
+        else { throw JournalError.changedSinceUndo }
+        visit.deletedAt = nil
+        visit.updatedAt = now
+        try visit.update(db)
+        if let moment = visit.moment { try keep(moment, db) }
+        return visit
     }
 
     /// Hands out the photo files nothing shows any more, queued up to `moment`,
@@ -343,12 +362,12 @@ public final class JournalStore: Sendable {
 
     // MARK: - Saved places
 
-    /// Puts a place on the "want to go" list.
+    /// Puts a place on the "want to go" list, again if the user has been since.
     public func savePlace(_ id: Place.ID, now: Date = .now) async throws {
         try await writer.write { db in
             guard try Place.exists(db, key: id) else { throw JournalError.placeNotFound }
-            guard try !SavedPlace.exists(db, key: id) else { return }
-            try SavedPlace(placeID: id, savedAt: now).insert(db)
+            guard try !Self.wishes(db).contains(where: { $0.placeID == id }) else { return }
+            try SavedPlace(placeID: id, savedAt: now).save(db)
         }
     }
 
@@ -359,11 +378,17 @@ public final class JournalStore: Sendable {
     /// Saved last, shown first. One that has shut is nowhere to go, and is back
     /// here if it opens again.
     public func savedPlaces() async throws -> [Place] {
-        try await writer.read { db in
-            try Place.fetchAll(db, sql: """
-                SELECT p.* FROM place p JOIN savedPlace s ON s.placeID = p.id WHERE p.closedAt IS NULL ORDER BY s.savedAt DESC, p.id
-                """)
-        }
+        try await wantedPlaces().map(\.place)
+    }
+
+    /// What is still wished for, saved first. A visit after it was saved
+    /// ends a wish, and with that visit deleted it stands again.
+    static func wishes(_ db: Database) throws -> [SavedPlace] {
+        try SavedPlace.fetchAll(db, sql: """
+            SELECT s.* FROM savedPlace s WHERE NOT EXISTS (
+                SELECT 1 FROM visit v WHERE v.placeID = s.placeID AND v.deletedAt IS NULL AND v.startedAt > s.savedAt
+            ) ORDER BY s.savedAt, s.placeID
+            """)
     }
 
     // MARK: - Remembered shops
@@ -533,6 +558,7 @@ public final class JournalStore: Sendable {
                 shops: try ShopPlace.order(Column("merchantKey")).fetchAll(db),
                 windows: try CaptureWindow.order(Column("sourceItemID")).fetchAll(db),
                 discarded: try DiscardedFile.order(Column("name")).fetchAll(db),
+                quiet: try QuietShop.order(Column("merchantKey")).fetchAll(db),
                 companions: try Companion.order(Column("key")).fetchAll(db),
                 company: try VisitCompanion.order(Column("visitID"), Column("position")).fetchAll(db),
                 looks: try TripLookRow.order(Column("tripID")).fetchAll(db)
@@ -567,11 +593,12 @@ struct JournalContents: Equatable, Sendable {
     var shops: [ShopPlace]
     var windows: [CaptureWindow]
     var discarded: [DiscardedFile]
+    var quiet: [QuietShop]
     var companions: [Companion]
     var company: [VisitCompanion]
     var looks: [TripLookRow]
 
     var isEmpty: Bool {
-        places.isEmpty && visits.isEmpty && saved.isEmpty && shops.isEmpty && windows.isEmpty && discarded.isEmpty && companions.isEmpty && looks.isEmpty
+        places.isEmpty && visits.isEmpty && saved.isEmpty && shops.isEmpty && windows.isEmpty && discarded.isEmpty && quiet.isEmpty && companions.isEmpty && looks.isEmpty
     }
 }

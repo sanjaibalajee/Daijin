@@ -221,6 +221,10 @@ public struct LeftNote: Identifiable, Hashable, Codable, Sendable {
 
     /// The server takes one to this many characters.
     public static let textLimit = 140
+    /// The reader hears of a note this long after it was left, and the writer
+    /// of thanks this long after they were said. Either would say where the
+    /// other one is now.
+    public static let toldAfter: TimeInterval = 2 * 3600
 
     public let id: ID
     public var author: SocialProfile
@@ -400,21 +404,37 @@ public struct Together: Hashable, Codable, Sendable {
     public var replies: [VisitReply]
     /// Friends' and the user's own.
     public var favourites: [Favourite]
+    /// Plans in which somebody this user blocked is as well. Only they are told.
+    public var plansWithBlocked: Set<SharedPlan.ID>
     public var serverTime: Date
 
     public init(
-        plans: [SharedPlan] = [], notes: [LeftNote] = [], replies: [VisitReply] = [], favourites: [Favourite] = [], serverTime: Date
+        plans: [SharedPlan] = [], notes: [LeftNote] = [], replies: [VisitReply] = [], favourites: [Favourite] = [],
+        plansWithBlocked: Set<SharedPlan.ID> = [], serverTime: Date
     ) {
         self.plans = plans
         self.notes = notes
         self.replies = replies
         self.favourites = favourites
+        self.plansWithBlocked = plansWithBlocked
         self.serverTime = serverTime
     }
 
     private enum CodingKeys: String, CodingKey {
         case plans, notes, replies, favourites
+        case plansWithBlocked = "plans_with_blocked"
         case serverTime = "server_time"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        plans = try container.decode([SharedPlan].self, forKey: .plans)
+        notes = try container.decode([LeftNote].self, forKey: .notes)
+        replies = try container.decode([VisitReply].self, forKey: .replies)
+        favourites = try container.decode([Favourite].self, forKey: .favourites)
+        // Not in an answer this phone kept from before.
+        plansWithBlocked = try container.decodeIfPresent(Set<SharedPlan.ID>.self, forKey: .plansWithBlocked) ?? []
+        serverTime = try container.decode(Date.self, forKey: .serverTime)
     }
 }
 

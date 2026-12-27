@@ -54,16 +54,16 @@ extension Money {
 
 extension SpendingTotal {
     /// What to print beside a photo: whole rupees, and only what the ledger
-    /// counts or still awaits. `nil` for what adds nothing.
+    /// counts, or will once it is confirmed. `nil` for what adds nothing.
     var besideAPhoto: String? {
         if confirmed.minorUnits > 0 { return confirmed.wholeRupees }
-        return awaiting.minorUnits > 0 ? "\(awaiting.wholeRupees) awaiting" : nil
+        return awaiting.minorUnits > 0 ? "\(awaiting.wholeRupees) not counted yet" : nil
     }
 
-    /// The same when heard, where "awaiting" alone says little.
+    /// The same when heard, with a pause before the words.
     var spokenBesideAPhoto: String? {
         if confirmed.minorUnits > 0 { return confirmed.wholeRupees }
-        return awaiting.minorUnits > 0 ? "\(awaiting.wholeRupees), awaiting confirmation" : nil
+        return awaiting.minorUnits > 0 ? "\(awaiting.wholeRupees), not counted yet" : nil
     }
 }
 

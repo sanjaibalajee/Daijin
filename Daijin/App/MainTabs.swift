@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The four places: the map, the journal, the money and, where there is a
-/// server, friends. Capture is a button on the map, never a tab.
+/// The four places: the map, the journal, the money unless it was put away and,
+/// where there is a server, friends. Capture is a button on the map, never a tab.
 struct MainTabs: View {
     enum Destination: String, Hashable {
         case map, journal, money, friends
@@ -15,9 +15,12 @@ struct MainTabs: View {
         TabView(selection: selection) {
             Tab(value: Destination.map) { MapView().lit(.sea) } label: { label("Map", "map") }
             Tab(value: Destination.journal) { JournalView().lit(.rose) } label: { label("Journal", "book") }
-            Tab(value: Destination.money) { HomeView().lit(.leaf) } label: { label("Money", "indianrupeesign.circle") }
-                // What waits in Review. Zero hides the badge.
-                .badge(model.reviewItems.count)
+            // Unless the user has put it away.
+            if model.isMoneyShown {
+                Tab(value: Destination.money) { HomeView().lit(.leaf) } label: { label("Money", "indianrupeesign.circle") }
+                    // What waits in Review. Zero hides the badge.
+                    .badge(model.reviewItems.count)
+            }
             // Without a server there is nobody to be friends with.
             if model.social.isOffered {
                 Tab(value: Destination.friends) { FriendsView().lit(.honey) } label: { label("Friends", "person.2") }
@@ -26,18 +29,27 @@ struct MainTabs: View {
             }
         }
         // The tab in front takes the color of its own page.
-        .tint((Destination.tint[model.tab] ?? .persimmon).color)
+        .tint((Destination.tint[front] ?? .persimmon).color)
         // Signed out, Friends has nothing to scroll that would bring the bar back.
-        .minimizesTabBar(model.tab != .friends || model.social.phase == .ready)
+        .minimizesTabBar(front != .friends || model.social.phase == .ready)
         // A reminder is about money, whatever was in front.
         .onChange(of: model.wantsWeek || model.wantsBills, initial: true) { _, wants in
-            if wants { model.tab = .money }
+            guard wants else { return }
+            if model.isMoneyShown { model.tab = .money } else { model.leaveMoney() }
+        }
+    }
+
+    /// The map stands in for a tab that isn't there.
+    private var front: Destination {
+        switch model.tab {
+        case .friends where !model.social.isOffered, .money where !model.isMoneyShown: .map
+        default: model.tab
         }
     }
 
     /// Tapping the tab in front again goes back to its first page.
     private var selection: Binding<Destination> {
-        Binding { model.tab == .friends && !model.social.isOffered ? .map : model.tab } set: { tab in
+        Binding { front } set: { tab in
             if tab == model.tab, tab == .money { model.moneyPath = [] }
             model.tab = tab
         }

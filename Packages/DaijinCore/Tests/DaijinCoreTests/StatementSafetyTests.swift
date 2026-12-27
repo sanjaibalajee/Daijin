@@ -387,7 +387,7 @@ struct StatementSafetyTests {
         try await store.add(paise: 90_00, merchant: "Juice bar", at: Fixture.date(30))
         #expect(try await store.statementReports().first?.isVerified == true)
         try await store.add(paise: 425_00, merchant: "Cafe Mocha", at: Fixture.date(29, 20))
-        #expect(try await store.statementReports().first?.problems == [.notOnStatement(count: 1)])
+        #expect(try await store.statementReports().first?.problems == [.toReview(count: 1), .notOnStatement(count: 1)])
     }
 
     @Test("Merging keeps a transfer the user marked and a share they chose")

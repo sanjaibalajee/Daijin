@@ -60,7 +60,7 @@ select t.is(concat_ws('/', t.found('esha'), t.opened('esha')), '0/0', 'and is th
 
 update private.limits set value = 0 where name = 'profile_searches_per_day';
 select t.is(t.err('chitra', $$select * from public.invited_profile('ana_safe')$$), '54000', 'trying handles one by one runs into the day''s searches');
-update private.limits set value = 300 where name = 'profile_searches_per_day';
+update private.limits set value = 100 where name = 'profile_searches_per_day';
 
 select private.suspend(t.id('ana'), 'Made up');
 select t.is(

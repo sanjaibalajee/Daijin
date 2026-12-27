@@ -56,6 +56,12 @@ final class Preferences {
     /// Kept through `AppModel.setAudience`, which also tells the journal.
     fileprivate(set) var audience: AudienceDefaults { didSet { audience.save(to: defaults) } }
 
+    /// Whether the user wants Money. `AppModel.isMoneyOn` and `isMoneyShown` answer for the ledger on screen.
+    var money: MoneyPart { didSet { defaults.set(money.rawValue, forKey: Self.moneyKey) } }
+    /// "Show amounts on the map and in Journal". Off until the user says so: those pages are shown to others.
+    /// Pages ask `AppModel.showsAmountsOutsideMoney`.
+    var showsAmounts: Bool { didSet { defaults.set(showsAmounts, forKey: Self.amountsKey) } }
+
     /// When the user last put a backup somewhere.
     var lastBackupAt: Date? { didSet { defaults.set(lastBackupAt, forKey: Self.backupKey) } }
 
@@ -66,6 +72,8 @@ final class Preferences {
     private static let hapticsKey = "haptics"
     private static let dataKey = "savesData"
     private static let backupKey = "lastBackup"
+    static let moneyKey = "moneyPart"
+    static let amountsKey = "showsAmounts"
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -73,6 +81,8 @@ final class Preferences {
         hasHaptics = defaults.object(forKey: Self.hapticsKey) as? Bool ?? true
         savesData = defaults.bool(forKey: Self.dataKey)
         lastBackupAt = defaults.object(forKey: Self.backupKey) as? Date
+        money = defaults.string(forKey: Self.moneyKey).flatMap(MoneyPart.init) ?? .undecided
+        showsAmounts = defaults.bool(forKey: Self.amountsKey)
         notices = NoticeChoices.load(from: defaults)
         audience = AudienceDefaults.load(from: defaults)
         Haptic.isOn = hasHaptics
@@ -101,7 +111,9 @@ final class Preferences {
         notices = NoticeChoices()
         audience = AudienceDefaults()
         lastBackupAt = nil
-        for key in [Self.lookKey, Self.hapticsKey, Self.dataKey, Self.backupKey] { defaults.removeObject(forKey: key) }
+        money = .undecided
+        showsAmounts = false
+        for key in [Self.lookKey, Self.hapticsKey, Self.dataKey, Self.backupKey, Self.moneyKey, Self.amountsKey] { defaults.removeObject(forKey: key) }
         NoticeChoices.forget(in: defaults)
         AudienceDefaults.forget(in: defaults)
     }
@@ -144,7 +156,7 @@ extension AppModel {
         await social.pushes.follow()
         await capture.recheckReminder()
         // One that was never on waits for its own page, which knows the day and time.
-        if nudge.plan.nudge != nil { await nudge.recheck(wanting: nil, calendar: calendar) }
+        if nudge.plan.nudge != nil, preferences.money != .hidden { await nudge.recheck(wanting: nil, calendar: calendar) }
         if dueReminder.reminder != nil { await dueReminder.recheck(wanting: nil, calendar: calendar) }
     }
 
@@ -154,10 +166,10 @@ extension AppModel {
         preferences.notices = choices
         await social.pushes.follow()
         guard hasMoved else { return }
-        await nudge.extend(calendar: calendar)
+        await extendNudge()
         await round.reminder.scheduleAgain()
         await social.keeper.scheduleAgain(calendar: calendar)
-        if !isDemo { await dueReminder.follow(cards, calendar: calendar) }
+        if !isDemo { await dueReminder.follow(preferences.money == .hidden ? [] : cards, calendar: calendar) }
     }
 
     /// Who sees a new photo. The sample's answers go no further than the sample.
@@ -211,7 +223,8 @@ struct NoticeToggle: View {
     var body: some View {
         Toggle(name, isOn: Binding { isOn && !model.permission.isDenied } set: { isOn in
             Task {
-                await set(isOn)
+                // Switching one on is when iOS may ask.
+                await SystemQuestion.during { await set(isOn) }
                 await model.permission.check()
             }
         })

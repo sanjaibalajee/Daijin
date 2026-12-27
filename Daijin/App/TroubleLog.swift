@@ -14,13 +14,18 @@ nonisolated final class TroubleLog: NSObject, MXMetricManagerSubscriber, Sendabl
     private let file: URL
     /// One writer at a time: iOS calls on a thread of its own.
     private let lock = Mutex(())
+    private let onCrash = Mutex<(@Sendable () -> Void)?>(nil)
 
     private override init() {
         file = URL.applicationSupportDirectory.appending(path: "troubles.json", directoryHint: .notDirectory)
         super.init()
     }
 
-    func listen() { MXMetricManager.shared.add(self) }
+    /// - Parameter onCrash: A crash was noted, on any thread.
+    func listen(onCrash told: @escaping @Sendable () -> Void) {
+        onCrash.withLock { $0 = told }
+        MXMetricManager.shared.add(self)
+    }
 
     var kept: [ProblemReport.Trouble] { lock.withLock { _ in read() } }
 
@@ -46,6 +51,7 @@ nonisolated final class TroubleLog: NSObject, MXMetricManagerSubscriber, Sendabl
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
+        if found.contains(where: { $0.kind == .crash }) { onCrash.withLock { $0 }?() }
     }
 
     /// Daily figures about use. Daijin doesn't look at them.

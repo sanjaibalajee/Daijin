@@ -16,8 +16,10 @@ public enum SocialError: Error, Hashable, Sendable {
     case notFound
     /// Already there: a handle someone has, a file under that path.
     case conflict
-    /// As many visits as one day takes. The same one goes through tomorrow.
+    /// As much of this as one day takes. The same goes through tomorrow.
     case tooMany
+    /// This person was asked to be a friend not long ago. They can be asked again after a week.
+    case askedRecently
 }
 
 extension SocialError: LocalizedError {
@@ -29,6 +31,7 @@ extension SocialError: LocalizedError {
         case .notFound: "That’s no longer there."
         case .conflict: "That’s already taken."
         case .tooMany: "That’s all for today. Try again tomorrow."
+        case .askedRecently: "You asked them this week. You can ask again in a few days."
         }
     }
 }
@@ -67,7 +70,7 @@ public protocol SocialBackend: Sendable {
     /// Sends one change. The same change again is harmless: a visit is
     /// replaced by itself, a paw given twice is one paw, and a tombstone for a
     /// visit the server never had does nothing. `.tooMany` is past a day's
-    /// worth of visits.
+    /// worth of visits, paws or wants.
     func push(_ change: SocialChange) async throws
     /// Puts a JPEG under `path`. A file is never replaced: `.conflict` means
     /// one is already there.
@@ -82,19 +85,25 @@ public protocol SocialBackend: Sendable {
 
     /// One page of what changed after `cursor`; `nil` reads from the start.
     func changes(after cursor: SocialCursor?, limit: Int) async throws -> SocialChanges
-    /// Writes the photo under `path` to `file`.
+    /// Writes the photo under `path` to `file`. A file that is there already
+    /// has the same picture and stays.
     func fetchPhoto(at path: String, to file: URL) async throws
+    /// These are about to be asked for, one by one: a server that signs each
+    /// link can sign them all at once. Nothing has to come of it.
+    func preparePhotos(at paths: [String]) async
 
     // MARK: People
 
     /// Up to twenty people whose handle starts this way, an exact match first.
-    /// Fewer than two characters find no one. Whoever doesn't want to be found
-    /// is only there for those who are connected to them.
+    /// Fewer than three characters find no one. Whoever doesn't want to be found
+    /// is only there for those who are connected to them, and what somebody
+    /// says about themselves only for those and at their whole handle.
     func findProfiles(handlePrefix: String) async throws -> [SocialProfile]
     /// The one person with exactly this handle, as an invitation names them,
     /// also when a search doesn't find them.
     func invitedProfile(handle: String) async throws -> SocialProfile?
     /// Asks someone to be a friend. If they had already asked, this accepts.
+    /// `.askedRecently` when they said no less than a week ago.
     func requestFriend(_ id: SocialProfile.ID) async throws -> Friendship.Status
     /// Accepts a request the other person sent.
     func acceptFriend(_ id: SocialProfile.ID) async throws
@@ -123,11 +132,15 @@ public protocol SocialBackend: Sendable {
     /// Sends one change to them. The same change again is harmless, and taking
     /// away what is already gone is not an error. `.notFound` when the plan,
     /// note, visit or friend isn't there any more, `.refused` for a word that
-    /// isn't allowed or a day's limit.
+    /// isn't allowed, `.tooMany` past a day's limit.
     func send(_ change: TogetherChange) async throws
     /// Says that the reader has been there, and returns the words. The writer
     /// is not told.
     func openNote(_ id: LeftNote.ID) async throws -> String
+}
+
+extension SocialBackend {
+    public func preparePhotos(at paths: [String]) async {}
 }
 
 /// Hands over the two JPEGs of a kept photo when the outbox is ready for them.

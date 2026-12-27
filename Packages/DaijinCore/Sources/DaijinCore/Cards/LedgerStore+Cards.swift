@@ -49,7 +49,7 @@ extension LedgerStore {
             used: latest?.figures.used(of: limit?.amount),
             available: latest?.figures.availableMinor.map(Money.inr(paise:)),
             seenAt: latest?.seenAt,
-            bill: try billStatuses(of: account.id, db).first
+            bill: try billStatuses(of: account.id, onlyNewest: true, db).first
         )
     }
 
@@ -85,12 +85,18 @@ extension LedgerStore {
     // MARK: - Bills
 
     /// The bills the user agreed to, newest first.
-    static func billStatuses(of card: Account.ID, _ db: Database) throws -> [BillStatus] {
-        let bills = try CardBill
+    ///
+    /// - Parameter onlyNewest: Leaves out the bills that can't change what the
+    ///   newest one says.
+    static func billStatuses(of card: Account.ID, onlyNewest: Bool = false, _ db: Database) throws -> [BillStatus] {
+        var bills = try CardBill
             .filter(Column("accountID") == card && Column("state") == CardBill.State.confirmed.rawValue)
             .order(Column("dueAt").desc)
             .fetchAll(db)
         guard !bills.isEmpty else { return [] }
+        // A late payment moves from bill to bill, but never past one whose first
+        // day is known.
+        if onlyNewest, let known = bills.firstIndex(where: { $0.issuedAt != nil }) { bills = Array(bills[...known]) }
         let digits = try numbers(of: card, db)
         func status(_ bill: CardBill, _ payments: [EntryRow], before end: Date) throws -> BillStatus {
             BillStatus(bill: bill, payments: payments, paid: try Money.sum(payments.map(\.entry.amount.magnitude)), paidBefore: end)

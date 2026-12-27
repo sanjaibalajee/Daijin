@@ -46,7 +46,7 @@ public actor ScriptedSocial: SocialBackend {
         public var reportsPerDay = 20
         public var friendRequestsPerDay = 30
         public var placeUpsertsPerDay = 500
-        public var profileSearchesPerDay = 300
+        public var profileSearchesPerDay = 100
         public var handleChecksPerDay = 500
         /// A handle can change again only after this many days, and one given up is held this long.
         public var handleChangeWaitDays = 30
@@ -60,6 +60,15 @@ public actor ScriptedSocial: SocialBackend {
         public var plansPerDay = 20
         public var notesPerDay = 20
         public var repliesPerDay = 200
+        public var visitsPerDay = 3000
+        public var reactionsPerDay = 500
+        public var blocksPerDay = 200
+        /// Places put on the list of where to go. The app keeps that list to itself.
+        public var savesPerDay = 1000
+        /// What tells others of a plan: another time, another answer, somebody asked.
+        public var planNoticesPerDay = 60
+        /// A note or reply that was taken back can still be reported for this many days.
+        public var removedLineDays = 30
 
         public init() {}
 
@@ -73,6 +82,8 @@ public actor ScriptedSocial: SocialBackend {
                 "friend_request_wait_days": friendRequestWaitDays, "stored_objects": storedObjects, "tombstone_days": tombstoneDays,
                 "handle_checks_per_day": handleChecksPerDay, "handle_change_wait_days": handleChangeWaitDays, "handle_hold_days": handleHoldDays,
                 "plans_per_day": plansPerDay, "notes_per_day": notesPerDay, "replies_per_day": repliesPerDay,
+                "visits_per_day": visitsPerDay, "reactions_per_day": reactionsPerDay, "blocks_per_day": blocksPerDay, "saves_per_day": savesPerDay,
+                "plan_notices_per_day": planNoticesPerDay, "removed_line_days": removedLineDays,
             ]
         }
     }
@@ -180,7 +191,7 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     enum Limited: String {
-        case reports, friendRequests, placeUpserts, profileSearches, handleChecks, plans, notes, replies
+        case reports, friendRequests, placeUpserts, profileSearches, handleChecks, plans, notes, replies, visits, reactions, blocks, planNotices
     }
 
     private struct Spend: Hashable {
@@ -198,7 +209,7 @@ public actor ScriptedSocial: SocialBackend {
     /// Everyone who ever signed in, with a profile or not yet.
     private var people: [SocialProfile.ID: Profile?] = [:]
     var bonds: [Pair: Bond] = [:]
-    private var blocks: [Block: Date] = [:]
+    var blocks: [Block: Date] = [:]
     var places: [PlaceRow] = []
     private var placeCount = 0
     /// The cities the starter catalogue has. An Apple place keeps no other.
@@ -207,6 +218,8 @@ public actor ScriptedSocial: SocialBackend {
     private var reactions: [SharedVisit.ID: [Given: Date]] = [:]
     /// Handles people gave up, by handle.
     private var oldHandles: [String: (user: SocialProfile.ID, at: Date)] = [:]
+    /// Handles of deleted accounts, since when. Nothing says whose they were.
+    private var retiredHandles: [String: Date] = [:]
     var reports: [ReportRow] = []
     private var files: [String: StoredFile] = [:]
     private var spent: [Spend: Int] = [:]
@@ -363,9 +376,9 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     /// The owner's daily housekeeping, as `purge_expired()`: visits deleted
-    /// longer ago than the limit go for good, with the reports about them,
-    /// and so do places nothing points at and yesterday's counters. Returns
-    /// how many visits went.
+    /// longer ago than the limit go for good, and so do places nothing points
+    /// at and yesterday's counters. A report waits for the owner, whatever
+    /// became of what it is about. Returns how many visits went.
     @discardableResult
     public func purgeExpired() -> Int {
         let line = clock - Double(limits.tombstoneDays) * 86_400
@@ -373,15 +386,12 @@ public actor ScriptedSocial: SocialBackend {
         for id in expired {
             visits[id] = nil
             reactions[id] = nil
-            reports.removeAll { $0.type == .visit && $0.target == id.rawValue }
         }
         let today = Self.day(clock)
         spent = spent.filter { $0.key.day >= today }
         asks = asks.filter { $0.value >= clock - 90 * 86_400 }
-        world.purge(before: clock - SharedPlan.staysAfter)
-        reports.removeAll { report in
-            report.type == .note && world.notes[.init(report.target)] == nil || report.type == .reply && world.replies[.init(report.target)] == nil
-        }
+        world.purge(before: clock - SharedPlan.staysAfter, linesBefore: clock - Double(limits.removedLineDays) * 86_400)
+        retiredHandles = retiredHandles.filter { $0.value >= clock - Double(limits.handleHoldDays) * 86_400 }
         purgeOrphanPlaces()
         return expired.count
     }
@@ -500,7 +510,8 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     private func isHeld(_ handle: String, from id: SocialProfile.ID) -> Bool {
-        oldHandles[handle].map { $0.user != id && $0.at > clock - Double(limits.handleHoldDays) * 86_400 } ?? false
+        let line = clock - Double(limits.handleHoldDays) * 86_400
+        return oldHandles[handle].map { $0.user != id && $0.at > line } == true || retiredHandles[handle].map { $0 > line } == true
     }
 
     private func mustKeepHandle(_ id: SocialProfile.ID) -> Bool {
@@ -547,10 +558,13 @@ public actor ScriptedSocial: SocialBackend {
         for visit in visits.values where visit.userID == id {
             visits[visit.id] = nil
             reactions[visit.id] = nil
-            world.removeReplies(on: visit.id)
+            world.removeReplies(at: clock) { $1.visit == visit.id }
         }
         world.remove(id)
         suspended.remove(id)
+        // Nobody can take a handle of theirs for a while, not even they.
+        for (handle, old) in oldHandles where old.user == id { retiredHandles[handle] = old.at }
+        if let handle = profile(of: id)?.handle { retiredHandles[handle] = clock }
         oldHandles = oldHandles.filter { $0.value.user != id }
         for (visitID, given) in reactions where given.keys.contains(where: { $0.user == id }) {
             reactions[visitID] = given.filter { $0.key.user != id }
@@ -614,16 +628,17 @@ public actor ScriptedSocial: SocialBackend {
             row.updatedAt = moment
             visits[row.id] = row
             reactions[row.id] = nil
-            world.removeReplies(on: row.id)
+            world.removeReplies(at: moment) { $1.visit == row.id }
             return
         }
         guard SocialPaths.isLowercaseUUID(upload.id.rawValue) else { throw SocialError.refused }
         // As the phone does it: the place first, in a call of its own. It
         // stays, and counts against the day, even if the visit is refused.
-        let place = try place(for: upload.place, by: me, past: .tooMany)
+        let place = try place(for: upload.place, by: me)
         if let existing, existing.userID != me { throw SocialError.refused }
-        // Past visits only, with five minutes for a phone whose clock runs fast.
-        guard upload.visitedAt <= clock + 300 else { throw SocialError.refused }
+        // Past visits only. A phone whose clock runs fast means now.
+        guard upload.visitedAt <= clock + 86_400 else { throw SocialError.refused }
+        let visitedAt = min(upload.visitedAt, clock)
         let note = upload.note.trimmingCharacters(in: .whitespacesAndNewlines)
         guard note.unicodeScalars.count <= VisitUpload.noteLimit, !Self.hasBannedWord(note, .text) else { throw SocialError.refused }
         guard SocialPaths.isPhotoPath(upload.photoPath, user: me, visit: upload.id, thumb: false),
@@ -642,6 +657,7 @@ public actor ScriptedSocial: SocialBackend {
             label = line.isEmpty ? nil : line
         }
 
+        if existing == nil { try spend(.visits, by: me) }
         let moment = stamp()
         let createdAt = existing?.createdAt ?? moment
         // A new row, one brought back after a delete, or another photo: the
@@ -649,10 +665,10 @@ public actor ScriptedSocial: SocialBackend {
         let isSamePhoto = existing.map { $0.deletedAt == nil && $0.photoPath == upload.photoPath && $0.thumbPath == upload.thumbPath } ?? false
         let photoChangedAt = isSamePhoto ? existing?.photoChangedAt ?? moment : moment
         visits[upload.id] = VisitRow(
-            id: upload.id, userID: me, placeID: place.id, visitedAt: upload.visitedAt, note: note.isEmpty ? nil : note,
+            id: upload.id, userID: me, placeID: place.id, visitedAt: visitedAt, note: note.isEmpty ? nil : note,
             photoPath: upload.photoPath, thumbPath: upload.thumbPath, latitude: spot?.latitude, longitude: spot?.longitude, placeLabel: label,
             createdAt: createdAt, photoChangedAt: photoChangedAt,
-            visibleAt: max(upload.visitedAt, createdAt, photoChangedAt) + Self.visibilityDelay,
+            visibleAt: max(visitedAt, createdAt, photoChangedAt) + Self.visibilityDelay,
             wasVisible: existing.map { $0.wasVisible || ($0.deletedAt == nil && $0.visibleAt <= moment) } ?? false,
             updatedAt: moment, deletedAt: nil,
             hiddenAt: existing?.hiddenAt, audience: upload.audience
@@ -672,7 +688,7 @@ public actor ScriptedSocial: SocialBackend {
 
     /// Takes a person's paws, wants and replies off a visit.
     private func leaveNothing(of person: SocialProfile.ID, on id: SharedVisit.ID) {
-        world.replies = world.replies.filter { $0.value.visit != id || $0.value.guest != person }
+        world.removeReplies(at: clock) { $1.visit == id && $1.guest == person }
         guard let given = reactions[id], given.keys.contains(where: { $0.user == person }) else { return }
         reactions[id] = given.filter { $0.key.user != person }
         touch(id)
@@ -712,13 +728,12 @@ public actor ScriptedSocial: SocialBackend {
     ///   a phone can point at one, never make or rename one.
     /// - An Apple place is its identifier and, if the catalogue has that
     ///   city, the city. One row per identifier, with nothing else on it.
-    /// - A manual place is the same one only for the same person, name and spot.
+    /// - A manual place is the same one only for the same person, name and
+    ///   spot. Found again it takes the kind and the spot it is sent with.
     ///
     /// A name, coordinate or kind sent with a starter or Apple identifier is
     /// refused outright.
-    ///
-    /// - Parameter limit: What a phone makes of being past the day's limit.
-    func place(for sent: PlaceReference, by me: SocialProfile.ID, past limit: SocialError = .refused) throws -> PlaceRow {
+    func place(for sent: PlaceReference, by me: SocialProfile.ID) throws -> PlaceRow {
         func tidy(_ text: String?) -> String? {
             let line = (text ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
             return line.isEmpty ? nil : line
@@ -737,13 +752,21 @@ public actor ScriptedSocial: SocialBackend {
             guard name.unicodeScalars.count <= PlaceReference.nameLimit, (-90...90).contains(spot.latitude), (-180...180).contains(spot.longitude),
                   city.map({ $0.wholeMatch(of: /[a-z][a-z ]{1,39}/) != nil }) ?? true,
                   category.map({ $0.wholeMatch(of: /[a-z][a-z_]{1,39}/) != nil }) ?? true else { throw SocialError.refused }
-            let known = places.first {
+            let known = places.firstIndex {
                 $0.reference.provider == .manual && $0.createdBy == me && $0.reference.name?.lowercased() == name.lowercased()
                     && ($0.reference.coordinate?.distance(to: spot) ?? .infinity) <= 75
             }
             guard known != nil || !Self.hasBannedWord(name, .text) else { throw SocialError.refused }
-            try spend(.placeUpserts, by: me, past: limit)
-            if let known { return known }
+            try spend(.placeUpserts, by: me)
+            if let known {
+                let old = places[known].reference
+                places[known].reference = PlaceReference(
+                    provider: .manual, providerPlaceID: nil, name: old.name, coordinate: spot, city: city ?? old.city, category: category ?? old.category
+                )
+                // A place reaches friends with the visits there.
+                if places[known].reference != old { for visit in visits.values where visit.placeID == places[known].id && visit.userID == me { touch(visit.id) } }
+                return places[known]
+            }
             let row = PlaceRow(
                 id: nextPlaceID(), reference: PlaceReference(provider: .manual, providerPlaceID: nil, name: name, coordinate: spot, city: city, category: category),
                 createdBy: me, createdAt: stamp()
@@ -763,7 +786,7 @@ public actor ScriptedSocial: SocialBackend {
         }
         // Every call counts, found or made, so the limit says nothing about
         // whether somebody has been there before.
-        try spend(.placeUpserts, by: me, past: limit)
+        try spend(.placeUpserts, by: me)
         if let known = places.first(where: { $0.reference.provider == .apple && $0.reference.providerPlaceID == providerID }) { return known }
         let row = PlaceRow(
             id: nextPlaceID(),
@@ -781,7 +804,7 @@ public actor ScriptedSocial: SocialBackend {
 
     /// Counts one more of `what` for this person today, and refuses the one
     /// past the limit.
-    func spend(_ what: Limited, by me: SocialProfile.ID, past limit: SocialError = .refused) throws {
+    func spend(_ what: Limited, by me: SocialProfile.ID) throws {
         let cap = switch what {
         case .reports: limits.reportsPerDay
         case .friendRequests: limits.friendRequestsPerDay
@@ -791,9 +814,13 @@ public actor ScriptedSocial: SocialBackend {
         case .plans: limits.plansPerDay
         case .notes: limits.notesPerDay
         case .replies: limits.repliesPerDay
+        case .visits: limits.visitsPerDay
+        case .reactions: limits.reactionsPerDay
+        case .blocks: limits.blocksPerDay
+        case .planNotices: limits.planNoticesPerDay
         }
         let key = Spend(user: me, what: what, day: Self.day(clock))
-        guard spent[key, default: 0] < cap else { throw limit }
+        guard spent[key, default: 0] < cap else { throw SocialError.tooMany }
         spent[key, default: 0] += 1
     }
 
@@ -813,6 +840,7 @@ public actor ScriptedSocial: SocialBackend {
             throw SocialError.notFound
         }
         guard reactions[visit.id]?[given] == nil else { return }
+        try spend(.reactions, by: me)
         reactions[visit.id, default: [:]][given] = stamp()
         touch(visit.id)
     }
@@ -882,6 +910,10 @@ public actor ScriptedSocial: SocialBackend {
                 } else if let gone = visit.deletedAt ?? visit.hiddenAt, visit.wasVisible || visit.visibleAt <= gone, Self.micros(visit.updatedAt) >= after.at {
                     // Deleted or hidden after friends could see it.
                     feed.append((Self.micros(visit.updatedAt), visit.id, true))
+                } else if visit.wasVisible, visit.deletedAt == nil, visit.hiddenAt == nil, visit.visibleAt > clock,
+                          max(since, visit.audience == .close ? close ?? since : since) < visit.visibleAt - Self.visibilityDelay {
+                    // Another picture: the version friends hold goes now, and this one comes when its two hours are over.
+                    feed.append((Self.micros(visit.updatedAt), visit.id, true))
                 }
             }
         }
@@ -937,7 +969,8 @@ public actor ScriptedSocial: SocialBackend {
         guard folder == me.rawValue || isShown || isAvatar else { throw SocialError.notFound }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try stored.data.write(to: file, options: .atomic)
+            // A path is used once, so what is there already is the same picture.
+            if !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { try stored.data.write(to: file, options: .atomic) }
         } catch {
             throw SocialError.refused
         }
@@ -948,16 +981,22 @@ public actor ScriptedSocial: SocialBackend {
     func findProfiles(handlePrefix: String, on device: String) async throws -> [SocialProfile] {
         try await begin(.findProfiles)
         let me = try user(on: device)
+        guard profile(of: me) != nil else { throw SocialError.refused }
         let wanted = handlePrefix.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
-        guard wanted.count >= 2 else { return [] }
+        guard wanted.count >= 3 else { return [] }
         try spend(.profileSearches, by: me)
-        return people.keys
+        let found = people.keys
             .filter { $0 != me && !isBlocked(me, $0) && (profile(of: $0)?.isFindable == true || bonds[Pair(me, $0)] != nil) }
             .compactMap(card)
             .filter { $0.handle.hasPrefix(wanted) }
             .sorted { ($0.handle != wanted ? 1 : 0, $0.handle) < ($1.handle != wanted ? 1 : 0, $1.handle) }
             .prefix(20)
-            .map(\.self)
+        return found.map { card in
+            var card = card
+            // Only to who knows them, or typed their whole handle.
+            if card.handle != wanted, bonds[Pair(me, card.id)] == nil { card.about = "" }
+            return card
+        }
     }
 
     func invitedProfile(handle: String, on device: String) async throws -> SocialProfile? {
@@ -984,7 +1023,7 @@ public actor ScriptedSocial: SocialBackend {
             // A request that was declined can't simply be sent again, and a
             // new request counts against the day.
             let ask = Ask(requester: me, asked: id)
-            if let last = asks[ask], last > clock - Double(limits.friendRequestWaitDays) * 86_400 { throw SocialError.refused }
+            if let last = asks[ask], last > clock - Double(limits.friendRequestWaitDays) * 86_400 { throw SocialError.askedRecently }
             try spend(.friendRequests, by: me)
             let moment = stamp()
             bonds[pair] = Bond(requestedBy: me, status: .pending, createdAt: moment, acceptedAt: nil)
@@ -1010,8 +1049,8 @@ public actor ScriptedSocial: SocialBackend {
         let me = try writer(on: device)
         let pair = Pair(me, id)
         let existed = bonds[pair] != nil
-        // Taking one's own request back is not a "no".
-        if let bond = bonds[pair], bond.status == .pending, bond.requestedBy == me { asks[Ask(requester: me, asked: id)] = nil }
+        // Taking one's own request back, or ending a friendship, is not a "no" from the other.
+        if let bond = bonds[pair], bond.status == .accepted || bond.requestedBy == me { asks[Ask(requester: me, asked: id)] = nil }
         endFriendship(pair)
         try finish()
         return existed
@@ -1023,7 +1062,10 @@ public actor ScriptedSocial: SocialBackend {
         guard id != me else { throw SocialError.refused }
         guard profile(of: id) != nil else { throw SocialError.notFound }
         let block = Block(blocker: me, blocked: id)
-        if blocks[block] == nil { blocks[block] = stamp() }
+        if blocks[block] == nil {
+            try spend(.blocks, by: me)
+            blocks[block] = stamp()
+        }
         endFriendship(Pair(me, id))
         try finish()
     }
@@ -1057,15 +1099,26 @@ public actor ScriptedSocial: SocialBackend {
             owner = visit.userID
         case .profile:
             let id = SocialProfile.ID(report.targetID)
-            guard profile(of: id) != nil, !isBlocked(me, id) else { throw SocialError.notFound }
+            guard profile(of: id) != nil else {
+                // Said as if somebody were there: otherwise it would tell a
+                // blocked person that the other hasn't left, but blocked them.
+                try spend(.reports, by: me)
+                return
+            }
             owner = id
         case .note:
-            // Only what someone else wrote to this user.
-            guard let note = world.notes[.init(report.targetID)], note.reader == me, !isBlocked(me, note.author) else { throw SocialError.notFound }
-            owner = note.author
+            // Only what someone else wrote to this user, also when it was taken back since.
+            if let note = world.notes[.init(report.targetID)], note.reader == me, !isBlocked(me, note.author) {
+                owner = note.author
+            } else {
+                owner = try removedLine(report, from: me)
+            }
         case .reply:
-            guard let reply = world.replies[.init(report.targetID)], sees(reply, me) else { throw SocialError.notFound }
-            owner = reply.sender
+            if let reply = world.replies[.init(report.targetID)], sees(reply, me) {
+                owner = reply.sender
+            } else {
+                owner = try removedLine(report, from: me)
+            }
         }
         guard owner != me else { throw SocialError.refused }
         // Every call counts, the same report again too.
@@ -1084,6 +1137,12 @@ public actor ScriptedSocial: SocialBackend {
             }
         }
         try finish()
+    }
+
+    private func removedLine(_ report: SocialReport, from me: SocialProfile.ID) throws -> SocialProfile.ID {
+        let line = world.removed.last { $0.type == report.targetType && $0.id == report.targetID && $0.reader == me }
+        guard let line else { throw SocialError.notFound }
+        return line.author
     }
 
     // MARK: - The rules
@@ -1139,7 +1198,7 @@ public actor ScriptedSocial: SocialBackend {
     /// Removes a friendship or a request, and with it the two people's paws on
     /// each other's visits.
     private func endFriendship(_ pair: Pair) {
-        world.removeAll(between: pair.a, and: pair.b)
+        world.removeAll(between: pair.a, and: pair.b, at: clock)
         // Off each other's lists. Their phones drop everything of the other's,
         // so nothing is left to take back.
         for (one, other) in [(pair.a, pair.b), (pair.b, pair.a)] {

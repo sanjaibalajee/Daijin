@@ -10,18 +10,26 @@ public final class JournalVault: Sendable {
     public static let demoFileName = "journal-demo.sqlite"
 
     public let personal: JournalStore
-    public let demo: JournalStore
+    /// Opened when somebody first looks at the sample.
+    public var demo: JournalStore { sample.value }
+    private let sample: OnFirstUse<JournalStore>
 
     /// - Parameter directory: A folder reserved for the journal and its photos.
     public init(directory: URL, now: Date = .now) throws {
         try Self.prepare(directory)
         personal = try JournalStore(url: directory.appending(path: Self.personalFileName), kind: .personal, now: now)
-        demo = try JournalStore(url: directory.appending(path: Self.demoFileName), kind: .demo, now: now)
+        let file = directory.appending(path: Self.demoFileName)
+        sample = .sample {
+            try JournalStore(url: file, kind: .demo, now: now)
+        } memory: {
+            try .inMemory(kind: .demo, now: now)
+        }
+        personal.currentZone = { .autoupdatingCurrent }
     }
 
     private init(personal: JournalStore, demo: JournalStore) {
         self.personal = personal
-        self.demo = demo
+        sample = OnFirstUse { demo }
     }
 
     public static func inMemory(now: Date = .now) throws -> JournalVault {

@@ -5,6 +5,8 @@ public struct TravelStop: Identifiable, Hashable, Sendable {
     /// The visit's identifier.
     public var id: String
     public var at: Date
+    /// `at` as the clock there showed it: for the day it was, and for printing.
+    public var clock: Date
     public var town: Town?
     /// Where it was, when that is known.
     public var spot: Coordinate?
@@ -12,9 +14,11 @@ public struct TravelStop: Identifiable, Hashable, Sendable {
     public var place: String
     public var hasPhoto: Bool
 
-    public init(id: String, at: Date, town: Town?, spot: Coordinate?, place: String, hasPhoto: Bool) {
+    /// - Parameter clock: As `Visit.localStart` has it. Left out, it is `at`.
+    public init(id: String, at: Date, clock: Date? = nil, town: Town?, spot: Coordinate?, place: String, hasPhoto: Bool) {
         self.id = id
         self.at = at
+        self.clock = clock ?? at
         self.town = town
         self.spot = spot
         self.place = place
@@ -22,8 +26,8 @@ public struct TravelStop: Identifiable, Hashable, Sendable {
     }
 
     /// - Parameter city: Where the visit says no more than that.
-    public init(id: String, at: Date, spot: Coordinate?, city: City?, place: String, hasPhoto: Bool, atlas: TownAtlas) {
-        self.init(id: id, at: at, town: spot.flatMap(atlas.town(at:)) ?? city?.town, spot: spot ?? city?.centre, place: place, hasPhoto: hasPhoto)
+    public init(id: String, at: Date, clock: Date? = nil, spot: Coordinate?, city: City?, place: String, hasPhoto: Bool, atlas: TownAtlas) {
+        self.init(id: id, at: at, clock: clock, town: spot.flatMap(atlas.town(at:)) ?? city?.town, spot: spot ?? city?.centre, place: place, hasPhoto: hasPhoto)
     }
 }
 
@@ -56,8 +60,12 @@ public struct Trip: Identifiable, Hashable, Sendable {
 
     /// Oldest first.
     public var stops: [TravelStop] { days.flatMap(\.stops) }
-    public var start: Date { days.first?.stops.first?.at ?? .distantPast }
-    public var end: Date { days.last?.stops.last?.at ?? .distantPast }
+    /// Both by the clock there.
+    public var start: Date { days.first?.stops.first?.clock ?? .distantPast }
+    public var end: Date { days.last?.stops.last?.clock ?? .distantPast }
+    /// The moments themselves, for telling how long ago.
+    var began: Date { days.first?.stops.first?.at ?? .distantPast }
+    var ended: Date { days.last?.stops.last?.at ?? .distantPast }
 
     /// "Goa", "Goa and Hampi", "Goa, Hampi and 2 more"
     public var name: String {
@@ -93,8 +101,9 @@ public struct TownPage: Identifiable, Hashable, Sendable {
 
     public var id: Town.ID { town.id }
     public var visitCount: Int { stops.count }
-    public var firstAt: Date { stops.last?.at ?? .distantPast }
-    public var lastAt: Date { stops.first?.at ?? .distantPast }
+    /// Both by the clock there.
+    public var firstAt: Date { stops.last?.clock ?? .distantPast }
+    public var lastAt: Date { stops.first?.clock ?? .distantPast }
 }
 
 /// Everywhere somebody has been: their towns, and the trips between.
@@ -139,7 +148,7 @@ public struct Travels: Hashable, Sendable {
         let towns = byTown.values.map { town, stops in
             TownPage(
                 town: town, stops: stops.reversed(), placeCount: Set(stops.map(\.place)).count,
-                dayCount: Set(stops.map { calendar.startOfDay(for: $0.at) }).count, isHome: homeIDs.contains(town.id)
+                dayCount: Set(stops.map { calendar.startOfDay(for: $0.clock) }).count, isHome: homeIDs.contains(town.id)
             )
         }
         .sorted { ($1.lastAt, $0.town) < ($0.lastAt, $1.town) }
@@ -166,9 +175,9 @@ public struct Travels: Hashable, Sendable {
     /// One coffee on the way through is a visit, and no trip.
     private static func trip(of stops: [TravelStop], isOngoing: Bool, calendar: Calendar) -> Trip? {
         guard stops.count > 1, let first = stops.first, let last = stops.last else { return nil }
-        let begin = calendar.startOfDay(for: first.at)
+        let begin = calendar.startOfDay(for: first.clock)
         func number(_ day: Date) -> Int { (calendar.dateComponents([.day], from: begin, to: day).day ?? 0) + 1 }
-        let days = Dictionary(grouping: stops) { calendar.startOfDay(for: $0.at) }.sorted { $0.key < $1.key }.map { date, stops in
+        let days = Dictionary(grouping: stops) { calendar.startOfDay(for: $0.clock) }.sorted { $0.key < $1.key }.map { date, stops in
             Trip.Day(date: date, number: number(date), towns: ordered(stops.compactMap(\.town)), stops: stops)
         }
         let counts = Dictionary(stops.compactMap(\.town).map { ($0.id, 1) }, uniquingKeysWith: +)
@@ -176,7 +185,7 @@ public struct Travels: Hashable, Sendable {
         let towns = ordered(stops.compactMap(\.town)).enumerated()
             .sorted { (counts[$1.element.id] ?? 0, $0.offset) < (counts[$0.element.id] ?? 0, $1.offset) }.map(\.element)
         return Trip(
-            id: first.id, towns: towns, days: days, dayCount: number(calendar.startOfDay(for: last.at)),
+            id: first.id, towns: towns, days: days, dayCount: number(calendar.startOfDay(for: last.clock)),
             placeCount: Set(stops.map(\.place)).count, isOngoing: isOngoing
         )
     }
@@ -199,9 +208,9 @@ public struct Travels: Hashable, Sendable {
         var seen: [Town.ID: Seen] = [:]
         for stop in stops {
             guard let town = stop.town else { continue }
-            seen[town.id, default: Seen(town: town)].days.insert(calendar.startOfDay(for: stop.at))
-            if let week = calendar.dateInterval(of: .weekOfYear, for: stop.at)?.start { seen[town.id]?.weeks.insert(week) }
-            if let month = calendar.dateInterval(of: .month, for: stop.at)?.start { seen[town.id]?.months.insert(month) }
+            seen[town.id, default: Seen(town: town)].days.insert(calendar.startOfDay(for: stop.clock))
+            if let week = calendar.dateInterval(of: .weekOfYear, for: stop.clock)?.start { seen[town.id]?.weeks.insert(week) }
+            if let month = calendar.dateInterval(of: .month, for: stop.clock)?.start { seen[town.id]?.months.insert(month) }
         }
         let ranked = seen.values.sorted { ($1.weeks.count, $1.days.count, $0.town) < ($0.weeks.count, $0.days.count, $1.town) }
         guard let first = ranked.first else { return [] }
@@ -212,17 +221,20 @@ public struct Travels: Hashable, Sendable {
 
 extension JournalStore {
     /// The user's own travels. Only on the phone: a trip is never uploaded.
-    public func travels(atlas: TownAtlas, homes: [Town] = [], calendar: Calendar) async throws -> Travels {
-        let places = Dictionary(try await places().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let stops = try await visits().filter { !$0.isDeleted }.compactMap { visit -> TravelStop? in
+    public func travels(atlas: TownAtlas, homes: [Town] = [], calendar: Calendar, records: JournalRecords? = nil) async throws -> Travels {
+        let records = try await known(records)
+        let places = records.placesByID
+        let stops = records.visits.filter { !$0.isDeleted }.compactMap { visit -> TravelStop? in
             let place = visit.placeID.flatMap { places[$0] }
             guard let spot = place?.coordinate ?? visit.moment?.coordinate else { return nil }
             return TravelStop(
-                id: visit.id.rawValue, at: visit.startedAt, spot: spot, city: place?.city, place: place?.id.rawValue ?? visit.id.rawValue,
+                id: visit.id.rawValue, at: visit.startedAt, clock: visit.localStart(in: calendar), spot: spot, city: place?.city, place: place?.id.rawValue ?? visit.id.rawValue,
                 hasPhoto: visit.moment != nil, atlas: atlas
             )
         }
-        return Travels(stops: stops, homes: homes, calendar: calendar)
+        // Who lives in Noida isn't away in Delhi.
+        var seen: Set<Town.ID> = []
+        return Travels(stops: stops, homes: homes.map(atlas.around).filter { seen.insert($0.id).inserted }, calendar: calendar)
     }
 }
 

@@ -64,7 +64,8 @@ extension LedgerStore {
             guard let observation = try PaymentObservation.fetchOne(db, key: observationID) else {
                 throw LedgerError.entryNotFound
             }
-            return UndoScope(entryIDs: [observation.entryID, newID])
+            let id = observation.entryID
+            return UndoScope(entryIDs: try Self.reversalPartners(of: [id], db).union([id, newID]))
         }) { db in
             guard
                 var observation = try PaymentObservation.fetchOne(db, key: observationID),
@@ -76,6 +77,7 @@ extension LedgerStore {
                 .fetchAll(db)
             guard !remaining.isEmpty, original.kind.isCategorizable else { throw LedgerError.unsupportedEdit }
 
+            let keys = try Self.returnKeys(of: original, db)
             // The evidence keeps its own direction, even if the user has since
             // turned the original from a purchase into a refund.
             let kind: LedgerEntry.Kind = if observation.amountMinor > 0 {
@@ -120,6 +122,7 @@ extension LedgerStore {
                 sql: "UPDATE visitLink SET entryID = ? WHERE entryID = ? AND sourceItemID = ?",
                 arguments: [newID, original.id, observation.sourceItemID]
             )
+            try Self.settleReversals(keys, now: now, db)
         }
         return LedgerChange(entryID: newID, undo: undo)
     }
@@ -143,9 +146,11 @@ extension LedgerStore {
     /// more goes with it. Any other gives back what only that evidence said, and
     /// keeps what the user changed.
     static func withdraw(_ removed: [PaymentObservation], now: Date, _ db: Database) throws {
+        var changed: Set<ReturnKey> = []
         for (id, gone) in Dictionary(grouping: removed, by: \.entryID) {
             guard var entry = try LedgerEntry.fetchOne(db, key: id) else { continue }
             let remaining = try evidence(db, for: id)
+            changed.formUnion(returnKeys(of: entry, gone + remaining))
             guard !remaining.isEmpty else {
                 // Confirming a payment or typing its amount is the user's own
                 // record of it, as good as one added by hand.
@@ -157,6 +162,7 @@ extension LedgerStore {
                     try entry.update(db)
                 } else {
                     try entry.delete(db)
+                    try reopenPayments(returnedBy: gone, on: entry.accountID, now: now, db)
                 }
                 continue
             }
@@ -164,7 +170,10 @@ extension LedgerStore {
             try settleLifecycle(of: &entry, from: remaining, db)
             entry.updatedAt = now
             try entry.update(db)
+            changed.formUnion(returnKeys(of: entry, remaining))
         }
+        // Money that came back takes nothing off a payment that isn't here.
+        try settleReversals(changed, now: now, db)
     }
 
     /// Takes back the time, name and payment method that only `gone` provided.

@@ -49,7 +49,7 @@ struct TripLookRow: Codable, Hashable, FetchableRecord, PersistableRecord {
         let oldestFirst = rows.sorted { ($0.startedAt, $0.tripID.rawValue) < ($1.startedAt, $1.tripID.rawValue) }
         if let held = oldestFirst.first(where: { visits.contains($0.tripID.rawValue) }) { return held }
         // The breakfast on the way there, deleted later, was a little before what is now the start.
-        let span = trip.start - 86_400...max(trip.start, trip.end)
+        let span = trip.began - 86_400...max(trip.began, trip.ended)
         return oldestFirst.first { !live.contains($0.tripID) && span.contains($0.startedAt) }
     }
 }
@@ -91,9 +91,9 @@ extension JournalStore {
             // Deleted while its page was open.
             guard live.contains(first) else { throw JournalError.visitNotFound }
             let old = TripLookRow.of(trip, among: try TripLookRow.fetchAll(db), live: live)
-            var row = old ?? TripLookRow(tripID: first, startedAt: trip.start, changedAt: now)
+            var row = old ?? TripLookRow(tripID: first, startedAt: trip.began, changedAt: now)
             row.tripID = first
-            row.startedAt = trip.start
+            row.startedAt = trip.began
             row.changedAt = now
             change(&row)
             if let old { _ = try old.delete(db) }
@@ -109,7 +109,7 @@ extension JournalStore {
 extension Trip {
     /// It has ended: the user is home again, or hasn't been anywhere for so
     /// long that the next visit away would begin another one.
-    public func isOver(on now: Date) -> Bool { !isOngoing || now.timeIntervalSince(end) > Travels.longestPause }
+    public func isOver(on now: Date) -> Bool { !isOngoing || now.timeIntervalSince(ended) > Travels.longestPause }
 }
 
 extension Travels {
@@ -118,12 +118,12 @@ extension Travels {
 
     /// The trip that has just ended.
     public func justBack(on now: Date) -> Trip? {
-        trips.first.flatMap { $0.end <= now && $0.isOver(on: now) && now.timeIntervalSince($0.end) <= Self.lookingBack ? $0 : nil }
+        trips.first.flatMap { $0.ended <= now && $0.isOver(on: now) && now.timeIntervalSince($0.ended) <= Self.lookingBack ? $0 : nil }
     }
 
     /// Trips with a day in this stretch of time, newest first.
     public func trips(during interval: DateInterval) -> [Trip] {
-        trips.filter { trip in trip.stops.contains { $0.at >= interval.start && $0.at < interval.end } }
+        trips.filter { trip in trip.stops.contains { $0.clock >= interval.start && $0.clock < interval.end } }
     }
 
     /// Trips that began in it, so one over New Year is in one year only.
@@ -133,7 +133,7 @@ extension Travels {
 
     /// Towns away from home visited in it, the one with the newest visit first.
     public func away(during interval: DateInterval) -> [Town] {
-        away.filter { page in page.stops.contains { $0.at >= interval.start && $0.at < interval.end } }.map(\.town)
+        away.filter { page in page.stops.contains { $0.clock >= interval.start && $0.clock < interval.end } }.map(\.town)
     }
 
     public func trips(to town: Town.ID) -> [Trip] { trips.filter { $0.towns.contains { $0.id == town } } }

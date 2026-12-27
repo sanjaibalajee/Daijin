@@ -16,7 +16,7 @@ public enum ShareDecision: Hashable, Sendable {
 /// Which visits leave the phone. One function, so the outbox, the screens and
 /// the tests can't disagree.
 public enum SharePolicy {
-    /// As on the server: a visit may be this far ahead of the clock.
+    /// A visit may be this far ahead of the clock.
     static let clockSlack: TimeInterval = 300
 
     /// Who sees a visit: what the user chose, and until they choose, what the
@@ -35,8 +35,9 @@ public enum SharePolicy {
     ///
     /// - Parameters:
     ///   - sharingSince: When the user signed in having said that earlier
-    ///     visits stay private. Those are shared only once the user picks
-    ///     "Friends" on one and has touched it since. `nil` shares them all.
+    ///     visits stay private. Those are shared only once the user has said
+    ///     since then who sees one. Changing anything else about it is no such
+    ///     word. `nil` shares them all.
     ///   - isKeptFromBefore: The server already has this one from an earlier
     ///     session. It stays shared: signing in again takes nothing back.
     public static func shares(_ visit: Visit, at place: Place?, sharingSince: Date?, now: Date, isKeptFromBefore: Bool = false) -> Bool {
@@ -46,7 +47,7 @@ public enum SharePolicy {
         guard place.origin != .apple || place.appleID?.isEmpty == false else { return false }
         guard audience(of: visit, at: place) != .onlyMe, visit.startedAt <= now + clockSlack else { return false }
         guard let sharingSince, visit.startedAt < sharingSince else { return true }
-        return isKeptFromBefore || (visit.isAudienceChosen && visit.updatedAt >= sharingSince)
+        return isKeptFromBefore || (visit.isAudienceChosen && visit.audienceChosenAt.map { $0 >= sharingSince } == true)
     }
 }
 
@@ -192,6 +193,7 @@ public final class SocialStore: Sendable {
         try await writer.write { db in
             if let account = try SignedIn.fetchOne(db) {
                 try OwedRemoval.filter(Column("userID") == account.userID).deleteAll(db)
+                try OwedChange.filter(Column("userID") == account.userID).deleteAll(db)
                 try db.execute(sql: "DELETE FROM mutedFriend WHERE userID = ?", arguments: [account.userID])
                 try db.execute(sql: "DELETE FROM hiddenPerson WHERE userID = ?", arguments: [account.userID])
             }
@@ -220,6 +222,10 @@ public final class SocialStore: Sendable {
     /// Writes down what the outbox still owes the server and can't send now.
     private static func keepOwed(now: Date, _ db: Database) throws {
         guard let account = try SignedIn.fetchOne(db) else { return }
+        for row in try TogetherRow.order(Column("number")).fetchAll(db) where row.change.isRemoval {
+            var owed = OwedChange(userID: account.userID, change: row.change, queuedAt: row.queuedAt)
+            try owed.insert(db)
+        }
         let folder = account.userID.rawValue + "/"
         for row in try OutboxRow.fetchAll(db) where row.touchedAt != nil {
             var tombstone = false
@@ -233,6 +239,11 @@ public final class SocialStore: Sendable {
                 // sent again whole if it is still shared at the next sign-in.
                 tombstone = true
                 paths += [row.wanted.photoPath, row.wanted.thumbPath, sent.photoPath, sent.thumbPath]
+            } else if row.isPending {
+                // Never confirmed. Its files may be up, and the visit too if
+                // only the answer was lost.
+                tombstone = true
+                paths += [row.wanted.photoPath, row.wanted.thumbPath]
             }
             paths = Array(Set(paths.filter { $0.hasPrefix(folder) })).sorted()
             guard tombstone || !paths.isEmpty else { continue }
@@ -269,6 +280,26 @@ public final class SocialStore: Sendable {
                     try row.update(db)
                 }
             }
+        }
+    }
+
+    /// What this person took back of plans, notes and replies in earlier sessions, in order.
+    func owedChanges(for userID: SocialProfile.ID) async throws -> [OwedChange] {
+        try await writer.read { db in try OwedChange.filter(Column("userID") == userID).order(Column("number")).fetchAll(db) }
+    }
+
+    /// The server did it, has nothing of it, or never will.
+    ///
+    /// - Parameter isDone: It is gone there, so it goes from the last answer
+    ///   too, and one asked for before this is out of date.
+    func settle(_ owed: OwedChange, isDone: Bool) async throws {
+        try await writer.write { db in
+            try OwedChange.deleteOne(db, key: owed.number)
+            guard isDone, let account = try SignedIn.fetchOne(db), account.userID == owed.userID else { return }
+            if let answer = try Self.answer(db) {
+                try Self.keep(answer.applying(owed.change, by: account.profile, at: owed.queuedAt, known: try Self.knownProfiles(account, db)), db)
+            }
+            try db.execute(sql: "UPDATE signedIn SET togetherEdition = togetherEdition + 1")
         }
     }
 
@@ -504,22 +535,45 @@ public final class SocialStore: Sendable {
         try await writer.read { db in try OutboxRow.order(Column("visitID")).fetchAll(db) }
     }
 
-    /// Rows with something to send or to clean up, oldest first. Not what the
-    /// server refused: that waits for a change, or for the user.
-    /// - Parameter force: Also those still waiting out a failure.
-    func dueOutbox(now: Date, force: Bool) async throws -> [OutboxRow] {
+    /// The next row with something to send or to clean up: what takes a visit
+    /// back or removes files first, then the oldest. Not what the server
+    /// refused: that waits for a change, or for the user.
+    ///
+    /// - Parameters:
+    ///   - force: Also those still waiting out a failure.
+    ///   - onlyRemovals: Tombstones and files to remove, nothing else.
+    ///   - tried: Had their turn in this run.
+    ///   - busy: On their way right now, so a newer version has to wait.
+    func nextOutbox(now: Date, force: Bool, onlyRemovals: Bool, tried: Set<OutboxTurn>, busy: Set<Visit.ID>) async throws -> OutboxRow? {
         try await writer.read { db in
-            var request = OutboxRow.filter(Column("pendingSince") != nil || Column("stalePaths") != "[]").filter(Column("refusedAt") == nil)
-            if !force { request = request.filter(Column("nextAttemptAt") == nil || Column("nextAttemptAt") <= now) }
-            return try request.order(Column("pendingSince"), Column("visitID")).fetchAll(db)
+            // The keys alone: with a year of visits to send this is asked once for each.
+            let keys = try Row.fetchCursor(db, sql: """
+                SELECT visitID, revision FROM outbox
+                WHERE (pendingSince IS NOT NULL OR stalePaths <> '[]') AND refusedAt IS NULL
+                  AND (? OR nextAttemptAt IS NULL OR nextAttemptAt <= ?) AND (NOT ? OR removal OR pendingSince IS NULL)
+                ORDER BY (removal OR pendingSince IS NULL) DESC, pendingSince, visitID
+                """, arguments: [force, now, onlyRemovals])
+            while let key = try keys.next() {
+                let turn = OutboxTurn(visitID: key["visitID"], revision: key["revision"])
+                if !tried.contains(turn), !busy.contains(turn.visitID) { return try OutboxRow.fetchOne(db, key: turn.visitID) }
+            }
+            return nil
         }
     }
 
     /// Written before the first call for a visit: from here on the server may
     /// know it, whatever happens to the answer.
-    func markTouched(_ visitID: Visit.ID, now: Date) async throws {
+    ///
+    /// - Returns: `false` when the visit was taken back or changed since this
+    ///   version of it was read. It must not be sent then.
+    func markTouched(_ turn: OutboxTurn, now: Date) async throws -> Bool {
         try await writer.write { db in
-            try db.execute(sql: "UPDATE outbox SET touchedAt = ? WHERE visitID = ? AND touchedAt IS NULL", arguments: [now, visitID])
+            guard var row = try OutboxRow.fetchOne(db, key: turn.visitID), row.revision == turn.revision, !row.removal else { return false }
+            if row.touchedAt == nil {
+                row.touchedAt = now
+                try row.update(db)
+            }
+            return true
         }
     }
 
@@ -566,10 +620,11 @@ public final class SocialStore: Sendable {
         }
     }
 
-    /// The server wouldn't take it. Waits longer after each try.
-    func noteFailure(for visitID: Visit.ID, now: Date) async throws {
+    /// The server wouldn't take it. Waits longer after each try. What the
+    /// visit became meanwhile doesn't.
+    func noteFailure(for visitID: Visit.ID, revision: Int, now: Date) async throws {
         try await writer.write { db in
-            guard var row = try OutboxRow.fetchOne(db, key: visitID) else { return }
+            guard var row = try OutboxRow.fetchOne(db, key: visitID), row.revision == revision else { return }
             row.attempts += 1
             row.nextAttemptAt = now + SocialSync.backoff(afterFailures: row.attempts)
             try row.update(db)
@@ -687,6 +742,16 @@ public final class SocialStore: Sendable {
 
     // MARK: - Applying what the server sent
 
+    /// A visit that was deleted from another phone: whatever was waiting here
+    /// is dropped, and the journal hears of it (`withdrawnVisits`).
+    private static func withdraw(_ row: inout OutboxRow, now: Date) {
+        row.removal = true
+        row.wanted = row.wanted.tombstone
+        row.sent = row.wanted
+        row.pendingSince = nil
+        row.withdrawnAt = now
+    }
+
     /// What one page changed that the caller may want to act on.
     struct Applied: Sendable {
         var visitCount = 0
@@ -783,12 +848,7 @@ public final class SocialStore: Sendable {
                     // This phone's own delete, coming back once.
                     row.goneAt = nil
                 } else if !row.removal {
-                    // Deleted from another phone. Whatever was waiting here is dropped.
-                    row.removal = true
-                    row.wanted = row.wanted.tombstone
-                    row.sent = row.wanted
-                    row.pendingSince = nil
-                    row.withdrawnAt = now
+                    Self.withdraw(&row, now: now)
                     applied.withdrawn.append(row.visitID)
                 }
                 try row.update(db)
@@ -818,21 +878,39 @@ public final class SocialStore: Sendable {
     ///
     /// - Parameter seen: After a read from the very start, every visit it
     ///   brought. Whatever else is kept is something the server no longer has
-    ///   (it forgets a deleted visit after thirty days) and is dropped.
-    /// - Returns: Server paths of pictures nothing here shows any more.
-    func finishPull(for userID: SocialProfile.ID, keepingOnly seen: Set<SharedVisit.ID>?, now: Date) async throws -> [String] {
+    ///   (it forgets a deleted visit after thirty days) and is dropped. One of
+    ///   the user's own among them was deleted from another phone.
+    func finishPull(for userID: SocialProfile.ID, keepingOnly seen: Set<SharedVisit.ID>?, now: Date) async throws -> Applied {
         try await writer.write { db in
-            guard var account = try SignedIn.fetchOne(db), account.userID == userID else { return [] }
+            var applied = Applied()
+            guard var account = try SignedIn.fetchOne(db), account.userID == userID else { return applied }
             let shownBefore = try Self.referencedPaths(db)
             if let seen {
                 for id in try SharedVisit.ID.fetchAll(db, sql: "SELECT id FROM sharedVisit") where !seen.contains(id) {
                     try SharedVisit.deleteOne(db, key: id)
+                    // As in `apply`, the delete beats an edit that waits here.
+                    guard var row = try OutboxRow.filter(Column("remoteID") == id).fetchOne(db), row.sent != nil, !row.removal, row.goneAt == nil
+                    else { continue }
+                    Self.withdraw(&row, now: now)
+                    try row.update(db)
+                    applied.withdrawn.append(row.visitID)
                 }
                 try Self.dropStrangers(me: userID, db)
             }
             account.pulledAt = now
+            // The server answered, so nothing has to wait out a failure any more.
+            account.failures = 0
+            account.retryAt = nil
             try account.update(db)
-            return shownBefore.subtracting(try Self.referencedPaths(db)).sorted()
+            applied.unreferenced = shownBefore.subtracting(try Self.referencedPaths(db)).sorted()
+            return applied
+        }
+    }
+
+    /// Whether the server had one of the user's own visits that isn't among these.
+    func hasOwn(besides seen: Set<SharedVisit.ID>) async throws -> Bool {
+        try await writer.read { db in
+            try SharedVisit.ID.fetchAll(db, sql: "SELECT id FROM sharedVisit WHERE userID = (SELECT userID FROM signedIn)").contains { !seen.contains($0) }
         }
     }
 
@@ -868,7 +946,11 @@ public final class SocialStore: Sendable {
             try Self.peopleChanged(db)
             let shownBefore = try Self.referencedPaths(db)
             if isBlocked, var answer = try Self.answer(db) {
-                for index in answer.plans.indices { answer.plans[index].people.removeAll { $0.id == id } }
+                for index in answer.plans.indices where answer.plans[index].people.contains(where: { $0.id == id }) {
+                    answer.plans[index].people.removeAll { $0.id == id }
+                    // Someone else's plan goes on, with that person in it.
+                    if answer.plans[index].ownerID != account.userID, answer.plans[index].ownerID != id { answer.plansWithBlocked.insert(answer.plans[index].id) }
+                }
                 try Self.keep(answer, db)
             }
             if isBlocked { try Self.unhide(id, db) }

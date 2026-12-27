@@ -123,6 +123,11 @@ extension LedgerStore {
         try await writer.read { db in try VisitLink.order(Column("visitID")).fetchAll(db) }
     }
 
+    /// The visits an entry paid for.
+    public func visitLinks(of entryID: LedgerEntry.ID) async throws -> [VisitLink] {
+        try await writer.read { db in try VisitLink.filter(Column("entryID") == entryID).order(Column("visitID")).fetchAll(db) }
+    }
+
     /// The entry a tap or message became, or merged into since. `nil` while it
     /// still waits for an amount or an account, and for an ID two entries share.
     public func entry(holdingSourceItem sourceItemID: String) async throws -> LedgerEntry.ID? {
@@ -205,6 +210,44 @@ extension LedgerStore {
         return Dictionary(links.map { ($0.fromEntryID, $0.toEntryID) }, uniquingKeysWith: { first, _ in first })
     }
 
+    // MARK: - Payments that are no visits
+
+    /// The user says one payment was no visit. It still counts as spending.
+    public func setNotVisit(_ entryID: LedgerEntry.ID, now: Date = .now) async throws -> LedgerUndo {
+        try await mutate(scope: { _ in UndoScope(entryIDs: [entryID]) }) { db in
+            guard try LedgerEntry.exists(db, key: entryID) else { throw LedgerError.entryNotFound }
+            try NotVisit(entryID: entryID, createdAt: now).save(db)
+        }
+    }
+
+    /// Payments at this one's shop are never visits, from now on and so far.
+    /// Those that already have a visit keep it.
+    public func neverVisit(shopOf entryID: LedgerEntry.ID, now: Date = .now) async throws -> LedgerUndo {
+        try await mutate(scope: { db in
+            guard let entry = try LedgerEntry.fetchOne(db, key: entryID) else { throw LedgerError.entryNotFound }
+            return UndoScope(entryIDs: [], shopKeys: [entry.merchantKey])
+        }) { db in
+            guard let entry = try LedgerEntry.fetchOne(db, key: entryID) else { throw LedgerError.entryNotFound }
+            guard !entry.merchantKey.isEmpty, MerchantIdentity(name: entry.merchantName).canBeRemembered else {
+                throw LedgerError.merchantCannotBeRemembered
+            }
+            try ShopWithoutVisits(merchantKey: entry.merchantKey, merchantName: entry.merchantName, createdAt: now).save(db)
+        }
+    }
+
+    public func shopsWithoutVisits() async throws -> [ShopWithoutVisits] {
+        try await writer.read { db in
+            try ShopWithoutVisits.order(Column("merchantName").collating(.localizedCaseInsensitiveCompare), Column("merchantKey")).fetchAll(db)
+        }
+    }
+
+    /// Takes back "never" for a shop.
+    public func allowVisits(atShop merchantKey: String) async throws -> LedgerUndo {
+        try await mutate(scope: { _ in UndoScope(entryIDs: [], shopKeys: [merchantKey]) }) { db in
+            try ShopWithoutVisits.deleteOne(db, key: merchantKey)
+        }
+    }
+
     // MARK: - Payments that may be visits
 
     /// A payment's time counts as its own within this of a tap or a time the
@@ -212,11 +255,12 @@ extension LedgerStore {
     static let exactTimeSlack: TimeInterval = 2 * 60
 
     /// Purchases in "Cafés & eating out" without a visit, oldest first. Food
-    /// delivery, payments to people, failed and scheduled payments are not here.
+    /// delivery, payments to people, failed and scheduled payments are not here,
+    /// and neither is what the user said was no visit.
     public func unlinkedEatingOutPayments() async throws -> [EatingOutPayment] {
         try await writer.read { db in
             try Self.payments(db, where: """
-                \(Self.eatingOut) AND NOT EXISTS (SELECT 1 FROM visitLink l WHERE l.entryID = e.id)
+                \(Self.eatingOut) AND \(Self.mayBeVisit) AND NOT EXISTS (SELECT 1 FROM visitLink l WHERE l.entryID = e.id)
                 """)
         }
     }
@@ -229,9 +273,10 @@ extension LedgerStore {
     }
 
     /// Every purchase in "Cafés & eating out" that counts, with or without a
-    /// visit, oldest first.
+    /// visit, oldest first. One the user said was no visit is here only if it
+    /// has one.
     func eatingOutPayments() async throws -> [EatingOutPayment] {
-        try await writer.read { db in try Self.payments(db, where: Self.eatingOut) }
+        try await writer.read { db in try Self.payments(db, where: "\(Self.eatingOut) AND \(Self.mayBeVisit)") }
     }
 
     /// Money that left for something bought or for someone, of any category,
@@ -311,6 +356,14 @@ extension LedgerStore {
     /// A purchase that counts, filed under "Cafés & eating out".
     private static let eatingOut: SQL = """
         e.kind = 'purchase' AND e.categoryID = \(SpendingCategory.cafes) AND e.lifecycle IN ('provisional', 'confirmed', 'posted')
+        """
+
+    /// Not said to be no visit, by itself or with its shop. A visit that is
+    /// already there answers for itself.
+    private static let mayBeVisit: SQL = """
+        (EXISTS (SELECT 1 FROM visitLink v WHERE v.entryID = e.id)
+        OR NOT EXISTS (SELECT 1 FROM notVisit n WHERE n.entryID = e.id)
+            AND NOT EXISTS (SELECT 1 FROM shopWithoutVisits s WHERE s.merchantKey = e.merchantKey))
         """
 
     /// Money that left for a shop or a person and counts, or may yet.

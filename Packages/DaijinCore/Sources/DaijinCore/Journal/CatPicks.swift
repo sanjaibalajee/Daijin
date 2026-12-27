@@ -10,10 +10,11 @@ public struct WantedPlace: Identifiable, Hashable, Sendable {
 }
 
 extension JournalStore {
-    /// The "want to go" list with its dates, saved last first. None that has shut.
+    /// The "want to go" list with its dates, saved last first. None that has
+    /// shut, or that the user has been to since.
     public func wantedPlaces() async throws -> [WantedPlace] {
         try await writer.read { db in
-            let dates = Dictionary(try SavedPlace.fetchAll(db).map { ($0.placeID, $0.savedAt) }, uniquingKeysWith: { first, _ in first })
+            let dates = Dictionary(try Self.wishes(db).map { ($0.placeID, $0.savedAt) }, uniquingKeysWith: { first, _ in first })
             return try Place.fetchAll(db)
                 .compactMap { place in place.isClosed ? nil : dates[place.id].map { WantedPlace(place: place, savedAt: $0) } }
                 .sorted { ($1.savedAt, $0.id.rawValue) < ($0.savedAt, $1.id.rawValue) }

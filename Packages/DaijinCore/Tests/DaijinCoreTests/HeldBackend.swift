@@ -4,12 +4,14 @@ import Foundation
 /// A connection on which one answer can be held back: the server has done its
 /// part, and the phone hasn't heard yet.
 actor HeldBackend: SocialBackend {
-    enum Answer { case changes, together }
+    enum Answer { case changes, together, upload, fetch }
 
     private let line: ScriptedSocial.Phone
     private var holding: Answer?
     private var held: CheckedContinuation<Void, Never>?
     private var arrival: CheckedContinuation<Void, Never>?
+    /// The pictures it was told are about to be asked for, call by call.
+    private(set) var prepared: [[String]] = []
 
     init(_ line: ScriptedSocial.Phone) { self.line = line }
 
@@ -59,13 +61,20 @@ actor HeldBackend: SocialBackend {
     func invitedProfile(handle: String) async throws -> SocialProfile? { try await line.invitedProfile(handle: handle) }
     func deleteAccount() async throws { try await line.deleteAccount() }
     func push(_ change: SocialChange) async throws { try await line.push(change) }
-    func uploadPhoto(from file: URL, to path: String) async throws { try await line.uploadPhoto(from: file, to: path) }
+    func uploadPhoto(from file: URL, to path: String) async throws {
+        try await line.uploadPhoto(from: file, to: path)
+        await pass(.upload)
+    }
     func removePhotos(at paths: [String]) async throws { try await line.removePhotos(at: paths) }
     func registerPushToken(_ registration: PushRegistration) async throws { try await line.registerPushToken(registration) }
     func removePushToken(deviceID: String) async throws { try await line.removePushToken(deviceID: deviceID) }
     func setCloseFriend(_ id: SocialProfile.ID, _ isClose: Bool) async throws { try await line.setCloseFriend(id, isClose) }
     func savePushChoices(_ choices: PushChoices, silent: [SocialProfile.ID]?) async throws { try await line.savePushChoices(choices, silent: silent) }
-    func fetchPhoto(at path: String, to file: URL) async throws { try await line.fetchPhoto(at: path, to: file) }
+    func fetchPhoto(at path: String, to file: URL) async throws {
+        try await line.fetchPhoto(at: path, to: file)
+        await pass(.fetch)
+    }
+    func preparePhotos(at paths: [String]) async { prepared.append(paths) }
     func findProfiles(handlePrefix: String) async throws -> [SocialProfile] { try await line.findProfiles(handlePrefix: handlePrefix) }
     func requestFriend(_ id: SocialProfile.ID) async throws -> Friendship.Status { try await line.requestFriend(id) }
     func acceptFriend(_ id: SocialProfile.ID) async throws { try await line.acceptFriend(id) }

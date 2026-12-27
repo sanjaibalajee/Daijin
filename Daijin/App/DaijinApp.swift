@@ -15,7 +15,8 @@ struct DaijinApp: App {
         AppDependencyManager.shared.add(dependency: model)
         // Set before launch ends, or a tap that starts the app is lost.
         NudgeTap.shared.listen(for: model)
-        TroubleLog.shared.listen()
+        TroubleLog.shared.listen { Task { @MainActor in model.mentionCrash() } }
+        SwitcherCover.shared.listen(for: model)
         PushDelegate.desk = model.social.pushes
         AppDoor.openCamera = { model.openCamera() }
         #if DEBUG
@@ -48,7 +49,7 @@ struct DaijinApp: App {
                 .tint(.primary)
                 .onOpenURL { url in
                     if url.isFileURL {
-                        model.openBackup(url)
+                        if OpenedStatement.isOne(url) { model.openStatement(url) } else { model.openBackup(url) }
                     } else if let invite = FriendInvite(url, host: FriendInvite.hostOfThisBuild) {
                         model.social.take(invite)
                     } else if let link = WidgetLink(url) {

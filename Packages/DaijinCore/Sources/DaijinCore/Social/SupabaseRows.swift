@@ -897,12 +897,15 @@ extension AppleCredential {
 // MARK: - What went wrong
 
 /// Turns what the server answered into the few things the app can do
-/// something about. Only codes and status numbers come in here, never the
-/// server's words, so nothing it said can reach a screen or a log.
+/// something about. Only codes, status numbers and the one word a function of
+/// the server gives as its reason come in here, and none goes further, so
+/// nothing it said can reach a screen or a log.
 public enum SupabaseFailure {
     /// A failed table read or write, or function call, by the `code` in the
     /// answer: Postgres's own five characters, or PostgREST's `PGRST…`.
-    public static func database(code: String?) -> SocialError {
+    ///
+    /// - Parameter message: The reason beside it, which tells the limits apart.
+    public static func database(code: String?, message: String? = nil) -> SocialError {
         guard let code, !code.isEmpty else { return .offline }
         switch code {
         // not_signed_in, and a session the server no longer takes.
@@ -913,13 +916,18 @@ public enum SupabaseFailure {
         case "23505": return .conflict
         // Two writers at once: the same thing again will do.
         case "40001", "40P01": return .offline
+        // Not now: too_many_today, or a wait that is said by its name.
+        case "54000":
+            return switch message {
+            case "asked_recently": .askedRecently
+            case "handle_changed_recently": .refused
+            default: .tooMany
+            }
         default: break
         }
         // The database or the gateway is away, busy or mid-restart.
         if ["08", "53", "57", "58", "XX"].contains(String(code.prefix(2))) || code.hasPrefix("PGRST0") { return .offline }
-        // A rule, a check, a word list or a daily limit said no (42501, 23514,
-        // 22023, 54000 and the rest). A limit is not "try again in a moment":
-        // the outbox waits longer after each refusal.
+        // A rule, a check or a word list said no (42501, 23514, 22023 and the rest).
         return .refused
     }
 
@@ -929,11 +937,8 @@ public enum SupabaseFailure {
         code == "42501" ? .notFound : database(code: code)
     }
 
-    /// A visit that wasn't taken. Past a day's limit the same one goes through
-    /// tomorrow; anything else the server refused, it refuses then too.
-    public static func visit(code: String?) -> SocialError {
-        code == "54000" ? .tooMany : database(code: code)
-    }
+    /// A visit that wasn't taken.
+    public static func visit(code: String?) -> SocialError { database(code: code) }
 
     /// An answer that carried nothing but its HTTP status.
     public static func status(_ status: Int) -> SocialError {

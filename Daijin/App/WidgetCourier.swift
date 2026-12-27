@@ -141,18 +141,10 @@ final class WidgetCourier {
         // visit stays in the app, also one that is so by itself, such as a bar, and one for close friends too.
         let shown = visits.filter { $0.audience == .friends }
         let names = Dictionary(places.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        for offset in 0..<WidgetSnapshot.days {
-            guard let day = app.calendar.date(byAdding: .day, value: offset, to: today) else { continue }
-            let ofThisDay = PhotoMemory.find(in: shown, on: day, calendar: app.calendar)
-            guard let memory = ofThisDay ?? PhotoMemory.findAround(in: shown, on: day, calendar: app.calendar), let moment = memory.visit.moment
-            else { continue }
-            let picture = Self.name(moment)
-            draft.moments[picture] = moment
-            let entry = WidgetSnapshot.Memory(
-                id: memory.visit.id, monthsAgo: memory.monthsAgo, place: memory.visit.placeID.flatMap { names[$0] }, photo: picture, day: day
-            )
-            if ofThisDay == nil { draft.snapshot.around.append(entry) } else { draft.snapshot.memories.append(entry) }
-        }
+        let found = await Self.memories(in: shown, names: names, from: today, calendar: app.calendar)
+        draft.snapshot.memories = found.ofTheDay
+        draft.snapshot.around = found.around
+        draft.moments = found.moments
         if let newest = WidgetSnapshot.newestOwn(in: shown, now: now), let moment = newest.moment {
             let picture = Self.name(moment)
             draft.moments[picture] = moment
@@ -175,6 +167,35 @@ final class WidgetCourier {
             draft.snapshot.friends = []
         }
         return draft
+    }
+
+    private nonisolated struct Memories: Sendable {
+        var ofTheDay: [WidgetSnapshot.Memory] = []
+        var around: [WidgetSnapshot.Memory] = []
+        /// The photo behind each picture they name.
+        var moments: [String: Moment] = [:]
+    }
+
+    /// A photo for each of the coming days. It looks through every visit for
+    /// every day, which is too long for the main thread.
+    @concurrent
+    private nonisolated static func memories(
+        in visits: [Visit], names: [Place.ID: String], from today: Date, calendar: Calendar
+    ) async -> Memories {
+        var found = Memories()
+        for offset in 0..<WidgetSnapshot.days {
+            guard !Task.isCancelled, let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+            let ofThisDay = PhotoMemory.find(in: visits, on: day, calendar: calendar)
+            guard let memory = ofThisDay ?? PhotoMemory.findAround(in: visits, on: day, calendar: calendar), let moment = memory.visit.moment
+            else { continue }
+            let picture = name(moment)
+            found.moments[picture] = moment
+            let entry = WidgetSnapshot.Memory(
+                id: memory.visit.id, monthsAgo: memory.monthsAgo, place: memory.visit.placeID.flatMap { names[$0] }, photo: picture, day: day
+            )
+            if ofThisDay == nil { found.around.append(entry) } else { found.ofTheDay.append(entry) }
+        }
+        return found
     }
 
     /// The newest visit whose picture is here, or can be fetched now, and the
@@ -212,7 +233,7 @@ final class WidgetCourier {
 
     // MARK: - Pictures
 
-    private static func name(_ moment: Moment) -> String { SocialPaths.uuid(named: "widget." + moment.fileName) + ".jpg" }
+    private nonisolated static func name(_ moment: Moment) -> String { SocialPaths.uuid(named: "widget." + moment.fileName) + ".jpg" }
 
     private func picture(of moment: Moment) async -> UIImage? {
         await app?.moments.photo(of: moment, side: Self.edge / UITraitCollection.current.displayScale)

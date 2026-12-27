@@ -173,9 +173,11 @@ struct DashboardTests {
         #expect(status.daysLeft == 16 && status.remaining == .inr(paise: 13_000_00))
         // Awaiting is beside it, never in it.
         #expect(status.spent.awaiting == .inr(paise: 900_00))
+        #expect(status.remainingAfterAwaiting == .inr(paise: 12_100_00) && status.perDay == .inr(paise: 756_25))
 
         let before = try #require(try await report(store, month.previous(calendar)).budget)
         #expect(before.pace == nil && before.overPace == nil && before.daysLeft == 0 && before.remaining == .inr(paise: 31_000_00))
+        #expect(before.perDay == nil)
         #expect(try await report(store, week).budget == nil)
         #expect(BudgetStatus.share(of: .inr(paise: 100), days: 1, outOf: 3) == .inr(paise: 33))
         let largest = EntryDraft.largestAmount
@@ -191,6 +193,39 @@ struct DashboardTests {
         #expect(try await report(store, month).budget?.overPace == .inr(paise: -1_000_00))
         try await store.insertRaw(.purchase, .provisional, amount: .inr(paise: -100_00), at: Fixture.date(16, 10))
         #expect(try await report(store, month).budget?.overPace == nil)
+    }
+
+    @Test("What is left a day is never below zero")
+    func nothingLeft() async throws {
+        let store = try await LedgerStore.fixture()
+        try await store.setMonthlyBudget(.inr(paise: 10_000_00), from: month, calendar: calendar)
+        try await store.add(paise: 9_500_00, at: Fixture.date(10))
+        try await store.insertRaw(.purchase, .provisional, amount: .inr(paise: -900_00), at: Fixture.date(16, 9))
+        let status = try #require(try await report(store, month).budget)
+        #expect(status.remaining == .inr(paise: 500_00) && status.remainingAfterAwaiting == .inr(paise: -400_00) && status.perDay == .zero)
+    }
+
+    @Test("A week has its share of the monthly budget, by the days it has in each month")
+    func weekBudget() async throws {
+        let store = try await LedgerStore.fixture()
+        #expect(try await report(store, week).weekBudget == nil)
+        try await store.setMonthlyBudget(.inr(paise: 93_000_00), from: month, calendar: calendar)
+        try await store.add(paise: 2_000_00, at: Fixture.date(15))
+        try await store.insertRaw(.purchase, .provisional, amount: .inr(paise: -500_00), at: Fixture.date(16, 9))
+        let status = try #require(try await report(store, week).weekBudget)
+        // Seven days of 3,000, and five of them left with today.
+        #expect(status.amount == .inr(paise: 21_000_00) && status.remaining == .inr(paise: 19_000_00))
+        #expect(status.daysLeft == 5 && status.perDay == .inr(paise: 3_700_00))
+        #expect(try await report(store, month).weekBudget == nil)
+
+        // From Monday 30 November. That month has no budget, so December's counts.
+        let across = SpendingPeriod(.week, containing: Fixture.date(2), calendar: calendar)
+        #expect(try await report(store, across).weekBudget?.amount == .inr(paise: 21_100_00))
+        try await store.setMonthlyBudget(.inr(paise: 30_000_00), from: month.previous(calendar), calendar: calendar)
+        try await store.setMonthlyBudget(.inr(paise: 93_000_00), from: month, calendar: calendar)
+        let shared = try #require(try await report(store, across).weekBudget)
+        #expect(shared.amount == .inr(paise: 19_000_00) && shared.daysLeft == 0 && shared.perDay == nil)
+        #expect(try await report(store, across.previous(calendar)).weekBudget?.amount == .inr(paise: 7_000_00))
     }
 
     // MARK: - Habits

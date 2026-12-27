@@ -28,11 +28,6 @@ public struct WeeklyLimitStatus: Equatable, Sendable {
     public var remaining: Money {
         (try? limit.subtracting(spent.confirmed)) ?? .zero
     }
-
-    /// Left if everything awaiting confirmation goes through.
-    public var remainingAfterAwaiting: Money {
-        (try? remaining.subtracting(spent.awaiting)) ?? .zero
-    }
 }
 
 /// The single largest category change against the same stretch of last week.

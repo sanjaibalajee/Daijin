@@ -436,7 +436,7 @@ select t.is(
   '42501', 'nor move it afterwards');
 select t.is(
   t.err('ana', $$insert into public.visits (id, user_id, place_id, visited_at)
-                 values (gen_random_uuid(), t.id('ana'), t.id('p_seed'), now() + interval '1 hour')$$),
+                 values (gen_random_uuid(), t.id('ana'), t.id('p_seed'), now() + interval '2 days')$$),
   '23514', 'a visit in the future is refused');
 select t.is(
   t.err('bala', $$insert into public.visits (id, user_id, place_id, visited_at)
@@ -1051,8 +1051,8 @@ select t.is(
   '42501', 'not even by writing the row');
 select t.is(t.err('ana', $$select public.request_friend(t.id('farid'))$$), 'P0002',
   'nor can the blocker, until the block is lifted');
-select t.is(t.err('farid', $$select public.report('profile', t.id('ana'), 'She blocked me')$$), 'P0002',
-  'the blocked person cannot report the blocker');
+select t.is(t.err('farid', $$select public.report('profile', t.id('ana'), 'She blocked me')$$), null,
+  'the blocked person can still report the blocker');
 select t.is(t.rows('ana', $$select 1 from public.blocked_profiles() where handle = 'farid_test'$$), 1::bigint,
   'the blocker still gets a list of whom they blocked');
 select t.is(t.rows('farid', $$select 1 from public.blocked_profiles()$$), 0::bigint,
@@ -1093,10 +1093,10 @@ select t.is(
 -- Finding people
 -- ---------------------------------------------------------------------------
 select t.is(
-  (select t.value('esha', $$select string_agg(handle, ',' order by handle) from public.find_profiles('  @AN')$$)),
+  (select t.value('esha', $$select string_agg(handle, ',' order by handle) from public.find_profiles('  @ANA')$$)),
   'ana_k', 'find_profiles matches the start of a handle, whatever the case');
-select t.is(t.rows('esha', $$select 1 from public.find_profiles('a')$$), 0::bigint,
-  'one letter is not enough to search');
+select t.is(t.rows('esha', $$select 1 from public.find_profiles('an')$$), 0::bigint,
+  'two letters are not enough to search');
 select t.is(t.rows('esha', $$select 1 from public.find_profiles('%%')$$), 0::bigint,
   'wildcards do not list everyone');
 select t.is(t.rows('esha', $$select 1 from public.find_profiles('ana__')$$), 0::bigint,
@@ -1256,8 +1256,8 @@ select t.is(
                       where id = t.id('v_late')$$)
     || '/' || t.rows('hari', $$select 1 from public.visits where id = t.id('v_late')$$),
   '1/0', 'esha shares it again, and for two hours it is hers alone');
-select t.is(t.value('hari', $$select count(*) from private.friend_tombstones('-infinity') f where f.id = t.id('v_late')$$), '0',
-  'while it is shared there is no tombstone');
+select t.is(t.value('hari', $$select count(*) from private.friend_tombstones('-infinity') f where f.id = t.id('v_late')$$), '1',
+  'and hari''s phone is still told to drop the first version');
 select t.is(
   t.changed('esha', $$update public.visits set deleted_at = now() where id = t.id('v_late')$$)
     || '/' || t.value('hari', $$select count(*) from private.friend_tombstones('-infinity') f where f.id = t.id('v_late')$$),
@@ -1287,11 +1287,11 @@ update private.limits set value = 1 + coalesce(
   (select max(c.n) from private.daily_counts c where c.user_id = t.id('esha') and c.what = 'profile_searches'), 0)
 where name = 'profile_searches_per_day';
 select t.is(
-  coalesce(t.err('esha', $$select count(*) from public.find_profiles('an')$$), 'found')
-    || '/' || t.err('esha', $$select count(*) from public.find_profiles('ba')$$)
-    || '/' || coalesce(t.err('bala', $$select count(*) from public.find_profiles('an')$$), 'found'),
+  coalesce(t.err('esha', $$select count(*) from public.find_profiles('ana')$$), 'found')
+    || '/' || t.err('esha', $$select count(*) from public.find_profiles('bal')$$)
+    || '/' || coalesce(t.err('bala', $$select count(*) from public.find_profiles('ana')$$), 'found'),
   'found/54000/found', 'the search after the day''s last one is refused, for that person only');
-update private.limits set value = 300 where name = 'profile_searches_per_day';
+update private.limits set value = 100 where name = 'profile_searches_per_day';
 
 update private.limits set value = 1 + coalesce(
   (select max(c.n) from private.daily_counts c where c.user_id = t.id('esha') and c.what = 'reports'), 0)
@@ -1626,6 +1626,8 @@ update private.limits set value = 20 where name = 'plans_per_day';
 select t.is(t.err('maya', $$select public.leave_note(t.id('note'), t.id('omar'), t.id('p_ten_apple'), '  Try the podi  ', 'My corner', 12.9, 77.6)$$), null, 'maya leaves omar a note');
 select t.is(t.err('maya', $$select public.leave_note(t.id('note'), t.id('omar'), t.id('p_ten_apple'), 'Other words')$$), null, 'sent again');
 select t.is((select text from public.left_notes where id = t.id('note')), 'Try the podi', 'it is the same note');
+select t.is(jsonb_array_length(t.together('omar', 'notes')), 0, 'omar hears nothing of it for two hours');
+update public.left_notes set created_at = now() - interval '2 hours' where id = t.id('note');
 select t.is(
   concat_ws('/', t.err('maya', $$select public.leave_note(t.id('note2'), t.id('raj'), t.id('p_seed'), 'Hello')$$), t.err('maya', $$select public.leave_note(t.id('note2'), t.id('maya'), t.id('p_seed'), 'Hello')$$),
     t.err('maya', $$select public.leave_note(t.id('note2'), t.id('omar'), t.id('p_seed'), '   ')$$), t.err('maya', $$select public.leave_note(t.id('note2'), t.id('omar'), t.id('p_seed'), repeat('a', 141))$$),
@@ -1642,6 +1644,8 @@ select t.is(t.value('omar', $$select public.open_note(t.id('note'))$$), 'Try the
 select t.is((t.together('omar', 'notes') -> 0 ->> 'text') || (t.together('omar', 'notes') -> 0 ->> 'opened_at' is not null), 'Try the poditrue', 'his other phone has them too');
 select t.is(jsonb_strip_nulls(t.together('maya', 'notes') -> 0) ? 'opened_at', false, 'maya is not told that it was opened');
 select t.is(t.err('omar', $$select public.thank_note(t.id('note'))$$), null, 'omar says thanks');
+select t.is(t.together('maya', 'notes') -> 0 ->> 'thanked_at', null, 'maya hears of it two hours later, not while he is there');
+update public.left_notes set thanked_at = now() - interval '2 hours' where id = t.id('note');
 select t.ok(t.together('maya', 'notes') -> 0 ->> 'thanked_at' is not null and t.together('maya', 'notes') -> 0 ->> 'opened_at' is null, 'and only that reaches her');
 select t.is(t.err('pia', $$select public.remove_note(t.id('note'))$$), null, 'pia can''t remove it');
 select t.is((select count(*) from public.left_notes where id = t.id('note')), 1::bigint, 'it is still there');
@@ -1767,6 +1771,9 @@ update public.plans set starts_at = now() - interval '25 hours' where id = t.id(
 select t.is(t.err('omar', $$select public.report('note', t.id('note'), 'Gone soon')$$), null, 'a report about a note');
 delete from public.left_notes where id = t.id('note');
 select t.is(t.err('service', $$select public.purge_expired()$$), null, 'the daily clean-up runs');
+select t.is((select count(*) from public.reports where target_type = 'note'), 1::bigint, 'and leaves a report nobody has looked at');
+update public.reports set status = 'reviewed' where target_type = 'note';
+select t.is(t.err('service', $$select public.purge_expired()$$), null, 'once it is closed');
 select t.is((select count(*) from public.plans) || '/' || (select count(*) from public.reports where target_type = 'note') || '/' || (select count(*) from public.places where id in (t.id('p_ten_apple'), t.id('p_ten_own'))),
   '2/0/2', 'it takes plans a day past and reports about nothing, and keeps the places favourites are at');
 select private.suspend(t.id('maya'), 'And then she leaves');

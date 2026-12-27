@@ -13,7 +13,8 @@ extension LedgerStore {
             let lines = try SpendingLedger.fetchLines(db, matching: filter)
             let total = try SpendingLedger.total(db, matching: filter)
             let days = try Self.days(in: period.interval, lines: lines, now: now, calendar: calendar)
-            let comparison = try Self.comparison(db, period: period, now: now, calendar: calendar)
+            let stretches = try Self.comparableStretches(db, period: period, now: now, calendar: calendar)
+            let comparison = try stretches.flatMap { try Self.comparison(db, of: $0.current, with: $0.previous) }
             let accounts = Dictionary(uniqueKeysWithValues: try Account.fetchAll(db).map { ($0.id, $0) })
             return SpendingReport(
                 period: period,
@@ -22,7 +23,7 @@ extension LedgerStore {
                 days: days,
                 categories: try Self.categories(db, lines: lines, unit: period.unit),
                 undecided: try SpendingLedger.total(of: lines.filter(\.isUndecided)).awaiting,
-                merchants: try Self.merchants(db, lines: lines, in: period.interval),
+                merchants: try Self.merchants(lines: lines, in: period.interval) { try self.pastLines(db, in: $0) },
                 ways: try Self.parts(of: lines, by: \.way).map { WaySpending(way: $0, total: $1) }.sorted {
                     // Always in the same order, so a week and a month read alike.
                     (PaymentWay.allCases.firstIndex(of: $0.way) ?? 0) < (PaymentWay.allCases.firstIndex(of: $1.way) ?? 0)
@@ -37,9 +38,12 @@ extension LedgerStore {
                 budget: try Self.monthlyBudget(db, for: period, calendar).map {
                     BudgetStatus(amount: $0, spent: total, period: period, now: now, calendar: calendar)
                 },
+                weekBudget: try Self.weekBudget(db, for: period, calendar).map {
+                    BudgetStatus(amount: $0, spent: total, period: period, now: now, calendar: calendar)
+                },
                 comparison: comparison,
                 daysBefore: try comparison == nil ? [] : Self.daysBefore(db, period, now: now, calendar: calendar),
-                change: try Self.largestChange(db, period: period, now: now, calendar: calendar),
+                change: try stretches.flatMap { try Self.largestChange(db, from: $0.previous, to: $0.current) },
                 habits: try Self.habits(db, total: total, days: days, lines: lines, calendar: calendar),
                 recent: try Self.rows(db, ids: lines.prefix(5).map(\.entryID)),
                 gaps: try Self.gaps(db, in: period.interval, now: now, calendar: calendar)
@@ -144,8 +148,7 @@ extension LedgerStore {
     /// Fewer purchases than this say nothing about a week.
     static let fewestComparable = 3
 
-    private static func comparison(_ db: Database, period: SpendingPeriod, now: Date, calendar: Calendar) throws -> SpendingComparison? {
-        guard let (current, previous) = try comparableStretches(db, period: period, now: now, calendar: calendar) else { return nil }
+    private static func comparison(_ db: Database, of current: DateInterval, with previous: DateInterval) throws -> SpendingComparison? {
         let currentTotal = try SpendingLedger.total(db, matching: LedgerFilter(interval: current))
         let previousTotal = try SpendingLedger.total(db, matching: LedgerFilter(interval: previous))
         let difference = try currentTotal.confirmed.subtracting(previousTotal.confirmed)

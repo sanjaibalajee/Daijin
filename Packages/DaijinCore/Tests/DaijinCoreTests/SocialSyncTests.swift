@@ -27,7 +27,7 @@ struct SocialSyncTests {
 
     // MARK: - Up
 
-    @Test("A visit is queued once and sent once: photo, thumbnail, then the row")
+    @Test("A visit is queued once and sent once: its two files, then the row")
     func outboxIsIdempotent() async throws {
         let server = server()
         let me = try await Handset.joined("me", on: server)
@@ -44,7 +44,9 @@ struct SocialSyncTests {
         let outcome = try await me.sync.push(now: t)
         #expect(outcome == SocialSync.PushOutcome(confirmed: 1))
         let row = try #require(try await me.store.outboxRow(visit.id))
-        #expect(await server.calls == [.upload(row.wanted.photoPath), .upload(row.wanted.thumbPath), .push(row.remoteID)])
+        // The two files go together, so either may be first. The row is last.
+        let calls = await server.calls
+        #expect(Set(calls.prefix(2)) == [.upload(row.wanted.photoPath), .upload(row.wanted.thumbPath)] && calls.dropFirst(2) == [.push(row.remoteID)])
         // Lowercase on the way out, and the paths the server insists on.
         #expect(row.remoteID.rawValue == visit.id.rawValue.lowercased() && row.remoteID.rawValue != visit.id.rawValue)
         #expect(SocialPaths.isPhotoPath(row.wanted.photoPath, user: me.me, visit: row.remoteID, thumb: false))
@@ -81,15 +83,15 @@ struct SocialSyncTests {
         let me = try await Handset.joined("me", on: server)
         let visit = try await me.visit()
         await server.forgetCalls()
-        for _ in 0..<3 {
+        for _ in 0..<2 {
             await server.loseReplies(next: 1)
             #expect(try await me.share(force: true).stoppedBy == .offline)
         }
         #expect(try await me.share(force: true).confirmed == 1)
         try await expectSharedOnce(visit, by: me)
-        // Each file went up once and was found already there once; the row went twice.
+        // One file's answer was lost, and it was found already there; so was the row's, and it went twice.
         let calls = await server.calls
-        #expect(calls.count { if case .upload = $0 { true } else { false } } == 4 && calls.count { if case .push = $0 { true } else { false } } == 2)
+        #expect(calls.count { if case .upload = $0 { true } else { false } } == 3 && calls.count { if case .push = $0 { true } else { false } } == 2)
 
         // Taking it back: the tombstone's answer is lost, then removing the files fails.
         let row = try #require(try await me.store.outboxRow(visit.id))
@@ -125,12 +127,16 @@ struct SocialSyncTests {
 
         // Before its time nothing is even tried.
         await server.forgetCalls()
+        #expect(outcome.isOffline)
         outcome = try await me.sync.push(now: t + 29)
-        #expect(outcome == SocialSync.PushOutcome(waiting: 1, stoppedBy: .offline, retryAt: t + 30))
+        #expect(outcome == SocialSync.PushOutcome(waiting: 1, stoppedBy: .offline, retryAt: t + 30, isResting: true))
+        // It wasn't asked, so that says nothing about the connection now.
+        #expect(!outcome.isOffline)
         #expect(await server.calls.isEmpty)
         outcome = try await me.sync.push(now: t + 30)
         #expect(outcome.retryAt == t + 90)
-        #expect(await server.calls.count == 1)
+        // Both files were tried, and the row wasn't.
+        #expect(await server.calls.count == 2)
         outcome = try await me.sync.push(now: t + 90)
         #expect(outcome.retryAt == t + 210)
         #expect((1...9).map(SocialSync.backoff(afterFailures:)) == [30, 60, 120, 240, 480, 960, 1_920, 3_600, 3_600])
@@ -351,7 +357,11 @@ struct SocialSyncTests {
         #expect(try await asha.share().confirmed == 1)
         let swapped = try #require(try await asha.store.outboxRow(visit.id)).wanted.thumbPath
         #expect(swapped != thumb)
-        #expect(try await me.sync.pull(now: t + 7_201).visitCount == 0)
+        // Until then the visit is with nobody: the picture friends have is the one she just replaced.
+        let retaken = try await me.sync.pull(now: t + 7_201)
+        #expect(retaken.visitCount == 0 && retaken.tombstoneCount == 1)
+        #expect(try await me.feedNotes().isEmpty)
+        #expect(!me.hasCached(thumb))
         await #expect(throws: SocialError.notFound) { try await me.sync.photo(at: swapped) }
         await server.passTwoHours()
         #expect(try await me.sync.pull(now: t + 14_402).visitCount == 1)
@@ -565,7 +575,7 @@ struct SocialSyncTests {
         _ = try await asha.journal.deleteVisit(hers.id, now: t)
         try await asha.share()
         try await me.sync.setPaw(true, on: theirs, now: t)
-        #expect(try await me.sync.push(now: t) == SocialSync.PushOutcome(refused: 1))
+        #expect(try await me.sync.push(now: t) == SocialSync.PushOutcome(refused: 1, refusedReactions: [ReactionChange(visitID: theirs)]))
         #expect(try await item().pawCount == 1)
         #expect(try await !item().isPawedByMe)
         try await me.sync.pull(now: t)

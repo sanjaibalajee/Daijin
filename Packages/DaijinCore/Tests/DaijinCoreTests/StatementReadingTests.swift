@@ -171,6 +171,12 @@ struct StatementReadingTests {
         #expect(readout.problems.isEmpty)
     }
 
+    @Test("A text far longer than any statement is refused before it is read")
+    func longText() {
+        let file = Data(repeating: UInt8(ascii: "a"), count: StatementFile.largestText + 1)
+        #expect(throws: StatementError.tooLarge) { try StatementFile().read(file, now: Fixture.now) }
+    }
+
     // MARK: - Accounts
 
     @Test("An Axis account CSV tells shops, people, cards, cash and charges apart")
@@ -187,6 +193,7 @@ struct StatementReadingTests {
         ("UPI/P2A/600000000004/ASHA RAO/UPI", true, LedgerEntry.Kind.unresolved), ("ATM/CASH WDL/MG ROAD", true, .ownTransfer),
         ("SMS ALERT CHARGES", true, .fee), ("POS/TESTX MART/BLR", true, .purchase), ("NEFT/SOMEONE", true, .unresolved),
         ("SALARY TESTX LTD", false, .income), ("UPI/REFUND/600000000005/TESTX", false, .refund), ("CREDIT CARD BILL HSBC", true, .cardRepayment),
+        ("ATM WITHDRAWAL CHARGES", true, .fee), ("CASH WITHDRAWAL CHARGES", true, .fee),
     ])
     func accountWords(details: String, isDebit: Bool, kind: LedgerEntry.Kind) {
         #expect(StatementMeaning(details: details, reference: nil, isDebit: isDebit, isCard: false).kind == kind)

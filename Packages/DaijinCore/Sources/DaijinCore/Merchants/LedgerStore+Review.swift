@@ -29,10 +29,13 @@ extension LedgerStore {
                 )
                 """).map(ReviewItem.unidentifiedPayment)
 
-            let uncategorized = try Self.rows(
-                db,
-                where: "e.categoryID IS NULL AND e.kind IN ('purchase', 'fee', 'refund') AND \(counted)"
-            )
+            // Cash typed in without a name says nothing more than its amount, and
+            // nothing here would help to file it.
+            let uncategorized = try Self.rows(db, where: """
+                e.categoryID IS NULL AND e.kind IN ('purchase', 'fee', 'refund') AND \(counted) AND (
+                    e.merchantKey <> '' OR EXISTS (SELECT 1 FROM observation o WHERE o.entryID = e.id AND o.source <> 'manual')
+                )
+                """)
             let groups = Dictionary(grouping: uncategorized) { row in
                 // Unnamed purchases have nothing in common, so each stands alone.
                 // Amounts in different currencies cannot be added up either.
@@ -59,11 +62,11 @@ extension LedgerStore {
             items += try Self.billProposals(db)
             items += try Self.limitProposals(db)
             let openPairs = try EntryLink.fetchAll(db, sql: "SELECT l.* FROM entryLink l WHERE \(Self.isOpenDuplicate)")
-            items += try openPairs.compactMap { link in
-                guard
-                    let first = try Self.rows(db, ids: [link.fromEntryID]).first,
-                    let second = try Self.rows(db, ids: [link.toEntryID]).first
-                else { return nil }
+            let paired = Dictionary(
+                uniqueKeysWithValues: try Self.rows(db, ids: Array(Set(openPairs.flatMap { [$0.fromEntryID, $0.toEntryID] }))).map { ($0.id, $0) }
+            )
+            items += openPairs.compactMap { link in
+                guard let first = paired[link.fromEntryID], let second = paired[link.toEntryID] else { return nil }
                 // A statement says least about a purchase, so it joins the other.
                 let firstIsPosted = first.sources == [.statement], secondIsPosted = second.sources == [.statement]
                 let keepsSecond = firstIsPosted != secondIsPosted
@@ -384,14 +387,14 @@ extension LedgerStore {
     }
 
     /// A pair taken apart leaves the other side free for a third payment.
-    private static func reclassified(with id: LedgerEntry.ID, _ db: Database) throws -> Set<LedgerEntry.ID> {
+    static func reclassified(with id: LedgerEntry.ID, _ db: Database) throws -> Set<LedgerEntry.ID> {
         try Set(LedgerEntry.ID.fetchAll(db, sql: """
             SELECT o.id FROM ledgerEntry e JOIN ledgerEntry o ON ABS(o.amountMinor) = ABS(e.amountMinor)
             WHERE e.id = ? AND (o.id = e.id OR o.kind IN ('cardRepayment', 'unresolved'))
             """, arguments: [id])).union([id]).union(reversalPartners(of: [id], db))
     }
 
-    private static func reclassify(
+    static func reclassify(
         _ id: LedgerEntry.ID, as kind: LedgerEntry.Kind, now: Date, _ db: Database,
         setCategory: (Database, inout LedgerEntry) throws -> Void
     ) throws {
@@ -428,11 +431,14 @@ extension LedgerStore {
                 var kept = try LedgerEntry.fetchOne(db, key: pair.kept),
                 let other = try LedgerEntry.fetchOne(db, key: pair.other)
             else { throw LedgerError.entryNotFound }
+            // Counting only a part of what was charged stays the user's choice.
+            let isOwnShare = try Self.isShare(kept, of: other.amount, db)
+            let isShareOfKept = try !isOwnShare && Self.isShare(other, of: kept.amount, db)
             // Never drop money: the amounts and accounts have to agree. A tap can't
             // say which card paid, so the report that can decides that.
             if kept.accountID != other.accountID {
                 let keptCard = try CardWord(Self.evidence(db, for: kept.id)), otherCard = try CardWord(Self.evidence(db, for: other.id))
-                guard keptCard != otherCard, kept.amount == other.amount else { throw LedgerError.unsupportedEdit }
+                guard keptCard != otherCard, kept.amount == other.amount || isOwnShare || isShareOfKept else { throw LedgerError.unsupportedEdit }
                 if keptCard < otherCard { kept.accountID = other.accountID }
             }
             guard (kept.amountMinor < 0) == (other.amountMinor < 0) else {
@@ -443,11 +449,10 @@ extension LedgerStore {
             // with its evidence.
             if kept.amount != other.amount {
                 let keptIsPosted = try Self.isOnStatement(db, kept.id), otherIsPosted = try Self.isOnStatement(db, other.id)
-                guard keptIsPosted != otherIsPosted else { throw LedgerError.unsupportedEdit }
-                // Counting only a part of what was charged stays the user's choice.
-                let isOwnShare = try Self.overrides(db, for: kept.id).contains(.amount)
-                    && Self.evidence(db, for: kept.id).contains { $0.amount == other.amount }
-                if otherIsPosted, !isOwnShare {
+                guard keptIsPosted != otherIsPosted || isOwnShare || isShareOfKept else { throw LedgerError.unsupportedEdit }
+                if isShareOfKept {
+                    Self.settle(&kept, at: other.amount)
+                } else if otherIsPosted, !isOwnShare {
                     Self.settle(&kept, at: other.amount)
                     try EntryOverride.deleteOne(db, key: ["entryID": kept.id, "field": EntryOverride.Field.amount.rawValue])
                 }
@@ -491,11 +496,11 @@ extension LedgerStore {
             // The day on a statement is no better than the time already known.
             if edits.contains(.date) {
                 kept.occurredAt = other.occurredAt
-            } else if try !Self.isOnStatement(db, kept.id) {
+            } else if try !Self.isOnStatement(db, kept.id) && !Self.overrides(db, for: kept.id).contains(.date) {
                 kept.occurredAt = min(kept.occurredAt, other.occurredAt)
             }
             // The user's own changes to the other record stay theirs.
-            for field in edits.intersection([.kind, .merchant, .date, .lifecycle]) {
+            for field in edits where [.kind, .merchant, .date, .lifecycle].contains(field) || field == .amount && isShareOfKept {
                 try EntryOverride(entryID: kept.id, field: field, createdAt: now).insert(db)
             }
             kept.updatedAt = now
@@ -504,6 +509,11 @@ extension LedgerStore {
             try Self.settleReversals(like: kept.id, now: now, db)
         }
         return LedgerChange(entryID: pair.kept, undo: undo)
+    }
+
+    /// Whether the user counts only a part of `amount` here, which was reported.
+    private static func isShare(_ entry: LedgerEntry, of amount: Money, _ db: Database) throws -> Bool {
+        try overrides(db, for: entry.id).contains(.amount) && evidence(db, for: entry.id).contains { $0.amount == amount }
     }
 
     /// Points everything that named the removed entry at the one that stays.
@@ -519,8 +529,10 @@ extension LedgerStore {
             UPDATE OR IGNORE entryLink SET toEntryID = :kept
             WHERE toEntryID = :removed AND fromEntryID <> :kept
             """, arguments: ["kept": kept, "removed": removed])
-        // A visit paid for by the removed entry was paid for by this one.
+        // A visit paid for by the removed entry was paid for by this one, and what
+        // was no visit still isn't.
         try db.execute(sql: "UPDATE visitLink SET entryID = ? WHERE entryID = ?", arguments: [kept, removed])
+        try db.execute(sql: "UPDATE OR IGNORE notVisit SET entryID = ? WHERE entryID = ?", arguments: [kept, removed])
     }
 
     /// Remembers that two similar entries are separate purchases.

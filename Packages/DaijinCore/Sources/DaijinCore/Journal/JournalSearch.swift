@@ -65,7 +65,7 @@ public struct JournalSearch: Sendable {
             var all = Set(words(row.visit.note))
             if let place = row.place { all.formUnion(spots[place.id] ?? []) }
             for name in names[row.id] ?? [] { all.formUnion(words(name)) }
-            let day = calendar.dateComponents([.year, .month], from: row.visit.startedAt)
+            let day = row.visit.localDay(in: calendar)
             if let month = day.month, months.indices.contains(month - 1) { all.formUnion(months[month - 1]) }
             if let year = day.year { all.insert(String(year)) }
             for word in all { found[word, default: []].append(index) }
@@ -109,7 +109,8 @@ public struct JournalSearch: Sendable {
 }
 
 extension JournalStore {
-    public func search(catalogue: SeedCatalogue = .empty, calendar: Calendar) async throws -> JournalSearch {
-        JournalSearch(visits: try await visits(), places: try await places(), names: try await companionNames(), catalogue: catalogue, calendar: calendar)
+    public func search(catalogue: SeedCatalogue = .empty, calendar: Calendar, records: JournalRecords? = nil) async throws -> JournalSearch {
+        let records = try await known(records), names = try await companionNames()
+        return JournalSearch(visits: records.visits, places: records.places, names: names, catalogue: catalogue, calendar: calendar)
     }
 }

@@ -220,7 +220,7 @@ struct MerchantMemoryTests {
         #expect(try await openPair() != nil)
     }
 
-    @Test("Purchases saved without a name are never grouped or remembered, even after an edit")
+    @Test("Purchases saved without a name ask nothing, even after an edit")
     func unnamedPurchases() async throws {
         let store = try await LedgerStore.fixture()
         for paise in [Int64(50_00), 60_00] {
@@ -232,9 +232,7 @@ struct MerchantMemoryTests {
             ))
             #expect(try await store.entry(id).merchantKey.isEmpty)
         }
-        let items = try await store.reviewItems()
-        #expect(items.count == 2)
-        for case .unknownMerchant(let group) in items { #expect(!group.canBeRemembered) }
+        #expect(try await store.reviewItems().isEmpty)
     }
 
     @Test("Forgetting a merchant can be undone and keeps past categories")

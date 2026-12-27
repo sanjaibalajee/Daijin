@@ -52,6 +52,9 @@ public struct SpendingReport: Equatable, Sendable {
     public var flow: CashFlow
     /// `nil` in a week, and in a month without one.
     public var budget: BudgetStatus?
+    /// In a week, its share of the monthly budget. `nil` in a month, and in a week
+    /// that ends in a month without one.
+    public var weekBudget: BudgetStatus?
     public var comparison: SpendingComparison?
     /// The days of the period before. Empty unless there is a `comparison`.
     public var daysBefore: [SpendingDay]

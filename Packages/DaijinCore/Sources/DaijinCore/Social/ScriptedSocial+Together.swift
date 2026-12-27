@@ -58,24 +58,51 @@ struct TogetherWorld {
         var createdAt: Date
     }
 
+    /// A note that was read, or a reply, since taken back. Whoever got it can still report it.
+    struct RemovedLine {
+        var type: SocialReport.TargetType
+        var id: String
+        var author: SocialProfile.ID
+        var reader: SocialProfile.ID
+        var at: Date
+    }
+
     var plans: [SharedPlan.ID: PlanRow] = [:]
     var notes: [LeftNote.ID: NoteRow] = [:]
     var replies: [VisitReply.ID: ReplyRow] = [:]
     var favourites: [SocialProfile.ID: [Spot]] = [:]
+    var removed: [RemovedLine] = []
 
     var usedPlaces: Set<SharedPlace.ID> {
         Set(plans.values.flatMap(\.options).map(\.spot.placeID)).union(notes.values.map(\.spot.placeID)).union(favourites.values.joined().map(\.placeID))
     }
 
-    mutating func purge(before line: Date) { plans = plans.filter { $0.value.startsAt >= line } }
+    mutating func purge(before line: Date, linesBefore old: Date) {
+        plans = plans.filter { $0.value.startsAt >= line }
+        removed.removeAll { $0.at < old }
+    }
 
-    mutating func removeReplies(on visit: SharedVisit.ID) { replies = replies.filter { $0.value.visit != visit } }
+    mutating func removeReplies(at moment: Date, where isGone: (VisitReply.ID, ReplyRow) -> Bool) {
+        for (id, reply) in replies where isGone(id, reply) {
+            replies[id] = nil
+            let reader = reply.sender == reply.guest ? reply.author : reply.guest
+            removed.append(.init(type: .reply, id: id.rawValue, author: reply.sender, reader: reader, at: moment))
+        }
+    }
+
+    mutating func removeNotes(at moment: Date, where isGone: (LeftNote.ID, NoteRow) -> Bool) {
+        for (id, note) in notes where isGone(id, note) {
+            notes[id] = nil
+            // A sealed note was read by nobody.
+            if note.openedAt != nil { removed.append(.init(type: .note, id: id.rawValue, author: note.author, reader: note.reader, at: moment)) }
+        }
+    }
 
     /// Everything that lies between two people who are friends no longer.
-    mutating func removeAll(between one: SocialProfile.ID, and other: SocialProfile.ID) {
+    mutating func removeAll(between one: SocialProfile.ID, and other: SocialProfile.ID, at moment: Date) {
         let both: Set = [one, other]
-        notes = notes.filter { Set([$0.value.author, $0.value.reader]) != both }
-        replies = replies.filter { Set([$0.value.author, $0.value.guest]) != both }
+        removeNotes(at: moment) { Set([$1.author, $1.reader]) == both }
+        removeReplies(at: moment) { Set([$1.author, $1.guest]) == both }
         for (id, plan) in plans where both.contains(plan.owner) {
             plans[id]?.people.removeAll { $0.id != plan.owner && both.contains($0.id) }
         }
@@ -88,6 +115,7 @@ struct TogetherWorld {
         notes = notes.filter { $0.value.author != id && $0.value.reader != id }
         replies = replies.filter { $0.value.author != id && $0.value.guest != id }
         favourites[id] = nil
+        removed.removeAll { $0.author == id || $0.reader == id }
     }
 }
 
@@ -152,11 +180,14 @@ extension ScriptedSocial {
             )
         }
         let notes = world.notes.compactMap { id, note -> LeftNote? in
-            guard note.author == me || note.reader == me, !isBlocked(note.author, note.reader), !isReported(.note, id.rawValue),
+            // The reader hears of it after two hours, as the writer does of thanks.
+            guard note.author == me || (note.reader == me && note.createdAt <= clock - LeftNote.toldAfter),
+                  !isBlocked(note.author, note.reader), !isReported(.note, id.rawValue),
                   let author = card(note.author), let reader = card(note.reader), let spot = spot(note.spot) else { return nil }
             return LeftNote(
                 id: id, author: author, reader: reader, spot: spot, text: note.author == me || note.openedAt != nil ? note.text : nil,
-                createdAt: note.createdAt, openedAt: note.reader == me ? note.openedAt : nil, thankedAt: note.thankedAt
+                createdAt: note.createdAt, openedAt: note.reader == me ? note.openedAt : nil,
+                thankedAt: note.thankedAt.flatMap { note.reader == me || $0 <= clock - LeftNote.toldAfter ? $0 : nil }
             )
         }
         let replies = world.replies.compactMap { id, reply -> VisitReply? in
@@ -166,11 +197,16 @@ extension ScriptedSocial {
         let favourites = world.favourites.filter { canSee($0.key, viewer: me) }.flatMap { user, spots in
             spots.enumerated().compactMap { position, row in spot(row).map { Favourite(userID: user, position: position, spot: $0) } }
         }
+        // To the one who blocked, and to nobody else.
+        let withBlocked = plans.map(\.id).filter { id in
+            world.plans[id]?.people.contains { $0.leftAt == nil && blocks[Block(blocker: me, blocked: $0.id)] != nil } == true
+        }
         return Together(
             plans: plans.sorted { ($0.startsAt, $0.id.rawValue) < ($1.startsAt, $1.id.rawValue) },
             notes: notes.sorted { ($0.createdAt, $0.id.rawValue) < ($1.createdAt, $1.id.rawValue) },
             replies: replies.sorted { ($0.createdAt, $0.id.rawValue) < ($1.createdAt, $1.id.rawValue) },
-            favourites: favourites.sorted { ($0.userID.rawValue, $0.position) < ($1.userID.rawValue, $1.position) }, serverTime: clock
+            favourites: favourites.sorted { ($0.userID.rawValue, $0.position) < ($1.userID.rawValue, $1.position) },
+            plansWithBlocked: Set(withBlocked), serverTime: clock
         )
     }
 
@@ -201,9 +237,9 @@ extension ScriptedSocial {
         case .leaveNote(let draft): try leave(draft, by: me)
         case .openNote(let id): _ = try open(id, by: me)
         case .thankNote(let id): try thank(id, by: me)
-        case .removeNote(let id): if let note = world.notes[id], note.author == me || note.reader == me { world.notes[id] = nil }
+        case .removeNote(let id): world.removeNotes(at: clock) { $0 == id && ($1.author == me || $1.reader == me) }
         case .sendReply(let draft): try reply(draft, by: me)
-        case .removeReply(let id): if world.replies[id]?.sender == me { world.replies[id] = nil }
+        case .removeReply(let id): world.removeReplies(at: clock) { $0 == id && $1.sender == me }
         case .setFavourites(let spots): try setFavourites(spots, by: me)
         }
         try finish()
@@ -266,6 +302,8 @@ extension ScriptedSocial {
         let moment = stamp()
         var plan = existing ?? .init(owner: me, startsAt: draft.startsAt, updatedAt: moment, people: [.init(id: me, answer: .in, askedAt: moment, answeredAt: moment)])
         let isMoved = !Self.isSameTime(plan.startsAt, draft.startsAt)
+        if isMoved { try spend(.planNotices, by: me) }
+        if friends.contains(where: { id in !plan.people.contains { $0.id == id } }) { try spend(.planNotices, by: me) }
         if isMoved || plan.options.map(\.id) != options.map(\.id) || plan.options.map(\.spot) != options.map(\.spot) { plan.updatedAt = moment }
         plan.startsAt = draft.startsAt
         plan.options = options
@@ -296,7 +334,10 @@ extension ScriptedSocial {
     private func answer(_ id: SharedPlan.ID, _ answer: SharedPlan.Answer, _ votes: [SharedPlan.Option.ID], by me: SocialProfile.ID) throws {
         var (plan, index) = try part(id, of: me)
         guard plan.status != .cancelled, plan.startsAt > clock, plan.owner != me || answer == .in else { throw SocialError.refused }
-        if plan.people[index].answer != answer { plan.people[index].answeredAt = stamp() }
+        if plan.people[index].answer != answer {
+            try spend(.planNotices, by: me)
+            plan.people[index].answeredAt = stamp()
+        }
         plan.people[index].answer = answer
         if plan.status == .open { plan.people[index].votes = answer == .in ? Set(votes).intersection(plan.options.map(\.id)) : [] }
         world.plans[id] = plan

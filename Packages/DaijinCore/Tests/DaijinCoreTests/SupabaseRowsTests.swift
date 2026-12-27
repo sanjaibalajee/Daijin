@@ -502,6 +502,7 @@ struct SupabaseRowsTests {
           "place_label": null, "lat": null, "lng": null, "text": null, "created_at": "2026-12-15T10:00:00+00:00", "opened_at": null, "thanked_at": null}],
          "replies": [{"id": "r1", "visit_id": "v1", "guest_id": "u2", "sender_id": "u1", "text": "Saturday", "created_at": "2026-12-15T10:00:00+00:00"}],
          "favourites": [{"user_id": "u1", "position": 0, "place": {"id": "p2", "provider": "apple", "provider_place_id": "I1A2B3C", "name": null, "lat": null, "lng": null, "city": null, "category": null}, "place_label": null, "lat": null, "lng": null}],
+         "plans_with_blocked": ["0f0f0f0f-0000-4000-8000-0000000000c1"],
          "server_time": "2026-12-16T12:30:00+00:00"}
         """
 
@@ -515,6 +516,10 @@ struct SupabaseRowsTests {
         #expect(plan.options[1].spot.coordinate == Coordinate(latitude: 13.0, longitude: 80.2) && plan.people[1].answer == nil)
         #expect(answer.notes[0].text == nil && answer.notes[0].openedAt == nil && answer.replies[0].text == "Saturday" && answer.favourites[0].position == 0)
         #expect(try SupabaseRows.noteText(from: Data("\"Try the podi\"".utf8)) == "Try the podi")
+        #expect(answer.plansWithBlocked == [plan.id])
+        // A server that doesn't tell yet is read as well.
+        let older = #"{"plans": [], "notes": [], "replies": [], "favourites": [], "server_time": "2026-12-16T12:30:00+00:00"}"#
+        #expect(try SupabaseRows.together(from: Data(older.utf8)).plansWithBlocked.isEmpty)
 
         let sql = try #require(try Self.sql().components(separatedBy: "create function private.place_json(").last)
         let keys = Self.keys(in: try JSONSerialization.jsonObject(with: Data(Self.togetherPage.utf8)))
@@ -646,7 +651,7 @@ struct SupabaseRowsTests {
             .compactMap { $0.components(separatedBy: ";").first }.joined()
         var limits: [String: Int] = [:]
         for match in rows.matches(of: /\('([a-z_]+)',\s*(\d+)\)/) { limits[String(match.1)] = Int(match.2) }
-        #expect(limits == ScriptedSocial.Limits.standard.byName && limits.count == 13)
+        #expect(limits == ScriptedSocial.Limits.standard.byName && limits.count == 19)
 
         // Every word of every insert, the first kind given winning as `on conflict do nothing` has it, then the one change of kind.
         var kinds: [String: String] = [:]
@@ -825,13 +830,13 @@ struct SupabaseRowsTests {
 
     // MARK: - What went wrong
 
-    @Test("The server's codes become the five things the app can act on", arguments: [
+    @Test("The server's codes become the few things the app can act on", arguments: [
         ("28000", SocialError.signedOut),  // not_signed_in
         ("PGRST301", .signedOut),  // the session's token is no longer taken
         ("42501", .refused),  // profile_required, or a row rule
         ("23514", .refused),  // handle_not_allowed, note_not_allowed, visited_at_in_future, a shape check
         ("22023", .refused),  // cannot_friend_self, reason_required, unknown_provider, a name sent with a starter or Apple place
-        ("54000", .refused),  // too_many_today, asked_recently
+        ("54000", .tooMany),  // too_many_today
         ("23503", .refused),
         ("PGRST202", .refused),  // no such function: the migrations aren't applied
         ("P0002", .notFound),  // profile_not_found, request_not_found, target_not_found
@@ -852,6 +857,11 @@ struct SupabaseRowsTests {
     func otherFailures() {
         #expect(SupabaseFailure.database(code: nil) == .offline)
         #expect(SupabaseFailure.paw(code: "42501") == .notFound)
+        // What a wait is for is said beside the code. Any other word there is a day's limit.
+        #expect(SupabaseFailure.database(code: "54000", message: "asked_recently") == .askedRecently)
+        #expect(SupabaseFailure.database(code: "54000", message: "handle_changed_recently") == .refused)
+        #expect(SupabaseFailure.database(code: "54000", message: "too_many_today") == .tooMany)
+        #expect(SupabaseFailure.database(code: "23514", message: "asked_recently") == .refused)
         // A day's limit is over tomorrow, a word that isn't allowed never.
         #expect(SupabaseFailure.visit(code: "54000") == .tooMany && SupabaseFailure.visit(code: "23514") == .refused)
         #expect(SupabaseFailure.visit(code: "57014") == .offline && SupabaseFailure.visit(code: nil) == .offline)

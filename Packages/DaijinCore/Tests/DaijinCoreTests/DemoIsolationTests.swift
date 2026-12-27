@@ -50,6 +50,7 @@ struct DemoIsolationTests {
     @Test("A demo file cannot be opened as the personal ledger, or seeded into it")
     func wrongKind() async throws {
         try await withVault { vault, directory in
+            #expect(vault.demo.kind == .demo)
             #expect(throws: LedgerError.wrongLedgerKind) {
                 try LedgerStore(url: directory.appending(path: "demo.sqlite"), kind: .personal)
             }

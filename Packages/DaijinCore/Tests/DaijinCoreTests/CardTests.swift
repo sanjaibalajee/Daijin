@@ -411,6 +411,28 @@ struct CardTests {
         #expect(report.earlierBills.map(\.isPaid) == [true])
     }
 
+    @Test("The newest bill reads the same without the bills that can't change it", arguments: [nil, 10, 11])
+    func newestBill(knownMonth: Int?) async throws {
+        let store = try await ledger()
+        // Each month's bill was paid late, in the next one's days.
+        for (month, paise) in [(9, Int64(900_00)), (10, 700_00), (11, 500_00), (12, 300_00)] {
+            _ = try await store.saveBill(BillDraft(
+                accountID: hsbc.id, total: .inr(paise: paise), minimum: nil, due: Fixture.date(22, month: month),
+                issued: month == knownMonth ? Fixture.date(4, month: month) : nil, calendar: Fixture.calendar
+            ), now: Fixture.now)
+            guard month < 12 else { continue }
+            _ = try await store.add(EntryDraft(
+                kind: .cardRepayment, amount: .inr(paise: paise), accountID: hsbc.id, paymentMethod: .bankTransfer, occurredAt: Fixture.date(5, month: month + 1)
+            ), now: Fixture.now)
+        }
+        let id = hsbc.id
+        let (newest, all) = try await store.writer.read { db in
+            (try LedgerStore.billStatuses(of: id, onlyNewest: true, db), try LedgerStore.billStatuses(of: id, db))
+        }
+        #expect(all.count == 4 && newest.count == (knownMonth.map { 13 - $0 } ?? 4))
+        #expect(newest.first == all.first)
+    }
+
     @Test("Saying a bill is paid pays that bill, however old or far off it is", arguments: [(20, 9), (22, 11), (5, 12), (30, 13)])
     func markedAsPaid(day: Int, month: Int) async throws {
         let store = try await ledger()

@@ -30,6 +30,12 @@ create function t.later() returns text language sql as $$
   update private.push_outbox set due_at = due_at - interval '11 minutes', claimed_at = claimed_at - interval '11 minutes' where sent_at is null;
   select '# later';
 $$;
+-- And two hours for notes and thanks.
+create function t.notes_later() returns text language sql as $$
+  update public.left_notes set created_at = created_at - interval '2 hours', thanked_at = thanked_at - interval '2 hours';
+  update private.push_outbox set due_at = due_at - interval '2 hours' where sent_at is null and kind in ('note', 'note_thanked');
+  select '# two hours for notes';
+$$;
 create function t.claim() returns text language sql as $$ select t.keep('claim', t.value('service', 'select public.claim_pushes()')); $$;
 -- "kind:names:people:count to PHONE" for all that was claimed.
 create function t.told() returns text language sql stable as $$
@@ -147,10 +153,14 @@ select t.is(t.err('ana', $$select public.cancel_plan(t.id('plan'))$$), null, 'sh
 select t.is(t.round(), 'plan_cancelled:Ana K:1:1>b1 plan_cancelled:Ana K:1:1>c1', 'and that');
 
 select t.is(t.err('ana', $$select public.leave_note(t.id('note'), t.id('bala'), t.id('p_push'), 'Try the podi')$$), null, 'ana leaves a note');
+select t.is(t.round(), '', 'bala hears nothing of it for two hours');
+select t.notes_later();
 select t.claim();
 select t.is(t.told() || (t.kept('claim')::text ~* 'podi')::text, 'note:Ana K:1:1>b1false', 'bala hears that there is one, and no word of it');
 select t.sent();
 select t.is(t.value('bala', $$select public.open_note(t.id('note'))$$) || coalesce(t.err('bala', $$select public.thank_note(t.id('note'))$$), ''), 'Try the podi', 'he opens it and says thanks');
+select t.is(t.round(), '', 'which would say where he is now, so it waits as long');
+select t.notes_later();
 select t.is(t.round_about(), 'note_thanked:Bala K:1:1>a1 note.thanks.' || t.id('note'), 'which she hears');
 
 select t.is(t.err('bala', $$select public.send_reply(t.id('r1'), t.id('v_ana'), t.id('bala'), 'Without me?')$$), null, 'bala writes about a visit');

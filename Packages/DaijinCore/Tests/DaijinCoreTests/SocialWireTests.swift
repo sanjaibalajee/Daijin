@@ -44,7 +44,7 @@ struct SocialWireTests {
             .sendReply(ReplyDraft(visitID: visitID, guestID: asha.id, text: "Hello")), .removeReply(reply.id), .setFavourites([spot]),
         ]
         return [
-            ("together", Together(plans: [plan], notes: [note], replies: [reply], favourites: [Favourite(userID: asha.id, position: 0, spot: spot)], serverTime: Fixture.now)),
+            ("together", Together(plans: [plan], notes: [note], replies: [reply], favourites: [Favourite(userID: asha.id, position: 0, spot: spot)], plansWithBlocked: [plan.id], serverTime: Fixture.now)),
             ("report of a note", SocialReport.note(note.id, reason: "Rude")), ("report of a reply", SocialReport.reply(reply.id, reason: "Rude")),
         ] + changes.enumerated().map { ("change \($0.offset)", $0.element) }
     }
@@ -55,6 +55,12 @@ struct SocialWireTests {
             if let value = value as? Together { #expect(try JSONDecoder().decode(Together.self, from: JSONEncoder().encode(value)) == value) }
             if let value = value as? TogetherChange { #expect(try JSONDecoder().decode(TogetherChange.self, from: JSONEncoder().encode(value)) == value, "\(name)") }
         }
+    }
+
+    @Test("An answer this phone kept from before it was told of blocked people in plans is still read")
+    func olderAnswer() throws {
+        let answer = try JSONDecoder().decode(Together.self, from: Data(#"{"plans": [], "notes": [], "replies": [], "favourites": [], "server_time": 0}"#.utf8))
+        #expect(answer.plansWithBlocked.isEmpty)
     }
 
     @Test("No type that leaves the phone has a key for an amount, an account, a card, a shop's bank name, an email or a ledger entry")
@@ -109,6 +115,7 @@ struct SocialWireTests {
             "server_time", "about", "audience", "close_friends", "suspended",
             "plans", "notes", "replies", "favourites", "owner_id", "starts_at", "settled_option_id", "options", "people", "profile", "answer", "votes",
             "asked_at", "answered_at", "author", "reader", "text", "opened_at", "thanked_at", "guest_id", "sender_id", "position", "reader_id",
+            "plans_with_blocked",
         ]))
         #expect(try AmountWords.keys(of: upload) == [
             "id", "place", "visited_at", "note", "photo_path", "thumb_path", "deleted", "audience", "provider", "name", "lat", "lng", "city", "category",
@@ -341,7 +348,11 @@ struct SocialWireTests {
         #expect(!shares(visit(), since: line) && shares(visit(on: Fixture.date(16, 10)), since: line))
         var picked = visit(audience: .friends)
         #expect(!shares(picked, since: line))
+        picked.audienceChosenAt = Fixture.date(15, 13)
+        // Anything else changed about it is not the user's word on who sees it.
         picked.updatedAt = Fixture.date(16, 11)
+        #expect(!shares(picked, since: line))
+        picked.audienceChosenAt = Fixture.date(16, 11)
         #expect(shares(picked, since: line))
     }
 }

@@ -363,6 +363,73 @@ struct BackupTests {
         }
     }
 
+    enum Since: CaseIterable { case onlyMe, closeFriends, deleted, photoRemoved, noted }
+
+    @Test("Replacing never shows a visit to more people than see it here now", arguments: Since.allCases)
+    func staysPrivate(since: Since) async throws {
+        try await withPhones { old, _, file in
+            _ = try await fill(old)
+            try await old.write(file)
+            let first = Visit.ID("first"), later = Fixture.now + 60
+            #expect(try await old.journal.visit(first)?.audience == .friends)
+            switch since {
+            case .onlyMe: try await old.journal.setAudience(.onlyMe, for: first, now: later)
+            case .closeFriends: try await old.journal.setAudience(.closeFriends, for: first, now: later)
+            case .deleted: _ = try await old.journal.deleteVisit(first, now: later)
+            case .photoRemoved: _ = try await old.journal.removePhoto(from: first, now: later)
+            case .noted: try await old.journal.setNote("Two coffees", for: first, now: later)
+            }
+            try await old.take(file, .replace)
+            let back = try #require(try await old.journal.visit(first))
+            #expect(!back.isDeleted && back.moment != nil && back.note == "Filter coffee")
+            switch since {
+            case .onlyMe: #expect(back.audience == .onlyMe && back.isAudienceChosen && back.audienceChosenAt == later)
+            case .closeFriends: #expect(back.audience == .closeFriends && back.isAudienceChosen && back.audienceChosenAt == later)
+            // Not the user's word for this visit, so nothing later may take it for one.
+            case .deleted, .photoRemoved: #expect(back.audience == .onlyMe && back.isAudienceChosen && back.audienceChosenAt == nil)
+            case .noted: #expect(back.audience == .friends && !back.isAudienceChosen)
+            }
+            #expect(try await old.journal.visit(.init("second"))?.audience == .friends)
+        }
+    }
+
+    @Test("A visit that was private in the backup stays so, whoever sees it here")
+    func privateInBackup() async throws {
+        try await withPhones { old, _, file in
+            _ = try await fill(old)
+            try await old.journal.setAudience(.onlyMe, for: .init("first"), now: Fixture.now)
+            try await old.write(file)
+            try await old.journal.setAudience(.friends, for: .init("first"), now: Fixture.now + 60)
+            try await old.take(file, .replace)
+            #expect(try await old.journal.visit(.init("first"))?.audience == .onlyMe)
+        }
+    }
+
+    @Test("The clock of a visit, when its audience was chosen, and the shops that never ask come along")
+    func newerColumns() async throws {
+        try await withPhones { old, new, file in
+            try await old.journal.upsertPlace(Spots.kiosk)
+            try await old.journal.addVisit(
+                id: .init("away"), at: Spots.kiosk.id, startedAt: Fixture.date(14), origin: .photo, audience: .onlyMe, utcOffset: 28_800, now: Fixture.now
+            )
+            try await old.journal.neverAsk(at: "Temple Road Chemists", now: Fixture.now)
+            try await old.write(file)
+            try await new.take(file)
+            let visit = try #require(try await new.journal.visit(.init("away")))
+            #expect(visit.utcOffset == 28_800 && visit.audienceChosenAt == Fixture.now)
+            #expect(try await new.journal.quietShops() == old.journal.quietShops())
+            #expect(try await new.journal.quietShops().count == 1)
+        }
+    }
+
+    @Test("Once a mailbox was read, the iPhone's own backup has no payments, and the app can say so")
+    func leftOutOfDeviceBackups() async throws {
+        let vault = try LedgerVault.inMemory(now: Fixture.now)
+        #expect(try await vault.isLeftOutOfDeviceBackups() == false)
+        try await vault.personal.connectSource(.email, scope: "scope-1", label: "someone@example.com", now: Fixture.now)
+        #expect(try await vault.isLeftOutOfDeviceBackups())
+    }
+
     @Test("A visit added by hand comes back as one")
     func byHand() async throws {
         try await withPhones { old, new, file in

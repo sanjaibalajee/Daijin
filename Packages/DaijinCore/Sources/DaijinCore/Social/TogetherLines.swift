@@ -12,7 +12,7 @@ extension PlanItem {
 
     /// It will happen, and the user is part of it: the place is known, and
     /// somebody else is in too.
-    public var isOn: Bool { place != nil && myAnswer == .in && going.count > 1 }
+    public var isOn: Bool { place != nil && myAnswer == .in && going.count + hiddenGoingCount > 1 }
 
     /// How long after its time a plan still stands on the map.
     public static let stands: TimeInterval = 3600

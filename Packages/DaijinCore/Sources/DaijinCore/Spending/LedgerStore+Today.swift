@@ -22,7 +22,8 @@ extension LedgerStore {
                         undecided: try SpendingLedger.total(of: lines.filter(\.isUndecided)).awaiting
                     )
                 },
-                change: try Self.largestChange(db, period: SpendingPeriod(unit: .week, interval: week), now: now, calendar: calendar),
+                change: try Self.comparableStretches(db, period: SpendingPeriod(unit: .week, interval: week), now: now, calendar: calendar)
+                    .flatMap { try Self.largestChange(db, from: $0.previous, to: $0.current) },
                 hasEntries: try LedgerEntry.fetchCount(db) > 0,
                 gaps: try Self.gaps(db, in: week, now: now, calendar: calendar)
             )
@@ -54,15 +55,8 @@ extension LedgerStore {
     /// A change smaller than this is noise, not an explanation.
     static let smallestNotableChange = Money.inr(paise: 100_00)
 
-    /// Compares a period so far with exactly the same stretch of the one before.
-    /// Returns nothing when `comparableStretches` finds either wanting.
-    static func largestChange(
-        _ db: Database,
-        period: SpendingPeriod,
-        now: Date,
-        calendar: Calendar
-    ) throws -> SpendingChange? {
-        guard let (current, previous) = try comparableStretches(db, period: period, now: now, calendar: calendar) else { return nil }
+    /// Compares the two stretches `comparableStretches` found.
+    static func largestChange(_ db: Database, from previous: DateInterval, to current: DateInterval) throws -> SpendingChange? {
         let currentLines = try categorizedLines(db, in: current)
         let previousLines = try categorizedLines(db, in: previous)
 

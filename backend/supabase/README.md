@@ -12,12 +12,12 @@ Nothing here has run against a real Supabase project yet. What was proven locall
 
 | Path | What |
 | --- | --- |
-| `migrations/` | Fourteen SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too. The ninth adds "want to go" beside the paw, honest answers about handles, and lets a request you cancelled be asked again. The tenth is Together: plans, notes left at a place, private replies, favourites, and suspending someone. The eleventh changes no answer: reading starts from the caller's friends, so it doesn't slow down as more people join. The twelfth is close friends and the line about oneself. The thirteenth is notifications: what each person wants to hear, and an outbox that `push` empties. The fourteenth lets people stay out of the search and has the longer word list |
+| `migrations/` | Fifteen SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too. The ninth adds "want to go" beside the paw, honest answers about handles, and lets a request you cancelled be asked again. The tenth is Together: plans, notes left at a place, private replies, favourites, and suspending someone. The eleventh changes no answer: reading starts from the caller's friends, so it doesn't slow down as more people join. The twelfth is close friends and the line about oneself. The thirteenth is notifications: what each person wants to hear, and an outbox that `push` empties. The fourteenth lets people stay out of the search and has the longer word list. The fifteenth is the review of safety: two hours for notes and thanks, reports that can't be escaped, held handles of deleted accounts, and limits that were missing |
 | `load_seed_places.sh` | Loads the starter places the app ships (`Daijin/Resources/Places/places-*.json`) as the owner |
 | `functions/` | `delete-account`, `apple-token`, `report-notify`, `push`; `.env.example` lists the secret names |
 | `config.toml` | CLI settings: no Realtime, Apple provider, the bucket, which functions check a user's JWT |
 | `seed.sql` | Four made-up people for local trials |
-| `tests/*_test.sql` | The access rules, close friends and notifications, tried as each kind of user |
+| `tests/*_test.sql` | The access rules, close friends, notifications and the safety review, tried as each kind of user |
 | `tests/functions/` | The functions' logic with Apple and mail faked |
 | `tests/local/` | Test only: a stand-in for Supabase (`shim.sql`) and the runner (`run.sh`) |
 
@@ -28,8 +28,9 @@ the three Apple secrets, 13 and 14 below, and a paid Apple Developer Program mem
 housekeeping (8), notifications (12), Resend and report mail (the rest of 9, and 11), and the terms and privacy pages.
 
 Then, on the phones: sign in on both; add each other; share a visit from one; paw, reply, plan and note from the
-other; block and unblock; delete one account. **A shared visit reaches a friend two hours after it was sent.** That is
-the rule, not a fault, so share one early and test plans, notes and favourites while waiting.
+other; block and unblock; delete one account. **A shared visit reaches a friend two hours after it was sent, and so does
+a note, and thanks for it.** That is the rule, not a fault, so share one and leave one early, and test plans and
+favourites while waiting.
 
 ## Owner checklist
 
@@ -68,9 +69,9 @@ the rule, not a fault, so share one early and test plans, notes and favourites w
    ```sql
    select cron.schedule('daijin-purge', '15 21 * * *', $$select public.purge_expired()$$);
    ```
-   (02:45 in India.) It removes for good the visits deleted more than 30 days ago with the reports about them,
-   yesterday's counters, and places nothing points at. Without it deleted visits stay as blank rows and the counters
-   table grows; nothing else breaks. `select * from cron.job_run_details order by start_time desc limit 5;` shows
+   (02:45 in India.) It removes for good the visits deleted more than 30 days ago, closed reports about what is gone,
+   notes and replies taken back more than 30 days ago, handles of deleted accounts after 90, yesterday's counters, and
+   places nothing points at. The privacy page promises those 30 and 90 days, so it has to run before strangers use Daijin. `select * from cron.job_run_details order by start_time desc limit 5;` shows
    whether it ran.
 9. **Secrets.** Copy `functions/.env.example` to `functions/.env` (git-ignored), fill it in, then:
    ```sh
@@ -83,6 +84,17 @@ the rule, not a fault, so share one early and test plans, notes and favourites w
    ```
 11. **Report mail.** Database > Webhooks > create: table `reports`, event *Insert*, type *Supabase Edge Functions*,
    function `report-notify`, method POST, and under HTTP headers *Add secret key*.
+   Then one mail a day about open reports that were never mailed (needs `pg_net` and the Vault secret of step 12):
+   ```sql
+   select cron.schedule('daijin-reports', '0 4 * * *', $$
+     select net.http_post(
+       url := 'https://<ref>.supabase.co/functions/v1/report-notify',
+       headers := jsonb_build_object('Content-Type', 'application/json',
+         'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'daijin_secret_key')),
+       body := '{"type": "DAILY"}'::jsonb
+     )
+   $$);
+   ```
 12. **Notifications.** Needs an APNs key (Apple Developer > Keys > a key with "Apple Push Notifications service") as
    `APNS_KEY_ID` and `APNS_PRIVATE_KEY` beside `APPLE_TEAM_ID` in step 9, the function `push` deployed, and `pg_cron`
    calling it once a minute (`pg_net`, with the secret key read from Vault and sent in the `apikey` header):
@@ -110,6 +122,24 @@ the rule, not a fault, so share one early and test plans, notes and favourites w
     Apple entitlement. It needs a paid Apple Developer Program team and step 2; leave it out on a free team, where
     the app still installs and everything but signing in works.
 
+### What you have to decide
+
+**Whether a suspension and a block should outlive a deleted account.** They don't now. Someone suspended or blocked can
+delete the account, sign in with the same Apple Account a minute later, and is a new person to the server.
+
+- *What is lost.* The suspension, every block against them, the day's limits they had used, and who may not be asked
+  again yet. Reports about them go with the account, with the evidence, so nothing shows that it was the same person.
+  Whoever blocked them can be found and asked again and has to block again. Only their handles are held for 90 days,
+  for everybody, so they come back under another one.
+- *What would be kept to stop it.* One fingerprint: the SHA-256 of the identifier Apple gives this person for your apps
+  (`auth.identities.provider_id`). In one table for each suspended person, with the reason and the date, until you lift
+  the suspension. In another for each block, with who blocked and the date, until they unblock, delete their own account,
+  or a year has passed. No name, handle, picture or words, and nothing for anybody who was neither suspended nor blocked.
+- *What to weigh.* It is personal data kept after somebody asked for deletion, because it recognises them. So
+  `web/privacy` and `web/delete-account` would have to say that it is kept, why and for how long, before it ships, and it
+  is worth asking somebody who knows the law in India. That Apple gives the same identifier again after an account was
+  deleted and signed in anew has not been tried here.
+
 ### The link in an invitation
 
 Without a page of your own an invitation carries a code only Daijin reads (`daijin://add/<handle>`). With one it
@@ -132,9 +162,12 @@ What it takes, none of it needed for the rest:
 4. In `Supabase.local.xcconfig`: `DAIJIN_INVITE_HOST = <host>`, without `https://`. Without step 3 the link still works:
    the page has a button that opens Daijin.
 
-Moderating: a report arrives by mail, at most one mail per reporter per day; later ones from the same person that day
-are counted in the next mail about them and are all in the `reports` table. Three different people hide a visit by
-themselves. To put it back, in the SQL editor set `visits.hidden_at` to null and the reports' `status` to `dismissed`.
+Moderating: a report arrives by mail, at most five a day for each person who reports. The ones after that, and any whose
+mail failed, are listed in one mail a day until you close them. `reports.evidence` holds what was reported as it was then,
+so it can still be judged when its writer has taken it back or blocked the reporter; for a person it holds what they last
+wrote to the one who reports. Close a report by setting its `status` to `reviewed` or `dismissed`: an open one is never
+cleaned up. Three different people hide a visit by themselves. To put it back, in the SQL editor set `visits.hidden_at` to
+null and the reports' `status` to `dismissed`.
 
 To stop a person, in the SQL editor: `select private.suspend('<user id>', 'why');`. Nobody sees them or anything of
 theirs, and they see nobody; they can still read their own and delete the account. Nothing is removed, and
@@ -159,10 +192,19 @@ The limits are rows of `private.limits`, changed with an `update` and in force a
 | `friend_requests_per_day` | 30 | New requests per person per day |
 | `friend_request_wait_days` | 7 | Before the same person can be asked again after a request was declined or taken back |
 | `place_upserts_per_day` | 500 | Calls of `upsert_place()` for an Apple or manual place; every visit sent makes one |
-| `profile_searches_per_day` | 300 | Calls of `find_profiles()` |
+| `profile_searches_per_day` | 100 | Calls of `find_profiles()` and `invited_profile()` |
 | `plans_per_day` | 20 | New plans per person per day |
 | `notes_per_day` | 20 | Notes left for friends per person per day |
 | `replies_per_day` | 200 | Private replies per person per day |
+| `plan_notices_per_day` | 60 | What tells others of a plan once more: friends asked, another time, another answer |
+| `visits_per_day` | 3000 | New visits per person per day. High, because a whole journal is sent on the first day |
+| `reactions_per_day` | 500 | Paws and wants given, also again after taking one back |
+| `blocks_per_day` | 200 | New blocks |
+| `saves_per_day` | 1000 | Places newly saved |
+| `handle_checks_per_day` | 500 | Calls of `handle_status()` |
+| `handle_change_wait_days` | 30 | Before a handle can be changed again |
+| `handle_hold_days` | 90 | How long nobody can take a handle that was changed or whose account was deleted |
+| `removed_line_days` | 30 | How long a note or reply that was taken back can still be reported |
 | `stored_objects` | 4000 | Files one person may hold in the bucket |
 | `tombstone_days` | 30 | How long a deleted visit stays as a blank row |
 
@@ -172,9 +214,12 @@ Past a daily limit the answer is `too_many_today` (`54000`), which the phone tre
 
 `can_see(owner)`: the owner is me, or we have an accepted friendship and neither of us blocked the other.
 
+Notes left at a place reach their reader two hours after they were left, and thanks reach the writer after two hours.
+Both would otherwise say where somebody is now.
+
 | Table | Read | Write |
 | --- | --- | --- |
-| `profiles` | The owner, the whole row. Nobody else reads the table: `changes_since` hands out the id, handle, display name and avatar path of people you are connected to (a friend, or a request either way), and `find_profiles` the same four for a handle prefix | The owner |
+| `profiles` | The owner, the whole row. Nobody else reads the table: `changes_since` hands out the id, handle, display name, avatar path and line of people you are connected to (a friend, or a request either way), and `find_profiles` the first four for a handle prefix, with the line only for the whole handle | The owner |
 | `friendships` | The two people | Only `request_friend()` makes one; only the other accepts; either deletes |
 | `places` | Eight columns, never `created_by` or `created_at`. Seed rows: everyone signed in. Apple rows: only with a visit there you may read. Manual: the maker, and whoever can read a visit there | Only `upsert_place()`, and for seed rows only `load_seed_places()` as the owner |
 | `visits` | The owner always. Others when `can_see`, not hidden, not deleted, and `visible_at` has passed | The owner, and only while their profile exists. Deleting sets `deleted_at`, and the server blanks the row |
@@ -199,9 +244,11 @@ What the privacy review changed, and why each rule is there:
   hours, and so does a new picture on an old visit and a file put back under an old name.
 - **A deleted visit is blanked at once**: place, note, both paths, coordinate, label and its paws go, and `visited_at`
   becomes the time of deletion. What is left is whose it was and that it is gone, until `purge_expired()` removes it.
-- **A deleted account leaves nothing.** `delete-account` removes the profile first (so no upload can follow), then the
+- **A deleted account leaves its handle and nothing else.** Handles go to `private.retired_handles`, with a date and
+  nothing that says whose they were, so for 90 days nobody can take one and be found by an old invitation, not even the
+  person who had it. `delete-account` removes the profile first (so no upload can follow), then the
   files, then the user. Rows go by cascade, reports about the person and their visits are deleted, reports they made
-  stay as a count with no reporter and no reason, and a manual place of theirs stays only while someone else's visit
+  stay as a count with no reporter, no reason and no evidence, and a manual place of theirs stays only while someone else's visit
   is at it, owned by no one.
 
 ## For the app
@@ -216,7 +263,8 @@ What the privacy review changed, and why each rule is there:
   server sets `visible_at`, `updated_at`, `hidden_at` and its own `created_at` and `photo_changed_at`.
 - **Functions** (POST `/rest/v1/rpc/<name>`): `upsert_place(p_provider, p_provider_place_id, p_name, p_lat, p_lng,
   p_city, p_category)` returns the place id; `find_profiles(handle_prefix)`, which leaves out
-  whoever switched `profiles.findable` off unless the two are connected; `invited_profile(p_handle)`, one exact handle
+  whoever switched `profiles.findable` off unless the two are connected, needs a profile and three letters, and says
+  what somebody wrote about themselves only for their whole handle or to who knows them; `invited_profile(p_handle)`, one exact handle
   from an invitation, found either way; `request_friend(target)` returns
   `pending` or `accepted`; `accept_friend(other)`; `remove_friend(other)`; `block_user(target)`;
   `unblock_user(target)`; `blocked_profiles()`; `report(target_type, target_id, reason)`;
@@ -227,6 +275,16 @@ What the privacy review changed, and why each rule is there:
   server_time}`. Pass null first, then each answer's `next_cursor`, until `has_more` is false. `friendships` and
   `profiles` are whole lists each time: when a friend is no longer in the list, drop what the phone holds of theirs.
   Changes from the last two seconds arrive on the next call.
+- **`together()`** answers `{plans, plans_with_blocked, notes, replies, favourites, server_time}`, whole each time.
+  `plans_with_blocked` are identifiers of plans somebody is in whom the caller blocked. The blocked person gets nothing.
+  A note comes to its reader, and `thanked_at` to its writer, after two hours.
+- **`report`** takes a profile also after a block, and a note or reply also after it was taken back. For a profile that
+  isn't there it answers as if it were, so it can't be used to learn who blocked whom.
+- **A visit from a clock that runs ahead**, by up to a day, is stored as now. `visited_at_in_future` is for more than that.
+- **`upsert_place` for an own place found again** takes the kind, spot and city it is sent with, and brings the caller's
+  visits there to friends again.
+- **`remove_friend`** forgets that the caller had asked, so a friend removed by mistake can be asked again at once. The
+  other person still waits a week.
 - **Errors** carry a fixed word as the message: `not_signed_in`, `profile_required`, `profile_not_found`,
   `request_not_found`, `target_not_found`, `handle_not_allowed`, `display_name_not_allowed`, `note_not_allowed`,
   `name_not_allowed`, `visited_at_in_future`, `reason_required`, `cannot_report_self`, `cannot_friend_self`,
@@ -262,11 +320,12 @@ What the privacy review changed, and why each rule is there:
   and it never refreshes on a timer; the app's outbox decides when to try again.
 
 Known limits: a visit given another picture, or brought back after a delete, stops being readable by friends until
-two hours have passed again, and their phones keep the old copy until then. Account deletion removes rows at once,
+two hours have passed again; their phones are told to drop the old copy, and get the visit again afterwards. A note its
+reader deletes is gone for its writer at once. Account deletion removes rows at once,
 so friends learn of it from the friend list, not from tombstones. The word list knows English and
 romanised Hindi, Tamil, Kannada, Telugu and Malayalam, read past accents, digits, repeated letters and look-alike
 letters; words that are also names, towns or dishes were left out, so reports still matter. An Apple row's city is kept only if the starter catalogue has that city. Two
-report webhooks arriving in the same instant can each send a mail; the limit is one a day otherwise. The daily
+report webhooks arriving in the same instant can each send a mail; the limit is five a day otherwise. The daily
 limits count by UTC day.
 
 ## Tests
@@ -278,10 +337,10 @@ node --experimental-strip-types --test backend/supabase/tests/functions/*.test.m
 
 The first needs only a local Postgres 15 or newer (no Docker, no Supabase). It starts a throwaway server on
 `127.0.0.1:54329`, applies `tests/local/shim.sql` and every migration, applies `seed.sql` to a second database, runs
-`tests/rules_test.sql` and removes the server. `tests/rules_test.sql` prints TAP by itself and rolls back, so it is
+every `tests/*_test.sql` and removes the server. `tests/rules_test.sql` prints TAP by itself and rolls back, so it is
 also meant to run under `supabase test db`; that has not been tried.
 
-**Proven locally** (Postgres 17, 691 checks): every migration applies to an empty database; the seed applies and the
+**Proven locally** (Postgres 17, 786 checks): every migration applies to an empty database; the seed applies and the
 loader puts in all 478 starter places, and none the second time; every rule in the table above, in both directions for
 blocks; a pending request gives nothing; only the person asked can accept; the two-hour wait by the server's clock,
 for rows, places and files, including a visit claimed to be hours old, another picture and a file put back under the
@@ -292,7 +351,8 @@ gone after 31 days; each daily limit, the wait before asking again and the cap o
 digits, signs, separators and capitals; three distinct reporters hide a visit; `changes_since` never
 returns another person's hidden, deleted or not-yet-visible visit, and does not miss a visit that turns visible, or a
 friendship accepted, after the cursor; no column or function argument is named after an amount, paise, rupees, a card
-or an account. Each of fifteen deliberately broken rules made the suite fail. The phone's own statements are in
+or an account. Each of fifteen deliberately broken rules made the suite fail, and so
+did fifteen more of the safety review. The phone's own statements are in
 there as written above: the same paw twice is one paw and no error, a stranger's is `42501`, and a tombstone for a
 missing or somebody else's visit changes nothing.
 

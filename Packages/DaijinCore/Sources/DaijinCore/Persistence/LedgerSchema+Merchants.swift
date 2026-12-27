@@ -7,6 +7,8 @@ extension LedgerSchema {
     ///
     /// Reads and writes named columns only, since later versions may add some.
     /// Kinds, amounts and what the user chose or taught stay as they are.
+    /// `payeeRule` and `shopWithoutVisits` came later and are keyed by names too,
+    /// so a refresh after "v11.answers" has to bring their keys along.
     static func refreshMerchants(_ db: Database) throws {
         // Two spellings with a rule each may be one shop now. The newer rule is
         // what the user wanted last.

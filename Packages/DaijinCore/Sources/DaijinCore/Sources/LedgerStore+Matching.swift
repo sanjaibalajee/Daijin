@@ -35,7 +35,7 @@ extension LedgerStore: ObservationMatching {
 
     /// Settles a payment whose account is known, with what came along with it.
     static func file(_ candidate: ObservationCandidate, under accountID: Account.ID, now: Date, _ db: Database) throws -> IngestOutcome {
-        let outcome = try settle(candidate, accountID: accountID, now: now, db)
+        let outcome = try settle(candidate, accountID: accountID, mayBeDeleted: true, now: now, db)
         try keepFigures(of: candidate, db)
         // The bank's side of a card payment and the card's find each other in either
         // order.
@@ -49,8 +49,8 @@ extension LedgerStore: ObservationMatching {
 
     static func isKnown(_ candidate: ObservationCandidate, _ db: Database) throws -> Bool {
         let key: StatementArguments = [candidate.source.rawValue, candidate.sourceScope, candidate.sourceItemID]
-        // `sourceItem` outlives a deleted entry, so deleting one is final. What was
-        // no payment to an earlier version may be one now.
+        // `sourceItem` outlives a deleted entry, so its own report never brings it
+        // back. What was no payment to an earlier version may be one now.
         let retried = IgnoredReason.worthRetrying.map { "'\($0)'" }.joined(separator: ", ")
         return try Bool.fetchOne(db, sql: """
             SELECT EXISTS (SELECT 1 FROM observation WHERE source = ? AND sourceScope = ? AND sourceItemID = ?)
@@ -146,10 +146,13 @@ extension LedgerStore: ObservationMatching {
 
     // MARK: - Matching
 
+    /// - Parameter mayBeDeleted: Another source may be telling of a payment the
+    ///   user has deleted, which then stays deleted.
     static func settle(
         _ candidate: ObservationCandidate,
         accountID: Account.ID,
         isAccountCertain: Bool = false,
+        mayBeDeleted: Bool = false,
         now: Date,
         _ db: Database
     ) throws -> IngestOutcome {
@@ -161,6 +164,15 @@ extension LedgerStore: ObservationMatching {
         var similar: [LedgerEntry.ID] = []
         if found == nil {
             let own = try matchBySimilarity(candidate, accountID: accountID, db)
+            let certain: LedgerEntry.ID? = if case .same(let id, _) = own { id } else { (crossing.assumed.first ?? crossing.named.first)?.id }
+            if mayBeDeleted, let deletion = try deletion(toldOfBy: candidate, accountID: accountID, db),
+               try isNearer(deletion, than: certain, to: candidate, db) {
+                // From now on this source has spoken of it too.
+                try DeletedPayment(
+                    candidate.observation(for: deletion.entryID, reason: ""), of: deletion.entryID, on: accountID, deletedAt: deletion.deletedAt
+                ).save(db)
+                return .replay
+            }
             found = own
             if own.isCertain {
                 stray = crossing.assumed.first
@@ -182,8 +194,9 @@ extension LedgerStore: ObservationMatching {
             try name(id, as: candidate.kind, now: now, db)
             try adopt(report, paidWith: candidate.paymentMethod, on: id, now: now, db)
             if let stray { try absorb(stray, into: id, now: now, db) }
+            try applyPayeeRule(to: id, now: now, db)
             for other in similar where other != id { try ask(whether: other, is: id, now: now, db) }
-            let isOpen = try reconcileChecks(on: id, now: now, db)
+            let isOpen = try reconcileChecks(on: id, joining: report.id, now: now, db)
             try settleReversals(like: id, now: now, db)
             return isOpen || !similar.isEmpty ? .needsReview(id) : .attached(id)
 
@@ -202,6 +215,16 @@ extension LedgerStore: ObservationMatching {
             for other in similar { try ask(whether: other, is: id, now: now, db) }
             return .needsReview(id)
         }
+    }
+
+    /// Whether a report is about a deleted payment rather than the one that is
+    /// here. The nearer one in time has it.
+    private static func isNearer(
+        _ deletion: Deletion, than certain: LedgerEntry.ID?, to candidate: ObservationCandidate, _ db: Database
+    ) throws -> Bool {
+        guard let distance = deletion.distance, let certain, let entry = try LedgerEntry.fetchOne(db, key: certain) else { return true }
+        let moment = try moment(of: entry, evidence(db, for: certain), near: candidate.eventAt, db)
+        return distance < abs(moment.timeIntervalSince(candidate.eventAt))
     }
 
     private enum Match {
@@ -252,15 +275,21 @@ extension LedgerStore: ObservationMatching {
         // after the user said it was made.
         let isCardCredit = candidate.source == .email && candidate.accountHint?.instrument == .card && candidate.amount.minorUnits > 0
         // A statement gives the day a payment was posted, up to a few days later.
-        let nearby = try LedgerEntry
-            .filter(Column("accountID") == accountID && Column("lifecycle") != LedgerEntry.Lifecycle.scheduled.rawValue)
-            .filter((candidate.eventAt - (isCardCredit ? 6 : 2) * day...candidate.eventAt + 6 * day).contains(Column("occurredAt")))
-            .order(Column("occurredAt"), Column("id"))
-            .fetchAll(db)
+        let from = candidate.eventAt - (isCardCredit ? 6 : 2) * day, until = candidate.eventAt + 6 * day
+        // The user may have moved it to another day than it was reported for.
+        let nearby = try SQLRequest<LedgerEntry>(literal: """
+            SELECT e.* FROM ledgerEntry e
+            WHERE e.accountID = \(accountID) AND e.lifecycle <> 'scheduled' AND (
+                e.occurredAt BETWEEN \(from) AND \(until)
+                OR EXISTS (SELECT 1 FROM entryOverride v WHERE v.entryID = e.id AND v.field = 'date')
+                    AND EXISTS (SELECT 1 FROM observation o WHERE o.entryID = e.id AND o.eventAt BETWEEN \(from) AND \(until))
+            )
+            ORDER BY e.occurredAt, e.id
+            """).fetchAll(db)
 
         let aliases = try knownAliases(db)
         /// None of these has heard from this source yet.
-        var certain: [LedgerEntry] = []
+        var certain: [(id: LedgerEntry.ID, distance: TimeInterval)] = []
         /// The same alert through another channel, or stamped by the bank with the
         /// very same time. Several of these are interchangeable.
         var identical: [LedgerEntry.ID] = []
@@ -268,9 +297,10 @@ extension LedgerStore: ObservationMatching {
         var possible: [LedgerEntry.ID] = []
         for entry in nearby {
             let evidence = try evidence(db, for: entry.id)
+            let moment = try moment(of: entry, evidence, near: candidate.eventAt, db)
             if isPostedOnly(evidence) {
-                switch likeness(of: candidate, toPosted: entry, evidence: evidence, aliases) {
-                case .certain: posted.append((entry.id, BankDate.days(from: candidate.eventAt, to: entry.occurredAt)))
+                switch likeness(of: candidate, toPosted: entry, on: moment, evidence: evidence, aliases) {
+                case .certain: posted.append((entry.id, BankDate.days(from: candidate.eventAt, to: moment)))
                 case .possible: possible.append(entry.id)
                 case .none: break
                 }
@@ -285,10 +315,11 @@ extension LedgerStore: ObservationMatching {
                 possible.append(entry.id)
                 continue
             }
-            guard entry.amount == candidate.amount, abs(entry.occurredAt.timeIntervalSince(candidate.eventAt)) <= day else { continue }
-            switch likeness(of: candidate, to: entry, evidence: evidence, aliases) {
+            let distance = abs(moment.timeIntervalSince(candidate.eventAt))
+            guard reported(candidate.amount, by: entry, evidence), distance <= day else { continue }
+            switch likeness(of: candidate, to: entry, at: moment, evidence: evidence, aliases) {
             case .certain:
-                certain.append(entry)
+                certain.append((entry.id, distance))
                 if candidate.isEventTimeExact, evidence.contains(where: { !$0.isFromWallet && $0.eventAt == candidate.eventAt }) {
                     identical.append(entry.id)
                 }
@@ -299,7 +330,7 @@ extension LedgerStore: ObservationMatching {
         if let first = identical.first { return .same(first, reason: "The same alert, seen another way") }
         // Two purchases minutes apart each get a report from every source. The
         // nearest in time takes this one, and the next report finds the other.
-        if let nearest = nearest(to: candidate.eventAt, of: certain) {
+        if let nearest = certain.min(by: { $0.distance < $1.distance }) {
             return .same(nearest.id, reason: "Same account, amount and shop, moments apart")
         }
         // Rows of the same shop and amount are interchangeable, so the nearest will do.
@@ -307,6 +338,20 @@ extension LedgerStore: ObservationMatching {
             return .same(nearest.id, reason: "On your statement with the same amount and shop")
         }
         return possible.isEmpty ? .distinct : .unclear(possible)
+    }
+
+    /// Whether an entry is about this amount. The user may count only a part of
+    /// what was paid, and the whole of it stays with its evidence.
+    static func reported(_ amount: Money, by entry: LedgerEntry, _ evidence: [PaymentObservation]) -> Bool {
+        entry.amount == amount || evidence.contains { $0.amount == amount }
+    }
+
+    /// When a payment was made, for comparing it with a report. A time the user
+    /// chose is theirs, so there its reports say it.
+    private static func moment(of entry: LedgerEntry, _ evidence: [PaymentObservation], near time: Date, _ db: Database) throws -> Date {
+        guard try overrides(db, for: entry.id).contains(.date) else { return entry.occurredAt }
+        return evidence.filter { $0.source != .manual }.map(\.eventAt)
+            .min { abs($0.timeIntervalSince(time)) < abs($1.timeIntervalSince(time)) } ?? entry.occurredAt
     }
 
     /// One SMS delivered and pasted, one email from Gmail and from Mail, or one
@@ -349,10 +394,11 @@ extension LedgerStore: ObservationMatching {
     private static func likeness(
         of candidate: ObservationCandidate,
         toPosted entry: LedgerEntry,
+        on moment: Date,
         evidence: [PaymentObservation],
         _ aliases: [Set<String>]
     ) -> Likeness {
-        let days = BankDate.days(from: candidate.eventAt, to: entry.occurredAt)
+        let days = BankDate.days(from: candidate.eventAt, to: moment)
         let shop = shopLikeness(candidate, entry, evidence, aliases)
         // Under its own name, a payment the user called a transfer is still that one.
         guard candidate.status != .failed, (-1...5).contains(days),
@@ -360,7 +406,7 @@ extension LedgerStore: ObservationMatching {
               (entry.amountMinor < 0) == (candidate.amount.minorUnits < 0),
               !evidence.contains(where: { $0.referenceKind != nil && $0.referenceKind == candidate.referenceKind && $0.referenceValue != candidate.referenceValue })
         else { return .none }
-        if entry.amount == candidate.amount {
+        if reported(candidate.amount, by: entry, evidence) {
             return days > 4 ? .none : shop.isSameShop && days >= 0 ? .certain : .possible
         }
         guard entry.currencyCode == candidate.amount.currencyCode else {
@@ -379,6 +425,7 @@ extension LedgerStore: ObservationMatching {
     private static func likeness(
         of candidate: ObservationCandidate,
         to entry: LedgerEntry,
+        at moment: Date,
         evidence: [PaymentObservation],
         _ aliases: [Set<String>]
     ) -> Likeness {
@@ -392,7 +439,7 @@ extension LedgerStore: ObservationMatching {
             guard undecidedIsTap else { return .none }
         }
 
-        let minutes = abs(entry.occurredAt.timeIntervalSince(candidate.eventAt)) / 60
+        let minutes = abs(moment.timeIntervalSince(candidate.eventAt)) / 60
         let shop = shopLikeness(candidate, entry, evidence, aliases)
         let hasOtherReference = evidence.contains {
             $0.referenceKind != nil && $0.referenceKind == candidate.referenceKind && $0.referenceValue != candidate.referenceValue
@@ -423,7 +470,7 @@ extension LedgerStore: ObservationMatching {
         let isTimely = candidate.isTimely && evidence.contains { $0.isTimely && abs($0.eventAt.timeIntervalSince(candidate.eventAt)) <= 15 * 60 }
         // Wallet says "Blue Tokai Coffee" where the bank adds the company and the
         // city. Moments apart, one name inside the other is the same shop.
-        if isTimely, !entry.kind.isMovement, !hasPrintedTimeApart(from: evidence, candidate), isOneMoment(entry.occurredAt, candidate.eventAt, shop) {
+        if isTimely, !entry.kind.isMovement, !hasPrintedTimeApart(from: evidence, candidate), isOneMoment(moment, candidate.eventAt, shop) {
             return .certain
         }
         // Two printed times hours apart are two purchases, however alike.
@@ -489,7 +536,7 @@ extension LedgerStore: ObservationMatching {
     }
 
     /// Asks once. The user's answer to the same question stays.
-    private static func ask(whether other: LedgerEntry.ID, is id: LedgerEntry.ID, now: Date, _ db: Database) throws {
+    static func ask(whether other: LedgerEntry.ID, is id: LedgerEntry.ID, now: Date, _ db: Database) throws {
         guard try !hasLink(other, id, db) else { return }
         try EntryLink(kind: .possibleDuplicate, from: other, to: id, state: .open, createdAt: now).insert(db)
     }
@@ -557,6 +604,7 @@ extension LedgerStore: ObservationMatching {
             createdAt: now
         ).insert(db)
         try observation.insert(db)
+        try applyPayeeRule(to: id, now: now, db)
         try settleReversals(like: id, now: now, db)
         return id
     }
@@ -568,16 +616,52 @@ extension LedgerStore: ObservationMatching {
     /// difference what arrived, or was decided, first.
     static func settleReversals(like id: LedgerEntry.ID, now: Date, _ db: Database) throws {
         guard let entry = try LedgerEntry.fetchOne(db, key: id) else { return }
-        try settleReversals(of: entry.amount, on: entry.accountID, now: now, db)
+        try settleReversals(returnKeys(of: entry, db), now: now, db)
     }
 
-    static func settleReversals(of amount: Money, on accountID: Account.ID, now: Date, _ db: Database) throws {
+    static func settleReversals(_ keys: Set<ReturnKey>, now: Date, _ db: Database) throws {
+        for key in keys.sorted(by: { ($0.accountID.rawValue, $0.amount.minorUnits) < ($1.accountID.rawValue, $1.amount.minorUnits) }) {
+            try settleReversals(of: key.amount, on: key.accountID, now: now, db)
+        }
+    }
+
+    /// What money that came back is looked up by.
+    struct ReturnKey: Hashable {
+        var accountID: Account.ID
+        var amount: Money
+    }
+
+    /// A payment comes back whole, even if the user counts only a part of it.
+    static func returnKeys(of entry: LedgerEntry, _ evidence: [PaymentObservation]) -> Set<ReturnKey> {
+        Set(([entry.amount] + evidence.map(\.amount)).map { ReturnKey(accountID: entry.accountID, amount: $0.magnitude) })
+    }
+
+    static func returnKeys(of entry: LedgerEntry, _ db: Database) throws -> Set<ReturnKey> {
+        returnKeys(of: entry, try evidence(db, for: entry.id))
+    }
+
+    /// Entries of this amount, for the `ledgerEntry` table aliased as `e`, and
+    /// those the user cut down to a part of it.
+    private static func amounts(to minorUnits: Int64, _ key: ReturnKey) -> SQL {
+        """
+        (e.accountID = \(key.accountID) AND e.currencyCode = \(key.amount.currencyCode) AND (
+            e.amountMinor = \(minorUnits)
+            OR EXISTS (SELECT 1 FROM entryOverride v WHERE v.entryID = e.id AND v.field = 'amount') AND EXISTS (
+                SELECT 1 FROM observation o
+                WHERE o.entryID = e.id AND o.amountMinor = \(minorUnits) AND o.currencyCode = e.currencyCode
+            )
+        ))
+        """
+    }
+
+    private static func settleReversals(of amount: Money, on accountID: Account.ID, now: Date, _ db: Database) throws {
+        let key = ReturnKey(accountID: accountID, amount: amount)
         func sides(_ minorUnits: Int64) throws -> [ReturnSide] {
-            try LedgerEntry
-                .filter(Column("accountID") == accountID && Column("amountMinor") == minorUnits && Column("currencyCode") == amount.currencyCode)
-                .filter(!["failed", "scheduled"].contains(Column("lifecycle")))
-                .order(Column("occurredAt"), Column("id"))
-                .fetchAll(db)
+            try SQLRequest<LedgerEntry>(literal: """
+                SELECT e.* FROM ledgerEntry e
+                WHERE \(amounts(to: minorUnits, key)) AND e.lifecycle NOT IN ('failed', 'scheduled')
+                ORDER BY e.occurredAt, e.id
+                """).fetchAll(db)
                 .map { ReturnSide(entry: $0, evidence: try evidence(db, for: $0.id), isUsers: try overrides(db, for: $0.id).contains(.kind)) }
         }
         let whole = amount.magnitude.minorUnits
@@ -589,7 +673,8 @@ extension LedgerStore: ObservationMatching {
         for goesByNumber in [true, false] {
             for credit in open {
                 let matches = debits.filter { goesByNumber ? credit.names($0) : credit.fits($0) }
-                guard let debit = matches.first(where: \.isSpending) ?? matches.first else { continue }
+                guard let debit = matches.first(where: { $0.isSpending && $0.isWhole(for: credit) }) ?? matches.first(where: \.isSpending) ?? matches.first
+                else { continue }
                 debits.removeAll { $0.entry.id == debit.entry.id }
                 open.removeAll { $0.entry.id == credit.entry.id }
                 try settle(credit, against: debit, now: now, db)
@@ -599,10 +684,12 @@ extension LedgerStore: ObservationMatching {
     }
 
     private static func settle(_ credit: ReturnSide, against debit: ReturnSide, now: Date, _ db: Database) throws {
-        guard !debit.isSpending else { return try change(credit, to: .refund, now: now, db) }
-        // Not counted as spending, so there is nothing to take off. Once it is sure
-        // that this very payment came back, neither side ever moved anything.
-        guard credit.entry.lifecycle.certainty >= LedgerEntry.Lifecycle.confirmed.certainty else {
+        let isWhole = debit.isWhole(for: credit)
+        guard !debit.isSpending || !isWhole else { return try change(credit, to: .refund, now: now, db) }
+        // Not counted as spending, or only a part of it is, so taking the whole off
+        // would be too much. Once it is sure that this very payment came back,
+        // neither side ever moved anything.
+        guard credit.entry.lifecycle.certainty >= LedgerEntry.Lifecycle.confirmed.certainty, isWhole || !debit.isUsers else {
             return try change(credit, to: .income, now: now, db)
         }
         guard !credit.isUsers else { return }
@@ -612,12 +699,14 @@ extension LedgerStore: ObservationMatching {
             .filter(Column("fromEntryID") == debit.entry.id || Column("toEntryID") == debit.entry.id).deleteAll(db)
         var entry = debit.entry
         entry.kind = .ownTransfer
+        entry.categoryID = nil
+        entry.categorySource = nil
         entry.updatedAt = now
         try entry.update(db)
     }
 
     private static func change(_ credit: ReturnSide, to kind: LedgerEntry.Kind, now: Date, _ db: Database) throws {
-        guard credit.canChange, credit.entry.kind != kind else { return }
+        guard credit.canChange || kind == .ownTransfer, credit.entry.kind != kind else { return }
         var entry = credit.entry
         let decision = kind.isCategorizable ? try CategoryResolver.decide(db, for: MerchantIdentity(name: entry.merchantName)) : nil
         entry.kind = kind
@@ -630,29 +719,35 @@ extension LedgerStore: ObservationMatching {
     /// What `settleReversals` could change along with these entries.
     static func reversalPartners(of ids: [LedgerEntry.ID], _ db: Database) throws -> Set<LedgerEntry.ID> {
         try LedgerEntry.filter(ids.contains(Column("id"))).fetchAll(db).reduce(into: []) {
-            try $0.formUnion(reversalPartners(ofAmount: $1.amount, on: $1.accountID, db))
+            for key in try returnKeys(of: $1, db) { try $0.formUnion(reversalPartners(ofAmount: key.amount, on: key.accountID, db)) }
         }
     }
 
     static func reversalPartners(ofAmount amount: Money, on accountID: Account.ID, _ db: Database) throws -> Set<LedgerEntry.ID> {
-        let whole = amount.magnitude.minorUnits
-        return Set(try LedgerEntry
-            .filter(Column("accountID") == accountID && [whole, -whole].contains(Column("amountMinor")) && Column("currencyCode") == amount.currencyCode)
-            .fetchAll(db).map(\.id))
+        let whole = amount.magnitude.minorUnits, key = ReturnKey(accountID: accountID, amount: amount)
+        return Set(try SQLRequest<LedgerEntry.ID>(literal: """
+            SELECT e.id FROM ledgerEntry e WHERE \(amounts(to: whole, key)) OR \(amounts(to: -whole, key))
+            """).fetchAll(db))
     }
 
-    /// After evidence joined an entry, decides whether the user still has to
-    /// look at it. The answer does not depend on the order things arrived in.
+    /// After the report `joined` was added to an entry, decides whether the user
+    /// still has to look at it. The answer does not depend on the order things
+    /// arrived in.
     @discardableResult
-    static func reconcileChecks(on id: LedgerEntry.ID, now: Date, _ db: Database) throws -> Bool {
+    static func reconcileChecks(on id: LedgerEntry.ID, joining joined: PaymentObservation.ID, now: Date, _ db: Database) throws -> Bool {
         var evidence = try evidence(db, for: id)
-        let claimsSuccess = try evidence.contains { $0.status == .confirmed || $0.status == .posted }
-            || overrides(db, for: id).contains(.lifecycle)
+        let isConfirmedByUser = try overrides(db, for: id).contains(.lifecycle)
+        func claimsSuccess(_ reports: [PaymentObservation]) -> Bool {
+            isConfirmedByUser || reports.contains { $0.status == .confirmed || $0.status == .posted }
+        }
+        let isSuccess = claimsSuccess(evidence)
+        // A decline and a success that were both here were asked about already.
+        let wasAsked = claimsSuccess(evidence.filter { $0.id != joined })
         // A tap agrees on the amount but can't say the payment went through.
         let isIndependentlyBacked = evidence.contains { !$0.needsCheck && ($0.status == .confirmed || $0.status == .posted) }
 
         for index in evidence.indices {
-            let isContradicted = evidence[index].status == .failed && claimsSuccess
+            let isContradicted = evidence[index].status == .failed && isSuccess && (evidence[index].needsCheck || evidence[index].id == joined || !wasAsked)
             // A trusted report of the same payment vouches for a reading Daijin
             // was unsure about. A new statement layout is the user's to check.
             let isVouchedFor = isIndependentlyBacked && evidence[index].source != .statement
@@ -682,6 +777,8 @@ private struct ReturnSide {
     var isUsers: Bool
 
     var isSpending: Bool { entry.kind == .purchase || entry.kind == .fee }
+    /// Whether all that came back is what this counts for.
+    func isWhole(for credit: ReturnSide) -> Bool { entry.amountMinor == -credit.entry.amountMinor }
     private var hasNumber: Bool { evidence.contains { $0.referenceKind != nil } }
 
     /// Whether this is money back that can belong to a payment here. What the user
@@ -693,7 +790,7 @@ private struct ReturnSide {
 
     /// Whether its kind only follows from the payment it belongs to. A statement
     /// says by itself that something is a refund.
-    var canChange: Bool { !isUsers && (entry.kind == .income || evidence.allSatisfy(\.isReversal)) }
+    var canChange: Bool { !isUsers && (entry.kind != .refund || evidence.allSatisfy(\.isReversal)) }
 
     func names(_ debit: ReturnSide) -> Bool {
         evidence.contains { own in
@@ -729,7 +826,8 @@ extension IngestOutcome {
         case .needsAccount: "held"
         case .needsAmount: "draft"
         case .noted: LedgerStore.billOutcome
-        case .replay: "replay"
+        // Seen before, or of a payment the user deleted. Only the second is stored.
+        case .replay: "deleted"
         }
     }
 }

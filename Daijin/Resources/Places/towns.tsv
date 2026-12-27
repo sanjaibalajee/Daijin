@@ -573,6 +573,7 @@ Bhavnagar	IN	21.763	72.153	15
 Bhawana	PK	31.569	72.649	15
 Bhawani Mandi	IN	24.416	75.836	10
 Bhawanipatna	IN	19.907	83.167	10
+Bhilai	IN	21.209	81.379	0
 Bhilwara	IN	25.347	74.641	15
 Bhimavaram	IN	16.541	81.523	10
 Bhimunipatnam	IN	17.890	83.452	10
@@ -580,6 +581,7 @@ Bhind	IN	26.567	78.787	10
 Bhinmal	IN	24.999	72.271	10
 Bhisho	ZA	-32.847	27.442	10
 Bhiwadi	IN	28.210	76.861	10
+Bhiwandi	IN	19.300	73.063	0
 Bhiwani	IN	28.793	76.140	10
 Bhongir	IN	17.515	78.886	10
 Bhopal	IN	23.255	77.403	25
@@ -1395,6 +1397,7 @@ Fairfield	US	38.249	-122.040	10
 Faisalabad	PK	31.416	73.090	25
 Fangchenggang	CN	21.769	108.357	10
 Fargo	US	46.877	-96.790	10
+Faridabad	IN	28.409	77.317	0
 Faridkot	IN	30.674	74.756	10
 Faridpur	IN	28.210	79.541	10
 Farrukhabad	IN	27.391	79.579	10
@@ -1481,6 +1484,7 @@ Galle	LK	6.046	80.210	12
 Gama	BR	-16.025	-48.071	10
 Gandajika	CD	-6.745	23.953	10
 Gandhidham	IN	23.083	70.133	10
+Gandhinagar	IN	23.217	72.650	0
 Gangakher	IN	18.970	76.749	10
 Gangapur	IN	26.472	76.717	10
 Gangarampur	IN	25.401	88.530	10
@@ -1533,6 +1537,7 @@ Ghardaïa	DZ	32.491	3.673	10
 Ghatal	IN	22.662	87.734	10
 Ghatampur	IN	26.153	80.168	10
 Ghatsila	IN	22.585	86.477	10
+Ghaziabad	IN	28.669	77.454	0
 Ghazipur	IN	25.583	83.585	10
 Ghazni	AF	33.554	68.421	10
 Ghotki	PK	28.004	69.316	10
@@ -1649,6 +1654,7 @@ Guntur	IN	16.300	80.457	15
 Gunungsitoli	ID	1.289	97.614	10
 Gurdaspur	IN	32.039	75.403	10
 Gursahaiganj	IN	27.115	79.732	10
+Gurugram	IN	28.460	77.027	0
 Gurúè	MZ	-15.467	36.978	10
 Gusau	NG	12.170	6.664	10
 Gustavia	BL	17.895	-62.851	10
@@ -1812,6 +1818,7 @@ Hosa’ina	ET	7.550	37.854	10
 Hoshiarpur	IN	31.537	75.913	10
 Hosur	IN	12.736	77.833	10
 Houston	US	29.763	-95.363	25
+Howrah	IN	22.577	88.318	0
 Hrodna	BY	53.676	23.829	15
 Hsinchu	TW	24.804	120.969	15
 Hua Hin	TH	12.571	99.959	10
@@ -3024,6 +3031,7 @@ Moga	IN	30.814	75.169	10
 Mogadishu	SO	2.037	45.344	25
 Mogi Guaçu	BR	-22.368	-46.946	10
 Mogi das Cruzes	BR	-23.523	-46.188	15
+Mohali	IN	30.680	76.722	0
 Mohammadpur	BD	24.898	88.528	15
 Mohammedia	MA	33.686	-7.383	10
 Mojokerto	ID	-7.466	112.434	10
@@ -3223,6 +3231,7 @@ Nathdwara	IN	24.938	73.824	10
 Natore	BD	24.411	88.987	15
 Naugachhia	IN	25.388	87.099	10
 Navadwip	IN	23.407	88.369	10
+Navi Mumbai	IN	19.033	73.030	0
 Navoiy	UZ	40.084	65.379	10
 Navojoa	MX	27.071	-109.443	10
 Navsari	IN	20.942	72.925	10
@@ -3306,6 +3315,7 @@ Nobeoka	JP	32.583	131.667	10
 Noda	JP	35.949	139.868	10
 Nogales	MX	31.309	-110.942	10
 Nohar	IN	29.183	74.771	10
+Noida	IN	28.536	77.391	0
 Nokha	IN	27.562	73.471	10
 Nong Chok	TH	13.856	100.862	10
 Norfolk	US	36.847	-76.285	10
@@ -3495,6 +3505,7 @@ Pamplona	ES	42.817	-1.643	10
 Panabo	PH	7.308	125.684	10
 Panama City	PA	8.994	-79.520	15
 Panchgani	IN	17.924	73.801	12
+Panchkula	IN	30.695	76.854	0
 Pandharpur	IN	17.679	75.331	10
 Pandhurna	IN	21.596	78.526	10
 Pandi	PH	14.865	120.957	10
@@ -3620,6 +3631,7 @@ Pileru	IN	13.656	78.939	10
 Pilibhit	IN	28.631	79.804	10
 Pilkhua	IN	28.713	77.656	10
 Pilsen	CZ	49.747	13.378	10
+Pimpri-Chinchwad	IN	18.627	73.801	0
 Pinar del Río	CU	22.416	-83.697	10
 Pindamonhangaba	BR	-22.924	-45.462	10
 Pindi Bhattian	PK	31.898	73.273	15
@@ -4165,6 +4177,7 @@ Savarkundla	IN	21.337	71.303	10
 Sawai Madhopur	IN	26.023	76.344	10
 Saïda	DZ	34.830	0.152	10
 Seattle	US	47.606	-122.332	15
+Secunderabad	IN	17.440	78.498	0
 Seeb	OM	23.670	58.189	15
 Sehore	IN	23.200	77.083	10
 Sejong	KR	36.592	127.292	15
@@ -4632,6 +4645,7 @@ Tezpur	IN	26.633	92.800	10
 Teófilo Otoni	BR	-17.858	-41.505	10
 Than	IN	22.574	71.199	10
 Thandwe	MM	18.465	94.366	10
+Thane	IN	19.198	72.963	0
 Thanesar	IN	29.973	76.832	10
 Thanh Hóa	VN	19.800	105.767	15
 Thanjavur	IN	10.785	79.139	10

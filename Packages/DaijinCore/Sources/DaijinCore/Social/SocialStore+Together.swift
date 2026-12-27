@@ -135,9 +135,10 @@ extension SocialStore {
             let waiting = try TogetherRow.order(Column("number")).fetchAll(db)
             let about = waiting.filter { $0.change.subject == change.subject }
             if change.isRemoval {
-                for row in about where row.touchedAt == nil { try row.delete(db) }
+                // A refused one isn't there either.
+                for row in about where row.touchedAt == nil || row.refusedAt != nil { try row.delete(db) }
                 // The maker takes back what never left the phone.
-                let wasSent = about.contains { $0.touchedAt != nil }
+                let wasSent = about.contains { $0.touchedAt != nil && $0.refusedAt == nil }
                 let isKnown = try Self.answer(db)?.has(change.subject) ?? false
                 if !wasSent, !isKnown, about.contains(where: \.change.isMaking) { return nil }
             } else {
@@ -185,6 +186,23 @@ extension SocialStore {
     /// The server won't take it, now or later. What it showed is gone with it.
     func drop(change number: Int64) async throws {
         _ = try await writer.write { db in try TogetherRow.deleteOne(db, key: number) }
+    }
+
+    /// The server won't take this reply. It stays, as not sent, with what the user wrote.
+    func refuse(change number: Int64, now: Date) async throws {
+        try await writer.write { db in try db.execute(sql: "UPDATE togetherOutbox SET refusedAt = ? WHERE number = ?", arguments: [now, number]) }
+    }
+
+    /// The user wants a refused reply sent again as it is.
+    ///
+    /// - Returns: `nil` when it isn't there any more.
+    func retry(_ id: VisitReply.ID) async throws -> TogetherRow? {
+        try await writer.write { db in
+            guard var row = try TogetherRow.fetchAll(db).first(where: { $0.refusedAt != nil && $0.change.subject == id.rawValue }) else { return nil }
+            row.refusedAt = nil
+            try row.update(db)
+            return row
+        }
     }
 
     /// The user reported a line: it leaves their screens at once.
@@ -285,6 +303,10 @@ struct TogetherScene {
     let together: Together
     /// What a change on its way is about.
     let waiting: Set<String>
+    /// Replies the server refused.
+    private let unsent: Set<String>
+    /// Who in each plan the user hid. They are in nothing here.
+    private let hidden: [SharedPlan.ID: [SharedPlan.Person]]
     private let known: [SocialProfile.ID: SocialProfile]
     private let authors: [SharedVisit.ID: SocialProfile.ID]
     private let seen: [String: Date]
@@ -296,12 +318,21 @@ struct TogetherScene {
         known = try SocialStore.knownProfiles(account, db)
         authors = try SocialStore.visitAuthors(db)
         let rows = try TogetherRow.order(Column("number")).fetchAll(db)
-        waiting = Set(rows.map(\.change.subject))
+        waiting = Set(rows.filter { $0.refusedAt == nil }.map(\.change.subject))
+        unsent = Set(rows.filter { $0.refusedAt != nil }.map(\.change.subject))
         var all = try SocialStore.answer(db) ?? Together(serverTime: account.signedInAt)
+        // Taken back in an earlier session, and the server hasn't heard of it yet.
+        for owed in try OwedChange.filter(Column("userID") == account.userID).order(Column("number")).fetchAll(db) {
+            all = all.applying(owed.change, by: me, at: owed.queuedAt, known: known)
+        }
         for row in rows { all = all.applying(row.change, by: me, at: row.queuedAt, known: known) }
-        together = all.limited(
+        let hiddenIDs = try SocialStore.hiddenIDs(db)
+        hidden = Dictionary(all.plans.map { plan in (plan.id, plan.people.filter { hiddenIDs.contains($0.id) }) }, uniquingKeysWith: { first, _ in first })
+        var shown = all.limited(
             to: try SocialStore.shownFriendIDs(db), of: me.id, blocked: try SocialProfile.ID.fetchSet(db, sql: "SELECT id FROM blockedProfile"), authors: authors
         )
+        for index in shown.plans.indices { shown.plans[index].people.removeAll { hiddenIDs.contains($0.id) } }
+        together = shown
         seen = Dictionary(
             uniqueKeysWithValues: try ReplySeen.fetchAll(db).map { ("\($0.visitID.rawValue).\($0.personID.rawValue)", $0.seenAt) }
         )
@@ -334,7 +365,9 @@ struct TogetherScene {
         return PlanItem(
             id: plan.id, owner: owner, isMine: isMine, startsAt: plan.startsAt, status: plan.status, options: options,
             settled: plan.settledOptionID.flatMap { id in options.first { $0.id == id } }, people: people, myAnswer: answer,
-            needsAnswer: answer == nil && !isPast && plan.status != .cancelled, isPast: isPast, isWaiting: waiting.contains(plan.id.rawValue)
+            needsAnswer: answer == nil && !isPast && plan.status != .cancelled, isPast: isPast, isWaiting: waiting.contains(plan.id.rawValue),
+            hiddenIDs: (hidden[plan.id] ?? []).map(\.id), hiddenGoingCount: (hidden[plan.id] ?? []).count { $0.answer == .in },
+            hasBlockedPerson: together.plansWithBlocked.contains(plan.id)
         )
     }
 
@@ -377,7 +410,7 @@ struct TogetherScene {
                     let isMine = reply.senderID == me.id
                     return .init(
                         id: reply.id, text: reply.text, isMine: isMine, at: reply.createdAt, isNew: !isMine && reply.createdAt > seenAt,
-                        isWaiting: waiting.contains(reply.id.rawValue)
+                        isWaiting: waiting.contains(reply.id.rawValue), isNotSent: unsent.contains(reply.id.rawValue)
                     )
                 }
             )
@@ -413,8 +446,11 @@ struct TogetherScene {
         }
         for note in together.notes {
             let shown = self.item(note)
-            if !shown.isMine { add("note.\(note.id.rawValue)", .noteLeft, shown.person, note.createdAt, note: shown) }
-            if shown.isMine, let at = note.thankedAt { add("note.thanks.\(note.id.rawValue)", .noteThanked, shown.person, at, note: shown) }
+            // When the user could first hear of it, so that it is news then.
+            if !shown.isMine { add("note.\(note.id.rawValue)", .noteLeft, shown.person, note.createdAt + LeftNote.toldAfter, note: shown) }
+            if shown.isMine, let at = note.thankedAt {
+                add("note.thanks.\(note.id.rawValue)", .noteThanked, shown.person, at + LeftNote.toldAfter, note: shown)
+            }
         }
         // One line for each thread, however much was said.
         for thread in threads {

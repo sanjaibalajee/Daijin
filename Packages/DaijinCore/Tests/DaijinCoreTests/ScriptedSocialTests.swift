@@ -72,8 +72,8 @@ struct ScriptedSocialTests {
         #expect(handles(.pending, byMe: false) == ["rohan_k"] && handles(.pending, byMe: true) == ["tara"])
         // Strangers are found by handle and nowhere else.
         #expect(Set(people.values) == ["guest_test", "asha", "kabir", "meera_eats", "rohan_k", "tara"])
-        #expect(try await guest.phone.findProfiles(handlePrefix: "ni").map(\.displayName) == ["Nikhil Das"])
-        #expect(try await guest.phone.findProfiles(handlePrefix: "z").isEmpty)
+        #expect(try await guest.phone.findProfiles(handlePrefix: "nik").map(\.displayName) == ["Nikhil Das"])
+        #expect(try await guest.phone.findProfiles(handlePrefix: "zzz").isEmpty)
 
         // Twenty-one visits now: the one an hour old waits, and so does the one by someone not yet a friend.
         #expect(page.visits.count == 21 && page.tombstones.isEmpty && !page.hasMore)
@@ -208,7 +208,9 @@ struct ScriptedSocialTests {
         page = next
         let swapped = try await post(upload(1, by: asha.id, on: Fixture.now - 86_400, note: "Another picture", token: "zzz999zzz999"), from: asha)
         #expect(swapped.id == fresh.id && swapped.photoPath != fresh.photoPath)
-        #expect(try await bala.phone.changes(after: page.nextCursor, limit: 500).visits.isEmpty)
+        // Until they are over nothing of it is with friends, not the picture they had either.
+        let retaken = try await bala.phone.changes(after: page.nextCursor, limit: 500)
+        #expect(retaken.visits.isEmpty && retaken.tombstones == [.init(id: swapped.id)])
         for path in [swapped.photoPath, fresh.photoPath] {
             await #expect(throws: SocialError.notFound) { try await bala.phone.fetchPhoto(at: path, to: copy) }
         }
@@ -222,11 +224,16 @@ struct ScriptedSocialTests {
         try await asha.phone.uploadPhoto(from: try await shelf.uploads(forPhoto: "q", thumb: "t").photo, to: swapped.photoPath)
         await #expect(throws: SocialError.notFound) { try await bala.phone.fetchPhoto(at: swapped.photoPath, to: copy) }
         await server.advance(by: Self.twoHours)
-        try await bala.phone.fetchPhoto(at: swapped.photoPath, to: copy)
-        #expect(try Data(contentsOf: copy) == Data("photo of q".utf8))
+        // A picture already on the phone is never fetched again, so this one goes to another file.
+        let second = copy.appendingPathExtension("again")
+        try await bala.phone.fetchPhoto(at: swapped.photoPath, to: second)
+        #expect(try Data(contentsOf: second) == Data("photo of q".utf8))
 
-        // Past visits only.
-        await #expect(throws: SocialError.refused) { try await asha.phone.push(.visit(upload(3, by: asha.id, on: await server.now + 3600))) }
+        // Past visits only: a phone whose clock is ahead means now, and nobody means the day after tomorrow.
+        try await post(upload(3, by: asha.id, on: await server.now + 3600, note: "A little ahead"), from: asha)
+        let ahead = await server.rows(of: asha.id).first { $0.note == "A little ahead" }, now = await server.now
+        #expect(ahead.map { $0.visitedAt >= now && $0.visitedAt < now + 1 } == true)
+        await #expect(throws: SocialError.refused) { try await asha.phone.push(.visit(upload(4, by: asha.id, on: await server.now + 2 * 86_400))) }
     }
 
     @Test("A deleted visit is blanked at once, friends hear of it only if they could have seen it, and after thirty days it is gone")
@@ -295,7 +302,8 @@ struct ScriptedSocialTests {
             #expect(!page.friendships.contains { $0.userID == other.id } && !page.profiles.contains { $0.id == other.id })
             #expect(try await one.phone.findProfiles(handlePrefix: "\(other.phone.name)_te").isEmpty)
             await #expect(throws: SocialError.notFound) { try await one.phone.requestFriend(other.id) }
-            await #expect(throws: SocialError.notFound) { try await one.phone.report(.profile(other.id, reason: "Unkind")) }
+            // Whoever was blocked can still say why they think so.
+            try await one.phone.report(.profile(other.id, reason: "Unkind"))
         }
         #expect(try await everything(bala).visits.isEmpty)
         #expect(try await everything(asha).visits.first?.reactions.map(\.userID) == [chitra.id])
@@ -338,7 +346,15 @@ struct ScriptedSocialTests {
         try await asha.phone.removeFriend(bala.id)
         #expect(try await asha.phone.requestFriend(bala.id) == .pending)
         try await bala.phone.removeFriend(asha.id)
-        await #expect(throws: SocialError.self) { try await asha.phone.requestFriend(bala.id) }
+        await #expect(throws: SocialError.askedRecently) { try await asha.phone.requestFriend(bala.id) }
+
+        // Whoever ended a friendship can ask again. The other one can't, if it was them who asked.
+        try await befriend(bala, asha)
+        try await bala.phone.removeFriend(asha.id)
+        #expect(try await bala.phone.requestFriend(asha.id) == .pending)
+        try await asha.phone.acceptFriend(bala.id)
+        try await asha.phone.removeFriend(bala.id)
+        await #expect(throws: SocialError.askedRecently) { try await bala.phone.requestFriend(asha.id) }
 
         let files = try await shelf.uploads(forPhoto: "p", thumb: "t")
         let path = SocialPaths.avatar(user: asha.id, token: SocialPaths.randomToken())
@@ -472,8 +488,57 @@ struct ScriptedSocialTests {
         await #expect(throws: SocialError.refused) { try await ghost.requestFriend(bala.id) }
         #expect(await server.storedPaths().allSatisfy { $0.hasPrefix(bala.id.rawValue) })
         #expect(await server.storedPlaces().count == 1)
-        // The handle is free again.
+        // The handle is nobody's for ninety days, not hers either.
+        #expect(try await bala.phone.handleStatus("asha_test") == .taken)
+        await #expect(throws: SocialError.conflict) { _ = try await join(server, "asha") }
+        await server.advance(by: 91 * 86_400)
         #expect(try await join(server, "asha").id == asha.id)
+    }
+
+    @Test("A place found again takes the kind and the spot it is sent with, and what one says of oneself isn't shown to a search")
+    func placesAndLines() async throws {
+        let server = ScriptedSocial(now: Fixture.now, cast: .none)
+        let asha = try await join(server, "asha"), bala = try await join(server, "bala"), chitra = try await join(server, "chitra")
+        try await befriend(asha, bala)
+        try await post(upload(1, by: asha.id), from: asha)
+        await server.advance(by: Self.twoHours)
+        let page = try await everything(bala)
+        var bakery = Spots.kiosk
+        bakery.category = .bakery
+        bakery.coordinate = Spots.kiosk.coordinate.moved(north: 40)
+        try await asha.phone.push(.visit(upload(1, by: asha.id, at: PlaceReference(bakery))))
+        #expect(await server.storedPlaces().count == 1)
+        // It reaches a friend with the visit there.
+        let next = try await bala.phone.changes(after: page.nextCursor, limit: 500)
+        #expect(next.places.map(\.reference.category) == ["bakery"] && next.places.first?.reference.coordinate == bakery.coordinate)
+
+        _ = try await asha.phone.saveProfile(ProfileDraft(handle: "asha_test", displayName: "Asha", about: "Coffee first"))
+        #expect(try await bala.phone.findProfiles(handlePrefix: "ash").map(\.about) == ["Coffee first"])
+        #expect(try await chitra.phone.findProfiles(handlePrefix: "ash").map(\.about) == [""])
+        #expect(try await chitra.phone.findProfiles(handlePrefix: "asha_test").map(\.about) == ["Coffee first"])
+    }
+
+    @Test("A note taken back after it was read can still be reported, for thirty days, and one never read can't")
+    func removedLines() async throws {
+        let server = ScriptedSocial(now: Fixture.now, cast: .none)
+        let asha = try await join(server, "asha"), bala = try await join(server, "bala")
+        try await befriend(asha, bala)
+        let read = NoteDraft(readerID: bala.id, spot: TogetherPlace(Spots.kiosk), text: "Hello")
+        let sealed = NoteDraft(readerID: bala.id, spot: TogetherPlace(Spots.kiosk), text: "Hello again")
+        for note in [read, sealed] { try await asha.phone.send(.leaveNote(note)) }
+        await server.advance(by: Self.twoHours)
+        #expect(try await bala.phone.openNote(read.id) == "Hello")
+        for note in [read, sealed] { try await asha.phone.send(.removeNote(note.id)) }
+        #expect(try await bala.phone.together().notes.isEmpty)
+        try await bala.phone.report(.note(read.id, reason: "Rude"))
+        await #expect(throws: SocialError.notFound) { try await bala.phone.report(.note(sealed.id, reason: "Rude")) }
+        #expect(await reports(on: server, about: asha.id) == [1, 1])
+
+        await server.advance(by: 31 * 86_400)
+        await server.purgeExpired()
+        await #expect(throws: SocialError.notFound) { try await bala.phone.report(.note(read.id, reason: "Rude")) }
+        // The report itself waits for the owner.
+        #expect(await reports(on: server, about: asha.id) == [1, 1])
     }
 
     // MARK: - What the privacy review asked for
@@ -572,9 +637,9 @@ struct ScriptedSocialTests {
         let page = try await everything(asha)
         #expect(page.visits.first?.reactions.map(\.userID) == [chitra.id] && !page.profiles.contains { $0.id == chitra.id })
 
-        // Anyone else is found by the start of their handle, two letters or more, and gets five things back.
-        #expect(try await asha.phone.findProfiles(handlePrefix: "de").map(\.id) == [devi.id])
-        #expect(try await asha.phone.findProfiles(handlePrefix: "d").isEmpty)
+        // Anyone else is found by the start of their handle, three letters or more, and gets five things back.
+        #expect(try await asha.phone.findProfiles(handlePrefix: "dev").map(\.id) == [devi.id])
+        #expect(try await asha.phone.findProfiles(handlePrefix: "de").isEmpty)
         #expect(try await asha.phone.findProfiles(handlePrefix: "").isEmpty)
         #expect(Set(Mirror(reflecting: page.profiles[0]).children.compactMap(\.label)) == ["id", "handle", "displayName", "avatarPath", "about"])
     }
@@ -588,23 +653,23 @@ struct ScriptedSocialTests {
         let chitra = try await join(server, "chitra"), devi = try await join(server, "devi")
 
         // Searching. A prefix too short to search for isn't counted.
-        #expect(try await asha.phone.findProfiles(handlePrefix: "b").isEmpty)
-        for _ in 0..<2 { #expect(try await asha.phone.findProfiles(handlePrefix: "ba").count == 1) }
-        await #expect(throws: SocialError.refused) { try await asha.phone.findProfiles(handlePrefix: "ba") }
-        #expect(try await bala.phone.findProfiles(handlePrefix: "as").count == 1)
+        #expect(try await asha.phone.findProfiles(handlePrefix: "ba").isEmpty)
+        for _ in 0..<2 { #expect(try await asha.phone.findProfiles(handlePrefix: "bal").count == 1) }
+        await #expect(throws: SocialError.tooMany) { try await asha.phone.findProfiles(handlePrefix: "bal") }
+        #expect(try await bala.phone.findProfiles(handlePrefix: "ash").count == 1)
 
         // Asking. Asking the same person again, or accepting by asking back, isn't a new request.
         #expect(try await asha.phone.requestFriend(bala.id) == .pending)
         #expect(try await asha.phone.requestFriend(bala.id) == .pending)
         #expect(try await asha.phone.requestFriend(chitra.id) == .pending)
-        await #expect(throws: SocialError.refused) { try await asha.phone.requestFriend(devi.id) }
+        await #expect(throws: SocialError.tooMany) { try await asha.phone.requestFriend(devi.id) }
         #expect(try await devi.phone.requestFriend(asha.id) == .pending)
         #expect(try await asha.phone.requestFriend(devi.id) == .accepted)
 
         // Declined, the same person can't be asked again for a week, though they can ask.
         #expect(try await bala.phone.removeFriend(asha.id))
         await server.advance(by: 86_400)
-        await #expect(throws: SocialError.refused) { try await asha.phone.requestFriend(bala.id) }
+        await #expect(throws: SocialError.askedRecently) { try await asha.phone.requestFriend(bala.id) }
         await server.advance(by: 6 * 86_400 + 1)
         #expect(try await asha.phone.requestFriend(bala.id) == .pending)
         try await bala.phone.acceptFriend(asha.id)
@@ -631,18 +696,40 @@ struct ScriptedSocialTests {
         let his = try await post(upload(1, by: bala.id), from: bala)
         await server.advance(by: Self.twoHours)
         for _ in 0..<2 { try await asha.phone.report(.visit(his.id, reason: "Not a place")) }
-        await #expect(throws: SocialError.refused) { try await asha.phone.report(.profile(bala.id, reason: "Pretending")) }
+        await #expect(throws: SocialError.tooMany) { try await asha.phone.report(.profile(bala.id, reason: "Pretending")) }
         #expect(await reports(on: server, about: bala.id) == [1, 1])
 
         // Tomorrow is another day.
         await server.advance(by: 86_400)
         try await asha.phone.report(.profile(bala.id, reason: "Pretending"))
-        #expect(try await asha.phone.findProfiles(handlePrefix: "ba").count == 1)
+        #expect(try await asha.phone.findProfiles(handlePrefix: "bal").count == 1)
         try await chitra.phone.push(.visit(first))
         // The owner changes a number without a new version of anything.
         limits.profileSearchesPerDay = 1
         await server.setLimits(limits)
-        await #expect(throws: SocialError.refused) { try await asha.phone.findProfiles(handlePrefix: "ba") }
+        await #expect(throws: SocialError.tooMany) { try await asha.phone.findProfiles(handlePrefix: "bal") }
+    }
+
+    @Test("New visits, paws and what tells others of a plan have a day's worth too, and saying the same again costs nothing")
+    func dailyWrites() async throws {
+        var limits = ScriptedSocial.Limits()
+        (limits.visitsPerDay, limits.reactionsPerDay, limits.planNoticesPerDay) = (1, 1, 1)
+        let server = ScriptedSocial(now: Fixture.now, cast: .none, limits: limits)
+        let asha = try await join(server, "asha"), bala = try await join(server, "bala")
+        try await befriend(asha, bala)
+        let first = try await post(upload(1, by: asha.id), from: asha)
+        try await asha.phone.push(.visit(first))
+        await #expect(throws: SocialError.tooMany) { try await asha.phone.push(.visit(upload(2, by: asha.id))) }
+        await server.advance(by: Self.twoHours)
+        for _ in 0..<2 { try await bala.phone.push(.reaction(ReactionChange(visitID: first.id))) }
+        await #expect(throws: SocialError.tooMany) { try await bala.phone.push(.reaction(ReactionChange(visitID: first.id, kind: .want))) }
+        // Taking one back always goes.
+        try await bala.phone.push(.reaction(ReactionChange(visitID: first.id, isRemoved: true)))
+
+        let plan = PlanDraft(startsAt: Fixture.now + 2 * 86_400, options: [.init(spot: TogetherPlace(Spots.kiosk))], people: [bala.id])
+        try await asha.phone.send(.savePlan(plan))
+        for _ in 0..<2 { try await bala.phone.send(.answerPlan(plan.id, .in, votes: [])) }
+        await #expect(throws: SocialError.tooMany) { try await bala.phone.send(.answerPlan(plan.id, .out, votes: [])) }
     }
 
     @Test("Reserved and listed words are found through digits, signs, separators and capitals, and ordinary names are let through", arguments: [

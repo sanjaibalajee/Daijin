@@ -10,13 +10,16 @@ extension LedgerStore {
     private static let fewestForUsual = 10
 
     /// One row per shop for the confirmed lines, the most first.
-    static func merchants(_ db: Database, lines: [SpendingLine], in interval: DateInterval) throws -> [MerchantSpending] {
+    ///
+    /// - Parameter pastLines: Everything spent in a stretch of time, newest first.
+    static func merchants(
+        lines: [SpendingLine], in interval: DateInterval, pastLines: (DateInterval) throws -> [SpendingLine]
+    ) throws -> [MerchantSpending] {
         let counted = lines.filter { $0.confirmedMinor != 0 }
         guard !counted.isEmpty else { return [] }
         // Far enough back to notice something that comes once a year.
-        let history = try SpendingLedger.fetchLines(
-            db, matching: LedgerFilter(interval: DateInterval(start: interval.start - 400 * day, end: interval.end))
-        ).filter { $0.kind == .fee || $0.isPurchase }
+        let history = try pastLines(DateInterval(start: interval.start - 400 * day, end: interval.end))
+            .filter { $0.kind == .fee || $0.isPurchase }
         let past = Dictionary(grouping: history, by: \.merchantKey)
         let commitments = Set(past.filter { isCommitment($0.value, in: interval) }.keys)
 
@@ -46,6 +49,22 @@ extension LedgerStore {
         .sorted { ($1.total.minorUnits, $0.name, $0.key) < ($0.total.minorUnits, $1.name, $1.key) }
     }
 
+    /// The lines of a stretch of time from those read last, while nothing was
+    /// written since. Stepping from month to month asks for much the same ones.
+    func pastLines(_ db: Database, in interval: DateInterval) throws -> [SpendingLine] {
+        let writes = db.totalChangesCount
+        var past = pastSpending.withLock { $0 }
+        if past?.writes != writes || past.map({ $0.start > interval.start }) != false {
+            // A little further back, for the months before this one.
+            let start = interval.start - 100 * Self.day
+            let filter = LedgerFilter(interval: DateInterval(start: start, end: .distantFuture))
+            let fresh = PastSpending(writes: writes, start: start, lines: try SpendingLedger.fetchLines(db, matching: filter))
+            pastSpending.withLock { $0 = fresh }
+            past = fresh
+        }
+        return (past?.lines ?? []).filter { $0.occurredAt >= interval.start && $0.occurredAt < interval.end }
+    }
+
     /// Rent, bills, insurance and yearly renewals: decided once, not a habit.
     private static func isCommitment(_ lines: [SpendingLine], in interval: DateInterval) -> Bool {
         guard let latest = lines.first, !latest.merchantKey.isEmpty else { return false }
@@ -59,4 +78,12 @@ extension LedgerStore {
         guard lines.count == 2, latest.occurredAt >= interval.start else { return false }
         return (330...400).contains(Int(latest.occurredAt.timeIntervalSince(lines[1].occurredAt) / day))
     }
+}
+
+/// Everything spent since a moment, as it stood after so many writes.
+struct PastSpending: Sendable {
+    var writes: Int
+    var start: Date
+    /// Newest first.
+    var lines: [SpendingLine]
 }

@@ -3,15 +3,7 @@ import Foundation
 /// The photos of one week on one sheet, offered when the week is over. A week
 /// with fewer than three has none, and nothing says so.
 public struct WeekSheet: Hashable, Sendable {
-    public struct Item: Identifiable, Hashable, Sendable {
-        public var id: Visit.ID
-        public var moment: Moment
-        public var place: String?
-        public var startedAt: Date
-        /// The user keeps this visit from friends, or from all but the close ones, so it isn't on the picture to
-        /// share unless they put it there.
-        public var isOnlyMe: Bool
-    }
+    public typealias Item = SharePhoto
 
     static let fewest = 3
     /// The hour on Sunday from which the week is as good as over.
@@ -21,12 +13,12 @@ public struct WeekSheet: Hashable, Sendable {
     /// Oldest first.
     public var items: [Item]
 
-    public var held: [Item] { items.filter(\.isOnlyMe) }
+    public var held: [Item] { items.held }
 
     /// What the picture to share has on it: the week without "Only me", and
     /// with those of them the user put back.
     public func shared(puttingBack chosen: Set<Visit.ID>) -> [Item] {
-        items.filter { !$0.isOnlyMe || chosen.contains($0.id) }
+        items.shared(puttingBack: chosen)
     }
 
     /// The week to offer: from Sunday at five until the end of Monday, the one
@@ -43,23 +35,22 @@ public struct WeekSheet: Hashable, Sendable {
     }
 
     /// `nil` for too few photos.
-    public init?(interval: DateInterval, visits: [Visit], places: [Place]) {
+    ///
+    /// - Parameter calendar: The one `interval` is of.
+    public init?(interval: DateInterval, visits: [Visit], places: [Place], calendar: Calendar = .current) {
         let names = Dictionary(places.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         self.interval = interval
         items = visits
-            .filter { !$0.isDeleted && $0.startedAt >= interval.start && $0.startedAt < interval.end }
+            .filter { !$0.isDeleted && $0.isIn(interval, by: calendar) }
             .sorted { ($0.startedAt, $0.id.rawValue) < ($1.startedAt, $1.id.rawValue) }
-            .compactMap { visit in
-                visit.moment.map {
-                    Item(id: visit.id, moment: $0, place: visit.placeID.flatMap { names[$0] }, startedAt: visit.startedAt, isOnlyMe: visit.audience != .friends)
-                }
-            }
+            .compactMap { visit in SharePhoto(visit, place: visit.placeID.flatMap { names[$0] }) }
         guard items.count >= Self.fewest else { return nil }
     }
 }
 
 extension JournalStore {
-    public func weekSheet(in interval: DateInterval) async throws -> WeekSheet? {
-        WeekSheet(interval: interval, visits: try await visits(), places: try await places())
+    public func weekSheet(in interval: DateInterval, calendar: Calendar = .current, records: JournalRecords? = nil) async throws -> WeekSheet? {
+        let records = try await known(records)
+        return WeekSheet(interval: interval, visits: records.visits, places: records.places, calendar: calendar)
     }
 }

@@ -7,7 +7,9 @@ import GRDB
 /// query. Clearing the demo only ever opens the demo's file.
 public final class LedgerVault: Sendable {
     public let personal: LedgerStore
-    public let demo: LedgerStore
+    /// Opened when somebody first looks at the sample.
+    public var demo: LedgerStore { sample.value }
+    private let sample: OnFirstUse<LedgerStore>
     private let directory: URL?
 
     /// - Parameter directory: A folder reserved for Daijin's ledgers.
@@ -15,21 +17,31 @@ public final class LedgerVault: Sendable {
         try Self.prepare(directory)
         self.directory = directory
         personal = try LedgerStore(url: directory.appending(path: "personal.sqlite"), kind: .personal, now: now)
-        demo = try LedgerStore(url: directory.appending(path: "demo.sqlite"), kind: .demo, now: now)
+        let file = directory.appending(path: "demo.sqlite")
+        sample = .sample {
+            try LedgerStore(url: file, kind: .demo, now: now)
+        } memory: {
+            try .inMemory(kind: .demo, now: now)
+        }
     }
 
     private init(personal: LedgerStore, demo: LedgerStore) {
         directory = nil
         self.personal = personal
-        self.demo = demo
+        sample = OnFirstUse { demo }
     }
+
+    /// Whether the user's payments are left out of iCloud and computer backups,
+    /// as they are once anything was read from a mailbox. Then only a backup
+    /// made in Daijin, with money ticked, holds them.
+    public func isLeftOutOfDeviceBackups() async throws -> Bool { try await personal.holdsMail() }
 
     /// Keeps anything read from Gmail out of iCloud and computer backups. A
     /// ledger without any is backed up as usual.
     public func updateBackupPolicy() async throws {
         guard var directory else { return }
         var values = URLResourceValues()
-        values.isExcludedFromBackup = try await personal.holdsMail()
+        values.isExcludedFromBackup = try await isLeftOutOfDeviceBackups()
         try directory.setResourceValues(values)
     }
 

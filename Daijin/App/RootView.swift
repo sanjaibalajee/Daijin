@@ -5,12 +5,13 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Namespace private var origins
+    @State private var showsReport = false
 
     var body: some View {
         ZStack {
             switch model.phase {
             case .opening:
-                Color.ground.ignoresSafeArea().fades()
+                opening.fades()
             case .getStarted:
                 GetStartedView().fades()
             case .ready:
@@ -36,7 +37,20 @@ struct RootView: View {
         .environment(\.origins, origins)
         // Here and not in Settings: a backup is also opened from Files and on the first launch.
         .sheet(item: Bindable(model).backupToOpen) { RestoreView(file: $0) }
+        .alert("Daijin closed by itself", isPresented: Bindable(model).offersReport) {
+            Button("See the report") { showsReport = true }
+            Button("Not now", role: .cancel) {}
+        } message: {
+            Text("Send us a report? You can read every word of it first.")
+        }
+        .sheet(isPresented: $showsReport) {
+            NavigationStack {
+                ReportProblemView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showsReport = false } } }
+            }
+        }
         .onAppear { model.preferences.applyLook() }
+        .onChange(of: model.preferences.money) { Task { await model.followMoneyPart() } }
         #if DEBUG
         .onChange(of: model.phase, initial: true) {
             model.capture.applyDebug()
@@ -63,6 +77,18 @@ struct RootView: View {
         .sensoryFeedback(Haptic.failed, trigger: model.failures)
         .presentsProblems()
         .task(id: model.toast?.id) { await announceToast() }
+    }
+
+    /// As the cover in the app switcher looks, so that one goes over into the other.
+    private var opening: some View {
+        CatArt.sit.image().resizable().scaledToFit()
+            .frame(width: 156)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea()
+            .background { Color.ground.ignoresSafeArea() }
+            .accessibilityElement()
+            .accessibilityLabel("Daijin is opening")
+            .accessibilityIdentifier("opening")
     }
 
     /// Announced once here, because several screens may be showing the toast.

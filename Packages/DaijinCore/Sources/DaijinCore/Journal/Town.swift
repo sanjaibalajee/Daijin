@@ -12,7 +12,9 @@ public struct Town: Identifiable, Hashable, Sendable, Comparable {
     /// Two letters, as ISO 3166 has them.
     public var country: String
     public var centre: Coordinate
-    /// Metres around the centre that still count as the town.
+    /// Metres around the centre that still count as the town. None for a part
+    /// of a larger one that people name as their own, such as Noida: a visit
+    /// there is in the larger one. See `TownAtlas.around`.
     public var reach: Double
 
     public init(name: String, country: String, centre: Coordinate, reach: Double) {
@@ -49,7 +51,7 @@ public struct TownAtlas: Sendable {
 
     public let towns: [Town]
     private let byID: [Town.ID: Town]
-    /// By whole degree, about 110 km a side.
+    /// Those with a reach, by whole degree, about 110 km a side.
     private let cells: [Cell: [Int]]
     /// Wider than a cell: looked at every time. There are a handful.
     private let wide: [Int]
@@ -60,7 +62,7 @@ public struct TownAtlas: Sendable {
     public init(towns: [Town]) {
         self.towns = towns
         byID = Dictionary(towns.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        cells = Dictionary(grouping: towns.indices.filter { towns[$0].reach <= Self.farthest }) { Self.cell(towns[$0].centre) }
+        cells = Dictionary(grouping: towns.indices.filter { towns[$0].reach > 0 && towns[$0].reach <= Self.farthest }) { Self.cell(towns[$0].centre) }
         wide = towns.indices.filter { towns[$0].reach > Self.farthest }
     }
 
@@ -78,6 +80,10 @@ public struct TownAtlas: Sendable {
     }
 
     public func town(_ id: Town.ID) -> Town? { byID[id] }
+
+    /// The town that visits to this one are in: itself, or the larger one that
+    /// it is a part of. The one to compare with `town(at:)`.
+    public func around(_ town: Town) -> Town { town.reach > 0 ? town : self.town(at: town.centre) ?? town }
 
     /// The town a point is in: the widest one that holds it, so an airport is
     /// its city's; otherwise the nearest one.

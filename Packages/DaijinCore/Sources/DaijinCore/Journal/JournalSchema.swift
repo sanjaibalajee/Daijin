@@ -183,11 +183,34 @@ enum JournalSchema {
                 ALTER TABLE discardedFile ADD COLUMN handedAt TEXT;
                 """)
         }
+        migrator.registerMigration("visit.choice.and.clock") { db in
+            try db.execute(sql: """
+                -- When the user said who sees the visit. Before this was kept, the last change is the nearest there is.
+                ALTER TABLE visit ADD COLUMN audienceChosenAt TEXT;
+                UPDATE visit SET audienceChosenAt = updatedAt WHERE audienceChosen = 1;
+                -- Seconds from Greenwich of the clock on the wall there. Not known for earlier visits.
+                ALTER TABLE visit ADD COLUMN utcOffset INTEGER;
+                """)
+        }
+        migrator.registerMigration("quiet.shops") { db in
+            try db.execute(sql: """
+                -- Shops the user is never asked to photograph. Read while the iPhone is locked.
+                CREATE TABLE quietShop (
+                    merchantKey TEXT PRIMARY KEY NOT NULL CHECK (merchantKey <> ''),
+                    name TEXT NOT NULL,
+                    addedAt TEXT NOT NULL
+                ) STRICT;
+                """)
+        }
+        migrator.registerMigration("ledger.known") { db in
+            // When the ledger was begun that `JournalKeeper` last saw, to tell a new one.
+            try db.execute(sql: "ALTER TABLE journalInfo ADD COLUMN ledgerBegunAt TEXT")
+        }
         return migrator
     }
 
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["tripLook", "visitCompanion", "companion", "discardedFile", "captureWindow", "shopPlace", "savedPlace", "visit", "place"] {
+        for table in ["quietShop", "tripLook", "visitCompanion", "companion", "discardedFile", "captureWindow", "shopPlace", "savedPlace", "visit", "place"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
     }
@@ -200,6 +223,7 @@ struct JournalInfo: Codable, FetchableRecord, PersistableRecord {
     var id = 1
     var kind: LedgerKind
     var createdAt: Date
+    var ledgerBegunAt: Date?
 }
 
 struct SavedPlace: Codable, Hashable, FetchableRecord, PersistableRecord {

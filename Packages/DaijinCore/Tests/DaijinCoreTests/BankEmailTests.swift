@@ -413,16 +413,6 @@ struct BankEmailTests {
         }
         #expect(BankEmailReader.provenFormats.isSubset(of: BankEmailReader.formatIDs))
     }
-
-    @Test("The shared parser boundary returns a candidate, nothing, or an error")
-    func boundary() throws {
-        let parser = BankEmailParser(mail: mail(""), reader: reader)
-        #expect(try parser.candidate(from: SyntheticMail.axisUsage, receivedAt: Self.received, accountID: Fixture.card.id)?.accountID == Fixture.card.id)
-        #expect(try parser.candidate(from: "Win a car!", receivedAt: Self.received, accountID: nil) == nil)
-        #expect(throws: BankEmailParser.Unreadable.self) {
-            try parser.candidate(from: "INR 700.00 was debited somehow.", receivedAt: Self.received, accountID: nil)
-        }
-    }
 }
 
 /// `RedactedSamples/<format>.txt`: two lines saying what must be read

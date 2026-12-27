@@ -10,18 +10,25 @@ public final class SocialVault: Sendable {
     public static let demoFileName = "social-demo.sqlite"
 
     public let personal: SocialStore
-    public let demo: SocialStore
+    /// Opened when somebody first looks at the sample.
+    public var demo: SocialStore { sample.value }
+    private let sample: OnFirstUse<SocialStore>
 
     /// - Parameter directory: A folder reserved for these two files.
     public init(directory: URL, now: Date = .now) throws {
         try Self.prepare(directory)
         personal = try SocialStore(url: directory.appending(path: Self.personalFileName), kind: .personal, now: now)
-        demo = try SocialStore(url: directory.appending(path: Self.demoFileName), kind: .demo, now: now)
+        let file = directory.appending(path: Self.demoFileName)
+        sample = .sample {
+            try SocialStore(url: file, kind: .demo, now: now)
+        } memory: {
+            try .inMemory(kind: .demo, now: now)
+        }
     }
 
     private init(personal: SocialStore, demo: SocialStore) {
         self.personal = personal
-        self.demo = demo
+        sample = OnFirstUse { demo }
     }
 
     public static func inMemory(now: Date = .now) throws -> SocialVault {

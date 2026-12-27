@@ -70,10 +70,11 @@ public struct TripStory: Identifiable, Hashable, Sendable {
 
 extension JournalStore {
     /// These trips with everything the journal knows of them, in the same order.
-    public func stories(of trips: [Trip]) async throws -> [TripStory] {
+    public func stories(of trips: [Trip], records: JournalRecords? = nil) async throws -> [TripStory] {
         guard !trips.isEmpty else { return [] }
-        let visits = Dictionary(try await visits().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let places = Dictionary(try await places().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let records = try await known(records)
+        let places = records.placesByID
+        let visits = Dictionary(records.visits.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let names = try await companionNames(), looks = try await tripLooks(for: trips)
         return trips.map { trip in
             TripStory(trip: trip, look: looks[trip.id] ?? .none, days: trip.days.map { day in
@@ -86,9 +87,10 @@ extension JournalStore {
     }
 
     /// Visits with their places, in the order asked for. One that is gone is left out.
-    public func rows(of ids: [Visit.ID]) async throws -> [JournalRow] {
-        let visits = Dictionary(try await visits().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let places = Dictionary(try await places().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    public func rows(of ids: [Visit.ID], records: JournalRecords? = nil) async throws -> [JournalRow] {
+        let records = try await known(records)
+        let places = records.placesByID
+        let visits = Dictionary(records.visits.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return ids.compactMap { id in visits[id].map { visit in JournalRow(visit: visit, place: visit.placeID.flatMap { places[$0] }) } }
     }
 }

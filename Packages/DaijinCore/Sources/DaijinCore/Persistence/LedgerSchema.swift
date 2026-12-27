@@ -352,6 +352,54 @@ enum LedgerSchema {
                 CREATE INDEX visitLink_entryID ON visitLink(entryID);
                 """)
         }
+        migrator.registerMigration("v11.answers") { db in
+            try db.execute(sql: """
+                CREATE INDEX observation_sourceItemID ON observation(sourceItemID);
+
+                -- What was reported of payments the user deleted, so another
+                -- source doesn't bring them back. Dropped after 30 days.
+                CREATE TABLE deletedPayment (
+                    source TEXT NOT NULL,
+                    sourceScope TEXT NOT NULL,
+                    sourceItemID TEXT NOT NULL,
+                    -- Gone, and only says which reports were of one payment.
+                    entryID TEXT NOT NULL,
+                    accountID TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+                    amountMinor INTEGER NOT NULL,
+                    currencyCode TEXT NOT NULL,
+                    merchantText TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    eventAt TEXT NOT NULL,
+                    hasPrintedTime INTEGER NOT NULL,
+                    referenceKind TEXT,
+                    referenceValue TEXT,
+                    deletedAt TEXT NOT NULL,
+                    PRIMARY KEY (source, sourceScope, sourceItemID)
+                ) STRICT;
+                CREATE INDEX deletedPayment_entryID ON deletedPayment(entryID);
+                CREATE INDEX deletedPayment_amountMinor ON deletedPayment(amountMinor);
+
+                -- What payments to a person or a UPI ID always are. Without a
+                -- category the money stays the user's own.
+                CREATE TABLE payeeRule (
+                    payeeKey TEXT PRIMARY KEY NOT NULL CHECK (payeeKey <> ''),
+                    payeeName TEXT NOT NULL,
+                    categoryID TEXT REFERENCES category(id) ON DELETE CASCADE,
+                    createdAt TEXT NOT NULL
+                ) STRICT;
+
+                -- Payments and shops the user said are no visits.
+                CREATE TABLE notVisit (
+                    entryID TEXT PRIMARY KEY NOT NULL REFERENCES ledgerEntry(id) ON DELETE CASCADE,
+                    createdAt TEXT NOT NULL
+                ) STRICT;
+                CREATE TABLE shopWithoutVisits (
+                    merchantKey TEXT PRIMARY KEY NOT NULL CHECK (merchantKey <> ''),
+                    merchantName TEXT NOT NULL,
+                    createdAt TEXT NOT NULL
+                ) STRICT;
+                """)
+        }
         return migrator
     }
 
@@ -364,7 +412,7 @@ enum LedgerSchema {
     }
 
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["visitLink", "cardBillSource", "cardBill", "refusedLimit", "creditLimitCard", "creditLimit", "cardSnapshot", "monthlyBudget", "categoryTarget", "statementRow", "statementImport", "paymentDraft", "heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
+        for table in ["deletedPayment", "payeeRule", "notVisit", "shopWithoutVisits", "visitLink", "cardBillSource", "cardBill", "refusedLimit", "creditLimitCard", "creditLimit", "cardSnapshot", "monthlyBudget", "categoryTarget", "statementRow", "statementImport", "paymentDraft", "heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
     }
