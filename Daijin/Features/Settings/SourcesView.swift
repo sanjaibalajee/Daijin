@@ -1,6 +1,14 @@
 import DaijinCore
 import SwiftUI
 
+/// The pages under Sources. By value, like Settings around them and the entries
+/// inside them: a stack that mixes values with views goes back to the wrong page.
+enum SourceRoute: Hashable {
+    case gmail, applePay, statements
+    case statement(StatementImport.ID)
+    case messages(SourceChannel)
+}
+
 /// What fills the ledger. Every source is optional and stands on its own.
 struct SourcesView: View {
     /// Closes Settings and shows Review.
@@ -13,7 +21,7 @@ struct SourcesView: View {
             if model.isDemo {
                 row("Gmail", "In your own ledger")
             } else if model.gmail.isAvailable {
-                NavigationLink { GmailView(openReview: openReview) } label: { row("Gmail", gmailStatus) }
+                NavigationLink(value: SourceRoute.gmail) { row("Gmail", gmailStatus) }
                     .accessibilityIdentifier("gmail")
             } else {
                 row("Gmail", "Not in this build")
@@ -21,13 +29,13 @@ struct SourcesView: View {
             if model.isDemo {
                 row("Apple Pay", "In your own ledger")
             } else {
-                NavigationLink { ApplePayView(openReview: openReview) } label: { row("Apple Pay", walletStatus) }
+                NavigationLink(value: SourceRoute.applePay) { row("Apple Pay", walletStatus) }
                     .accessibilityIdentifier("apple-pay")
             }
             if model.isDemo {
                 row("Statements", "In your own ledger")
             } else {
-                NavigationLink { StatementsView(openReview: openReview) } label: { row("Statements", statementStatus) }
+                NavigationLink(value: SourceRoute.statements) { row("Statements", statementStatus) }
                     .accessibilityIdentifier("statements")
             }
             messages(model.walletNotices, id: "wallet-notifications")
@@ -37,6 +45,16 @@ struct SourcesView: View {
             Gap()
             row("Last sync", lastSync)
             checked
+        }
+        .navigationDestination(for: SourceRoute.self) { route in
+            switch route {
+            case .gmail: GmailView(openReview: openReview)
+            case .applePay: ApplePayView(openReview: openReview)
+            case .statements: StatementsView(openReview: openReview)
+            case .statement(let id): StatementView(id: id, openReview: openReview)
+            case .messages(let channel):
+                if let messages = model.messages.first(where: { $0.channel == channel }) { MessagesView(messages: messages, openReview: openReview) }
+            }
         }
         .navigationTitle("Sources")
         .navigationBarTitleDisplayMode(.inline)
@@ -56,7 +74,7 @@ struct SourcesView: View {
         } else if !messages.isSupported {
             row(name, "Needs iOS 27")
         } else {
-            NavigationLink { MessagesView(messages: messages, openReview: openReview) } label: { row(name, status(of: messages)) }
+            NavigationLink(value: SourceRoute.messages(messages.channel)) { row(name, status(of: messages)) }
                 .accessibilityIdentifier(id)
         }
     }

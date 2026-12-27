@@ -18,7 +18,7 @@ struct StatementsView: View {
                 hint("iphone", "Read on this iPhone. The file and its password aren’t kept")
             }
             ForEach(statements.reports) { report in
-                NavigationLink { StatementView(id: report.id, openReview: openReview) } label: {
+                NavigationLink(value: SourceRoute.statement(report.id)) {
                     FigureRow(name: name(of: report), figure: report.isVerified ? "Checked" : "Not checked")
                         .accessibilityElement(children: .combine)
                 }
