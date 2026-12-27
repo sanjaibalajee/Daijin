@@ -30,7 +30,7 @@ final class CaptureSession: Identifiable {
     let kind: LedgerKind
     /// A visit of today that has no photo yet, or is getting another one. The
     /// photo then goes to it, and there is no new visit.
-    let visit: Visit?
+    private(set) var visit: Visit?
     /// The payment this photo answers, if one opened the camera.
     private(set) var window: CaptureWindow?
     private(set) var stage = Stage.camera {
@@ -454,6 +454,12 @@ final class CaptureSession: Identifiable {
                 )
                 // The sample lives in its own time.
                 let startedAt = kind == .demo ? app.now : shot.takenAt
+                // "I was here" was said a moment ago: this is its photo. After a tap, the photo goes with the payment.
+                if self.visit == nil, window == nil, let placeID, let said = try await journal.addedByHand(at: placeID, around: startedAt, calendar: app.calendar) {
+                    if note.isEmpty { note = said.note }
+                    if company.isEmpty { company = try await journal.companions(at: said.id).map(\.name) }
+                    self.visit = said
+                }
                 if let known = self.visit {
                     // First who sees it: with its photo on it a visit is ready to go to friends.
                     if let chosenAudience { try await journal.setAudience(chosenAudience, for: known.id, now: startedAt) }

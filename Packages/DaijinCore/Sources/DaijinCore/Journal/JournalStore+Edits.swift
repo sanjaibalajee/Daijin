@@ -121,6 +121,15 @@ extension JournalStore {
         return AddedByHand(visit: visit, undo: JournalUndo(visitID: visit.id, step: .added))
     }
 
+    /// The visit the user added by hand here a little earlier today, still
+    /// without a photo: one taken now is of that visit, not of another.
+    public func addedByHand(at placeID: Place.ID, around date: Date, calendar: Calendar) async throws -> Visit? {
+        try await writer.read { db in try Self.liveVisits(db, where: Column("placeID") == placeID) }
+            .filter { $0.origin == .manual && abs($0.startedAt.timeIntervalSince(date)) <= JournalKeeper.joinWindow }
+            .filter { $0.canStillBePhotographed(on: date, calendar: calendar) }
+            .max { $0.startedAt < $1.startedAt }
+    }
+
     /// Nothing is left behind, so that a payment it was tied to can be a visit
     /// by itself again. Not once the user gave it anything.
     func takeBackAdded(_ id: Visit.ID) async throws {

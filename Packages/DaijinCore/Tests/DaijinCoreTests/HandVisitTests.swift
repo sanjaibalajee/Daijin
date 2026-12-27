@@ -39,9 +39,14 @@ struct HandVisitTests {
         #expect(!SharePolicy.shares(today, at: Spots.tiffin, sharingSince: nil, now: Fixture.now))
         #expect(today.canStillBePhotographed(on: Fixture.now, calendar: Fixture.calendar))
         #expect(!before.canStillBePhotographed(on: Fixture.now, calendar: Fixture.calendar))
+        let soon = today.startedAt + 3600
+        #expect(try await journal.addedByHand(at: Spots.tiffin.id, around: soon, calendar: Fixture.calendar)?.id == today.id)
+        #expect(try await journal.addedByHand(at: Spots.kiosk.id, around: soon, calendar: Fixture.calendar) == nil)
+        #expect(try await journal.addedByHand(at: Spots.tiffin.id, around: today.startedAt + 4 * 3600, calendar: Fixture.calendar) == nil)
         let kept = try await journal.addPhoto(
             Spots.photo(at: Fixture.now), to: today.id, at: Spots.tiffin.id, note: "", calendar: Fixture.calendar, now: Fixture.now
         )
+        #expect(try await journal.addedByHand(at: Spots.tiffin.id, around: Fixture.now, calendar: Fixture.calendar) == nil, "It has its photo now")
         #expect(kept.origin == .manual && SharePolicy.shares(kept, at: Spots.tiffin, sharingSince: nil, now: Fixture.now))
     }
 
