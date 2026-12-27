@@ -210,6 +210,7 @@ final class MapFlowTests: XCTestCase {
     /// Friends' new visits, then the cat's pick. Looked at once, the strip is gone for the day.
     func testTodaysRoundGoesFromStopToStopAndIsOver() {
         opensSample()
+        readsTheNote()
         let strip = app.buttons["round-strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 90))
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '6 new from friends'"), object: strip)
@@ -259,6 +260,7 @@ final class MapFlowTests: XCTestCase {
     /// On the round, a friend's photo opens, and their name leads to their page.
     func testTheRoundsPhotoAndFriendOpen() {
         opensSample()
+        readsTheNote()
         tap(app.buttons["round-strip"])
         tap(app.buttons["round-photo"])
         let lines = app.descendants(matching: .any).matching(identifier: "photo-lines").firstMatch
@@ -341,6 +343,13 @@ final class MapFlowTests: XCTestCase {
 
     private func result(_ name: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "identifier == 'picker-result' AND label BEGINSWITH %@", name)).firstMatch
+    }
+
+    /// A note that opened stands where the round does, until it is read.
+    private func readsTheNote() {
+        tap(app.buttons["note-strip"])
+        XCTAssertTrue(app.descendants(matching: .any)["note-words"].firstMatch.waitForExistence(timeout: 90))
+        tap(app.buttons["together-close"])
     }
 
     private func opensSample(line: UInt = #line) {

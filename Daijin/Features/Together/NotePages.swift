@@ -119,7 +119,8 @@ struct NotePage: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var isOpen = false
+    /// The envelope was opened, now or earlier.
+    @State private var hasOpened = false
     @State private var openings = 0
     @State private var thanks = 0
     @State private var isRemoving = false
@@ -157,17 +158,20 @@ struct NotePage: View {
         .sensoryFeedback(Haptic.cat, trigger: thanks)
         .onAppear {
             // Seen before, it lies there open.
-            if let note { isOpen = note.isMine || app.social.keeper.read(inSample: app.isDemo).contains(id) || note.state == .thanked }
+            if app.social.keeper.read(inSample: app.isDemo).contains(id) { hasOpened = true }
         }
         .task(id: note?.text) { await open() }
         .task { await app.social.lookUp(note?.spot.applePlaceID) }
     }
 
+    /// The user's own never had to be opened, and one they gave thanks for was.
+    private func isOpen(_ note: NoteItem) -> Bool { hasOpened || note.isMine || note.state == .thanked }
+
     /// After the envelope was there to be seen.
     private func open() async {
-        guard let note, !note.isMine, note.state != .sealed, let text = note.text, !isOpen else { return }
+        guard let note, !note.isMine, note.state != .sealed, let text = note.text, !isOpen(note) else { return }
         do { try await Task.sleep(for: .milliseconds(1100)) } catch { return }
-        withAnimation(Motion.gentle(Motion.arrive, reduceMotion: reduceMotion)) { isOpen = true }
+        withAnimation(Motion.gentle(Motion.arrive, reduceMotion: reduceMotion)) { hasOpened = true }
         openings += 1
         app.social.keeper.markRead(id, inSample: app.isDemo)
         AccessibilityNotification.Announcement(text).post()
@@ -176,7 +180,7 @@ struct NotePage: View {
     private func page(_ note: NoteItem) -> some View {
         ScrollView {
             VStack(spacing: Space.large) {
-                if isOpen, let text = note.text {
+                if isOpen(note), let text = note.text {
                     Text(text)
                         .type(.display)
                         .multilineTextAlignment(.center)
@@ -185,9 +189,9 @@ struct NotePage: View {
                         // Up out of the envelope the cat holds.
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.1, anchor: .bottom).combined(with: .opacity))
                 }
-                let pose: CatArt = note.isMine || !isOpen ? .letter : .love
+                let pose: CatArt = note.isMine || !isOpen(note) ? .letter : .love
                 // Large words need the room.
-                if !isOpen || !typeSize.isAccessibilitySize { CatView(pose: pose).frame(width: 200).id(pose).fades() }
+                if !isOpen(note) || !typeSize.isAccessibilitySize { CatView(pose: pose).frame(width: 200).id(pose).fades() }
                 about(note)
             }
             .padding(.horizontal, Space.page)
@@ -242,7 +246,7 @@ struct NotePage: View {
                 .frame(minHeight: Row.target)
                 .fades()
                 .accessibilityIdentifier("note-thanked")
-        } else if note.state == .opened, isOpen {
+        } else if note.state == .opened, isOpen(note) {
             WideButton("Say thanks") {
                 thanks += 1
                 Task { await app.social.thank(for: id) }
