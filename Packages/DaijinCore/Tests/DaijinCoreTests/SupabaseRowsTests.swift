@@ -171,6 +171,10 @@ struct SupabaseRowsTests {
         #expect(changes.friendships[0].userID == bala && changes.friendships[0].isRequestedByMe && changes.friendships[0].acceptedAt != nil)
         #expect(!changes.friendships[1].isRequestedByMe && changes.friendships[1].acceptedAt == nil)
 
+        // Whom a visit is for is said to its owner alone, and a server from before says nothing of any of this.
+        #expect(mine.audience == .close && hidden.audience == nil && changes.closeFriends == [bala] && !changes.isSuspended)
+        #expect(changes.profiles[0].about == "Coffee first" && changes.profiles[1].about == "")
+
         #expect(changes.hasMore)
         #expect(isClose(changes.serverTime, to: Fixture.date(16, 18).addingTimeInterval(0.654321)))
     }
