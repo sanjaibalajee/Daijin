@@ -68,6 +68,11 @@ final class TogetherKeeper {
         await replace(with: coming, calendar: calendar)
     }
 
+    /// The quiet hours changed.
+    func scheduleAgain(calendar: Calendar) async {
+        if let scheduled { await replace(with: scheduled, calendar: calendar) }
+    }
+
     func clearDelivered() { delivery.clearDelivered() }
 
     /// Nobody is signed in any more, so nothing may ring for their plans.

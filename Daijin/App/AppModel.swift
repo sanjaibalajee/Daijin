@@ -94,6 +94,14 @@ final class AppModel {
     var wantsBills = false
 
     let calendar = Calendar.autoupdatingCurrent
+    /// How the app looks and feels, when it may speak up, who sees a new photo.
+    let preferences: Preferences
+    /// Whether iOS lets Daijin notify.
+    let permission = NoticePermission()
+    /// The sample's own answers about who sees a photo. They go with it.
+    var sampleAudience = AudienceDefaults()
+    /// A backup opened from Files. The app shows what is in it and clears this.
+    var backupToOpen: BackupFile?
     let gmail: GmailModel
     let wallet: WalletModel
     let sms: MessageModel
@@ -140,6 +148,8 @@ final class AppModel {
 
     init(configuration: LaunchConfiguration) {
         self.configuration = configuration
+        // First, so that everything after it knows the quiet hours.
+        preferences = Preferences(defaults: configuration.defaults)
         gmail = configuration.gmail
         wallet = configuration.wallet
         sms = configuration.sms
@@ -248,7 +258,11 @@ final class AppModel {
         openingJournal = task
         defer { openingJournal = nil }
         let opened = try await task.value
-        if journalVault == nil { journalVault = opened }
+        if journalVault == nil {
+            journalVault = opened
+            opened.personal.audienceDefaults = preferences.audience
+            opened.demo.audienceDefaults = sampleAudience
+        }
         return journalVault ?? opened
     }
 
@@ -497,6 +511,7 @@ final class AppModel {
         guard phase == .ready else { return }
         social.comeForward()
         social.notices.clearDelivered()
+        await checkNoticePermission()
         await nudge.extend(calendar: calendar)
         await takeInWaiting()
         await capture.refresh()
@@ -740,6 +755,130 @@ final class AppModel {
         try await social.clearSample()
     }
 
+    // MARK: - Backup
+
+    /// Brings a checked backup into the user's own journal, and into their
+    /// ledger where they asked for the money too. Returns what was added, or
+    /// `nil` after saying why nothing was.
+    func bringBack(_ backup: CheckedBackup, _ way: Backup.Way, withMoney: Bool, progress: @escaping @Sendable (Double) -> Void) async -> Backup.Outcome? {
+        endVisitOffer()
+        var outcome: Backup.Outcome?
+        var failure: (any Error)?
+        await attemptAlone {
+            let vault = try await openVault(), journals = try await openJournal(), folder = moments.directory
+            var restore = {
+                outcome = try await Backup.restore(
+                    backup, way, withMoney: withMoney, into: journals.personal, vault.personal, photos: folder, progress: progress
+                )
+            }
+            let replacesMoney = way == .replace && withMoney && backup.contents.hasMoney
+            if replacesMoney {
+                // As for erasing: a payment that arrives meanwhile would be lost
+                // with the old ledger. The backup knows no connections, so each
+                // source is switched on again by the user.
+                for messages in messages {
+                    let inner = restore
+                    restore = { try await messages.forget(whileErasing: inner) }
+                }
+                let inner = restore
+                restore = { try await self.wallet.forget(whileErasing: inner) }
+            }
+            do { try await restore() } catch { failure = error }
+            guard let outcome else { return }
+            if replacesMoney {
+                gmail.forget()
+                statements.forget()
+            }
+            // From here it is saved. What is left is tidying up.
+            try? await moments.remove(outcome.obsoleteFiles)
+            moments.forgetPictures()
+            try? await vault.updateBackupPolicy()
+            if way == .replace { await take(backup.settings) }
+            // Off the sample, where nobody would see it.
+            try await show(.personal)
+        }
+        if let failure, !(failure is CancellationError) {
+            report(failure, (failure as? BackupError)?.errorDescription ?? "The backup couldn’t be brought back. Unlock your iPhone, check that it has room, and try again. Nothing was changed.")
+        }
+        if outcome != nil { successes += 1 } else { failures += failure is CancellationError ? 0 : 1 }
+        return outcome
+    }
+
+    /// How the user has the app, for a backup.
+    var settingsToKeep: BackupSettings {
+        var settings = BackupSettings()
+        settings.look = preferences.look.rawValue
+        settings.hasHaptics = preferences.hasHaptics
+        settings.savesData = preferences.savesData
+        settings.notices = preferences.notices
+        settings.audience = preferences.audience
+        settings.homeTowns = homeTowns
+        settings.city = chosenCity?.rawValue
+        settings.moneyUnit = homeUnit.rawValue
+        settings.journalLayout = JournalLayout.remembered.rawValue
+        settings.showsFriendsOnMap = showsFriendsOnMap
+        settings.isInSpotlight = spotlight.isOn
+        let pick = round.reminder.setting
+        settings.reminders = .init(
+            weekly: nudge.plan.nudge, bill: dueReminder.reminder, pick: pick.isOn ? .init(hour: pick.hour, minute: pick.minute) : nil,
+            photo: capture.reminderIsOn
+        )
+        return settings
+    }
+
+    /// Puts a backup's settings in place. One it doesn't have, or that this
+    /// Daijin doesn't know, stays as it is.
+    private func take(_ settings: BackupSettings) async {
+        if let look = settings.look.flatMap(Preferences.Look.init) { preferences.look = look }
+        if let hasHaptics = settings.hasHaptics { preferences.hasHaptics = hasHaptics }
+        if let savesData = settings.savesData { preferences.savesData = savesData }
+        if let audience = settings.audience {
+            preferences.setAudience(audience)
+            personalJournal?.audienceDefaults = audience
+        }
+        if let towns = settings.homeTowns { homeTowns = towns }
+        if let city = settings.city.flatMap(City.init(rawValue:)) { chosenCity = city }
+        if let unit = settings.moneyUnit.flatMap(SpendingPeriod.Unit.init) { configuration.defaults.set(unit.rawValue, forKey: Self.unitKey) }
+        if let layout = settings.journalLayout.flatMap(JournalLayout.init) { JournalLayout.remembered = layout }
+        if let shows = settings.showsFriendsOnMap { showsFriendsOnMap = shows }
+        if let isIn = settings.isInSpotlight, isIn != spotlight.isOn { spotlight.setOn(isIn) }
+        if let notices = settings.notices { await setNotices(notices) }
+        // iOS asks for each iPhone. Without its yes they wait, as after any other no.
+        guard let reminders = settings.reminders else { return }
+        if let weekly = reminders.weekly { await nudge.turnOn(weekly, calendar: calendar) }
+        if let bill = reminders.bill { await dueReminder.turnOn(bill, calendar: calendar) }
+        if let pick = reminders.pick {
+            await round.reminder.move(hour: pick.hour, minute: pick.minute)
+            await round.reminder.turn(on: true)
+        }
+        if reminders.photo == true { await capture.setReminder(true) }
+        await permission.check()
+    }
+
+    /// What a backup or a report counts, from the ledger on screen.
+    func makeReport() async -> ProblemReport {
+        var counts = ProblemReport.Counts()
+        if let journal {
+            let visits = (try? await journal.visits()) ?? []
+            counts.visits = visits.count
+            counts.photos = visits.count { $0.moment != nil }
+            counts.places = (try? await journal.places().count) ?? 0
+        }
+        counts.entries = (try? await store?.entryCount()) ?? 0
+        counts.waitingInReview = reviewItems.count
+        counts.friends = social.friends.count
+        var sources: [SourceChannel] = []
+        if !isDemo {
+            if wallet.isOn { sources.append(.wallet) }
+            if gmail.isConnected { sources.append(.email) }
+            sources += messages.filter(\.isOn).map(\.channel)
+        }
+        return ProblemReport(
+            version: AppVersion.full, model: AppVersion.model, system: UIDevice.current.systemVersion, isSample: isDemo, sources: sources,
+            isSignedIn: social.isSignedIn, counts: counts, troubles: TroubleLog.shared.kept
+        )
+    }
+
     /// Leaves nothing on this iPhone, including anything typed into the sample.
     func eraseEverything() async {
         let interrupted = "Erasing didn’t finish, so some entries may still be here. Unlock your iPhone and erase again."
@@ -784,6 +923,13 @@ final class AppModel {
             JournalLayout.forget()
             homeTowns = []
             HomeTowns.forget()
+            configuration.defaults.removeObject(forKey: Self.friendsOnMapKey)
+            preferences.forget()
+            preferences.applyLook()
+            sampleAudience = AudienceDefaults()
+            journals.personal.audienceDefaults = AudienceDefaults()
+            journals.demo.audienceDefaults = AudienceDefaults()
+            TroubleLog.shared.forget()
             try await vault.updateBackupPolicy()
             returnToStart()
         }
