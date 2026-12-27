@@ -25,7 +25,7 @@ struct FriendsAccountView: View {
                 count("What friends see", social.me?.sharedVisitCount ?? 0)
             }
             .accessibilityIdentifier("account-shares")
-            NavigationLink(value: FriendsRoute.close) { count("Close friends", social.close.count) }
+            NavigationLink(value: FriendsRoute.close) { count("Close friends", social.closeFriends.count) }
                 .accessibilityIdentifier("account-close")
             Toggle("Share visits from before I joined", isOn: Binding {
                 social.me?.sharingSince == nil

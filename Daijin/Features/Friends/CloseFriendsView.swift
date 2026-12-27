@@ -27,7 +27,7 @@ struct CloseFriendsView: View {
         .overlay {
             if social.friends.isEmpty { CatNote("No friends here yet", CatMotion.Clip.lookAround).accessibilityIdentifier("close-empty") }
         }
-        .sensoryFeedback(Haptic.selection, trigger: social.close)
+        .sensoryFeedback(Haptic.selection, trigger: social.closeFriends)
         .navigationTitle("Close friends")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(

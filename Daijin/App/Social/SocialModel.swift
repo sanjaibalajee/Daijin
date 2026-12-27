@@ -57,7 +57,7 @@ final class SocialModel {
     /// Friends whose visits stay on their own page.
     private(set) var muted: Set<SocialProfile.ID> = []
     /// Friends on the user's own list. None of them knows.
-    private(set) var close: Set<SocialProfile.ID> = []
+    private(set) var closeFriends: Set<SocialProfile.ID> = []
     /// What the user wants to be told about friends, and when not.
     private(set) var noticeChoices = NoticeChoices()
     /// Paws, wants, new friends, and what they did with plans, notes and replies, newest first.
@@ -218,7 +218,7 @@ final class SocialModel {
         outgoing = []
         blocked = []
         muted = []
-        close = []
+        closeFriends = []
         noticeChoices = NoticeChoices()
         activity = []
         news = SocialBadge()
@@ -537,7 +537,7 @@ final class SocialModel {
             outgoing = requests.outgoing
             self.blocked = blocked
             self.muted = muted
-            self.close = close
+            self.closeFriends = close
             noticeChoices = choices
             self.activity = activity
             self.news = news

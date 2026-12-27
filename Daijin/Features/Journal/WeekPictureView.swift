@@ -3,7 +3,7 @@ import Photos
 import SwiftUI
 
 /// The picture of the week as it will be, looked at before it goes anywhere.
-/// Visits set to "Only me" aren't on it until the user puts one back.
+/// Visits not every friend sees aren't on it until the user puts one back.
 struct WeekPictureView: View {
     var sheet: WeekSheet
     @Environment(AppModel.self) private var app
@@ -68,7 +68,7 @@ struct WeekPictureView: View {
 
     private var held: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Only me").fontWeight(.semibold).frame(minHeight: Row.target).accessibilityAddTraits(.isHeader)
+            Text("Private").fontWeight(.semibold).frame(minHeight: Row.target).accessibilityAddTraits(.isHeader)
             ForEach(sheet.held) { item in
                 Toggle(isOn: Binding { chosen.contains(item.id) } set: { if $0 { chosen.insert(item.id) } else { chosen.remove(item.id) } }) {
                     HStack(spacing: Space.medium) {

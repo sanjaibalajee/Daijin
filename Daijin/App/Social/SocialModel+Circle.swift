@@ -6,7 +6,7 @@ import Foundation
 extension SocialModel {
     // MARK: - Close friends
 
-    func isClose(_ id: SocialProfile.ID) -> Bool { close.contains(id) }
+    func isClose(_ id: SocialProfile.ID) -> Bool { closeFriends.contains(id) }
 
     /// Puts a friend on the list, or takes them off. They never learn of it.
     @discardableResult
