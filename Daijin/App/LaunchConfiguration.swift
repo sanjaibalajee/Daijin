@@ -18,6 +18,8 @@ struct LaunchConfiguration {
     /// The iPhone's camera, or one that hands back pictures the app ships.
     var camera = CameraChoice.whatIsThere
     var defaults: UserDefaults
+    /// Whether the Home Screen widget hears of this ledger. Never of a test's.
+    var feedsWidget = false
     var gmail: GmailModel
     var wallet: WalletModel
     var sms: MessageModel
@@ -63,6 +65,7 @@ struct LaunchConfiguration {
             startTab: start.tab,
             startPath: start.path,
             defaults: .standard,
+            feedsWidget: true,
             gmail: .live(),
             wallet: wallet(in: base.appending(path: "Wallet", directoryHint: .isDirectory)),
             sms: messages(.sms, in: base.appending(path: "Messages", directoryHint: .isDirectory)),

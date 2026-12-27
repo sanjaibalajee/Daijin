@@ -21,6 +21,7 @@ struct EntryDetailView: View {
                 actions(detail)
             }
         }
+        .fadesIn(once: detail != nil)
         .navigationTitle(detail?.row.entry.merchantName ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

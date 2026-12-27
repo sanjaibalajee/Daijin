@@ -1,6 +1,7 @@
 import DaijinCore
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 
 /// Holds the open ledger, the journal beside it, and the summaries every screen shares.
@@ -47,7 +48,7 @@ final class AppModel {
     /// Everything is being erased, which can take a few seconds.
     private(set) var isErasing = false
     /// Changes whenever the journal might have. Map and Journal reload when it does.
-    private(set) var journalRevision = 0 { didSet { social.journalChanged() } }
+    private(set) var journalRevision = 0 { didSet { social.journalChanged(); widget.changed() } }
     /// The starter places, read once from the app. Empty until then.
     private(set) var catalogue = SeedCatalogue.empty
     /// A problem to show the user. Never contains amounts or merchant names.
@@ -57,6 +58,8 @@ final class AppModel {
 
     /// A place another screen wants shown on the map. The map takes it and clears it.
     var placeToShow: Place.ID?
+    /// One of the user's visits the widget wants shown. The Journal takes it and clears it.
+    var visitToShow: Visit.ID?
     /// The place of a visit added just now. Its pin lands on the map, once.
     private(set) var arrival: Arrival?
 
@@ -104,6 +107,8 @@ final class AppModel {
     let capture: CaptureModel
     /// Today's few stops on the map.
     let round: DailyRound
+    /// What the Home Screen widget knows, and what a tap on it opens.
+    let widget: WidgetCourier
     /// "Visit deleted", and the way back.
     let visitOffer = VisitOffer()
 
@@ -141,6 +146,7 @@ final class AppModel {
             nearby: configuration.location == nil ? AppleNearbyPlaces() : NoNearbyPlaces()
         )
         round = DailyRound(defaults: configuration.defaults)
+        widget = WidgetCourier(shelf: configuration.feedsWidget ? WidgetShelf() : nil)
         tab = configuration.startTab
         moneyPath = configuration.startPath
         gmail.app = self
@@ -150,6 +156,7 @@ final class AppModel {
         capture.app = self
         social.attach(to: self)
         round.attach(to: self)
+        widget.attach(to: self)
     }
 
     var isDemo: Bool { ledger == .demo }
@@ -286,6 +293,14 @@ final class AppModel {
         capture.begin()
     }
 
+    /// The camera was asked for outside the app: by a control, Siri or a
+    /// shortcut. Before the first launch is done there is no map for a photo.
+    func openCamera() {
+        let stored = configuration.defaults.string(forKey: Self.ledgerKey).flatMap(LedgerKind.init)
+        guard let kind = phase == .ready ? ledger : stored else { return }
+        capture.openFromOutside(in: kind)
+    }
+
     /// The app leaves the screen, and with it goes the way back from deleting a
     /// visit: what friends see must not wait for the next time it is opened.
     func leave() {
@@ -294,6 +309,7 @@ final class AppModel {
         let moment = BorrowedMoment()
         Task {
             await social.finishBeforeLeaving()
+            await widget.finish()
             moment.end()
         }
     }
@@ -429,6 +445,8 @@ final class AppModel {
         configuration.defaults.set(kind.rawValue, forKey: Self.ledgerKey)
         phase = .ready
         social.show(kind)
+        widget.changed()
+        widget.follow()
     }
 
     private func returnToStart() {
@@ -457,6 +475,8 @@ final class AppModel {
         await takeInWaiting()
         await capture.refresh()
         await attempt { try await reload() }
+        // A new day has its own photo and pick.
+        widget.changed()
     }
 
     private struct Summaries {
@@ -533,7 +553,9 @@ final class AppModel {
         await attempt {
             let loaded = try await store.spendingReport(for: period, now: now, calendar: calendar)
             guard requestedPeriod == period, store.kind == ledger else { return }
-            report = loaded
+            // The figures, the chart and the sections go to the other period as
+            // one movement. The first report just stands there.
+            withAnimation(report == nil ? nil : Motion.gentle(Motion.move)) { report = loaded }
         }
     }
 
@@ -729,6 +751,10 @@ final class AppModel {
             round.forget()
             await nudge.forget(calendar: calendar)
             await dueReminder.forget(calendar: calendar)
+            widget.forget()
+            // How the user left the screens says something about them too.
+            for key in [Self.cityKey, Self.unitKey] { configuration.defaults.removeObject(forKey: key) }
+            JournalLayout.forget()
             try await vault.updateBackupPolicy()
             returnToStart()
         }

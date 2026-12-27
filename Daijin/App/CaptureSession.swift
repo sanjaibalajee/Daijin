@@ -43,6 +43,8 @@ final class CaptureSession: Identifiable {
     private(set) var preview: CameraPreview?
     var flash = CameraFlash.off
     private(set) var isTaking = false
+    /// The camera is changing lenses, and has no picture meanwhile.
+    private(set) var isFlipping = false
     /// Counts photos taken, for the hand to feel.
     private(set) var shots = 0
     /// The photo being looked at.
@@ -64,6 +66,9 @@ final class CaptureSession: Identifiable {
     private(set) var isKeeping = false
     /// What keeping the visit earned: the place's first stamp, or its fifth visit's.
     private(set) var stamps: [Stamp.Kind] = []
+    /// One more thing worth saying about the visit just kept, such as "First
+    /// time in Indiranagar". A line under the stamp, and none without it.
+    var fact: String?
     var isSearching = false
 
     @ObservationIgnored private weak var model: CaptureModel?
@@ -194,7 +199,11 @@ final class CaptureSession: Identifiable {
     // MARK: - The camera
 
     func flip() async {
-        guard cameraState == .ready, !isTaking, let camera else { return }
+        guard cameraState == .ready, !isTaking, !isFlipping, let camera else { return }
+        isFlipping = true
+        defer { isFlipping = false }
+        // The old lens goes dark before the new one shows.
+        try? await Task.sleep(for: Motion.fadeDuration)
         if let flipped = try? await camera.flip() {
             status = flipped
             preview = camera.preview
@@ -203,7 +212,7 @@ final class CaptureSession: Identifiable {
     }
 
     func take() async {
-        guard stage == .camera, cameraState == .ready, !isTaking, let camera, let model else { return }
+        guard stage == .camera, cameraState == .ready, !isTaking, !isFlipping, let camera, let model else { return }
         isTaking = true
         defer { isTaking = false }
         do {
@@ -429,6 +438,9 @@ final class CaptureSession: Identifiable {
             }
             // Its stamp, if it has one, was earned without the photo.
             stamps = self.visit == nil ? ((try? await journal.stampsEarned(by: visit.id)) ?? []).map(\.kind) : []
+            if !stamps.isEmpty, let area = try? await journal.areaFirstSeen(by: visit.id, catalogue: app.catalogue) {
+                fact = "First time in \(area)"
+            }
             await app.captured(in: kind)
             if stamps.isEmpty {
                 close()
@@ -467,6 +479,7 @@ final class CaptureSession: Identifiable {
         }
         if let stamp = debug.stamp, place != nil {
             stamps = [stamp]
+            fact = UserDefaults.standard.string(forKey: "captureFact")
             stage = .stamp
         }
         return true
@@ -478,7 +491,8 @@ final class CaptureSession: Identifiable {
 /// Debug launch arguments that open one capture state directly, for
 /// screenshots and tests: `-captureState camera`, `window`, `look`, `choices`,
 /// `stamp`, `regular`, `strip` or `notice`, with `-capturePlace "Kaapi Kadai"` for the
-/// place it is about and `-capturePhoto cappuccino` for the picture.
+/// place it is about, `-capturePhoto cappuccino` for the picture and
+/// `-captureFact "First time in Indiranagar"` for the line under a stamp.
 enum CaptureDebug {
     struct Preset {
         var hasWindow = false

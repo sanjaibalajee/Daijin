@@ -68,6 +68,8 @@ final class SocialModel {
     var wantsAccount = false
     /// Something another part of the app wants shown. Friends shows it and clears this.
     var asked: FriendsAsk?
+    /// A friend's visit the widget wants shown. The feed takes it and clears it.
+    var visitToShow: SharedVisit.ID?
     /// Someone whose code was opened, until their page has been shown.
     private(set) var invited: String?
     /// The last read didn't get through. What is on screen is from before.
@@ -137,6 +139,7 @@ final class SocialModel {
         self.app = app
         // A friend's picture is named by its path on the server.
         app.moments.elsewhere = { [weak self] path in await self?.picture(at: path) }
+        app.companionsInYear = { [weak self] in self?.companions(during: $0) ?? [] }
         #if DEBUG
         FriendsDebug.begin(app)
         #endif
@@ -335,9 +338,12 @@ final class SocialModel {
         // The next to sign in may be someone else: they say their own age and agree themselves.
         if line?.kind == .personal {
             for key in [Self.adultKey, Self.consentKey] { defaults.removeObject(forKey: key) }
+            // Nobody gets them now. Signed in again, they are made again.
+            photos(for: .personal).copies.removeAll(except: [String]())
         }
         if line?.kind == .demo { sampleAnswers = [:] }
         asked = nil
+        visitToShow = nil
         forgetScreens()
         phase = .signedOut
         placesChanged()
@@ -396,6 +402,7 @@ final class SocialModel {
                 if !isStopped { _ = try? await line.sync.openNotes(in: journal, now: clock) }
                 // Taken back from another phone: the switch here says so by now.
                 if pulled?.withdrawn.isEmpty == false, self.turn == turn { app?.journalChanged() }
+                await removeCopies(of: journal)
             }
             guard self.turn == turn else { return }
             isOffline = isStopped
@@ -450,7 +457,10 @@ final class SocialModel {
             case .personal:
                 // A note opens for an "Only me" visit as well, and nobody is told.
                 _ = try? await line.sync.openNotes(in: journal, now: clock)
-                if try await line.sync.noteAll(in: journal, holding: { await self.held }, now: clock) > 0 {
+                let noted = try await line.sync.noteAll(in: journal, holding: { await self.held }, now: clock)
+                // Before anything is sent, so they go without a connection too.
+                await removeCopies(of: journal)
+                if noted > 0 {
                     // It shows as on its way before it is.
                     await reload()
                     if try await line.sync.push(now: clock).confirmed > 0 { try await line.sync.pull(now: clock) }
@@ -460,6 +470,15 @@ final class SocialModel {
             // It is written down, and goes with the next round.
         }
         await reload()
+    }
+
+    /// Removes the copies made for friends of photos they no longer get: the
+    /// visit was deleted, or is "Only me" by now.
+    private func removeCopies(of journal: JournalStore) async {
+        guard let visits = try? await journal.visits(), let places = try? await journal.places() else { return }
+        let byID = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let shared = visits.filter { visit in SharePolicy.audience(of: visit, at: visit.placeID.flatMap { byID[$0] }) == .friends }
+        photos(for: .personal).copies.removeAll(except: shared.compactMap(\.moment?.fileName))
     }
 
     /// The journal that belongs to this line, and never the other one.
@@ -502,7 +521,10 @@ final class SocialModel {
             self.together = together
             ownPlaces = places
             revision += 1
-            if line.kind == .personal { await notices.follow(requests: incoming, activity: activity, visits: newVisits) }
+            if line.kind == .personal {
+                app?.widget.changed()
+                await notices.follow(requests: incoming, activity: activity, visits: newVisits)
+            }
         } catch {
             // What is on screen stays. The next round reads again.
         }
@@ -796,8 +818,9 @@ final class SocialModel {
     }
 
     /// Friends' places come and go with them, also from reminders already set,
-    /// whichever tab is in front.
+    /// whichever tab is in front. So does what the widget has of them.
     func placesChanged() {
+        if !isSample { app?.widget.forgetFriends() }
         Task { await app?.round.load() }
     }
 
@@ -955,6 +978,7 @@ final class SocialModel {
             // iOS wants the moment back: whatever is under way stops there.
             await withTaskCancellationHandler { await refresh(force: false) } onCancel: { Task { @MainActor in self.last?.cancel() } }
         }
+        await app.widget.finish()
     }
 
     // MARK: - Pictures and places

@@ -36,6 +36,9 @@ final class DailyRound {
     /// The sample's day, kept only while the app runs.
     @ObservationIgnored private var sample = Saved()
 
+    /// The cat's places for today and the days after it, for the widget.
+    private(set) var coming: [(day: Date, place: Place)] = []
+
     /// The ledger whose day was read. Until then nobody knows what there is.
     private(set) var loaded: LedgerKind?
 
@@ -107,7 +110,9 @@ final class DailyRound {
                 if let pick = saved.plan.pick(on: now, calendar: calendar).flatMap({ known[$0] }) { stops.append(.pick(pick)) }
             }
             self.stops = stops
+            coming = saved.plan.days.compactMap { day in known[day.place].map { (day.date, $0) } }
             loaded = journal.kind
+            app.widget.changed()
             if !app.isDemo {
                 let coming = saved.plan.days.filter { !isDone || !calendar.isDate($0.date, inSameDayAs: now) }.compactMap { day in known[day.place].map { (day.date, $0.name) } }
                 await reminder.follow(coming, calendar: calendar)
@@ -117,16 +122,12 @@ final class DailyRound {
         }
     }
 
-    /// A photo from this day a month, a quarter, half a year or a year ago: the oldest there is.
+    /// A photo from this day in an earlier month or year: the oldest there is.
     static func memory(in visits: [Visit], places: [Place.ID: Place], now: Date, calendar: Calendar) -> Stop? {
-        for (months, words) in [(12, "A year ago"), (6, "6 months ago"), (3, "3 months ago"), (1, "A month ago")] {
-            guard let day = calendar.date(byAdding: .month, value: -months, to: now) else { continue }
-            let there = visits.filter { $0.moment != nil && calendar.isDate($0.startedAt, inSameDayAs: day) }
-            if let visit = there.max(by: { $0.startedAt < $1.startedAt }), let place = visit.placeID.flatMap({ places[$0] }) {
-                return .memory(visit, place, ago: words)
-            }
-        }
-        return nil
+        // The round stands on the map, so a photo without a place has no stop.
+        let placed = visits.filter { $0.placeID.map { places[$0] != nil } ?? false }
+        guard let memory = PhotoMemory.find(in: placed, on: now, calendar: calendar), let place = memory.visit.placeID.flatMap({ places[$0] }) else { return nil }
+        return .memory(memory.visit, place, ago: PhotoMemory.words(monthsAgo: memory.monthsAgo))
     }
 
     // MARK: - Going round
@@ -166,6 +167,7 @@ final class DailyRound {
     func forget() {
         stops = []
         running = []
+        coming = []
         loaded = nil
         sample = Saved()
         defaults.removeObject(forKey: Self.key)

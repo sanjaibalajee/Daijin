@@ -226,15 +226,19 @@ private struct Viewfinder: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        Color.surfaceRaised
+        // Black like the page, so there is nothing to see until the picture comes in.
+        Color.black
             .aspectRatio(3 / 4, contentMode: .fit)
             .overlay {
                 switch session.preview {
                 case .live(let feed): CameraLayer(feed: feed)
-                case .still(let image): Image(uiImage: image).resizable().scaledToFill()
+                case .still(let image): Image(uiImage: image).resizable().scaledToFill().fades()
                 case nil: EmptyView()
                 }
             }
+            .motion(Motion.fade, value: session.preview != nil)
+            // From one lens to the other through black.
+            .overlay { Color.black.opacity(session.isFlipping ? 1 : 0).motion(Motion.fade, value: session.isFlipping) }
             .overlay { problem }
             // The blink of a shutter.
             .overlay { Color.black.opacity(session.isTaking ? 0.6 : 0).motion(Motion.fade, value: session.isTaking) }
@@ -277,13 +281,29 @@ private struct Viewfinder: View {
     }
 }
 
-/// The live picture, in the layer made for it.
+/// The live picture, in the layer made for it. It fades in with its first
+/// frame, which comes a moment after the camera says it runs.
 private struct CameraLayer: UIViewRepresentable {
     var feed: CameraFeed
 
     final class Backing: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var preview: AVCaptureVideoPreviewLayer? { layer as? AVCaptureVideoPreviewLayer }
+        private var watch: NSKeyValueObservation?
+
+        func waitForPicture() {
+            alpha = 0
+            watch = preview?.observe(\.isPreviewing, options: [.initial, .new]) { [weak self] _, change in
+                guard change.newValue == true else { return }
+                Task { @MainActor in self?.show() }
+            }
+        }
+
+        private func show() {
+            guard watch != nil else { return }
+            watch = nil
+            Motion.animate(Motion.fade) { self.alpha = 1 }
+        }
     }
 
     func makeUIView(context: Context) -> Backing {
@@ -291,6 +311,7 @@ private struct CameraLayer: UIViewRepresentable {
         view.backgroundColor = .black
         view.preview?.videoGravity = .resizeAspectFill
         view.preview?.session = feed.session
+        view.waitForPicture()
         return view
     }
 
@@ -384,9 +405,14 @@ private struct StampStage: View {
                         StampLanding(kind: stamp)
                     }
                     Text(stamp == .firstVisit ? "First visit" : "Five visits").type(.sub)
+                    if let fact = session.fact {
+                        Text(fact).type(.sub).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(session.place?.name ?? ""), \(stamp == .firstVisit ? "first visit stamp" : "regular stamp, five visits")")
+                .accessibilityLabel([
+                    session.place?.name, stamp == .firstVisit ? "first visit stamp" : "regular stamp, five visits", session.fact,
+                ].compactMap(\.self).joined(separator: ", "))
                 .accessibilityIdentifier("stamp-earned")
             }
             Spacer(minLength: 0)

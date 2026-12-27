@@ -187,7 +187,7 @@ struct GlassCircle: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .type(.body)
-                .swapsSymbol(on: symbol)
+                .swapsSymbol(symbol)
                 .frame(width: Row.target, height: Row.target)
                 .contentShape(.circle)
                 .floatingSurface(in: .circle, isInteractive: true)

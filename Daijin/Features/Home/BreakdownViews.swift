@@ -18,6 +18,7 @@ struct CategoriesView: View {
                 }
             }
         }
+        .fadesIn(once: report != nil)
         .navigationTitle(period.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -222,6 +223,7 @@ struct HistoryView: View {
     @Environment(AppModel.self) private var model
     @State private var history: [PeriodFlow] = []
     @State private var selection: SpendingPeriod?
+    @State private var hasLoaded = false
 
     var body: some View {
         ScrollView {
@@ -249,8 +251,10 @@ struct HistoryView: View {
             .padding(.vertical, Space.large)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
-            .motion(Motion.quick, value: selection)
+            // Only a finger's choice moves. The first one comes with the bars.
+            .motion(Motion.quick, value: hasLoaded ? selection : nil)
         }
+        .fadesIn(once: hasLoaded)
         .background(Color.ground)
         .navigationTitle(period.unit == .month ? "Months" : "Weeks")
         .navigationBarTitleDisplayMode(.inline)
@@ -270,6 +274,7 @@ struct HistoryView: View {
         do {
             history = try await store.history(through: period, calendar: model.calendar)
             if selection == nil { selection = history.last?.period }
+            hasLoaded = true
         } catch {
             model.report(error)
         }
@@ -308,6 +313,7 @@ struct MerchantsView: View {
                 }
             }
         }
+        .fadesIn(once: report != nil)
         .navigationTitle("Merchants, \(period.title)")
         .navigationBarTitleDisplayMode(.inline)
         .ledgerBottomBar(showsAdd: false)

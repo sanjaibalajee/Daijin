@@ -36,7 +36,7 @@ struct WantButton: View {
                 .fontWeight(.regular)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .foregroundStyle(isOn ? Color.primary : Color.secondaryInk)
-                .swapsSymbol(on: isOn)
+                .swapsSymbol(isOn)
                 .frame(minWidth: Row.target, minHeight: Row.target)
                 .contentShape(.rect)
         }

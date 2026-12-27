@@ -24,6 +24,9 @@ nonisolated struct SharedPhotos: SocialPhotoProviding, SocialPhotoCaching {
         SocialPhotoFolder(directory: cache.appending(path: "Friends", directoryHint: .isDirectory))
     }
 
+    /// The copies made here for sending.
+    var copies: UploadCopies { UploadCopies(directory: cache) }
+
     init(
         journalDirectory: URL, bundle: Bundle = .main,
         cache: URL = URL.cachesDirectory.appending(path: "SharedPhotos", directoryHint: .isDirectory)
@@ -40,8 +43,7 @@ nonisolated struct SharedPhotos: SocialPhotoProviding, SocialPhotoCaching {
         guard let source = url(named: fileName) else { throw CocoaError(.fileNoSuchFile) }
         // Named after the photo's name but not with it, so a file that is
         // already there can be used again.
-        let stem = SocialPaths.uuid(named: "shared." + fileName)
-        let files = SocialPhotoFiles(photo: cache.appending(path: stem + ".jpg"), thumb: cache.appending(path: stem + "-t.jpg"))
+        let files = copies.files(for: fileName)
         if !Self.isReady(files.photo) {
             try PhotoShrinker.write(source, to: files.photo, edge: PhotoShrinker.photoEdge, goal: PhotoShrinker.photoBytes)
         }

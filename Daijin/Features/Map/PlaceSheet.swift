@@ -252,7 +252,7 @@ private struct PlaceCard: View {
         return row {
             Button { Task { await toggleSaved() } } label: {
                 Label("Want to go", systemImage: isSaved ? "bookmark.fill" : "bookmark")
-                    .swapsSymbol(on: isSaved)
+                    .swapsSymbol(isSaved)
                     .frame(maxWidth: .infinity, minHeight: Row.target - 14)
             }
             .accessibilityValue(isSaved ? "Saved" : "Not saved")

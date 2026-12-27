@@ -9,3 +9,17 @@ SUPABASE_PUBLISHABLE_KEY = sb_publishable_example
 // capability switched on for the App ID. A free team can't sign an app that
 // asks for it, so it stays off until this line is uncommented:
 // DAIJIN_ENTITLEMENTS = Config/Daijin.entitlements
+
+// The widget needs an App Group on the app and on the extension. With the line
+// above uncommented, this one is enough:
+// DAIJIN_WIDGET_ENTITLEMENTS = Config/DaijinWidget.entitlements
+// To have the widget without Sign in with Apple, use that same file for both:
+// DAIJIN_ENTITLEMENTS = Config/DaijinWidget.entitlements
+// A group belongs to one team. Another team picks a name of its own:
+// DAIJIN_APP_GROUP = group.com.example.daijin
+
+// Your privacy policy, your terms and an address for help, for Settings >
+// Privacy. Each shows once it is set. Without "https://", as above.
+// DAIJIN_POLICY_PAGE = example.org/privacy
+// DAIJIN_TERMS_PAGE = example.org/terms
+// DAIJIN_SUPPORT_EMAIL = help@example.org

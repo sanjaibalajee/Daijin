@@ -71,16 +71,6 @@ extension View {
     }
 }
 
-extension EnvironmentValues {
-    /// Hands one of the user's own photos on. Without it the viewer offers no sharing.
-    @Entry var sharePhoto: PhotoSharing?
-}
-
-/// What happens when the user shares one of their photos. Set once, above everything that opens the viewer.
-struct PhotoSharing {
-    var share: (ViewedPhoto) -> Void
-}
-
 private struct PhotoViewerCover: ViewModifier {
     @Binding var viewing: PhotoViewing?
     var namespace: Namespace.ID
@@ -114,7 +104,6 @@ struct PhotoViewer: View {
     /// Closes the viewer, then does this.
     var leave: (@escaping () -> Void) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.sharePhoto) private var share
     @State private var current: Visit.ID?
     @State private var isZoomed = false
     @State private var reporting: ViewedPhoto?
@@ -170,12 +159,8 @@ struct PhotoViewer: View {
                 .accessibilityIdentifier("photo-close")
             Spacer()
             if let front, !isZoomed {
-                if front.isOwn, let share {
-                    Button { share.share(front) } label: { ViewerCircle(symbol: "square.and.arrow.up") }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Share")
-                        .accessibilityIdentifier("photo-share")
-                        .fades()
+                if front.isOwn {
+                    ShareVisitButton(visitID: front.id, look: .floating).fades()
                 } else if front.author != nil, front.visit != nil {
                     Menu {
                         Button("Report this visit", systemImage: "flag") { reporting = front }

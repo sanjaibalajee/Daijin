@@ -20,6 +20,14 @@
 	<string>$(SUPABASE_HOST)</string>
 	<key>DaijinSupabaseKey</key>
 	<string>$(SUPABASE_PUBLISHABLE_KEY)</string>
+	<key>DaijinAppGroup</key>
+	<string>$(DAIJIN_APP_GROUP)</string>
+	<key>DaijinPolicyPage</key>
+	<string>$(DAIJIN_POLICY_PAGE)</string>
+	<key>DaijinTermsPage</key>
+	<string>$(DAIJIN_TERMS_PAGE)</string>
+	<key>DaijinSupportEmail</key>
+	<string>$(DAIJIN_SUPPORT_EMAIL)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

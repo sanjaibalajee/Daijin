@@ -4,13 +4,26 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    #if DEBUG
+    @State private var path = SettingsDebug.path
+    #else
+    @State private var path = NavigationPath()
+    #endif
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Page {
                 SettingsRows { dismiss() }
             }
             .ledgerDestinations()
+            #if DEBUG
+            .navigationDestination(for: SettingsDebug.Screen.self) { screen in
+                switch screen {
+                case .widget: WidgetPage()
+                case .privacy: PrivacyView { dismiss() }
+                }
+            }
+            #endif
             .navigationTitle(model.isDemo ? "Sample settings" : "Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -53,6 +66,10 @@ struct SettingsRows: View {
                 .accessibilityIdentifier("photo-reminder")
         }
         NavigationLink("Remembered merchants") { MerchantMemoryView() }
+        NavigationLink("Widget") { WidgetPage() }
+            .accessibilityIdentifier("widget")
+        NavigationLink("Privacy") { PrivacyView(dismiss: dismiss) }
+            .accessibilityIdentifier("privacy")
         NavigationLink("Export and erase") { DataView() }
             .accessibilityIdentifier("export-erase")
         NavigationLink("Acknowledgements") { AcknowledgementsView() }
@@ -117,3 +134,16 @@ struct SettingsRows: View {
         Task { await change() }
     }
 }
+
+#if DEBUG
+/// `-startTab money -settingsScreen widget` or `privacy`: that page of Settings,
+/// without tapping there.
+enum SettingsDebug {
+    enum Screen: String { case widget, privacy }
+
+    /// Opens Settings once, with the first Money of a launch.
+    static var isSpent = false
+    static var screen: Screen? { UserDefaults.standard.string(forKey: "settingsScreen").flatMap(Screen.init) }
+    static var path: NavigationPath { NavigationPath([screen].compactMap(\.self)) }
+}
+#endif

@@ -13,7 +13,9 @@ struct WeekBars: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: Space.half) {
-            ForEach(days) { day in
+            // By its place in the week, so that in another week each bar grows or
+            // shrinks where it stands.
+            ForEach(Array(days.enumerated()), id: \.offset) { _, day in
                 if day.isFuture {
                     column(day).accessibilityHidden(true)
                 } else {
@@ -25,7 +27,7 @@ struct WeekBars: View {
                 }
             }
         }
-        .motion(Motion.quick, value: days)
+        .joinsMotion(Motion.quick, value: days)
     }
 
     private func column(_ day: SpendingDay) -> some View {

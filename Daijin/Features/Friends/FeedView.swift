@@ -11,6 +11,12 @@ struct FeedView: View {
     @State private var wanted = ""
     @Namespace private var photos
 
+    /// A visit the widget wants shown, and whether the feed may have it by now.
+    private struct Asked: Equatable {
+        var visit: SharedVisit.ID?
+        var revision: Int
+    }
+
     var body: some View {
         let social = app.social, weeks = shown
         ScrollView {
@@ -89,6 +95,12 @@ struct FeedView: View {
         }
         .photoViewer($viewing, in: photos)
         .task(id: social.revision) { await social.markSeen() }
+        .task(id: Asked(visit: social.visitToShow, revision: social.revision)) {
+            // One taken back meanwhile leaves the feed as it is.
+            guard let id = social.visitToShow, social.me != nil else { return }
+            social.visitToShow = nil
+            if let item = allItems.first(where: { $0.id == id }) { viewing = PhotoViewing(photos: app.viewed(allItems), first: item.photoID) }
+        }
         #if DEBUG
         .task { await showAsked() }
         .sheet(item: $reported) { ReportSheet(profile: $0.author, visit: $0.visit) }

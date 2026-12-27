@@ -105,11 +105,11 @@ private struct Landing: ViewModifier {
             } keyframes: { _ in
                 KeyframeTrack(\.scale) {
                     LinearKeyframe(1.4, duration: 0.01 + wait)
-                    SpringKeyframe(1, duration: 0.35, spring: Motion.landing)
+                    SpringKeyframe(1, duration: 0.5, spring: Motion.landing)
                 }
                 KeyframeTrack(\.turn) {
                     LinearKeyframe(-8, duration: 0.01 + wait)
-                    SpringKeyframe(0, duration: 0.35, spring: Motion.landing)
+                    SpringKeyframe(0, duration: 0.5, spring: Motion.landing)
                 }
             }
             .opacity(hasLanded ? 1 : 0)

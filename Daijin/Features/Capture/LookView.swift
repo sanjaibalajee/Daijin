@@ -7,6 +7,22 @@ struct LookStage: View {
     @Bindable var session: CaptureSession
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var isWriting: Bool
+    /// Counts chips tapped, for the hand to feel.
+    @State private var picks = 0
+
+    /// What the lines under the photo depend on. They change as one movement,
+    /// and the photo above them makes the room.
+    private struct Lines: Equatable {
+        var isFinding: Bool
+        var place: Place.ID?
+        var choices: [Place.ID]
+        var usual: [String]
+        var amount: String?
+    }
+
+    private var lines: Lines {
+        Lines(isFinding: session.isFinding, place: session.place?.id, choices: session.choices.map(\.id), usual: session.usual, amount: session.amount)
+    }
 
     var body: some View {
         Group {
@@ -35,6 +51,7 @@ struct LookStage: View {
                 .padding(.bottom, Space.medium)
             }
         }
+        .motion(Motion.move, value: lines)
         .frame(maxWidth: 640)
         .safeAreaInset(edge: .bottom, spacing: 0) { actions }
         .sheet(isPresented: $session.isSearching) {
@@ -58,9 +75,13 @@ struct LookStage: View {
             // At the largest text the end is below the edge, and a warning that
             // has to be scrolled to isn't one. There it comes first.
             if typeSize.isAccessibilitySize { billLine }
-            whereItIs
+            // One takes the other's place, so they lie on each other meanwhile.
+            ZStack(alignment: .topLeading) { whereItIs }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // Above the field: they come in late, and the field and Keep must not
+            // move away from under a finger.
+            if !session.usual.isEmpty { chips.fades() }
             noteField
-            if !session.usual.isEmpty { chips }
             if !typeSize.isAccessibilitySize { billLine }
         }
     }
@@ -81,7 +102,7 @@ struct LookStage: View {
     @ViewBuilder
     private var whereItIs: some View {
         if let place = session.place {
-            known(place)
+            known(place).id(place.id).fades()
         } else if session.isFinding {
             HStack(spacing: Space.small) {
                 ProgressView()
@@ -90,8 +111,9 @@ struct LookStage: View {
             .frame(minHeight: Row.target)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("place-finding")
+            .fades()
         } else {
-            unknown
+            unknown.fades()
         }
     }
 
@@ -172,7 +194,10 @@ struct LookStage: View {
             HStack(spacing: Space.small) {
                 ForEach(session.usual, id: \.self) { dish in
                     let isOn = session.has(dish)
-                    Button { session.toggle(dish) } label: {
+                    Button {
+                        session.toggle(dish)
+                        picks += 1
+                    } label: {
                         HStack(spacing: Space.half) {
                             // Never by its fill alone.
                             if isOn { Image(systemName: "checkmark").font(TextRole.stamp.font) }
@@ -186,8 +211,9 @@ struct LookStage: View {
                         .overlay { Capsule().strokeBorder(Color.secondaryInk.opacity(isOn ? 0 : 0.6)) }
                         .frame(minHeight: Row.target)
                         .contentShape(.rect)
+                        .motion(Motion.quick, value: isOn)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ChipStyle())
                     .accessibilityLabel(dish)
                     .accessibilityValue(isOn ? "Added" : "")
                     .accessibilityIdentifier("look-chip")
@@ -196,6 +222,7 @@ struct LookStage: View {
         }
         .scrollIndicators(.hidden)
         .scrollClipDisabled()
+        .sensoryFeedback(Haptic.selection, trigger: picks)
     }
 
     // MARK: - Keep and Retake
@@ -237,5 +264,17 @@ struct LookStage: View {
         .buttonStyle(PressableStyle())
         .disabled(session.isKeeping)
         .accessibilityIdentifier("retake")
+    }
+}
+
+/// Gives a little under the finger. Its own colors stay as they are.
+private struct ChipStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
+            .animation(Motion.gentle(Motion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }

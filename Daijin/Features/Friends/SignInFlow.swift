@@ -162,6 +162,7 @@ private struct Agreement: View {
                 Text("Friends see a visit two hours after it’s sent, never sooner.")
                 Text("Cafés, restaurants, bakeries and dessert places are shared. Other places stay with you unless you choose.")
                 Text("“Only me” keeps any visit to yourself.")
+                Text("A reply or a note goes to one friend. A plan goes to the people asked, who see each other’s name, handle and picture.")
                 Text("Harassment, hate, nudity and violence aren’t allowed. A person reads every report, and whoever breaks this loses their account.")
                     .accessibilityIdentifier("conduct")
             }

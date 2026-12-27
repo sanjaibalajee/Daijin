@@ -120,8 +120,7 @@ private struct FirstPlaces: View {
                 PlaceLine(symbol: place.category.symbol, name: place.name, detail: place.neighbourhood)
                 Image(systemName: isChosen ? "bookmark.fill" : "bookmark")
                     .foregroundStyle(isChosen ? Color.primary : Color.secondaryInk)
-                    .contentTransition(.symbolEffect(.replace))
-                    .motion(Motion.quick, value: isChosen)
+                    .swapsSymbol(isChosen)
                     .frame(width: Row.iconWidth)
                     .accessibilityHidden(true)
             }

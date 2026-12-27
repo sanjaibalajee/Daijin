@@ -63,6 +63,19 @@ extension SocialModel {
         return (try? await line.store.table(of: visit, at: place, asOf: clock)) ?? []
     }
 
+    /// Who sat at the user's own tables in a stretch of time, and how often, most often first.
+    func companions(during interval: DateInterval) -> [YearRecap.Companion] {
+        guard let me = me?.session.userID else { return [] }
+        let mine = tables.flatMap(\.groups).filter { group in
+            group.isTable && group.items.contains { $0.author.id == me && interval.contains($0.visit.visitedAt) }
+        }
+        // Once for each table, however many photos somebody took there.
+        let company = mine.flatMap { Set($0.items.map(\.author)).filter { $0.id != me } }
+        return Dictionary(grouping: company, by: \.id).values
+            .map { YearRecap.Companion(name: $0[0].displayName, visitCount: $0.count) }
+            .sorted { ($1.visitCount, $0.name) < ($0.visitCount, $1.name) }
+    }
+
     // MARK: - Places
 
     func friendVisits(at place: Place) async -> [FeedItem] {

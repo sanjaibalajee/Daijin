@@ -96,6 +96,9 @@ enum JournalLayout: String {
             UserDefaults.standard.set(newValue.rawValue, forKey: key)
         }
     }
+
+    /// Everything was erased.
+    static func forget() { UserDefaults.standard.removeObject(forKey: key) }
 }
 
 #if DEBUG
