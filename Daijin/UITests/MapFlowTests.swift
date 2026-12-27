@@ -232,6 +232,44 @@ final class MapFlowTests: XCTestCase {
         XCTAssertFalse(strip.exists)
     }
 
+    /// A place only friends have been to has a pin of its own, which opens with
+    /// their photos, and is gone once Friends is switched off.
+    func testFriendsPlacesAreOnTheMapUntilTheyAreSwitchedOff() {
+        app.launchArguments += ["-mapFriend", "1"]
+        opensSample()
+        let went = app.descendants(matching: .any).matching(identifier: "both-been-here").firstMatch
+        XCTAssertTrue(went.waitForExistence(timeout: 90))
+        XCTAssertTrue(went.label.contains("been here"), went.label)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "friends-photo").firstMatch.waitForExistence(timeout: 90))
+        XCTAssertFalse(app.staticTexts["place-visits"].exists)
+        capture("friend-place")
+        let name = app.staticTexts["place-name"].label
+        tap(app.buttons["place-close"])
+        XCTAssertTrue(pin(name).waitForExistence(timeout: 90))
+        XCTAssertTrue(pin(name).label.contains("been here"), pin(name).label)
+        capture("friend-pin")
+
+        tap(app.buttons["map-city"])
+        tap(app.buttons["map-friends"])
+        // The starter place under it comes back, and says nothing of friends.
+        let friends = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'pin' AND label CONTAINS 'been here'")).firstMatch
+        XCTAssertTrue(friends.waitForNonExistence(timeout: 90))
+    }
+
+    /// On the round, a friend's photo opens, and their name leads to their page.
+    func testTheRoundsPhotoAndFriendOpen() {
+        opensSample()
+        tap(app.buttons["round-strip"])
+        tap(app.buttons["round-photo"])
+        let lines = app.descendants(matching: .any).matching(identifier: "photo-lines").firstMatch
+        XCTAssertTrue(lines.waitForExistence(timeout: 90))
+        tap(app.buttons["photo-close"])
+        XCTAssertTrue(lines.waitForNonExistence(timeout: 90))
+        tap(app.buttons["round-friend"])
+        XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.hasInFront("Friends"))
+    }
+
     /// Ticked on the first launch, a place is on the user's map and never a visit.
     func testTheFirstPlacesAreOnTheMap() {
         app.launch()

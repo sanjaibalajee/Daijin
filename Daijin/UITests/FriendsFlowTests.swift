@@ -413,6 +413,131 @@ final class FriendsFlowTests: XCTestCase {
         capture("place-friends-only")
     }
 
+    /// Two friends' visits to one table are one thing in the feed, and each of them can be opened from it.
+    func testATableIsShownOnce() {
+        app.launchArguments += ["-friendsQuery", "Kabir"]
+        opensSample(screen: "table")
+        let people = any("table-people").matching(NSPredicate(format: "label CONTAINS 'Kabir and Meera'")).firstMatch
+        XCTAssertTrue(people.waitForExistence(timeout: 90))
+        capture("table")
+        expectNoAmount("table")
+        people.tap()
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Meera'")).firstMatch)
+        XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["person-name"].label.hasPrefix("Meera"))
+    }
+
+    /// The user's own visit says who was at the same table, with their photo.
+    func testAVisitSaysWhoWasAtTheSameTable() {
+        opensPlace("Poonga Café")
+        XCTAssertTrue(app.staticTexts["place-visits"].waitForExistence(timeout: 90))
+        app.staticTexts["place-name"].press(forDuration: 0.1, thenDragTo: app.buttons["map-search"])
+        let visit = app.buttons.matching(NSPredicate(format: "identifier == 'place-visit' AND label CONTAINS 'Pasta'")).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 90))
+        reach(visit)
+        visit.tap()
+        let photo = any("same-table-photo").firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["same-table"].exists)
+        reach(photo)
+        capture("same-table")
+        photo.tap()
+        let lines = any("photo-lines").firstMatch
+        XCTAssertTrue(lines.waitForExistence(timeout: 90))
+        XCTAssertTrue(lines.label.contains("Asha"), lines.label)
+    }
+
+    /// Where both go back to, and what is new, one tap from the user's own list.
+    func testWhatTwoPeopleHaveInCommon() {
+        opensSample(screen: "common")
+        XCTAssertTrue(any("person-both").firstMatch.waitForExistence(timeout: 90))
+        XCTAssertTrue(any("person-both").firstMatch.label.contains("Kaapi Kadai"), any("person-both").firstMatch.label)
+        XCTAssertTrue(any("person-new").firstMatch.exists)
+        capture("common")
+        let want = app.buttons.matching(identifier: "want").firstMatch
+        reach(want)
+        want.tap()
+        expect(want, "value == 'Saved'")
+    }
+
+    /// Muted, a friend's visits leave the feed and nobody else's do. Their page has them, and the way back.
+    func testMutingAFriend() {
+        opensSample()
+        let menu = app.buttons.matching(NSPredicate(format: "identifier == 'person-menu' AND label == 'More about Asha'")).firstMatch
+        tap(menu)
+        tap(app.buttons["mute"])
+        XCTAssertTrue(author("Asha Raman").waitForNonExistence(timeout: 90))
+        XCTAssertTrue(app.buttons.matching(identifier: "friend-photo").firstMatch.exists)
+        capture("muted")
+        tap(app.buttons["friends-people"])
+        let row = any("person").matching(NSPredicate(format: "label BEGINSWITH 'Asha Raman'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 90))
+        row.tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "person-photo").firstMatch.waitForExistence(timeout: 90))
+        tap(app.buttons["person-unmute"])
+        XCTAssertTrue(app.staticTexts["person-muted"].waitForNonExistence(timeout: 90))
+        back()
+        back()
+        XCTAssertTrue(author("Asha Raman").waitForExistence(timeout: 90))
+    }
+
+    /// Under a photo, the friend's line opens their page and the place's line the map.
+    func testTheLinesUnderAPhotoLeadOn() {
+        opensSample()
+        let photo = app.buttons.matching(identifier: "friend-photo").firstMatch, lines = any("photo-lines").firstMatch
+        tap(photo)
+        XCTAssertTrue(lines.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["photo-more"].exists)
+        lines.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.65)).tap()
+        XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 90))
+        back()
+        tap(photo)
+        XCTAssertTrue(lines.waitForExistence(timeout: 90))
+        lines.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.35)).tap()
+        XCTAssertTrue(app.staticTexts["place-name"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.hasInFront("Map"))
+    }
+
+    /// Off the user's own list, the friend's bookmark is empty again.
+    func testLeavingTheListTakesTheWantBack() {
+        opensSample()
+        let want = app.buttons.matching(identifier: "want").element(boundBy: 1)
+        XCTAssertTrue(want.waitForExistence(timeout: 90))
+        reach(want)
+        let place = want.label.replacingOccurrences(of: "Want to go to ", with: "")
+        want.tap()
+        expect(want, "value == 'Saved'")
+        for _ in 0..<4 where !app.mapTab.exists { app.swipeDown() }
+        app.mapTab.tap()
+        tap(app.buttons["map-profile"])
+        tap(any("profile-saved").firstMatch)
+        let row = any("saved-place").matching(NSPredicate(format: "label BEGINSWITH %@", place)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 90))
+        row.swipeLeft()
+        tap(app.buttons["Remove"])
+        XCTAssertTrue(row.waitForNonExistence(timeout: 90))
+        back()
+        tap(app.buttons["Done"])
+        app.tabBars.buttons["Friends"].firstMatch.tap()
+        expect(want, "value == 'Not saved'")
+    }
+
+    /// A visit deleted from Activity can be brought back there.
+    func testAVisitDeletedFromActivityCanBeUndone() {
+        opensSample(screen: "activity")
+        tap(any("activity").matching(NSPredicate(format: "label BEGINSWITH 'Kabir wants to go to'")).firstMatch)
+        XCTAssertTrue(app.buttons["visit-done"].waitForExistence(timeout: 90))
+        let delete = app.buttons["visit-delete"]
+        reach(delete)
+        tap(delete)
+        let undo = app.buttons["undo"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.hasInFront("Friends"))
+        capture("activity-undo")
+        undo.tap()
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 90))
+    }
+
     // MARK: - Helpers
 
     private func expectSaved(_ place: String, _ isSaved: Bool, line: UInt = #line) {
