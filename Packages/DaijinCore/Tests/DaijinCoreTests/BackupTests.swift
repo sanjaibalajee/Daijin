@@ -402,7 +402,7 @@ struct BackupTests {
         try await withPhones { old, new, file in
             func bankMessage(_ entry: LedgerEntry.ID, _ item: String) -> PaymentObservation {
                 PaymentObservation(
-                    entryID: entry, source: .email, transport: .gmailAPI, sourceScope: "mailbox", sourceItemID: item, amount: .inr(paise: -25_000),
+                    entryID: entry, source: .email, transport: .gmail, sourceScope: "mailbox", sourceItemID: item, amount: .inr(paise: -25_000),
                     merchantText: "Corner shop", status: .confirmed, eventAt: Fixture.date(14), receivedAt: Fixture.date(14), parserVersion: "test.1"
                 )
             }
@@ -451,7 +451,7 @@ struct BackupTests {
         try await withPhones { old, new, file in
             try await old.journal.upsertPlace(Spots.kiosk)
             try await old.ledger.saveAccount(Fixture.card)
-            let entry = try await old.ledger.add(paise: 12_000, merchant: "Kaapi Kiosk", category: .init("eatingOut"), at: Fixture.date(14, 9))
+            let entry = try await old.ledger.add(paise: 12_000, merchant: "Kaapi Kiosk", category: SpendingCategory.cafes, at: Fixture.date(14, 9))
             let id = Visit.adopted(from: entry)
             try await old.journal.addVisit(id: id, at: Spots.kiosk.id, startedAt: Fixture.date(14, 9), origin: .payment, now: Fixture.now)
             try await old.ledger.linkVisit(id, to: entry, now: Fixture.now)

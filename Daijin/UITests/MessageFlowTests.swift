@@ -142,7 +142,7 @@ final class MessageFlowTests: XCTestCase {
 
         app.openMoney()
         tap(app.buttons["settings"])
-        tap(app.buttons["sources"])
+        app.openSetting("sources")
         tap(app.buttons["wallet-notifications"])
         scroll(to: app.buttons["turn-off-messages"])
         tap(app.buttons["turn-off-messages"])
@@ -266,7 +266,7 @@ final class MessageFlowTests: XCTestCase {
         tap(app.buttons["start-personal"])
         tap(app.buttons["start-open"])
         tap(app.buttons["settings"])
-        tap(app.buttons["sources"])
+        app.openSetting("sources")
         tap(app.buttons[id])
     }
 

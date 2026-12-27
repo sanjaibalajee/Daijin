@@ -55,4 +55,14 @@ extension XCUIApplication {
         all.tap()
         XCTAssertTrue(navigationBars["Activity"].waitForExistence(timeout: 90), "Activity didn't open", file: file, line: line)
     }
+
+    /// One row of Settings, which is already open. Most are further down than one screen.
+    func openSetting(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(searchFields.firstMatch.waitForExistence(timeout: 90), "Settings isn't open", file: file, line: line)
+        let row = buttons[identifier].firstMatch
+        _ = row.waitForExistence(timeout: 5)
+        for _ in 0..<14 where !(row.exists && row.isHittable) { swipeUp(velocity: .slow) }
+        XCTAssertTrue(row.exists && row.isHittable, "Can't reach \(identifier)", file: file, line: line)
+        row.tap()
+    }
 }

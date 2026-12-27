@@ -45,10 +45,10 @@ final class DaijinFlowTests: XCTestCase {
         expectTotal("₹1,23,456.50")
 
         openSettings()
-        tap(app.buttons["open-demo"])
+        app.openSetting("open-demo")
         expectTotal("₹4,554.68")
         openSettings()
-        tap(app.buttons["clear-demo"])
+        app.openSetting("clear-demo")
         tap(app.buttons.matching(NSPredicate(format: "label == 'Clear sample data'")).allElementsBoundByIndex.last!)
         expectTotal("₹1,23,456.50")
     }
@@ -181,7 +181,7 @@ final class DaijinFlowTests: XCTestCase {
         expectTotal("₹4,654.68")
         openSettings()
         capture("settings-demo")
-        tap(app.buttons["clear-demo"])
+        app.openSetting("clear-demo")
         tap(app.buttons["Clear, but keep what I added"])
         expectTotal("₹100")
         XCTAssertFalse(app.staticTexts["sample-mark"].exists)
