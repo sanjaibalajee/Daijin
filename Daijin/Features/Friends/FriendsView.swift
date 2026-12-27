@@ -37,6 +37,8 @@ struct FriendsView: View {
         var invited: String?
         var wantsAccount: Bool
         var ask: FriendsAsk?
+        /// A code opened without a connection gets its turn once there is one.
+        var isOffline: Bool
     }
 
     var body: some View {
@@ -73,7 +75,8 @@ struct FriendsView: View {
         // The feed shows it, so nothing may lie over the feed.
         .onChange(of: social.visitToShow, initial: true) { _, asked in if asked != nil { path = [] } }
         .fullScreenCover(isPresented: Binding { social.setup != nil } set: { _ in }) { SignInFlow() }
-        .task(id: Asked(isReady: social.phase == .ready && social.setup == nil, invited: social.invited, wantsAccount: social.wantsAccount, ask: social.asked)) {
+        .task(id: Asked(isReady: social.phase == .ready && social.setup == nil, invited: social.invited, wantsAccount: social.wantsAccount, ask: social.asked,
+                        isOffline: social.invited != nil && social.isOffline)) {
             guard social.phase == .ready, social.setup == nil else { return }
             if social.wantsAccount {
                 social.wantsAccount = false

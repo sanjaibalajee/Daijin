@@ -17,7 +17,13 @@ struct JournalSearchView: View {
     @FocusState private var isWriting: Bool
     @Namespace private var photos
 
-    init(_ words: String = "") { _typed = State(initialValue: words) }
+    /// Opens a visit's page.
+    private let open: (Visit.ID) -> Void
+
+    init(_ words: String = "", open: @escaping (Visit.ID) -> Void) {
+        _typed = State(initialValue: words)
+        self.open = open
+    }
 
     /// What one question found, and what those visits came to.
     private struct Result: Equatable {
@@ -102,7 +108,8 @@ struct JournalSearchView: View {
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("search-found")
             PhotoGrid(photos: rows.viewed(result.payments), viewing: $viewing, namespace: photos) { photo in
-                NavigationLink(value: JournalRoute.visit(photo.id)) { Label("Open the visit", systemImage: "text.below.photo") }
+                // A link does nothing inside a menu.
+                Button("Open the visit", systemImage: "text.below.photo") { open(photo.id) }
                 if rows.contains(where: { $0.id == photo.id && $0.place != nil }) {
                     Button("Share a picture", systemImage: "square.and.arrow.up") { sharing = VisitRef(id: photo.id) }
                 }

@@ -81,6 +81,8 @@ final class SocialModel {
     private(set) var appleAnswers: [String: AppleAnswer] = [:]
     /// The user's own places, for telling that a friend went to one of them.
     private(set) var ownPlaces: [Place] = []
+    /// The journal's visit behind each one shared from this iPhone.
+    private(set) var ownVisits: [SharedVisit.ID: Visit.ID] = [:]
 
     /// One open connection: a file, a server and what carries between them.
     struct Line {
@@ -99,6 +101,9 @@ final class SocialModel {
     /// Work happens one piece after another, so two reads never cross.
     @ObservationIgnored private var last: Task<Void, Never>?
     @ObservationIgnored private var noting: Task<Void, Never>?
+    /// The server took something that its answers don't hold yet.
+    @ObservationIgnored private var isSettling = false
+    @ObservationIgnored private var settles = 0
     /// Which ledger is on screen, counted, so an answer for the last one is dropped.
     @ObservationIgnored private(set) var turn = 0
     /// Plans, left notes, replies and favourites: `SocialModel+Together`.
@@ -404,7 +409,12 @@ final class SocialModel {
                 if pushed.stoppedBy == .signedOut { throw SocialError.signedOut }
                 isStopped = pulled == nil || pushed.stoppedBy == .offline
                 // The answer to what was sent, with the time friends will see it.
-                if pushed.confirmed > 0, !isStopped { try await line.sync.pull(now: clock) }
+                if pushed.confirmed > 0, !isStopped {
+                    settle()
+                    try await line.sync.pull(now: clock)
+                } else if pulled != nil {
+                    isSettling = false
+                }
                 if self.turn == turn { tellDropped(pushed.dropped) }
                 if !isStopped { _ = try? await line.sync.openNotes(in: journal, now: clock) }
                 // Taken back from another phone: the switch here says so by now.
@@ -470,13 +480,37 @@ final class SocialModel {
                 if noted > 0 {
                     // It shows as on its way before it is.
                     await reload()
-                    if try await line.sync.push(now: clock).confirmed > 0 { try await line.sync.pull(now: clock) }
+                    if try await line.sync.push(now: clock).confirmed > 0 {
+                        settle()
+                        try await line.sync.pull(now: clock)
+                    }
                 }
             }
         } catch {
             // It is written down, and goes with the next round.
         }
         await reload()
+    }
+
+    /// The server leaves the last two seconds out of what it answers, so that
+    /// no change slips between two reads. What was just sent, and the visits of
+    /// a friend made just now, come with a read after that.
+    private func settle() {
+        guard let line, line.kind == .personal else { return }
+        isSettling = true
+        settles += 1
+        let turn = turn, mine = settles
+        Task {
+            try? await Task.sleep(for: .milliseconds(2_500))
+            guard self.settles == mine else { return }
+            await inTurn {
+                guard self.turn == turn, self.phase == .ready else { return self.isSettling = false }
+                // Without a connection the next round reads it.
+                guard (try? await line.sync.pull(now: self.clock)) != nil else { return }
+                if self.settles == mine { self.isSettling = false }
+                await self.reload()
+            }
+        }
     }
 
     /// Removes the copies made for friends of photos they no longer get: the
@@ -511,6 +545,7 @@ final class SocialModel {
             let activity = try await line.store.activity()
             let news = try await line.store.badge()
             let places = try await journal(for: line)?.places() ?? []
+            let ownVisits = try await line.store.journalVisits()
             let together = try await readTogether(line)
             let (tables, moments) = try await arrange(weeks, on: line)
             guard self.turn == turn, phase == .ready else { return }
@@ -527,6 +562,7 @@ final class SocialModel {
             self.news = news
             self.together = together
             ownPlaces = places
+            self.ownVisits = ownVisits
             revision += 1
             if line.kind == .personal {
                 app?.widget.changed()
@@ -806,7 +842,9 @@ final class SocialModel {
 
     @discardableResult
     func accept(_ id: SocialProfile.ID) async -> Bool {
-        await change([.notFound: "They took their request back."]) { try await $0.acceptFriend(id, now: self.clock) }
+        let isDone = await change([.notFound: "They took their request back."]) { try await $0.acceptFriend(id, now: self.clock) }
+        if isDone { settle() }
+        return isDone
     }
 
     /// Unfriends, declines, or takes a request back.
@@ -970,8 +1008,8 @@ final class SocialModel {
             return person
         } catch {
             if error is CancellationError { return nil }
-            // Kept for the next time the page comes up.
-            tell(error)
+            // Kept until there is a connection. The page already says there is none.
+            if !(isOffline && error as? SocialError == .offline) { tell(error) }
             return nil
         }
     }
@@ -1061,7 +1099,7 @@ final class SocialModel {
         if let known = (try? await line.store.friendPage(me.session.userID))?.visits.first(where: { $0.id == remote }) {
             return sharing(of: known)
         }
-        return status == .waiting ? .sending : .notShared
+        return status == .waiting || (status == .shared && isSettling) ? .sending : .notShared
     }
 
     private func sharing(of item: FeedItem) -> Sharing {
@@ -1092,7 +1130,9 @@ final class SocialModel {
             }
             for visit in visits {
                 let id = SocialPaths.remoteID(for: visit.id)
-                guard !listed.contains(id), let spot = spot(visit), try await line.store.shareStatus(of: visit.id) == .waiting else { continue }
+                guard !listed.contains(id), let spot = spot(visit) else { continue }
+                let status = try await line.store.shareStatus(of: visit.id)
+                guard status == .waiting || (status == .shared && isSettling) else { continue }
                 shares.append(OwnShare(
                     id: id, moment: visit.moment, spot: spot, visit: visit, visitedAt: visit.startedAt, note: visit.note, sharing: .sending
                 ))

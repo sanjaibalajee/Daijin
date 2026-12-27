@@ -24,8 +24,14 @@ struct ViewedPhoto: Identifiable, Hashable {
     /// Where it was, when the journal doesn't know.
     var spot: SharedSpot?
 
-    /// Taken by the user, and so theirs to hand on.
+    /// The journal's visit behind the user's own photo as friends see it. `nil`
+    /// when it was shared from another iPhone.
+    var journalVisit: Visit.ID?
+
+    /// Taken by the user.
     var isOwn: Bool { author == nil }
+    /// The visit a picture can be made of, to hand on.
+    var handedOn: Visit.ID? { isOwn ? (spot == nil ? id : journalVisit) : nil }
 
     struct Paw: Hashable {
         var visit: SharedVisit.ID
@@ -161,8 +167,8 @@ struct PhotoViewer: View {
                 .accessibilityIdentifier("photo-close")
             Spacer()
             if let front, !isZoomed {
-                if front.isOwn {
-                    ShareVisitButton(visitID: front.id, look: .floating).fades()
+                if let visit = front.handedOn {
+                    ShareVisitButton(visitID: visit, look: .floating).fades()
                 } else if front.author != nil, front.visit != nil {
                     Menu {
                         Button("Report this visit", systemImage: "flag") { reporting = front }

@@ -119,8 +119,9 @@ final class WidgetCourier {
         guard let visits = try? await journal.visits(), let places = try? await journal.places() else { return nil }
         var draft = Draft(snapshot: WidgetSnapshot(friend: old.friend, picks: old.picks))
 
-        // Somebody else may be looking at this screen, so a visit the user set to "Only me" stays in the app.
-        let shown = visits.filter { !($0.isAudienceChosen && $0.audience == .onlyMe) }
+        // Somebody else may be looking at this screen, so an "Only me" visit stays in the app, also one that
+        // is so by itself, such as a bar.
+        let shown = visits.filter { $0.audience != .onlyMe }
         let names = Dictionary(places.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         for offset in 0..<WidgetSnapshot.days {
             guard let day = app.calendar.date(byAdding: .day, value: offset, to: today),

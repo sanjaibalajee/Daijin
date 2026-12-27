@@ -93,7 +93,7 @@ struct JournalView: View {
                 switch route {
                 case .visit(let id): VisitPage(visitID: id)
                 case .lost: LostPhotosView()
-                case .search(let words): JournalSearchView(words)
+                case .search(let words): JournalSearchView(words) { path.append(.visit($0)) }
                 }
             }
             .task(id: LoadKey(journal: model.journalRevision, ledger: model.revision, period: period)) { await load() }

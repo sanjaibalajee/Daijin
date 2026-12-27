@@ -391,6 +391,13 @@ extension SocialStore {
         }
     }
 
+    /// The journal's visit behind each one this phone shares or is about to.
+    public func journalVisits() async throws -> [SharedVisit.ID: Visit.ID] {
+        try await writer.read { db in
+            Dictionary(try OutboxRow.fetchAll(db).filter { !$0.removal }.map { ($0.remoteID, $0.visitID) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
     /// The user's own visits that the server has and that are no visit of
     /// `journalVisits`: shared from another phone, or from a journal that was
     /// since erased. Sync leaves them alone, because one phone can't tell that

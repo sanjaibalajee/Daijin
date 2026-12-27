@@ -16,6 +16,7 @@ struct SocialSyncTests {
         let row = try #require(try await phone.store.outboxRow(visit.id))
         #expect(!row.isPending && row.sent == row.wanted && row.photoSentAt != nil && row.thumbSentAt != nil && row.stalePaths.isEmpty)
         #expect(await phone.server.rows(of: phone.me).map(\.id) == [row.remoteID])
+        #expect(try await phone.store.journalVisits() == [row.remoteID: visit.id])
         #expect(await Set(phone.server.storedPaths()) == [row.wanted.photoPath, row.wanted.thumbPath])
         #expect(try await phone.store.shareStatus(of: visit.id) == .shared)
     }

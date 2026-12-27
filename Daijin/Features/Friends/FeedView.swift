@@ -24,7 +24,9 @@ struct FeedView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.extraLarge) {
                 if social.isOffline { OfflineLine() }
-                if query.isEmpty, TogetherAbove.lines(app) != .none { TogetherAbove(path: $path, page: $page) }
+                if hasRowsAbove { TogetherAbove(path: $path, page: $page) }
+                // Under what waits. With nothing waiting it stands in the middle of the page.
+                if weeks.isEmpty, query.isEmpty, social.me != nil, hasRowsAbove { nobody.frame(maxWidth: .infinity) }
                 ForEach(weeks) { week in
                     Text(app.title(of: week.interval))
                         .type(.display)
@@ -54,15 +56,8 @@ struct FeedView: View {
         .overlay {
             if weeks.isEmpty, !query.isEmpty {
                 CatNote("Nothing from friends like that", .confused, width: 120).accessibilityIdentifier("feed-nothing-found")
-            } else if weeks.isEmpty, social.me != nil {
-                VStack(spacing: Space.medium) {
-                    // With nobody here yet, the page is the way to get somebody.
-                    if social.friends.isEmpty { InviteCard() } else { CatView(pose: .friendsEmpty).frame(width: 240) }
-                    Text(waiting).foregroundStyle(Color.secondaryInk).multilineTextAlignment(.center)
-                }
-                .padding(.horizontal, Space.page)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("feed-empty")
+            } else if weeks.isEmpty, social.me != nil, !hasRowsAbove {
+                nobody.padding(.horizontal, Space.page)
             }
         }
         .bottomAction(floats: true) {
@@ -107,6 +102,20 @@ struct FeedView: View {
         .sheet(item: $reported) { ReportSheet(profile: $0.author, visit: $0.visit) }
         .sheet(item: $spotShown) { SpotSheet(spot: $0) }
         #endif
+    }
+
+    /// A request, a plan or a note stands above the feed.
+    private var hasRowsAbove: Bool { query.isEmpty && TogetherAbove.lines(app) != .none }
+
+    /// No visit to show yet.
+    private var nobody: some View {
+        VStack(spacing: Space.medium) {
+            // With nobody here yet, the page is the way to get somebody.
+            if app.social.friends.isEmpty { InviteCard() } else { CatView(pose: .friendsEmpty).frame(width: 240) }
+            Text(waiting).foregroundStyle(Color.secondaryInk).multilineTextAlignment(.center)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("feed-empty")
     }
 
     private var waiting: String {
@@ -207,6 +216,7 @@ extension AppModel {
                 // The user's own, at a friend's table, takes no paw and no report.
                 if social.isMine(item) {
                     photo.person = "You"
+                    photo.journalVisit = social.ownVisits[item.id]
                 } else {
                     photo.person = item.author.displayName
                     photo.paw = .init(visit: item.id, isOn: item.isPawedByMe)
