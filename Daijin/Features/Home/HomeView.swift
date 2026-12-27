@@ -271,7 +271,10 @@ private struct SpentSoFar: View {
             // largest text sizes need the whole width.
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 0) {
-                    if period.unit == .month { budget }
+                    if period.unit == .month {
+                        budget
+                        if let perDay { line(perDay).accessibilityIdentifier("budget-day") }
+                    }
                     if !report.total.awaiting.isZero { awaiting }
                     GapNotes(gaps: report.gaps, period: period.interval)
                 }
@@ -306,13 +309,23 @@ private struct SpentSoFar: View {
         return "of \(budget.amount.formatted()), \(left.magnitude.formatted()) \(left.isNegative ? "over" : budget.pace == nil ? "under" : "left")"
     }
 
+    /// "₹2,388 a day for 8 days": what is left, over the days left with today. Gone when nothing is.
+    private var perDay: String? {
+        guard period.contains(model.now), let left = report.budget?.remaining, left.minorUnits > 0 else { return nil }
+        let today = model.calendar.startOfDay(for: model.now)
+        guard let days = model.calendar.dateComponents([.day], from: today, to: period.interval.end).day, days > 1 else { return nil }
+        // Whole rupees, and never more than there is.
+        let rupees = left.minorUnits / 100 / Int64(days)
+        return rupees > 0 ? "\(Money.inr(paise: rupees * 100).formatted()) a day for \(days) days" : nil
+    }
+
     private var awaiting: some View {
         NavigationLink(value: LedgerRoute.evidence(.awaiting(LedgerFilter(interval: period.interval)))) {
-            line("\(report.total.awaiting.formatted()) awaiting", symbol: "clock")
+            line("\(report.total.awaiting.formatted()) not counted yet", symbol: "clock")
         }
         .buttonStyle(PressableStyle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(report.total.awaiting.formatted()) awaiting confirmation, not in the total yet")
+        .accessibilityLabel("\(report.total.awaiting.formatted()) not in the total yet")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("awaiting")
     }

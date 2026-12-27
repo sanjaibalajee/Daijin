@@ -167,7 +167,7 @@ final class DaijinFlowTests: XCTestCase {
         capture("change-evidence")
         app.navigationBars.buttons.firstMatch.tap()
         tap(app.buttons["limit-card"])
-        XCTAssertTrue(app.staticTexts["In Review, not counted"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["Spending or transfer?"].waitForExistence(timeout: 90))
         capture("limit")
     }
 

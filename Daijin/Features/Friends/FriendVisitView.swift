@@ -44,13 +44,8 @@ struct FriendVisitView: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small)) : AnyLayout(HStackLayout(alignment: .top, spacing: Space.small))
             line {
                 Button { if !app.showOnMap(spot) { spotShown = spot } } label: {
-                    VStack(alignment: .leading, spacing: 0) {
-                        VisitLines(name: facts.name, detail: [item.visit.note, facts.area])
-                        // They saw it at the user's visit first, and wanted to go.
-                        if app.social.isBecauseOfMe(item.id) {
-                            Text("Because of you").font(TextRole.sub.font).fontWeight(.semibold).accessibilityIdentifier("visit-because")
-                        }
-                    }
+                    // They saw it at the user's visit first, and wanted to go.
+                    VisitLines(name: facts.name, detail: [item.visit.note, facts.area, app.social.isBecauseOfMe(item.id) ? "because of you" : nil])
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityValue(time)

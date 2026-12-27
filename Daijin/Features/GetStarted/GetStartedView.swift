@@ -82,7 +82,7 @@ private struct FirstPlaces: View {
                         .frame(height: 128)
                         .motion(Motion.move, value: town.id)
                 }
-                Text("Pick places you want to try")
+                Text(places.isEmpty ? "Your map starts in \(town.name)" : "Pick places you want to try")
                     .type(.display)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)

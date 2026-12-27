@@ -39,7 +39,7 @@ struct DataView: View {
             }
         }
         .disabled(model.isErasing)
-        .navigationTitle("Export and erase")
+        .navigationTitle(model.isDemo ? "Export" : "Export and erase")
         .navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(model.isErasing)
         .fileExporter(

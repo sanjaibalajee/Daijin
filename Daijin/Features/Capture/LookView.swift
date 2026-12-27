@@ -23,7 +23,7 @@ struct LookStage: View {
     }
 
     private var lines: Lines {
-        Lines(isFinding: session.isFinding, place: session.place?.id, choices: session.choices.map(\.id), usual: session.usual, amount: session.amount, back: session.back)
+        Lines(isFinding: session.isFinding, place: session.place?.id, choices: session.choices.map(\.id), usual: session.usual, amount: session.amount, back: session.wish ?? session.back)
     }
 
     var body: some View {
@@ -143,7 +143,9 @@ struct LookStage: View {
                 }
             }
             Facts([place.neighbourhood, session.amount]).type(.sub).accessibilityIdentifier("look-facts")
-            if let back = session.back {
+            if let wish = session.wish {
+                Text(wish).type(.sub).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("look-wish").fades()
+            } else if let back = session.back {
                 Text(back).type(.sub).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("look-back").fades()
             }
         }

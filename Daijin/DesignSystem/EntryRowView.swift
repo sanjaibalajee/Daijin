@@ -9,6 +9,8 @@ struct PaymentLine: View {
     var symbol: String?
     var name: String
     var day: Date?
+    /// The time instead of the day, on a page about one day.
+    var showsTime = false
     /// Beside the amount, when it is not simply confirmed spending.
     var statusSymbol: String?
     var amount: Money
@@ -35,7 +37,7 @@ struct PaymentLine: View {
             title {
                 Text(name).lineLimit(2)
                 if let day {
-                    Text(day.formatted(.dateTime.day().month(.abbreviated))).type(.sub).fixedSize()
+                    Text(showsTime ? day.formatted(date: .omitted, time: .shortened) : day.formatted(.dateTime.day().month(.abbreviated))).type(.sub).fixedSize()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -64,6 +66,7 @@ struct PaymentLine: View {
 struct EntryRowView: View {
     var row: EntryRow
     var showsDate = false
+    var showsTime = false
     /// Off where a checkmark takes its place.
     var showsIcon = true
     var hasCaption = false
@@ -72,7 +75,9 @@ struct EntryRowView: View {
         PaymentLine(
             symbol: showsIcon ? CategoryIcon(row: row).symbol : nil,
             name: row.entry.merchantName,
-            day: showsDate ? row.entry.occurredAt : nil,
+            // A statement alone knows no time.
+            day: showsDate || showsTime && row.sources != [.statement] ? row.entry.occurredAt : nil,
+            showsTime: showsTime,
             statusSymbol: row.statusText == nil ? nil : row.statusSymbol,
             amount: displayAmount,
             showsPlusSign: isArriving,

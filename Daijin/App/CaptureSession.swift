@@ -68,6 +68,8 @@ final class CaptureSession: Identifiable {
     private var chosenAudience: Visit.Audience?
     /// "Back after 8 months", at a place the user used to come to.
     private(set) var back: String?
+    /// "You wanted Asha’s ghee roast", where the user saved a friend's visit.
+    private(set) var wish: String?
     /// What the payment behind the window came to, in whole rupees.
     private(set) var amount: String?
     /// The first capture says once that a bill in the photo shows the amount.
@@ -341,6 +343,7 @@ final class CaptureSession: Identifiable {
         place = nil
         usual = []
         back = nil
+        wish = nil
     }
 
     /// A payment made while the camera was open: the photo answers it after all.
@@ -364,13 +367,19 @@ final class CaptureSession: Identifiable {
         guard let place, let app, let journal = await journal else {
             usual = []
             back = nil
+            wish = nil
             return
         }
         let found = (try? await journal.placePage(place.id))?.usual ?? []
         let since = try? await journal.backAgain(at: place.id, on: kind == .demo ? app.now : takenAt ?? .now, leavingOut: visit?.id, calendar: app.calendar)
+        // Friends belong to the ledger on screen.
+        let wanted = kind == app.ledger ? await app.social.wantedDish(at: place) : nil
         guard self.place?.id == place.id else { return }
-        usual = found
+        // Had already: then nothing is left of the wish.
+        let isNew = wanted.map { wanted in !found.contains { $0.caseInsensitiveCompare(wanted.dish) == .orderedSame } } ?? false
+        usual = (isNew ? [wanted?.dish].compactMap(\.self) : []) + found
         back = since
+        wish = isNew ? wanted.map { "You wanted \($0.friend)’s \($0.dish.prefix(1).lowercased() + $0.dish.dropFirst())" } : nil
     }
 
     /// Who was there before, and who this visit has already.

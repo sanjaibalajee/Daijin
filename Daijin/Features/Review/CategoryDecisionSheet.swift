@@ -26,13 +26,15 @@ struct CategoryDecisionSheet: View {
     var body: some View {
         NavigationStack {
             Page {
+                // What it is about comes before the answers.
+                if rows.count == 1 { EntryRowView(row: rows[0], showsDate: true) }
                 CategoryGrid(selection: $categoryID, suggestion: suggestion)
                     .padding(.vertical, Space.small)
                 if canRemember {
                     scopeOption(.justThisOne, "Just this one")
                     scopeOption(.rememberForMerchant, "Remember for this merchant")
                 }
-                Gap()
+                if rows.count > 1 || scope == .rememberForMerchant { Gap() }
                 affected
             }
             .navigationTitle(name)
@@ -93,8 +95,6 @@ struct CategoryDecisionSheet: View {
                         }
                         .foregroundStyle(.primary)
                         .accessibilityAddTraits(selectedID == row.id ? .isSelected : [])
-                    } else {
-                        EntryRowView(row: row, showsDate: true)
                     }
                 }
             }

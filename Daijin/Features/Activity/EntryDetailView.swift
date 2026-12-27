@@ -8,11 +8,20 @@ struct EntryDetailView: View {
     @State private var detail: EntryDetail?
     @State private var isEditing = false
     @State private var isCategorizing = false
+    /// The visit this paid for, when there is one.
+    @State private var visit: PaidVisit?
+    @State private var opened: VisitRef?
+
+    private struct PaidVisit: Equatable {
+        var visit: Visit
+        var place: Place?
+    }
 
     var body: some View {
         Page {
             if let detail {
                 header(detail)
+                if let visit { visitRow(visit) }
                 facts(detail)
                 Gap()
                 evidence(detail)
@@ -33,6 +42,8 @@ struct EntryDetailView: View {
         }
         .ledgerBottomBar()
         .task(id: model.revision) { await load() }
+        .task(id: model.journalRevision) { await loadVisit() }
+        .visitSheet($opened)
         .sheet(isPresented: $isEditing) {
             if let detail { EntryEditor(mode: .edit(detail.row)) }
         }
@@ -54,6 +65,31 @@ struct EntryDetailView: View {
         .padding(.vertical, Space.medium)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("detail-amount")
+    }
+
+    /// The photo, the place and what was had. It opens the visit.
+    private func visitRow(_ paid: PaidVisit) -> some View {
+        Button { opened = VisitRef(id: paid.visit.id) } label: {
+            HStack(spacing: Space.medium) {
+                if let moment = paid.visit.moment {
+                    MomentPhoto(moment: moment, place: paid.place?.name ?? "", radius: Radius.small).frame(width: 60, height: 80)
+                } else {
+                    IconSlot(paid.place?.category.symbol ?? "mappin")
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(paid.place?.name ?? "No place yet").fontWeight(.semibold)
+                    Facts([paid.visit.note, paid.place?.neighbourhood]).type(.sub)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.bottom, Space.small)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the visit")
+        .accessibilityIdentifier("entry-visit")
     }
 
     @ViewBuilder
@@ -202,6 +238,15 @@ struct EntryDetailView: View {
         } catch {
             model.problem = "This entry couldn’t be loaded. Go back and try again."
         }
+    }
+
+    private func loadVisit() async {
+        guard let store = model.store, let journal = model.journal else { return }
+        guard let link = try? await store.visitLinks().first(where: { $0.entryID == entryID }),
+              let found = try? await journal.visit(link.visitID), !found.isDeleted else { return visit = nil }
+        var place: Place?
+        if let id = found.placeID { place = try? await journal.place(id) }
+        visit = PaidVisit(visit: found, place: place)
     }
 
     private func delete() {

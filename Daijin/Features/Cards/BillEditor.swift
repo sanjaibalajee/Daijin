@@ -30,6 +30,7 @@ struct BillEditor: View {
                     Text("Check the minimum. It can’t be above the bill.").type(.sub)
                 }
                 LabeledContent("Minimum") {
+                    if !minimumText.isEmpty { Text("₹").foregroundStyle(.primary).accessibilityHidden(true) }
                     TextField("Optional", text: $minimumText)
                         .keyboardType(.decimalPad)
                         .multilineTextAlignment(.trailing)

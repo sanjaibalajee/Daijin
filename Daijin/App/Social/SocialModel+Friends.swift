@@ -145,6 +145,16 @@ extension SocialModel {
         await inTurn { _ = try? await line.sync.push(now: self.clock) }
     }
 
+    /// What a friend had at the visit that made the user want to go there, the newest.
+    func wantedDish(at place: Place) async -> (friend: String, dish: String)? {
+        for item in await wantedVisits(at: place) {
+            let first = (item.visit.note ?? "").split(separator: ",").first?.trimmingCharacters(in: .whitespaces) ?? ""
+            // A sentence is no dish.
+            if (2...28).contains(first.count) { return (item.author.firstName, first) }
+        }
+        return nil
+    }
+
     private func wantedVisits(at place: Place) async -> [FeedItem] {
         guard phase == .ready, let line, let all = try? await line.store.wantedVisits() else { return [] }
         let here = PlaceIdentity(place)

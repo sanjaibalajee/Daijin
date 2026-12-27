@@ -43,7 +43,7 @@ enum Setting: String, CaseIterable, Identifiable, Hashable {
     var name: String {
         switch self {
         case .account: "Account"
-        case .homeTowns: "Home town"
+        case .homeTowns: "Home towns"
         case .audience: "Who sees what"
         case .closeFriends: "Close friends"
         case .muted: "Muted"

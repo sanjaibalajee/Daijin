@@ -23,6 +23,14 @@ struct DueReminderView: View {
             .accessibilityIdentifier("due-days")
             DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
             if model.permission.isDenied { NotificationsOff() }
+            // What it would say next.
+            if let next = model.cards.unpaidBills.first, let bill = next.bill {
+                Gap()
+                FigureRow(name: "\(next.account.name) bill", figure: bill.figure(now: model.now), icon: "calendar")
+                    .accessibilityElement(children: .combine)
+            } else {
+                CatMotion(.sleep).frame(width: 156).frame(maxWidth: .infinity).padding(.vertical, Space.large).accessibilityHidden(true)
+            }
         }
         .navigationTitle("Bill reminder")
         .navigationBarTitleDisplayMode(.inline)

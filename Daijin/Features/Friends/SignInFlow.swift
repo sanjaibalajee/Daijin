@@ -60,7 +60,7 @@ private struct StepPage<Art: View, Content: View, Action: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.large) {
                 // At the largest text the words need the room.
-                if !typeSize.isAccessibilitySize, !isTyping { art.frame(height: 120).transition(.opacity) }
+                if !typeSize.isAccessibilitySize, !isTyping { art.frame(height: 120).frame(maxWidth: .infinity).transition(.opacity) }
                 Text(title)
                     .type(.display)
                     .fixedSize(horizontal: false, vertical: true)

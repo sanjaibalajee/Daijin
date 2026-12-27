@@ -167,6 +167,8 @@ struct StampsPage: View {
                             // Here the stamps are the picture. The mark is sized by the text
                             // size, so this draws it at about 46 pt whatever that is.
                             .dynamicTypeSize(.accessibility2)
+                            .scaleEffect(month.stamps.count == 1 && !typeSize.isAccessibilitySize ? 2 : 1)
+                            .frame(width: month.stamps.count == 1 && !typeSize.isAccessibilitySize ? 100 : nil, height: month.stamps.count == 1 && !typeSize.isAccessibilitySize ? 100 : nil)
                             .lands(isSeen, after: item.index)
                         words {
                             Text(item.earned.place.name)

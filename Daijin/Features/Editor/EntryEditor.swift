@@ -39,7 +39,7 @@ struct EntryEditor: View {
                 DatePicker("Date", selection: $date, in: ...max(model.now, date))
                     // The calendar draws white on the tint, so black and white can't work.
                     .tint(.gray)
-                TextField("Note", text: $note, axis: .vertical)
+                TextField("Note", text: $note, prompt: Text("Note").foregroundStyle(Color.secondaryInk), axis: .vertical)
                     .lineLimit(1...4)
                 if !isEditing, !model.isDemo {
                     Button("Paste a bank message") { isPasting = true }
@@ -90,7 +90,8 @@ struct EntryEditor: View {
         Section {
             AmountField(text: $amountText, isFocused: $isAmountFocused)
             if !kind.isMovement {
-                TextField(kind == .refund ? "Refund from" : "Where", text: $merchant)
+                TextField("", text: $merchant, prompt: Text(kind == .refund ? "Refund from" : "Where").foregroundStyle(Color.secondaryInk))
+                    .accessibilityLabel(kind == .refund ? "Refund from" : "Where")
                     .focused($isMerchantFocused)
                     .textInputAutocapitalization(.words)
                     .submitLabel(.done)

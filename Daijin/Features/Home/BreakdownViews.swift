@@ -19,7 +19,7 @@ struct CategoriesView: View {
             }
         }
         .fadesIn(once: report != nil)
-        .navigationTitle(period.title)
+        .navigationTitle("Categories, \(period.title)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if period.unit == .week {
@@ -295,7 +295,7 @@ struct MerchantsView: View {
                 GapNotes(gaps: report.gaps, period: period.interval)
                 if !report.total.awaiting.isZero {
                     NavigationLink(value: LedgerRoute.evidence(.awaiting(LedgerFilter(interval: period.interval)))) {
-                        FigureRow(name: "Not counted yet", figure: "\(report.total.awaiting.formatted()) awaiting")
+                        FigureRow(name: "Not counted yet", figure: report.total.awaiting.formatted())
                     }
                     .navigationLinkIndicatorVisibility(.hidden)
                 }
@@ -359,9 +359,9 @@ private struct MerchantRow: View {
 
     /// One purchase is its own average.
     private var often: String? {
-        guard merchant.purchases > 1, let average = merchant.average else { return nil }
+        guard merchant.purchases > 1 else { return nil }
         let large = merchant.unusuallyLarge > 0 ? ", \(merchant.unusuallyLarge) large" : ""
-        return "\(merchant.purchases), avg \(average.formatted())\(large)"
+        return "\(merchant.purchases) times\(large)"
     }
 
     private var spoken: String {

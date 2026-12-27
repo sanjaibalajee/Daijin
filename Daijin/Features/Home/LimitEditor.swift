@@ -90,7 +90,7 @@ private struct LimitForm: View {
                 }
                 if category == nil, !loaded.undecided.isZero {
                     link(.awaiting(LedgerFilter(interval: today.week, isDecided: false), title: "Spending or transfer?")) {
-                        FigureRow(name: "In Review, not counted", figure: loaded.undecided.formatted())
+                        FigureRow(name: "Spending or transfer?", figure: loaded.undecided.formatted())
                     }
                 }
                 if let usual = loaded.usual {

@@ -42,7 +42,7 @@ struct SupportingEntriesView: View {
                 Section {
                     ForEach(group.rows) { row in
                         NavigationLink(value: LedgerRoute.entry(row.id)) {
-                            EntryRowView(row: row, showsDate: true)
+                            EntryRowView(row: row, showsDate: !isOneDay, showsTime: isOneDay)
                         }
                         .navigationLinkIndicatorVisibility(.hidden)
                     }
@@ -81,6 +81,12 @@ struct SupportingEntriesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .ledgerBottomBar()
         .task(id: model.revision) { await load() }
+    }
+
+    /// Under a day's own name its date says nothing.
+    private var isOneDay: Bool {
+        guard case .confirmed(let filter)? = evidence.groups.first?.part, let days = filter.interval else { return false }
+        return days.duration <= 90_000
     }
 
     private var emptyText: String {

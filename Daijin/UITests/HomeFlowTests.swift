@@ -67,6 +67,7 @@ final class HomeFlowTests: XCTestCase {
         let budget = app.buttons["budget"]
         XCTAssertTrue(budget.waitForExistence(timeout: 90))
         XCTAssertTrue(budget.label.contains("of ₹45,000"), budget.label)
+        XCTAssertTrue(app.descendants(matching: .any)["budget-day"].label.contains(" a day for 8 days"), app.descendants(matching: .any)["budget-day"].label)
         budget.tap()
         XCTAssertTrue(app.buttons["earlier-month"].firstMatch.waitForExistence(timeout: 90))
         capture("budget")

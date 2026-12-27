@@ -46,7 +46,7 @@ struct GapNotes: View {
         // Daijin asks Gmail, so this says when it last did. The others come by themselves.
         case .nothingSince(.email, let date): "Gmail last checked \(day(date))"
         case .nothingSince(let channel, let date): "\(name(channel)) quiet since \(day(date))"
-        case .waitingInReview(let count): "\(count) undecided in Review"
+        case .waitingInReview(let count): count == 1 ? "1 in Review may change this" : "\(count) in Review may change this"
         case .noRupeeAmount(let count): "\(count) without a rupee amount"
         }
     }
