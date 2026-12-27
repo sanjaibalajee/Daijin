@@ -24,6 +24,7 @@ public actor ScriptedSocial: SocialBackend {
         case registerPushToken
         case changes
         case fetch(String)
+        case handleStatus, setAvatar
         case findProfiles, requestFriend, acceptFriend, removeFriend, block, unblock, blockedProfiles, report
     }
 
@@ -43,6 +44,10 @@ public actor ScriptedSocial: SocialBackend {
         public var friendRequestsPerDay = 30
         public var placeUpsertsPerDay = 500
         public var profileSearchesPerDay = 300
+        public var handleChecksPerDay = 500
+        /// A handle can change again only after this many days, and one given up is held this long.
+        public var handleChangeWaitDays = 30
+        public var handleHoldDays = 90
         /// The same person can be asked again only after this many days.
         public var friendRequestWaitDays = 7
         /// Files one person may hold.
@@ -60,6 +65,7 @@ public actor ScriptedSocial: SocialBackend {
                 "reports_per_day": reportsPerDay, "friend_requests_per_day": friendRequestsPerDay,
                 "place_upserts_per_day": placeUpsertsPerDay, "profile_searches_per_day": profileSearchesPerDay,
                 "friend_request_wait_days": friendRequestWaitDays, "stored_objects": storedObjects, "tombstone_days": tombstoneDays,
+                "handle_checks_per_day": handleChecksPerDay, "handle_change_wait_days": handleChangeWaitDays, "handle_hold_days": handleHoldDays,
             ]
         }
     }
@@ -76,6 +82,7 @@ public actor ScriptedSocial: SocialBackend {
         var handle: String
         var displayName: String
         var avatarPath: String?
+        var createdAt: Date
     }
 
     private struct Pair: Hashable {
@@ -137,6 +144,11 @@ public actor ScriptedSocial: SocialBackend {
         var hiddenAt: Date?
     }
 
+    private struct Given: Hashable {
+        var user: SocialProfile.ID
+        var kind = Reaction.Kind.paw
+    }
+
     private struct ReportRow {
         /// None once the reporter's account is gone; the report then only counts.
         var reporter: SocialProfile.ID?
@@ -152,7 +164,7 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     private enum Limited: String {
-        case reports, friendRequests, placeUpserts, profileSearches
+        case reports, friendRequests, placeUpserts, profileSearches, handleChecks
     }
 
     private struct Spend: Hashable {
@@ -176,7 +188,9 @@ public actor ScriptedSocial: SocialBackend {
     /// The cities the starter catalogue has. An Apple place keeps no other.
     private var seedCities: Set<String> = []
     private var visits: [SharedVisit.ID: VisitRow] = [:]
-    private var reactions: [SharedVisit.ID: [SocialProfile.ID: Date]] = [:]
+    private var reactions: [SharedVisit.ID: [Given: Date]] = [:]
+    /// Handles people gave up, by handle.
+    private var oldHandles: [String: (user: SocialProfile.ID, at: Date)] = [:]
     private var reports: [ReportRow] = []
     private var files: [String: StoredFile] = [:]
     private var spent: [Spend: Int] = [:]
@@ -383,7 +397,7 @@ public actor ScriptedSocial: SocialBackend {
     func session(on device: String) -> SocialSession? {
         guard let id = sessions[device], people[id] != nil else { return nil }
         let profile = profile(of: id)
-        return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName)
+        return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName, joinedAt: profile?.createdAt)
     }
 
     func signIn(with credential: AppleCredential, on device: String) async throws -> SocialSession {
@@ -394,7 +408,7 @@ public actor ScriptedSocial: SocialBackend {
         sessions[device] = id
         try finish()
         let profile = profile(of: id)
-        return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName)
+        return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName, joinedAt: profile?.createdAt)
     }
 
     /// The phone forgets its session whether or not the server heard.
@@ -413,13 +427,55 @@ public actor ScriptedSocial: SocialBackend {
               !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
               !Self.hasBannedWord(name, .name) else { throw SocialError.refused }
         guard !people.contains(where: { $0.key != id && $0.value?.handle == handle }) else { throw SocialError.conflict }
+        let old = profile(of: id)
+        if old?.handle != handle {
+            guard !isHeld(handle, from: id) else { throw SocialError.conflict }
+            if let old {
+                guard !mustKeepHandle(id) else { throw SocialError.refused }
+                oldHandles[handle] = nil
+                oldHandles[old.handle] = (id, clock)
+            }
+        }
         let isNew = profile(of: id) == nil
         // As on the server: no profile without the two confirmations.
         guard !isNew || draft.isComplete else { throw SocialError.refused }
-        people[id] = Profile(handle: handle, displayName: name, avatarPath: profile(of: id)?.avatarPath)
+        people[id] = Profile(handle: handle, displayName: name, avatarPath: old?.avatarPath, createdAt: old?.createdAt ?? clock)
         if isNew, !castIDs.contains(id) { meetCast(id) }
         try finish()
         return SocialProfile(id: id, handle: handle, displayName: name, avatarPath: profile(of: id)?.avatarPath)
+    }
+
+    private func isHeld(_ handle: String, from id: SocialProfile.ID) -> Bool {
+        oldHandles[handle].map { $0.user != id && $0.at > clock - Double(limits.handleHoldDays) * 86_400 } ?? false
+    }
+
+    private func mustKeepHandle(_ id: SocialProfile.ID) -> Bool {
+        oldHandles.values.contains { $0.user == id && $0.at > clock - Double(limits.handleChangeWaitDays) * 86_400 }
+    }
+
+    func handleStatus(_ handle: String, on device: String) async throws -> HandleStatus {
+        try await begin(.handleStatus)
+        let me = try user(on: device)
+        let asked = handle.trimmingCharacters(in: .whitespaces).lowercased()
+        guard asked.wholeMatch(of: /[a-z0-9_]{3,20}/) != nil else { return .notAllowed }
+        try spend(.handleChecks, by: me)
+        let mine = profile(of: me)?.handle
+        if mine == asked { return .yours }
+        if Self.hasBannedWord(asked, .handle) { return .notAllowed }
+        if people.contains(where: { $0.value?.handle == asked }) || isHeld(asked, from: me) { return .taken }
+        return mine != nil && mustKeepHandle(me) ? .tooSoon : .free
+    }
+
+    func setAvatar(_ path: String?, on device: String) async throws -> SocialProfile {
+        try await begin(.setAvatar)
+        let me = try member(on: device)
+        if let path {
+            guard path.hasPrefix(me.rawValue + "/avatar-"), Self.isOwnPath(path, of: me) else { throw SocialError.refused }
+        }
+        people[me]??.avatarPath = path
+        try finish()
+        guard let card = card(me) else { throw SocialError.refused }
+        return card
     }
 
     func deleteAccount(on device: String) async throws {
@@ -431,8 +487,9 @@ public actor ScriptedSocial: SocialBackend {
             visits[visit.id] = nil
             reactions[visit.id] = nil
         }
-        for (visitID, given) in reactions where given[id] != nil {
-            reactions[visitID]?[id] = nil
+        oldHandles = oldHandles.filter { $0.value.user != id }
+        for (visitID, given) in reactions where given.keys.contains(where: { $0.user == id }) {
+            reactions[visitID] = given.filter { $0.key.user != id }
             touch(visitID)
         }
         files = files.filter { !$0.key.hasPrefix(id.rawValue + "/") }
@@ -612,6 +669,7 @@ public actor ScriptedSocial: SocialBackend {
         case .friendRequests: limits.friendRequestsPerDay
         case .placeUpserts: limits.placeUpsertsPerDay
         case .profileSearches: limits.profileSearchesPerDay
+        case .handleChecks: limits.handleChecksPerDay
         }
         let key = Spend(user: me, what: what, day: Self.day(clock))
         guard spent[key, default: 0] < cap else { throw SocialError.refused }
@@ -623,17 +681,18 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     private func react(_ change: ReactionChange, by me: SocialProfile.ID) throws {
+        let given = Given(user: me, kind: change.kind)
         if change.isRemoved {
-            guard reactions[change.visitID]?[me] != nil else { return }
-            reactions[change.visitID]?[me] = nil
+            guard reactions[change.visitID]?[given] != nil else { return }
+            reactions[change.visitID]?[given] = nil
             touch(change.visitID)
             return
         }
         guard let visit = visits[change.visitID], visit.deletedAt == nil, visit.hiddenAt == nil, readable(visit, by: me) else {
             throw SocialError.notFound
         }
-        guard reactions[visit.id]?[me] == nil else { return }
-        reactions[visit.id, default: [:]][me] = stamp()
+        guard reactions[visit.id]?[given] == nil else { return }
+        reactions[visit.id, default: [:]][given] = stamp()
         touch(visit.id)
     }
 
@@ -737,7 +796,9 @@ public actor ScriptedSocial: SocialBackend {
         let isShown = stored.storedAt <= clock - Self.visibilityDelay && visits.values.contains {
             ($0.photoPath == path || $0.thumbPath == path) && $0.userID.rawValue == folder && readable($0, by: me)
         }
-        guard folder == me.rawValue || isShown else { throw SocialError.notFound }
+        // A profile picture is for anyone signed in who isn't blocked.
+        let isAvatar = people.contains { $0.value?.avatarPath == path && !isBlocked(me, $0.key) }
+        guard folder == me.rawValue || isShown || isAvatar else { throw SocialError.notFound }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try stored.data.write(to: file, options: .atomic)
@@ -804,6 +865,8 @@ public actor ScriptedSocial: SocialBackend {
         let me = try user(on: device)
         let pair = Pair(me, id)
         let existed = bonds[pair] != nil
+        // Taking one's own request back is not a "no".
+        if let bond = bonds[pair], bond.status == .pending, bond.requestedBy == me { asks[Ask(requester: me, asked: id)] = nil }
         endFriendship(pair)
         try finish()
         return existed
@@ -922,8 +985,8 @@ public actor ScriptedSocial: SocialBackend {
         guard bonds.removeValue(forKey: pair) != nil else { return }
         for visit in visits.values where pair.has(visit.userID) {
             let other = pair.other(than: visit.userID)
-            guard reactions[visit.id]?[other] != nil else { continue }
-            reactions[visit.id]?[other] = nil
+            guard let given = reactions[visit.id], given.keys.contains(where: { $0.user == other }) else { continue }
+            reactions[visit.id] = given.filter { $0.key.user != other }
             touch(visit.id)
         }
     }
@@ -945,9 +1008,9 @@ public actor ScriptedSocial: SocialBackend {
             coordinate: visit.latitude.flatMap { latitude in visit.longitude.map { Coordinate(latitude: latitude, longitude: $0) } },
             placeLabel: visit.placeLabel, updatedAt: visit.updatedAt, isHidden: visit.hiddenAt != nil,
             reactions: (reactions[visit.id] ?? [:])
-                .filter { $0.key == viewer || !isBlocked(viewer, $0.key) }
-                .sorted { ($0.value, $0.key.rawValue) < ($1.value, $1.key.rawValue) }
-                .map { Reaction(userID: $0.key, createdAt: $0.value) }
+                .filter { $0.key.user == viewer || !isBlocked(viewer, $0.key.user) }
+                .sorted { ($0.value, $0.key.user.rawValue) < ($1.value, $1.key.user.rawValue) }
+                .map { Reaction(userID: $0.key.user, kind: $0.key.kind, createdAt: $0.value) }
         )
     }
 
@@ -1037,6 +1100,8 @@ public actor ScriptedSocial: SocialBackend {
         var handle: String
         var name: String
         var tie: Tie
+        /// A picture the app ships, for the few who have one.
+        var picture: String?
 
         /// Signing in with this identity token signs in as them.
         var token: String { "scripted.\(handle)" }
@@ -1055,9 +1120,9 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     static let samplePeople: [SamplePerson] = [
-        .init(handle: "asha", name: "Asha Raman", tie: .friend),
+        .init(handle: "asha", name: "Asha Raman", tie: .friend, picture: "chai"),
         .init(handle: "kabir", name: "Kabir Menon", tie: .friend),
-        .init(handle: "meera_eats", name: "Meera Iyer", tie: .friend),
+        .init(handle: "meera_eats", name: "Meera Iyer", tie: .friend, picture: "thali"),
         .init(handle: "rohan_k", name: "Rohan Kapoor", tie: .askedYou),
         .init(handle: "tara", name: "Tara Joseph", tie: .youAsked),
         .init(handle: "nikhil", name: "Nikhil Das", tie: .stranger),
@@ -1087,7 +1152,7 @@ public actor ScriptedSocial: SocialBackend {
         var people: [SocialProfile.ID: Profile?] = [:]
         var places: [PlaceRow] = []
         var visits: [SharedVisit.ID: VisitRow] = [:]
-        var reactions: [SharedVisit.ID: [SocialProfile.ID: Date]] = [:]
+        var reactions: [SharedVisit.ID: [Given: Date]] = [:]
     }
 
     /// The same people, places and visits for the same date and catalogue.
@@ -1095,7 +1160,9 @@ public actor ScriptedSocial: SocialBackend {
         var world = World()
         world.places = places
         for person in samplePeople {
-            world.people[userID(for: person.token)] = Profile(handle: person.handle, displayName: person.name)
+            world.people[userID(for: person.token)] = Profile(
+                handle: person.handle, displayName: person.name, avatarPath: person.picture.map { "\(Moment.samplePrefix)\($0).jpg" }, createdAt: now - 90 * 86_400
+            )
         }
         // The best-known starter places of each kind, taken in turn.
         let starters = Dictionary(grouping: catalogue.places.sorted { ($1.score, $0.id) < ($0.score, $1.id) }, by: \.category)
@@ -1136,8 +1203,10 @@ public actor ScriptedSocial: SocialBackend {
         }
         // Friends of friends give each other paws too.
         func visit(_ number: Int) -> SharedVisit.ID { .init(SocialPaths.uuid(named: "scripted.visit.\(number)")) }
-        world.reactions[visit(1)] = [userID(for: "scripted.kabir"): now - 4 * 3600]
-        world.reactions[visit(5)] = [userID(for: "scripted.meera_eats"): now - 20 * 3600, userID(for: "scripted.asha"): now - 19 * 3600]
+        world.reactions[visit(1)] = [Given(user: userID(for: "scripted.kabir")): now - 4 * 3600]
+        world.reactions[visit(5)] = [
+            Given(user: userID(for: "scripted.meera_eats")): now - 20 * 3600, Given(user: userID(for: "scripted.asha")): now - 19 * 3600,
+        ]
         return world
     }
 }
@@ -1149,6 +1218,8 @@ extension ScriptedSocial {
     public func signIn(with credential: AppleCredential) async throws -> SocialSession { try await signIn(with: credential, on: Self.thisPhone) }
     public func signOut() async throws { try await signOut(on: Self.thisPhone) }
     public func saveProfile(_ draft: ProfileDraft) async throws -> SocialProfile { try await saveProfile(draft, on: Self.thisPhone) }
+    public func handleStatus(_ handle: String) async throws -> HandleStatus { try await handleStatus(handle, on: Self.thisPhone) }
+    public func setAvatar(_ path: String?) async throws -> SocialProfile { try await setAvatar(path, on: Self.thisPhone) }
     public func deleteAccount() async throws { try await deleteAccount(on: Self.thisPhone) }
     public func push(_ change: SocialChange) async throws { try await push(change, on: Self.thisPhone) }
     public func uploadPhoto(from file: URL, to path: String) async throws { try await uploadPhoto(from: file, to: path, on: Self.thisPhone) }
@@ -1181,6 +1252,8 @@ extension ScriptedSocial {
         public func signIn(with credential: AppleCredential) async throws -> SocialSession { try await server.signIn(with: credential, on: name) }
         public func signOut() async throws { try await server.signOut(on: name) }
         public func saveProfile(_ draft: ProfileDraft) async throws -> SocialProfile { try await server.saveProfile(draft, on: name) }
+        public func handleStatus(_ handle: String) async throws -> HandleStatus { try await server.handleStatus(handle, on: name) }
+        public func setAvatar(_ path: String?) async throws -> SocialProfile { try await server.setAvatar(path, on: name) }
         public func deleteAccount() async throws { try await server.deleteAccount(on: name) }
         public func push(_ change: SocialChange) async throws { try await server.push(change, on: name) }
         public func uploadPhoto(from file: URL, to path: String) async throws { try await server.uploadPhoto(from: file, to: path, on: name) }

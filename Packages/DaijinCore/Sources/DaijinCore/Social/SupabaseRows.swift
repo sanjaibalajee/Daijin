@@ -24,7 +24,7 @@ public enum SupabaseRows {
         public var conflictColumns: String {
             switch self {
             case .profiles, .visits: "id"
-            case .reactions: "visit_id,user_id"
+            case .reactions: "visit_id,user_id,kind"
             case .pushTokens: "user_id,device_id"
             }
         }
@@ -34,6 +34,7 @@ public enum SupabaseRows {
     public enum Function: String, Sendable, CaseIterable {
         case upsertPlace = "upsert_place"
         case findProfiles = "find_profiles"
+        case handleStatus = "handle_status"
         case requestFriend = "request_friend"
         case acceptFriend = "accept_friend"
         case removeFriend = "remove_friend"
@@ -52,6 +53,9 @@ public enum SupabaseRows {
 
     /// What is read of a profile. Never the two confirmation times.
     public static let profileColumns = "id,handle,display_name,avatar_path"
+
+    /// The same of the user's own, with when they joined.
+    public static let ownProfileColumns = profileColumns + ",created_at"
 
     /// Where the photo bucket stops a file.
     public static let photoContentType = "image/jpeg"
@@ -225,6 +229,29 @@ extension SupabaseRows {
         }
     }
 
+    /// An update of the picture alone. `null` takes it away.
+    public struct AvatarWrite: Encodable, Hashable, Sendable {
+        public var avatarPath: String?
+
+        public init(_ path: String?) { avatarPath = path }
+
+        private enum CodingKeys: String, CodingKey {
+            case avatarPath = "avatar_path"
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(avatarPath, forKey: .avatarPath)
+        }
+    }
+
+    /// The argument of `handle_status`.
+    public struct WantedHandle: Encodable, Hashable, Sendable {
+        public var wanted: String
+
+        public init(_ handle: String) { wanted = handle.lowercased() }
+    }
+
     /// The arguments of `upsert_place`. All seven are always there, `null`
     /// included: the function has no default for the provider's identifier.
     ///
@@ -375,7 +402,7 @@ extension SupabaseRows {
     }
 
     /// A row of `reactions`. Inserted with "ignore duplicates", so a paw given
-    /// twice is one paw; taken back by deleting the row with these two ids.
+    /// twice is one paw; taken back by deleting the row with these three.
     public struct ReactionWrite: Encodable, Hashable, Sendable {
         public var visitID: String
         public var userID: String
@@ -696,6 +723,22 @@ extension SupabaseRows {
     /// Rows of `profiles` or of `find_profiles`.
     public static func profiles(from data: Data) throws -> [SocialProfile] {
         try JSONDecoder().decode([ProfileRow].self, from: data).map(\.profile)
+    }
+
+    /// The user's own row, as the session it stands for.
+    public static func session(from data: Data, userID: SocialProfile.ID) throws -> SocialSession {
+        struct Own: Decodable {
+            var handle: String
+            var display_name: String
+            var created_at: Timestamp?
+        }
+        let own = try JSONDecoder().decode([Own].self, from: data).first
+        return SocialSession(userID: userID, handle: own?.handle, displayName: own?.display_name, joinedAt: own?.created_at?.date)
+    }
+
+    /// The answer of `handle_status`. A word this version doesn't know is no.
+    public static func handleStatus(from data: Data) throws -> HandleStatus {
+        HandleStatus(rawValue: try JSONDecoder().decode(String.self, from: data)) ?? .notAllowed
     }
 
     /// The answer of `blocked_profiles`.

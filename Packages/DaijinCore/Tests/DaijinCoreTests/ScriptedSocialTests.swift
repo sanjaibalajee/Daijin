@@ -134,7 +134,8 @@ struct ScriptedSocialTests {
         await #expect(throws: SocialError.refused) { try await newcomer.push(.visit(upload(1, by: session.userID))) }
 
         let asha = try await join(server, "asha"), bala = try await join(server, "bala")
-        #expect(try await asha.phone.session() == SocialSession(userID: asha.id, handle: "asha_test", displayName: "Asha"))
+        let signedIn = try #require(try await asha.phone.session())
+        #expect(signedIn.userID == asha.id && signedIn.handle == "asha_test" && signedIn.displayName == "Asha" && signedIn.joinedAt != nil)
         let visit = try await post(upload(1, by: asha.id), from: asha)
 
         // Asked, not answered: neither sees anything of the other, and only the one asked can accept.
@@ -308,6 +309,49 @@ struct ScriptedSocialTests {
         #expect(try await everything(bala).visits.count == 1)
     }
 
+    @Test("A handle is answered honestly before it is taken, and one given up is held for the one who had it")
+    func handles() async throws {
+        let server = ScriptedSocial(now: Fixture.now, cast: .none)
+        let asha = try await join(server, "asha"), bala = try await join(server, "bala")
+        func rename(_ who: Member, _ handle: String) async throws {
+            _ = try await who.phone.saveProfile(ProfileDraft(handle: handle, displayName: "Someone"))
+        }
+        #expect(try await asha.phone.handleStatus("Asha_Test") == .yours)
+        #expect(try await asha.phone.handleStatus("bala_test") == .taken)
+        #expect(try await asha.phone.handleStatus("support") == .notAllowed)
+        #expect(try await asha.phone.handleStatus("ab") == .notAllowed)
+        #expect(try await asha.phone.handleStatus(" asha_eats ") == .free)
+        try await rename(asha, "asha_eats")
+        #expect(try await asha.phone.handleStatus("asha_walks") == .tooSoon)
+        // Hers again if she wants it later, nobody else's until ninety days are over.
+        #expect(try await bala.phone.handleStatus("asha_test") == .taken)
+        await #expect(throws: SocialError.conflict) { try await rename(bala, "asha_test") }
+        await server.advance(by: 91 * 86_400)
+        #expect(try await bala.phone.handleStatus("asha_test") == .free)
+    }
+
+    @Test("A request taken back can be made again, a friend's no cannot, and a picture is for anyone not blocked")
+    func askingAgainAndPictures() async throws {
+        let server = ScriptedSocial(now: Fixture.now, cast: .none)
+        let asha = try await join(server, "asha"), bala = try await join(server, "bala")
+        #expect(try await asha.phone.requestFriend(bala.id) == .pending)
+        try await asha.phone.removeFriend(bala.id)
+        #expect(try await asha.phone.requestFriend(bala.id) == .pending)
+        try await bala.phone.removeFriend(asha.id)
+        await #expect(throws: SocialError.self) { try await asha.phone.requestFriend(bala.id) }
+
+        let files = try await shelf.uploads(forPhoto: "p", thumb: "t")
+        let path = SocialPaths.avatar(user: asha.id, token: SocialPaths.randomToken())
+        await #expect(throws: SocialError.refused) { try await bala.phone.setAvatar(path) }
+        try await asha.phone.uploadPhoto(from: files.thumb, to: path)
+        let copy = shelf.directory.appending(path: "copy.jpg")
+        await #expect(throws: SocialError.self) { try await bala.phone.fetchPhoto(at: path, to: copy) }
+        #expect(try await asha.phone.setAvatar(path).avatarPath == path)
+        try await bala.phone.fetchPhoto(at: path, to: copy)
+        try await asha.phone.block(bala.id)
+        await #expect(throws: SocialError.self) { try await bala.phone.fetchPhoto(at: path, to: copy) }
+    }
+
     @Test("Handles, words, files and reports are checked as the server checks them")
     func refusals() async throws {
         let server = ScriptedSocial(now: Fixture.now, cast: .none)
@@ -323,10 +367,13 @@ struct ScriptedSocialTests {
             await #expect(throws: SocialError.refused) { try await bala.phone.saveProfile(draft("bala_test", name)) }
         }
         #expect(try await bala.phone.saveProfile(draft("Bala_2", "Bala R")).handle == "bala_2")
+        // One change is free, the next waits thirty days, and the name can still change meanwhile.
+        await #expect(throws: SocialError.refused) { try await bala.phone.saveProfile(draft("padmini_22")) }
+        await server.advance(by: 31 * 86_400)
         #expect(try await bala.phone.saveProfile(draft("padmini_22", "Padmini from the Phelps team")).handle == "padmini_22")
 
         // Without the two confirmations a name can change, and no profile can be made.
-        #expect(try await bala.phone.saveProfile(ProfileDraft(handle: "bala_2", displayName: "Bala")).displayName == "Bala")
+        #expect(try await bala.phone.saveProfile(ProfileDraft(handle: "padmini_22", displayName: "Bala")).displayName == "Bala")
         let newcomer = server.phone("newcomer")
         _ = try await newcomer.signIn(with: .scripted("newcomer"))
         await #expect(throws: SocialError.refused) { try await newcomer.saveProfile(ProfileDraft(handle: "newcomer", displayName: "New")) }

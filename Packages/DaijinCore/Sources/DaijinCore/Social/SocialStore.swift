@@ -114,6 +114,7 @@ public final class SocialStore: Sendable {
             if var known = try SignedIn.fetchOne(db), known.userID == session.userID {
                 known.handle = session.handle ?? known.handle
                 known.displayName = session.displayName ?? known.displayName
+                known.joinedAt = session.joinedAt ?? known.joinedAt
                 try known.update(db)
                 return
             }
@@ -121,7 +122,7 @@ public final class SocialStore: Sendable {
             try SocialSchema.deleteSessionRecords(db)
             try SignedIn(
                 userID: session.userID, handle: session.handle, displayName: session.displayName, signedInAt: now, sharingSince: sharingSince,
-                keepsEarlierShares: keepsEarlierShares
+                keepsEarlierShares: keepsEarlierShares, joinedAt: session.joinedAt
             ).insert(db)
         }
     }
@@ -133,6 +134,13 @@ public final class SocialStore: Sendable {
     func setSharingSince(_ date: Date?, keepsEarlierShares: Bool = false) async throws {
         try await writer.write { db in
             try db.execute(sql: "UPDATE signedIn SET sharingSince = ?, keepsEarlierShares = ?", arguments: [date, keepsEarlierShares])
+        }
+    }
+
+    /// Notes when the profile was made: said by the server, or just now.
+    func setJoined(_ date: Date) async throws {
+        try await writer.write { db in
+            try db.execute(sql: "UPDATE signedIn SET joinedAt = ? WHERE joinedAt IS NULL", arguments: [date])
         }
     }
 
@@ -525,24 +533,27 @@ public final class SocialStore: Sendable {
         _ = try await writer.write { db in try OutboxRow.deleteOne(db, key: visitID) }
     }
 
-    // MARK: - Paws
+    // MARK: - Reactions
 
-    /// Gives a paw to a visit this phone holds, or takes it back. Shown at
-    /// once, and queued for the server.
-    func setPaw(_ isOn: Bool, on visitID: SharedVisit.ID, now: Date) async throws {
+    /// Gives a paw or a want to a visit this phone holds, or takes it back.
+    /// Shown at once, and queued for the server.
+    func set(_ kind: Reaction.Kind, _ isOn: Bool, on visitID: SharedVisit.ID, now: Date) async throws {
         try await writer.write { db in
             guard let account = try SignedIn.fetchOne(db), try SharedVisit.exists(db, key: visitID) else { throw SocialError.notFound }
-            try Self.showPaw(isOn, by: account.userID, on: visitID, at: now, db)
-            try PawRow(visitID: visitID, isOn: isOn, queuedAt: now, attempts: 0).save(db)
+            try Self.show(kind, isOn, by: account.userID, on: visitID, at: now, db)
+            try PawRow(visitID: visitID, kind: kind, isOn: isOn, queuedAt: now, attempts: 0).save(db)
         }
     }
 
-    private static func showPaw(_ isOn: Bool, by me: SocialProfile.ID, on visitID: SharedVisit.ID, at date: Date, _ db: Database) throws {
+    private static func show(
+        _ kind: Reaction.Kind, _ isOn: Bool, by me: SocialProfile.ID, on visitID: SharedVisit.ID, at date: Date, _ db: Database
+    ) throws {
+        let mine = StoredReaction.filter(Column("visitID") == visitID && Column("userID") == me && Column("kind") == kind.rawValue)
         if isOn {
-            guard try StoredReaction.filter(Column("visitID") == visitID && Column("userID") == me).isEmpty(db) else { return }
-            try StoredReaction(visitID: visitID, userID: me, kind: .paw, createdAt: date).insert(db)
+            guard try mine.isEmpty(db) else { return }
+            try StoredReaction(visitID: visitID, userID: me, kind: kind, createdAt: date).insert(db)
         } else {
-            try StoredReaction.filter(Column("visitID") == visitID && Column("userID") == me).deleteAll(db)
+            try mine.deleteAll(db)
         }
     }
 
@@ -550,34 +561,51 @@ public final class SocialStore: Sendable {
         try await writer.read { db in
             var request = PawRow.all()
             if !force { request = request.filter(Column("nextAttemptAt") == nil || Column("nextAttemptAt") <= now) }
-            return try request.order(Column("queuedAt"), Column("visitID")).fetchAll(db)
+            return try request.order(Column("queuedAt"), Column("visitID"), Column("kind")).fetchAll(db)
         }
     }
 
-    /// The server has the paw as `sent` said, unless it was changed again since.
+    private static func waiting(_ sent: PawRow, _ db: Database) throws -> PawRow? {
+        try PawRow.filter(Column("visitID") == sent.visitID && Column("kind") == sent.kind.rawValue).fetchOne(db)
+    }
+
+    /// The server has it as `sent` said, unless it was changed again since.
     func pawSent(_ sent: PawRow) async throws {
         try await writer.write { db in
-            guard let row = try PawRow.fetchOne(db, key: sent.visitID), row.isOn == sent.isOn else { return }
+            guard let row = try Self.waiting(sent, db), row.isOn == sent.isOn else { return }
             try row.delete(db)
         }
     }
 
-    /// The visit is gone or not this user's to see: the paw is taken back here too.
+    /// The visit is gone or not this user's to see: it is taken back here too.
     func pawRefused(_ sent: PawRow) async throws {
         try await writer.write { db in
-            guard let account = try SignedIn.fetchOne(db), let row = try PawRow.fetchOne(db, key: sent.visitID), row.isOn == sent.isOn else { return }
+            guard let account = try SignedIn.fetchOne(db), let row = try Self.waiting(sent, db), row.isOn == sent.isOn else { return }
             try row.delete(db)
-            try Self.showPaw(!sent.isOn, by: account.userID, on: sent.visitID, at: sent.queuedAt, db)
+            guard try SharedVisit.exists(db, key: sent.visitID) else { return }
+            try Self.show(sent.kind, !sent.isOn, by: account.userID, on: sent.visitID, at: sent.queuedAt, db)
         }
     }
 
     func notePawFailure(_ sent: PawRow, now: Date) async throws {
         try await writer.write { db in
-            guard var row = try PawRow.fetchOne(db, key: sent.visitID) else { return }
+            guard var row = try Self.waiting(sent, db) else { return }
             row.attempts += 1
             row.nextAttemptAt = now + SocialSync.backoff(afterFailures: row.attempts)
             try row.update(db)
         }
+    }
+
+    /// The user reported this visit: it leaves their screens at once.
+    func hideReported(_ visitID: SharedVisit.ID, now: Date) async throws {
+        try await writer.write { db in
+            try db.execute(sql: "INSERT OR IGNORE INTO reportedVisit (visitID, reportedAt) VALUES (?, ?)", arguments: [visitID, now])
+        }
+    }
+
+    /// The list of what friends did was on screen.
+    public func markActivitySeen(now: Date = .now) async throws {
+        try await writer.write { db in try db.execute(sql: "UPDATE signedIn SET activitySeenAt = ?", arguments: [now]) }
     }
 
     // MARK: - Applying what the server sent
@@ -599,6 +627,7 @@ public final class SocialStore: Sendable {
             SELECT photoPath FROM sharedVisit WHERE photoPath IS NOT NULL
             UNION SELECT thumbPath FROM sharedVisit WHERE thumbPath IS NOT NULL
             UNION SELECT avatarPath FROM profile WHERE avatarPath IS NOT NULL
+            UNION SELECT avatarPath FROM signedIn WHERE avatarPath IS NOT NULL
             """))
     }
 
@@ -652,15 +681,15 @@ public final class SocialStore: Sendable {
                 for reaction in visit.reactions {
                     try StoredReaction(visitID: visit.id, userID: reaction.userID, kind: reaction.kind, createdAt: reaction.createdAt).save(db)
                 }
-                if let paw = try PawRow.fetchOne(db, key: visit.id) {
-                    try Self.showPaw(paw.isOn, by: me, on: visit.id, at: paw.queuedAt, db)
+                for waiting in try PawRow.filter(Column("visitID") == visit.id).fetchAll(db) {
+                    try Self.show(waiting.kind, waiting.isOn, by: me, on: visit.id, at: waiting.queuedAt, db)
                 }
             }
 
             for tombstone in page.tombstones {
                 applied.tombstoneCount += 1
                 try SharedVisit.deleteOne(db, key: tombstone.id)
-                try PawRow.deleteOne(db, key: tombstone.id)
+                try PawRow.filter(Column("visitID") == tombstone.id).deleteAll(db)
                 guard var row = try OutboxRow.filter(Column("remoteID") == tombstone.id).fetchOne(db) else { continue }
                 if row.goneAt != nil {
                     // This phone's own delete, coming back once.

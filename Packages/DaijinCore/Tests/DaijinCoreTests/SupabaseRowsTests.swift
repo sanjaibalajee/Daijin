@@ -528,10 +528,11 @@ struct SupabaseRowsTests {
         let sql = try Self.sql().split(separator: "\n", omittingEmptySubsequences: false)
             .filter { !$0.drop(while: \.isWhitespace).hasPrefix("--") }.joined(separator: "\n")
 
-        let rows = try #require(sql.components(separatedBy: "insert into private.limits (name, value) values").last?.components(separatedBy: ";").first)
+        let rows = sql.components(separatedBy: "insert into private.limits (name, value) values").dropFirst()
+            .compactMap { $0.components(separatedBy: ";").first }.joined()
         var limits: [String: Int] = [:]
         for match in rows.matches(of: /\('([a-z_]+)',\s*(\d+)\)/) { limits[String(match.1)] = Int(match.2) }
-        #expect(limits == ScriptedSocial.Limits.standard.byName && limits.count == 7)
+        #expect(limits == ScriptedSocial.Limits.standard.byName && limits.count == 10)
 
         // Every word of every insert, the first kind given winning as `on conflict do nothing` has it, then the one change of kind.
         var kinds: [String: String] = [:]
@@ -569,6 +570,7 @@ struct SupabaseRowsTests {
         let sql = try Self.sql()
         let sent: [(SupabaseRows.Function, any Encodable)] = [
             (.upsertPlace, SupabaseRows.PlaceArguments(PlaceReference(Spots.kiosk))),
+            (.handleStatus, SupabaseRows.WantedHandle("ba")),
             (.findProfiles, SupabaseRows.HandlePrefix("ba")),
             (.requestFriend, SupabaseRows.Target(bala)),
             (.blockUser, SupabaseRows.Target(bala)),
@@ -585,7 +587,8 @@ struct SupabaseRowsTests {
         #expect(try Self.arguments(of: SupabaseRows.Function.blockedProfiles.rawValue, in: sql).isEmpty)
         #expect(Set(sent.map(\.0)).union([.blockedProfiles]) == Set(SupabaseRows.Function.allCases))
         // And a signed-in user is allowed to call each of them.
-        let grants = try #require(sql.components(separatedBy: "grant execute on function").dropFirst().first { $0.contains("to authenticated, service_role") })
+        let grants = sql.components(separatedBy: "grant execute on function").dropFirst()
+            .compactMap { $0.components(separatedBy: ";").first }.filter { $0.contains("to authenticated") }.joined()
         for function in SupabaseRows.Function.allCases {
             #expect(grants.contains("public.\(function.rawValue)("), "\(function.rawValue)")
         }
@@ -600,6 +603,7 @@ struct SupabaseRowsTests {
         let profile = try keys(SupabaseRows.ProfileWrite(draft, userID: asha))
         #expect(profile.isSubset(of: try Self.granted("insert", on: "profiles", in: sql)))
         #expect(profile.isSubset(of: try Self.granted("update", on: "profiles", in: sql)))
+        #expect(try keys(SupabaseRows.AvatarWrite(nil)).isSubset(of: try Self.granted("update", on: "profiles", in: sql)))
         #expect(profile.union(["avatar_path"]) == (try Self.granted("insert", on: "profiles", in: sql)))
 
         let visit = try keys(SupabaseRows.VisitWrite(upload, userID: asha, placeID: placeID))
@@ -615,8 +619,8 @@ struct SupabaseRowsTests {
 
         // What an upsert is matched on is the table's own key.
         #expect(sql.contains("id uuid primary key references auth.users (id)") && sql.contains("id uuid primary key,"))
-        #expect(sql.contains("primary key (visit_id, user_id)") && sql.contains("primary key (user_id, device_id)"))
-        #expect(SupabaseRows.Table.reactions.conflictColumns == "visit_id,user_id" && SupabaseRows.Table.pushTokens.conflictColumns == "user_id,device_id")
+        #expect(sql.contains("primary key (visit_id, user_id, kind)") && sql.contains("primary key (user_id, device_id)"))
+        #expect(SupabaseRows.Table.reactions.conflictColumns == "visit_id,user_id,kind" && SupabaseRows.Table.pushTokens.conflictColumns == "user_id,device_id")
         for table in SupabaseRows.Table.allCases {
             #expect(sql.contains("create table public.\(table.rawValue) ("), "\(table.rawValue)")
         }

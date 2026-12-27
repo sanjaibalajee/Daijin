@@ -123,8 +123,38 @@ public actor SocialSync {
     /// Makes the profile, or changes its handle and name.
     @discardableResult
     public func saveProfile(_ draft: ProfileDraft) async throws -> SocialProfile {
+        let isNew = try await store.session()?.hasProfile != true
         let profile = try await backend.saveProfile(draft)
         try await store.setProfile(profile)
+        if isNew, let made = draft.consentAt { try await store.setJoined(made) }
+        return profile
+    }
+
+    public func handleStatus(_ handle: String) async throws -> HandleStatus {
+        try await backend.handleStatus(handle)
+    }
+
+    /// Gives the profile a picture, or takes it away. The new one is up
+    /// before the profile points at it, and the old file goes last.
+    ///
+    /// - Parameter file: A JPEG of at most 1 MB.
+    @discardableResult
+    public func setAvatar(from file: URL?) async throws -> SocialProfile {
+        guard let me = try await store.signedIn() else { throw SocialError.signedOut }
+        let started = epoch
+        var path: String?
+        if let file {
+            let new = SocialPaths.avatar(user: me.userID, token: SocialPaths.randomToken())
+            try await backend.uploadPhoto(from: file, to: new)
+            path = new
+        }
+        let profile = try await backend.setAvatar(path)
+        guard epoch == started else { throw SocialError.signedOut }
+        try await store.setProfile(profile)
+        if let old = me.avatarPath, old != path, !SocialPaths.isSample(old) {
+            await cache?.removeCached(paths: [old])
+            try? await backend.removePhotos(at: [old])
+        }
         return profile
     }
 
@@ -344,7 +374,7 @@ public actor SocialSync {
             }
             for paw in try await store.duePaws(now: now, force: force) where !onlyRemovals {
                 do {
-                    try await backend.push(.reaction(ReactionChange(visitID: paw.visitID, isRemoved: !paw.isOn)))
+                    try await backend.push(.reaction(ReactionChange(visitID: paw.visitID, kind: paw.kind, isRemoved: !paw.isOn)))
                     guard epoch == started else { throw SocialError.signedOut }
                     try await store.pawSent(paw)
                     outcome.confirmed += 1
@@ -558,14 +588,21 @@ public actor SocialSync {
         return blocked
     }
 
-    public func report(_ report: SocialReport) async throws {
+    /// Tells the moderator. A reported visit is gone from this phone at once.
+    public func report(_ report: SocialReport, now: Date = .now) async throws {
         try await backend.report(report)
+        if report.targetType == .visit { try await store.hideReported(.init(report.targetID), now: now) }
     }
 
     /// Gives a paw to a friend's visit, or takes it back. It shows at once
     /// and is sent with the next run of the outbox.
     public func setPaw(_ isOn: Bool, on visitID: SharedVisit.ID, now: Date = .now) async throws {
-        try await store.setPaw(isOn, on: visitID, now: now)
+        try await store.set(.paw, isOn, on: visitID, now: now)
+    }
+
+    /// Says "I want to go there too", or takes it back, as a paw is given.
+    public func setWant(_ isOn: Bool, on visitID: SharedVisit.ID, now: Date = .now) async throws {
+        try await store.set(.want, isOn, on: visitID, now: now)
     }
 
     /// The server did what was asked; who is a friend now is its to say. If

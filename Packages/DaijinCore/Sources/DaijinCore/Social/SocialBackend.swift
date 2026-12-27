@@ -49,6 +49,10 @@ public protocol SocialBackend: Sendable {
     /// Makes the profile, or changes its handle and name. `.conflict` when the
     /// handle is someone else's, `.refused` when a word isn't allowed.
     func saveProfile(_ draft: ProfileDraft) async throws -> SocialProfile
+    /// Whether this user could take `handle` now.
+    func handleStatus(_ handle: String) async throws -> HandleStatus
+    /// Points the profile at a picture that is already uploaded, or at none.
+    func setAvatar(_ path: String?) async throws -> SocialProfile
     /// Removes the account and everything of it on the server, then signs out.
     func deleteAccount() async throws
 
@@ -188,6 +192,11 @@ public enum SocialPaths {
 
     public static func thumb(user: SocialProfile.ID, visit: SharedVisit.ID, token: String) -> String {
         "\(user.rawValue)/\(visit.rawValue)-\(token)-t.jpg"
+    }
+
+    /// A profile picture. A new one gets a new name, as photos do.
+    public static func avatar(user: SocialProfile.ID, token: String) -> String {
+        "\(user.rawValue)/avatar-\(token).jpg"
     }
 
     /// A picture that ships inside the app, as the pretend friends' are. It is

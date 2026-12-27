@@ -65,20 +65,36 @@ public struct SocialSession: Hashable, Codable, Sendable {
     public var userID: SocialProfile.ID
     public var handle: String?
     public var displayName: String?
+    /// When the profile was made, on whichever phone. `nil` when not known here.
+    public var joinedAt: Date?
 
     public var hasProfile: Bool { handle != nil }
 
-    public init(userID: SocialProfile.ID, handle: String? = nil, displayName: String? = nil) {
+    public init(userID: SocialProfile.ID, handle: String? = nil, displayName: String? = nil, joinedAt: Date? = nil) {
         self.userID = userID
         self.handle = handle
         self.displayName = displayName
+        self.joinedAt = joinedAt
     }
 
     private enum CodingKeys: String, CodingKey {
         case userID = "user_id"
         case handle
         case displayName = "display_name"
+        case joinedAt = "created_at"
     }
+}
+
+/// What the server says about a handle before anyone tries to take it.
+public enum HandleStatus: String, Codable, Sendable {
+    case free
+    /// Someone has it, or gave it up in the last ninety days.
+    case taken
+    /// Too short, or a word the server doesn't take.
+    case notAllowed = "not_allowed"
+    /// The user changed theirs in the last thirty days.
+    case tooSoon = "too_soon"
+    case yours
 }
 
 /// What Sign in with Apple hands the app, passed on unread. Printing one shows
@@ -350,10 +366,12 @@ public struct VisitUpload: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-/// The only reaction there is.
+/// A paw says "nice". A want says "I want to go there too", and the place is
+/// then on that person's own list.
 public struct Reaction: Hashable, Codable, Sendable {
     public enum Kind: String, Codable, Sendable {
         case paw
+        case want
     }
 
     public var userID: SocialProfile.ID

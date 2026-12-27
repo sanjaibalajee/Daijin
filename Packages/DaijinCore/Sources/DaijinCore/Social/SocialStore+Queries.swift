@@ -11,9 +11,11 @@ public struct FeedItem: Identifiable, Hashable, Sendable {
     public var author: SocialProfile
     public var place: SharedPlace
     public var isPawedByMe: Bool
+    /// The user said they want to go there too.
+    public var isWantedByMe = false
 
     public var id: SharedVisit.ID { visit.id }
-    public var pawCount: Int { visit.reactions.count }
+    public var pawCount: Int { visit.reactions.count { $0.kind == .paw } }
 
     /// Apple's identifier when this is an Apple place. The server holds
     /// nothing else of such a place: the screen looks its name and spot up
@@ -108,12 +110,39 @@ public struct MyProfile: Hashable, Sendable {
     public var sharingSince: Date?
 }
 
-public struct SocialBadge: Hashable, Sendable {
-    public var requestCount: Int
-    /// Friends' visits that became visible since the feed was last looked at.
-    public var newVisitCount: Int
+/// Something a friend did that is about the user.
+public struct SocialActivity: Identifiable, Hashable, Sendable {
+    public enum Kind: Hashable, Sendable {
+        case paw
+        case want
+        /// The two became friends.
+        case friend
+    }
 
-    public var total: Int { requestCount + newVisitCount }
+    public var id: String
+    public var kind: Kind
+    public var profile: SocialProfile
+    /// The user's own visit it is about.
+    public var visit: FeedItem?
+    public var at: Date
+    /// Since the list was last looked at.
+    public var isNew: Bool
+}
+
+public struct SocialBadge: Hashable, Sendable {
+    public var requestCount = 0
+    /// Friends' visits that became visible since the feed was last looked at.
+    public var newVisitCount = 0
+    /// Paws, wants and new friends since that list was last looked at.
+    public var newActivityCount = 0
+
+    public init(requestCount: Int = 0, newVisitCount: Int = 0, newActivityCount: Int = 0) {
+        self.requestCount = requestCount
+        self.newVisitCount = newVisitCount
+        self.newActivityCount = newActivityCount
+    }
+
+    public var total: Int { requestCount + newVisitCount + newActivityCount }
 }
 
 /// Where one of the user's own visits stands.
@@ -156,13 +185,54 @@ extension SocialStore {
         let reactions = Dictionary(
             grouping: try StoredReaction.order(Column("createdAt"), Column("userID")).fetchAll(db), by: \.visitID
         )
+        let reported = try reported(db)
         return visits.compactMap { visit in
-            guard let author = profiles[visit.userID], let place = places[visit.placeID] else { return nil }
+            guard !reported.contains(visit.id), let author = profiles[visit.userID], let place = places[visit.placeID] else { return nil }
             var visit = visit
             let given = reactions[visit.id] ?? []
             visit.reactions = given.map { Reaction(userID: $0.userID, kind: $0.kind, createdAt: $0.createdAt) }
-            return FeedItem(visit: visit, author: author, place: place, isPawedByMe: given.contains { $0.userID == me })
+            return FeedItem(
+                visit: visit, author: author, place: place, isPawedByMe: given.contains { $0.userID == me && $0.kind == .paw },
+                isWantedByMe: given.contains { $0.userID == me && $0.kind == .want }
+            )
         }
+    }
+
+    /// Visits the user reported, which this phone no longer shows them.
+    private static func reported(_ db: Database) throws -> Set<SharedVisit.ID> {
+        try SharedVisit.ID.fetchSet(db, sql: "SELECT visitID FROM reportedVisit")
+    }
+
+    // MARK: - What friends did
+
+    /// Paws and wants on the user's own visits, and people who became
+    /// friends, newest first.
+    public func activity(limit: Int = 100) async throws -> [SocialActivity] {
+        try await writer.read { db in try Self.activity(limit: limit, db) }
+    }
+
+    private static func activity(limit: Int, _ db: Database) throws -> [SocialActivity] {
+        guard let account = try SignedIn.fetchOne(db) else { return [] }
+        let me = account.userID, seen = account.activitySeenAt ?? account.signedInAt
+        let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
+        let mine = Dictionary(
+            uniqueKeysWithValues: try items(try SharedVisit.filter(Column("userID") == me).fetchAll(db), me: me, db).map { ($0.id, $0) }
+        )
+        var all: [SocialActivity] = try StoredReaction.filter(Column("userID") != me).fetchAll(db).compactMap { given in
+            guard let item = mine[given.visitID], let who = profiles[given.userID] else { return nil }
+            return SocialActivity(
+                id: "\(given.kind.rawValue).\(given.visitID.rawValue).\(given.userID.rawValue)", kind: given.kind == .paw ? .paw : .want, profile: who,
+                visit: item, at: given.createdAt, isNew: given.createdAt > seen
+            )
+        }
+        for friendship in try Friendship.filter(Column("status") == Friendship.Status.accepted.rawValue).fetchAll(db) {
+            guard let who = profiles[friendship.userID], let at = friendship.acceptedAt else { continue }
+            // News only to the one who asked. The other said yes themselves.
+            all.append(SocialActivity(
+                id: "friend.\(who.id.rawValue)", kind: .friend, profile: who, visit: nil, at: at, isNew: friendship.isRequestedByMe && at > seen
+            ))
+        }
+        return Array(all.sorted { ($1.at, $0.id) < ($0.at, $1.id) }.prefix(limit))
     }
 
     // MARK: - A place
@@ -187,10 +257,12 @@ extension SocialStore {
                     return SocialPaths.nameKey(name) == nameKey && spot.distance(to: place.coordinate) <= Self.samePlaceDistance
                 }
                 .map(\.id)
+            let reported = try Self.reported(db)
             let visits = try SharedVisit
                 .filter(placeIDs.contains(Column("placeID")) && Column("userID") != me && Column("hidden") == false)
                 .order(Column("visitedAt").desc, Column("id"))
                 .fetchAll(db)
+                .filter { !reported.contains($0.id) }
             let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
             return Dictionary(grouping: visits, by: \.userID)
                 .compactMap { userID, theirs -> PlaceCompanion? in
@@ -288,7 +360,7 @@ extension SocialStore {
     /// What the Friends tab shows as its number.
     public func badge() async throws -> SocialBadge {
         try await writer.read { db in
-            guard let account = try SignedIn.fetchOne(db) else { return SocialBadge(requestCount: 0, newVisitCount: 0) }
+            guard let account = try SignedIn.fetchOne(db) else { return SocialBadge() }
             return SocialBadge(
                 requestCount: try Friendship
                     .filter(Column("status") == Friendship.Status.pending.rawValue && Column("requestedByMe") == false)
@@ -296,7 +368,9 @@ extension SocialStore {
                 newVisitCount: try SharedVisit
                     .filter(Column("userID") != account.userID && Column("hidden") == false)
                     .filter(Column("visibleAt") > (account.feedSeenAt ?? account.signedInAt))
-                    .fetchCount(db)
+                    .filter(sql: "id NOT IN (SELECT visitID FROM reportedVisit)")
+                    .fetchCount(db),
+                newActivityCount: try Self.activity(limit: 100, db).count(where: \.isNew)
             )
         }
     }
@@ -331,7 +405,7 @@ extension SocialStore {
                 SELECT p.* FROM reaction r
                 JOIN outbox o ON o.remoteID = r.visitID
                 JOIN profile p ON p.id = r.userID
-                WHERE o.visitID = ? ORDER BY r.createdAt, r.userID
+                WHERE o.visitID = ? AND r.kind = 'paw' ORDER BY r.createdAt, r.userID
                 """, arguments: [visitID])
         }
     }

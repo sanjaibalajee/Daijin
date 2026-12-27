@@ -179,13 +179,52 @@ enum SocialSchema {
                 ) STRICT;
                 """)
         }
+        migrator.registerMigration("v3.social") { db in
+            try db.execute(sql: """
+                -- A second reaction, "I want to go": one of each kind per person and visit.
+                CREATE TABLE reactionNew (
+                    visitID TEXT NOT NULL REFERENCES sharedVisit(id) ON DELETE CASCADE,
+                    userID TEXT NOT NULL,
+                    kind TEXT NOT NULL CHECK (kind IN ('paw', 'want')),
+                    createdAt TEXT NOT NULL,
+                    PRIMARY KEY (visitID, userID, kind)
+                ) STRICT;
+                INSERT INTO reactionNew SELECT visitID, userID, kind, createdAt FROM reaction;
+                DROP TABLE reaction;
+                ALTER TABLE reactionNew RENAME TO reaction;
+
+                CREATE TABLE pawOutboxNew (
+                    visitID TEXT NOT NULL,
+                    kind TEXT NOT NULL CHECK (kind IN ('paw', 'want')),
+                    isOn INTEGER NOT NULL,
+                    queuedAt TEXT NOT NULL,
+                    attempts INTEGER NOT NULL,
+                    nextAttemptAt TEXT,
+                    PRIMARY KEY (visitID, kind)
+                ) STRICT;
+                INSERT INTO pawOutboxNew SELECT visitID, 'paw', isOn, queuedAt, attempts, nextAttemptAt FROM pawOutbox;
+                DROP TABLE pawOutbox;
+                ALTER TABLE pawOutboxNew RENAME TO pawOutbox;
+
+                -- When the profile was made, and when the list of what friends did was last looked at.
+                ALTER TABLE signedIn ADD COLUMN joinedAt TEXT;
+                ALTER TABLE signedIn ADD COLUMN activitySeenAt TEXT;
+
+                -- Visits the user reported. They are out of sight here at once,
+                -- whatever the moderator says later.
+                CREATE TABLE reportedVisit (
+                    visitID TEXT PRIMARY KEY NOT NULL,
+                    reportedAt TEXT NOT NULL
+                ) STRICT;
+                """)
+        }
         return migrator
     }
 
     /// The tables a session fills. Not the row that says which file this is,
     /// and not what is still owed to the server.
     private static let sessionTables = [
-        "pawOutbox", "outbox", "reaction", "sharedVisit", "sharedPlace", "blockedProfile", "friendship", "profile", "signedIn",
+        "reportedVisit", "pawOutbox", "outbox", "reaction", "sharedVisit", "sharedPlace", "blockedProfile", "friendship", "profile", "signedIn",
     ]
 
     /// Ends a session on this phone. What it owed the server stays.
@@ -229,8 +268,10 @@ struct SignedIn: Codable, FetchableRecord, PersistableRecord {
     var retryAt: Date?
     var pulledAt: Date?
     var keepsEarlierShares = false
+    var joinedAt: Date?
+    var activitySeenAt: Date?
 
-    var session: SocialSession { SocialSession(userID: userID, handle: handle, displayName: displayName) }
+    var session: SocialSession { SocialSession(userID: userID, handle: handle, displayName: displayName, joinedAt: joinedAt) }
     var cursor: SocialCursor? {
         cursorAt.flatMap { at in cursorID.map { SocialCursor(at: at, id: $0) } }
     }
@@ -278,6 +319,7 @@ struct PawRow: Codable, Hashable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "pawOutbox"
 
     var visitID: SharedVisit.ID
+    var kind: Reaction.Kind
     var isOn: Bool
     var queuedAt: Date
     var attempts: Int

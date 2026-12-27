@@ -137,8 +137,7 @@ actor SupabaseSocial: SocialBackend {
     func session() async throws -> SocialSession? {
         guard let id = try? userID() else { return nil }
         do {
-            let profile = try await attempt { try await self.profile(of: id) }
-            return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName)
+            return try await attempt { try await self.known(as: id) }
         } catch SocialError.signedOut {
             // The app forgets everything about friends when this says no one
             // is signed in, so only the sign-in server's own word counts.
@@ -169,8 +168,7 @@ actor SupabaseSocial: SocialBackend {
         }
         if let code = credential.authorizationCode, !code.isEmpty { await keepAppleToken(code) }
         do {
-            let profile = try await attempt { try await self.profile(of: id) }
-            return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName)
+            return try await attempt { try await self.known(as: id) }
         } catch {
             // Half signed in is worse than not: without knowing whether there
             // is a profile the app would offer to make one over an old one.
@@ -200,6 +198,22 @@ actor SupabaseSocial: SocialBackend {
                 draft.isComplete
                     ? rows.upsert(row, onConflict: table.conflictColumns).select(SupabaseRows.profileColumns)
                     : rows.update(row).eq("id", value: row.id).select(SupabaseRows.profileColumns)
+            )
+            guard let profile = try SupabaseRows.profiles(from: data).first else { throw SocialError.refused }
+            return profile
+        }
+    }
+
+    func handleStatus(_ handle: String) async throws -> HandleStatus {
+        try SupabaseRows.handleStatus(from: try await call(.handleStatus, SupabaseRows.WantedHandle(handle)))
+    }
+
+    func setAvatar(_ path: String?) async throws -> SocialProfile {
+        let id = try userID()
+        return try await attempt {
+            let data = try await self.body(
+                self.database.from(SupabaseRows.Table.profiles.rawValue).update(SupabaseRows.AvatarWrite(path)).eq("id", value: id.rawValue)
+                    .select(SupabaseRows.profileColumns)
             )
             guard let profile = try SupabaseRows.profiles(from: data).first else { throw SocialError.refused }
             return profile
@@ -243,7 +257,7 @@ actor SupabaseSocial: SocialBackend {
             try await attempt {
                 _ = try await self.body(
                     self.database.from(SupabaseRows.Table.reactions.rawValue).delete(returning: .minimal)
-                        .eq("visit_id", value: row.visitID).eq("user_id", value: row.userID)
+                        .eq("visit_id", value: row.visitID).eq("user_id", value: row.userID).eq("kind", value: row.kind)
                 )
             }
         case .reaction(let change):
@@ -381,12 +395,12 @@ actor SupabaseSocial: SocialBackend {
         return response.data
     }
 
-    /// The user's own profile row, if they have made one.
-    private func profile(of id: SocialProfile.ID) async throws -> SocialProfile? {
+    /// The user as their own profile row has them, if they have made one.
+    private func known(as id: SocialProfile.ID) async throws -> SocialSession {
         let rows = try await body(
-            database.from(SupabaseRows.Table.profiles.rawValue).select(SupabaseRows.profileColumns).eq("id", value: id.rawValue)
+            database.from(SupabaseRows.Table.profiles.rawValue).select(SupabaseRows.ownProfileColumns).eq("id", value: id.rawValue)
         )
-        return try SupabaseRows.profiles(from: rows).first
+        return try SupabaseRows.session(from: rows, userID: id)
     }
 
     /// Hands Apple's one-time code to the server, which keeps what it buys so

@@ -651,7 +651,7 @@ struct SocialSyncTests {
         #expect(try await me.store.session() == SocialSession(userID: me.me))
         #expect(try await me.sync.noteAll(in: me.journal, now: t) == 0)
         try await me.sync.saveProfile(ProfileDraft(handle: "me_test", displayName: "Me", adultConfirmedAt: t, consentAt: t))
-        #expect(try await me.store.session() == SocialSession(userID: me.me, handle: "me_test", displayName: "Me"))
+        #expect(try await me.store.session() == SocialSession(userID: me.me, handle: "me_test", displayName: "Me", joinedAt: t))
         #expect(try await me.sync.noteAll(in: me.journal, now: t) == 0)
         #expect(try await me.store.myProfile()?.sharingSince == t)
 
@@ -915,7 +915,8 @@ struct SocialSyncTests {
         #expect(try await me.store.feed(calendar: calendar).flatMap(\.items).count == 5)
 
         // The badge: requests waiting for me, and visits that became visible since I last looked.
-        #expect(try await me.store.badge() == SocialBadge(requestCount: 1, newVisitCount: 5))
+        #expect(try await me.store.badge() == SocialBadge(requestCount: 1, newVisitCount: 5, newActivityCount: 1))
+        try await me.store.markActivitySeen(now: t + 7_300)
         try await me.store.markFeedSeen(now: t + 7_300)
         #expect(try await me.store.badge() == SocialBadge(requestCount: 1, newVisitCount: 0))
         try await asha.visit(on: t - 1_800, note: "Just now", photo: "p6")
@@ -928,5 +929,64 @@ struct SocialSyncTests {
         try await me.sync.acceptFriend(kabir.me, now: t + 14_500)
         #expect(try await me.store.badge().total == 0)
         #expect(try await me.store.friends().map(\.handle) == ["asha_test", "kabir_test"])
+    }
+
+    @Test("What friends did: paws, wants and new friends, with a want apart from a paw, and a reported visit gone at once")
+    func activityAndWants() async throws {
+        let server = server()
+        let me = try await Handset.joined("me", on: server), asha = try await Handset.joined("asha", on: server)
+        try await server.befriend(me, asha)
+        let own = try await me.visit(photo: "p1").id, mine = SocialPaths.remoteID(for: own)
+        let hers = SocialPaths.remoteID(for: try await asha.visit(note: "Idli", photo: "p2").id)
+        try await me.share()
+        try await asha.share()
+        await server.passTwoHours()
+        try await me.sync.pull(now: t)
+        try await asha.sync.pull(now: t)
+        #expect(try await me.store.activity().map(\.kind) == [.friend])
+        // The one who said yes is told nothing new.
+        #expect(try await asha.store.activity().map(\.isNew) == [false])
+
+        // Both on one visit, and taking one back leaves the other.
+        try await asha.sync.setPaw(true, on: mine, now: t)
+        try await asha.sync.setWant(true, on: mine, now: t)
+        #expect(try await asha.sync.push(now: t).stoppedBy == nil)
+        try await me.sync.pull(now: t)
+        let told = try await me.store.activity()
+        #expect(told.filter { $0.kind != .friend }.count == 2 && told.allSatisfy { $0.profile.id == asha.me && $0.isNew })
+        #expect(told.first { $0.kind == .want }?.visit?.id == mine)
+        #expect(try await me.store.badge().newActivityCount == 3)
+        #expect(try await me.store.paws(on: own).map(\.id) == [asha.me])
+        try await asha.sync.setPaw(false, on: mine, now: t)
+        try await asha.sync.push(now: t)
+        try await me.sync.pull(now: t)
+        #expect(try await me.store.activity().map(\.kind).contains(.paw) == false)
+        #expect(try await me.store.activity().map(\.kind).contains(.want))
+        try await me.store.markActivitySeen(now: t + 86_400)
+        #expect(try await me.store.badge().newActivityCount == 0)
+
+        #expect(try await me.feedNotes() == ["Idli"])
+        try await me.sync.report(.visit(hers, reason: "Not a place"), now: t)
+        #expect(try await me.feedNotes().isEmpty)
+        #expect(try await me.store.companions(at: Spots.kiosk).isEmpty)
+        #expect(try await me.store.friendPage(asha.me)?.visits.isEmpty == true)
+        #expect(try await me.store.badge().newVisitCount == 0)
+    }
+
+    @Test("A profile picture is uploaded, shown to friends, and its old file goes")
+    func profilePicture() async throws {
+        let server = server()
+        let me = try await Handset.joined("me", on: server), asha = try await Handset.joined("asha", on: server)
+        try await server.befriend(me, asha)
+        let file = try await me.shelf.uploads(forPhoto: "p1", thumb: "t1").thumb
+        let first = try #require(try await me.sync.setAvatar(from: file).avatarPath)
+        try await asha.sync.pull(now: t)
+        #expect(try await asha.store.friends().first?.avatarPath == first)
+        let second = try #require(try await me.sync.setAvatar(from: file).avatarPath)
+        let stored = await server.storedPaths()
+        #expect(stored.contains(second) && !stored.contains(first))
+        #expect(try await me.sync.setAvatar(from: nil).avatarPath == nil)
+        #expect(try await me.store.myProfile()?.avatarPath == nil)
+        #expect(await server.storedPaths().isEmpty)
     }
 }
