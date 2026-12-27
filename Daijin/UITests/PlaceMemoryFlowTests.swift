@@ -48,7 +48,11 @@ final class PlaceMemoryFlowTests: XCTestCase {
 
     /// From "Want to go" the cat opens a place with its reason, and another is another.
     func testTheCatPicksAPlace() {
-        opensSample()
+        // The sample wants one place in each city, and the cat stays in this one.
+        opensSample("-mapPlace", "Pumpkin Tales")
+        tap(app.buttons["place-save"])
+        tap(app.buttons["place-close"])
+        XCTAssertTrue(app.buttons["place-close"].waitForNonExistence(timeout: 30))
         tap(app.buttons["map-profile"])
         tap(element("profile-saved"))
         tap(app.buttons["saved-cat"])
@@ -122,6 +126,14 @@ final class PlaceMemoryFlowTests: XCTestCase {
         app.swipeLeft()
         let next = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'photo-lines' AND label != %@", newest)).firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 30))
+        // A swipe made while the photo still opens is lost. Off the screen, the
+        // lines have no point to tap, and asking for one is a failure.
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<3 where !window.contains(next.frame) {
+            app.swipeLeft()
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        expect(next) { window.contains($0.frame) }
         expect(next) { $0.isHittable }
         // Larger, only the photo is left; tapped twice again, its lines are back.
         let middle = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
@@ -158,14 +170,16 @@ final class PlaceMemoryFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["place-name"].waitForExistence(timeout: 90))
         saysWasHere()
         XCTAssertTrue(app.staticTexts["Visit added"].waitForExistence(timeout: 90))
-        let row = element("place-visit")
-        expect(row) { $0.label.contains("Was here") }
-        capture("was-here-added")
+        // Undo first: it doesn't wait. The sheet is low, and says how many visits there are.
         tap(app.buttons["undo"])
-        XCTAssertTrue(row.waitForNonExistence(timeout: 90))
+        let count = element("place-visits"), row = element("place-visit")
+        XCTAssertTrue(count.waitForNonExistence(timeout: 90))
 
         saysWasHere()
-        XCTAssertTrue(row.waitForExistence(timeout: 90))
+        expect(count) { $0.label == "1 visit" }
+        pullsSheetUp()
+        expect(row) { $0.label.contains("Was here") }
+        capture("was-here-added")
         saysWasHere()
         XCTAssertTrue(app.staticTexts["Already in your journal"].waitForExistence(timeout: 90))
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "place-visit").count, 1)
@@ -178,6 +192,24 @@ final class PlaceMemoryFlowTests: XCTestCase {
         capture("was-here")
         tap(app.buttons["was-here-add"], line: line)
         XCTAssertTrue(app.buttons["was-here-add"].waitForNonExistence(timeout: 90), line: line)
+    }
+
+    /// The sheet comes up under a finger, stays up, and goes all the way.
+    func testAPlacesSheetIsPulledUp() {
+        opensSample("-mapPlace", "Kaapi Kadai")
+        pullsSheetUp()
+        XCTAssertTrue(element("place-visit").isHittable)
+    }
+
+    private func pullsSheetUp(line: UInt = #line) {
+        let name = app.staticTexts["place-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 90), line: line)
+        Thread.sleep(forTimeInterval: 2)
+        let low = name.frame.minY
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.4))
+            .press(forDuration: 0.1, thenDragTo: app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertLessThan(name.frame.minY, low - 150, line: line)
     }
 
     // MARK: - Helpers

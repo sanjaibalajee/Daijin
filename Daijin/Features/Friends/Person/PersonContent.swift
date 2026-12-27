@@ -296,7 +296,6 @@ extension AppModel {
             summary: ([
                 isMe ? nil : page.friendship.map { "Friends since \(since($0.acceptedAt ?? $0.createdAt))" },
                 towns.isEmpty ? nil : towns.count == 1 ? "1 city" : "\(towns.count) cities", places.isEmpty ? nil : Counted.places(places.count),
-                together.newToMe.isEmpty ? nil : "\(together.newToMe.count) new to you",
             ] as [String?]).compactMap(\.self)
         )
     }

@@ -169,6 +169,7 @@ private struct PlaceCard: View {
         .followsPhotoViewer(viewing)
         .groundedSheet()
         .presentationDetents(detents, selection: $detent)
+        .holdsSheet(at: detent, own: lowHeight)
         .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.height, height: $0.safeAreaInsets.bottom) } action: { size in
             sheetHeight = size.width
             map.canvas.cover(size.width + size.height)
@@ -185,15 +186,9 @@ private struct PlaceCard: View {
         #if DEBUG
         .task(id: loaded == nil) {
             guard let loaded else { return }
+            // A height asked for while the sheet is still coming up is ignored.
             try? await Task.sleep(for: .milliseconds(1500))
             if !Task.isCancelled { applyDebug(loaded) }
-            // A height asked for while the sheet is still coming up is ignored, and a busy Mac takes its time.
-            for _ in 0..<5 where MapDebug.detent != nil && !Task.isCancelled && sheetHeight < lowHeight + 48 {
-                detent = low
-                try? await Task.sleep(for: .milliseconds(1500))
-                if !Task.isCancelled { applyDebug(loaded) }
-                try? await Task.sleep(for: .milliseconds(500))
-            }
         }
         #endif
         .presentsProblems()
@@ -502,7 +497,7 @@ private struct VisitLine: View {
         layout {
             Text(day)
                 .frame(minWidth: typeSize.isAccessibilitySize ? nil : dayWidth, alignment: .leading)
-            Text(visit.note.isEmpty ? (visit.moment != nil ? "Photo" : payment != nil || visit.origin == .payment ? "Paid" : "Was here") : visit.note)
+            Text(what)
                 .type(.sub)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -526,9 +521,14 @@ private struct VisitLine: View {
         return start.formatted(isThisYear ? format : format.year(.twoDigits))
     }
 
+    /// What was had, or how the visit came to be here.
+    private var what: String {
+        visit.note.isEmpty ? (visit.moment != nil ? "Photo" : payment != nil || visit.origin == .payment ? "Paid" : "Was here") : visit.note
+    }
+
     /// What VoiceOver says for the row, which is a button into the visit.
     var spoken: String {
-        [start.formatted(.dateTime.day().month(.wide).year()), visit.note, showsAmount ? payment?.spoken : payment.map { _ in "paid" }]
+        [start.formatted(.dateTime.day().month(.wide).year()), what == "Paid" ? nil : what, showsAmount ? payment?.spoken : payment.map { _ in "paid" }]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
