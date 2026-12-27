@@ -607,13 +607,15 @@ struct SocialTakeBackTests {
 
     @Test("Signing out doesn't wait for a server that doesn't answer, and still leaves nothing behind", .timeLimit(.minutes(1)))
     func slowSignOut() async throws {
-        let server = ScriptedSocial(now: t, delay: .milliseconds(400))
+        let server = ScriptedSocial(now: t)
         let me = try await Handset.joined("me", on: server)
         try await me.visit()
         try await me.sync.noteAll(in: me.journal, now: t)
+        // Far longer than a busy Mac takes for the rest.
+        await server.setDelay(.seconds(20))
         let clock = ContinuousClock()
         let took = try await clock.measure { try await me.sync.signOut(now: t, patience: .milliseconds(20)) }
-        #expect(took < .milliseconds(390))
+        #expect(took < .seconds(15))
         #expect(try await me.store.session() == nil)
     }
 

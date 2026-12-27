@@ -236,7 +236,7 @@ public actor ScriptedSocial: SocialBackend {
     /// Changes younger than this wait for the next read. The real server holds
     /// back two seconds; the default here is none, so a fixed clock works.
     private let settle: TimeInterval
-    private let delay: Duration
+    private var delay: Duration
 
     public private(set) var calls: [Call] = []
     private var isOffline = false
@@ -1259,6 +1259,9 @@ public actor ScriptedSocial: SocialBackend {
             }
         }
     }
+
+    /// How long every answer takes from now on.
+    public func setDelay(_ delay: Duration) { self.delay = delay }
 
     /// One more visit of a pretend friend, shared as it happened: for what has
     /// to fall on a day of the sample journal's.
