@@ -5,6 +5,10 @@ import SwiftUI
 enum FriendsRoute: Hashable {
     case people
     case person(SocialProfile)
+    /// The user's own page, as friends see it.
+    case own
+    /// Looking through what friends shared.
+    case search
     case account
     /// What friends did.
     case activity
@@ -56,6 +60,8 @@ struct FriendsView: View {
                     switch route {
                     case .people: PeopleView()
                     case .person(let profile): PersonView(profile: profile)
+                    case .own: OwnPersonView()
+                    case .search: FriendSearchView()
                     case .account: FriendsAccountView()
                     case .activity: FriendActivityView()
                     case .invite: InvitePage()

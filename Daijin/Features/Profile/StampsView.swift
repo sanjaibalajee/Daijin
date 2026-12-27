@@ -161,11 +161,7 @@ private struct TownCell: View {
     var body: some View {
         let since = page.firstAt.formatted(.dateTime.month(.abbreviated).year())
         VStack(spacing: Space.small) {
-            StampArt(page.town).image
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: 104)
-                .rotationEffect(.degrees(Double(page.town.name.count * 7 % 17) - 8))
+            TownStamp(town: page.id, width: 104)
             VStack(spacing: 0) {
                 Text(page.town.name).lineLimit(2).multilineTextAlignment(.center)
                 Text(since).foregroundStyle(Color.secondaryInk).monospacedDigit()

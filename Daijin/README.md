@@ -35,7 +35,7 @@ camera starts with. `-captureCamera refused` or `unavailable` shows the camera s
 camera, so it always gets the pretend one, as every test ledger does.
 
 Friends screens open with `-startTab friends` and `-friendsScreen people` (or `search` with `-friendsQuery text`, `person`,
-`stranger`, `account`, `edit`, `shares`, `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`). The sample ledger is signed in to
+`stranger`, `personCities`, `personMap`, `personTrip`, `personTown`, `own`, `friendSearch`, `muted`, `account`, `edit`, `shares`, `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`). The sample ledger is signed in to
 a pretend server. `DAIJIN_FAKE_FRIENDS=1` gives a test ledger of the user's own one too, signed out, and
 `DAIJIN_FAKE_FRIENDS=visits` also puts four made-up visits in its journal. There `-friendsStep adult` (or `agreement`, `name`,
 `earlier`) signs in and stops at that step. No Apple sheet appears and nothing leaves the Mac.

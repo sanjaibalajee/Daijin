@@ -566,6 +566,7 @@ final class SocialModel {
             revision += 1
             if line.kind == .personal {
                 app?.widget.changed()
+                notices.keepBells(of: friends)
                 await notices.follow(requests: incoming, activity: activity, visits: newVisits)
                 await keeper.follow(together.plans, now: clock, calendar: calendar)
             }
@@ -1023,7 +1024,7 @@ final class SocialModel {
 
     /// iOS lent the app a moment. Reads what is new, and says so if asked to.
     func refreshInBackground() async {
-        guard notices.isOn, hasServer, let app, app.ledger == .personal else { return }
+        guard notices.isListening, hasServer, let app, app.ledger == .personal else { return }
         if line == nil {
             // On a locked iPhone the ledger stays shut, and Friends can still be read.
             guard (try? await app.openJournal()) != nil else { return }

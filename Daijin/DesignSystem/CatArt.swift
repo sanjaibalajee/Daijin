@@ -54,8 +54,9 @@ enum StampArt: String, CaseIterable {
         }
     }
 
-    init(_ town: Town) {
-        self = town.country == "IN" ? Self.towns[town.name] ?? .city : .city
+    init(_ town: Town.ID) {
+        let name = town.rawValue
+        self = name.hasPrefix("IN/") ? Self.towns[String(name.dropFirst(3))] ?? .city : .city
     }
 
     /// By the names in `Resources/Places/towns.tsv`.
@@ -89,6 +90,21 @@ enum StampArt: String, CaseIterable {
     }
 
     var image: Image { Image("Cat/" + rawValue).renderingMode(.template) }
+}
+
+/// A town's stamp beside its name, set down a little askew and always the same way.
+struct TownStamp: View {
+    var town: Town.ID
+    var width: CGFloat
+
+    var body: some View {
+        StampArt(town).image
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: width)
+            .rotationEffect(.degrees(Double(town.rawValue.count * 7 % 17) - 8))
+            .accessibilityHidden(true)
+    }
 }
 
 /// The cat doing something: numbered drawings, one after the other. What isn't

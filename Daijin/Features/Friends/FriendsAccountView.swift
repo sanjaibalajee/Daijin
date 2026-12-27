@@ -20,6 +20,9 @@ struct FriendsAccountView: View {
                 .buttonStyle(PressableStyle())
                 .accessibilityHint("Changes your picture, name and handle")
                 .accessibilityIdentifier("account-edit")
+            NavigationLink(value: FriendsRoute.own) { Text("Your page").airy() }
+                .accessibilityHint("Shows your page as friends see it")
+                .accessibilityIdentifier("account-own")
             OwnFavourites()
             NavigationLink(value: FriendsRoute.shares) {
                 count("What friends see", social.me?.sharedVisitCount ?? 0)
@@ -137,7 +140,7 @@ private struct Airy: ViewModifier {
 }
 
 /// Another name or handle.
-private struct ProfileEditor: View {
+struct ProfileEditor: View {
     @State private var form: ProfileForm
     @State private var picked: PhotosPickerItem?
     /// Chosen and looked at here. It goes to friends with Save and not before.

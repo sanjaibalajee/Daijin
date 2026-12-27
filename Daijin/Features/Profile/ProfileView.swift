@@ -42,10 +42,10 @@ struct ProfileView: View {
                         friends("Join") { app.tab = .friends }
                     }
                 } else {
-                    // The user as friends know them, which is changed on their account.
-                    Button { openAccount() } label: { header }
-                        .buttonStyle(PressableStyle())
-                        .accessibilityHint("Opens your account")
+                    // The user as friends know them: their page as friends see it, where it is changed too.
+                    NavigationLink { OwnPersonView { dismiss() } } label: { header }
+                        .navigationLinkIndicatorVisibility(.hidden)
+                        .accessibilityHint("Shows your page as friends see it")
                         .accessibilityIdentifier("profile-header")
                     friends("@\(app.social.handle)") { openAccount() }
                     if app.social.phase == .ready {

@@ -106,7 +106,7 @@ struct TownView: View {
                 Facts([Counted.places(page.placeCount), Counted.visits(page.visitCount), "since \(TravelWords.month(page.firstAt))"]).type(.sub)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            StampArt(page.town).image.resizable().scaledToFit().frame(width: 76).rotationEffect(.degrees(8)).accessibilityHidden(true)
+            TownStamp(town: page.id, width: 76)
         }
         .padding(.horizontal, Space.page)
         .padding(.bottom, Space.medium)

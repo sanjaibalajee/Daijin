@@ -25,15 +25,18 @@ struct CityStrip<Destination: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.row) {
             NavigationLink(destination: destination) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: Space.small) {
-                        Text(city.name).type(.display).shrinksToFit(.display, lines: 2)
-                        Image(systemName: "chevron.right").font(TextRole.stamp.font).foregroundStyle(Color.secondaryInk).accessibilityHidden(true)
+                HStack(spacing: Space.medium) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: Space.small) {
+                            Text(city.name).type(.display).shrinksToFit(.display, lines: 2)
+                            Image(systemName: "chevron.right").font(TextRole.stamp.font).foregroundStyle(Color.secondaryInk).accessibilityHidden(true)
+                        }
+                        Facts(city.facts).type(.sub)
                     }
-                    Facts(city.facts).type(.sub)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
+                    TownStamp(town: city.id, width: 56)
                 }
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(PressableStyle())

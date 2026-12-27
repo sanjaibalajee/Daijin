@@ -18,26 +18,70 @@ final class FriendNotices: ReminderDelivery {
     private nonisolated static let aboutKey = "about"
     private static let onKey = "social.notices"
     private static let toldKey = "social.told"
+    private static let bellsKey = "social.bells"
 
     private(set) var isOn: Bool
     /// iOS doesn't let Daijin notify, although the user wants it to.
     private(set) var isBlocked = false
+    /// Friends with "Notify me" on. A new visit of theirs is said by their name, also while everything else is off.
+    private(set) var bells: Set<SocialProfile.ID>
+    /// The sample's, kept only while the app runs.
+    private var sampleBells: Set<SocialProfile.ID> = []
+    /// Everything from friends was asked for while iOS said no. One friend's bell doesn't count.
+    @ObservationIgnored private var waitsForPermission = false
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
         isOn = defaults.bool(forKey: Self.onKey)
+        bells = Set((defaults.stringArray(forKey: Self.bellsKey) ?? []).map { SocialProfile.ID($0) })
     }
+
+    /// There is something to look for in the background.
+    var isListening: Bool { isOn || !bells.isEmpty }
 
     func set(_ wanted: Bool) async {
         if wanted {
             isBlocked = await !requestPermission()
+            waitsForPermission = isBlocked
             guard !isBlocked else { return }
         }
         isBlocked = false
+        waitsForPermission = false
         isOn = wanted
         defaults.set(wanted, forKey: Self.onKey)
-        if !wanted { forgetScheduled() }
+        if !isListening { forgetScheduled() }
+    }
+
+    // MARK: - One friend
+
+    func hasBell(_ id: SocialProfile.ID, inSample: Bool) -> Bool { (inSample ? sampleBells : bells).contains(id) }
+
+    /// Returns `false` when iOS doesn't let Daijin notify. The sample's friends
+    /// do nothing while it is closed, so nothing is asked of iOS for them.
+    func setBell(_ isOn: Bool, for id: SocialProfile.ID, inSample: Bool) async -> Bool {
+        if inSample {
+            if isOn { sampleBells.insert(id) } else { sampleBells.remove(id) }
+            return true
+        }
+        if isOn {
+            isBlocked = await !requestPermission()
+            guard !isBlocked else { return false }
+        }
+        keep(isOn ? bells.union([id]) : bells.subtracting([id]))
+        return true
+    }
+
+    /// Whoever is no friend any more has no bell either: a new friendship starts fresh.
+    func keepBells(of friends: [SocialProfile]) {
+        let left = bells.intersection(friends.map(\.id))
+        if left != bells { keep(left) }
+    }
+
+    private func keep(_ next: Set<SocialProfile.ID>) {
+        bells = next
+        defaults.set(next.map(\.rawValue).sorted(), forKey: Self.bellsKey)
+        if !isListening { forgetScheduled() }
     }
 
     /// iOS may have been told otherwise since. What the user asked for then
@@ -45,6 +89,8 @@ final class FriendNotices: ReminderDelivery {
     func recheck() async {
         guard isBlocked, await !isDenied() else { return }
         isBlocked = false
+        guard waitsForPermission else { return }
+        waitsForPermission = false
         isOn = true
         defaults.set(true, forKey: Self.onKey)
     }
@@ -52,7 +98,9 @@ final class FriendNotices: ReminderDelivery {
     /// Signed out: the next person decides for themselves.
     func forget() {
         isOn = false
-        for key in [Self.onKey, Self.toldKey] { defaults.removeObject(forKey: key) }
+        waitsForPermission = false
+        bells = []
+        for key in [Self.onKey, Self.toldKey, Self.bellsKey] { defaults.removeObject(forKey: key) }
         forgetScheduled()
         clearDelivered()
     }
@@ -63,7 +111,7 @@ final class FriendNotices: ReminderDelivery {
 
     /// Asks iOS for a moment later on. It decides when, and whether.
     func schedule() {
-        guard isOn else { return }
+        guard isListening else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.task)
         request.earliestBeginDate = .now + 45 * 60
         try? BGTaskScheduler.shared.submit(request)
@@ -74,21 +122,27 @@ final class FriendNotices: ReminderDelivery {
     func follow(requests: [FriendRequest], activity: [SocialActivity], visits: [FeedItem]) async {
         let isBehind = UIApplication.shared.applicationState == .background
         // Not noted as known either, so the first look after the quiet hours says it.
-        if isOn, isBehind, QuietHours.isNow { return }
-        var news: [(id: String, kind: NoticeChoices.Kind, words: String)] = requests.map {
-            ("ask.\($0.id.rawValue)", .requests, "\($0.profile.firstName) wants to be friends")
+        if isListening, isBehind, QuietHours.isNow { return }
+        var news: [(kind: NoticeChoices.Kind, item: FriendNews.Item)] = requests.map {
+            (.requests, .init(id: "ask.\($0.id.rawValue)", words: "\($0.profile.firstName) wants to be friends"))
         }
-        news += activity.filter(\.isNew).map { ($0.id, $0.kind.notice, $0.sentence) }
-        news += visits.map { ("visit.\($0.id.rawValue)", .visits, "\($0.author.firstName) was somewhere to eat") }
+        news += activity.filter(\.isNew).map { ($0.kind.notice, .init(id: $0.id, words: $0.sentence)) }
+        news += visits.map { visit in
+            let name = visit.author.firstName
+            let bell = bells.contains(visit.author.id) ? name : nil
+            return (.visits, .init(id: "visit.\(visit.id.rawValue)", words: "\(name) was somewhere to eat", bell: bell))
+        }
         let told = Set(defaults.stringArray(forKey: Self.toldKey) ?? [])
         // Only what still counts as new is remembered, so the list stays short.
-        defaults.set(news.map(\.id), forKey: Self.toldKey)
-        let untold = news.filter { !told.contains($0.id) && QuietHours.choices[$0.kind] }
-        guard isOn, !untold.isEmpty, isBehind else { return }
+        defaults.set(news.map(\.item.id), forKey: Self.toldKey)
+        // A friend's bell rings also when visits in general are off.
+        let wanted = news.filter { QuietHours.choices[$0.kind] || $0.item.bell != nil }.map(\.item)
+        let fresh = FriendNews(wanted, told: told, all: isOn), untold = fresh.items
+        guard let line = fresh.line, isBehind else { return }
         let content = UNMutableNotificationContent()
         content.title = "Daijin"
         // One notice for all of it, however much there was.
-        content.body = untold.count == 1 ? untold[0].words : "\(untold.count) new things from friends"
+        content.body = line
         content.sound = .default
         // Tapped, it opens what it names: an identifier, never words.
         let about = untold.count == 1 ? untold[0].id
