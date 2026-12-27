@@ -434,6 +434,74 @@ struct SupabaseRowsTests {
 
     // MARK: - No money, no bank, no ledger
 
+    /// An Apple place with what is the user's own beside it.
+    private var corner: TogetherPlace {
+        TogetherPlace(
+            place: SharedPlace(id: .init("local.corner"), reference: PlaceReference(provider: .apple, providerPlaceID: "I1A2B3C", city: "chennai")),
+            label: " My  corner ", photoSpot: Spots.mylapore
+        )
+    }
+    private var plan: PlanDraft {
+        PlanDraft(
+            id: .init("0F0F0F0F-0000-4000-8000-0000000000C1"), startsAt: Fixture.date(18, 20),
+            options: [.init(id: .init("0F0F0F0F-0000-4000-8000-0000000000D1"), spot: corner), .init(id: .init("0F0F0F0F-0000-4000-8000-0000000000D2"), spot: TogetherPlace(Spots.kiosk))], people: [bala]
+        )
+    }
+    private var note: NoteDraft { NoteDraft(readerID: bala, spot: corner, text: " Try the podi ") }
+    private var reply: ReplyDraft { ReplyDraft(visitID: visitID, guestID: bala, text: String(repeating: "é", count: 300)) }
+
+    @Test("Plans, notes, replies and favourites go up in the server's shape, with a label and a spot only at an Apple place")
+    func togetherWrites() throws {
+        let sent = SupabaseRows.PlanArguments(plan, placeIDs: [placeID, .init(placeID.rawValue.uppercased())])
+        #expect(sent.plan == plan.id.rawValue.lowercased() && sent.people == [bala.rawValue] && sent.startsAt == SupabaseRows.text(plan.startsAt))
+        #expect(sent.options.map(\.id) == plan.options.map { $0.id.rawValue.lowercased() } && Set(sent.options.map(\.placeID)) == [placeID.rawValue])
+        #expect(sent.options[0].placeLabel == "My corner" && sent.options[0].latitude == Spots.mylapore.latitude)
+        #expect(sent.options[1].placeLabel == nil && sent.options[1].latitude == nil && sent.options[1].longitude == nil)
+        #expect(SupabaseRows.NoteArguments(note, placeID: placeID).text == "Try the podi")
+        #expect(SupabaseRows.ReplyArguments(reply).text.unicodeScalars.count == VisitReply.textLimit)
+    }
+
+    private static let togetherPage = """
+        {"plans": [{"id": "0f0f0f0f-0000-4000-8000-0000000000c1", "owner_id": "u1", "starts_at": "2026-12-18T14:30:00+00:00", "status": "settled",
+          "settled_option_id": "o2", "updated_at": "2026-12-16T10:00:00.123456+00:00",
+          "options": [
+            {"id": "o1", "place": {"id": "p1", "provider": "seed", "provider_place_id": "che_0007", "name": "Kaapi Kiosk", "lat": 13.03, "lng": 80.26, "city": "chennai", "category": "cafe"}, "place_label": null, "lat": null, "lng": null},
+            {"id": "o2", "place": {"id": "p2", "provider": "apple", "provider_place_id": "I1A2B3C", "name": null, "lat": null, "lng": null, "city": null, "category": null}, "place_label": "My corner", "lat": 13.0, "lng": 80.2}],
+          "people": [
+            {"profile": {"id": "u1", "handle": "asha", "display_name": "Asha", "avatar_path": null}, "answer": "in", "votes": ["o2"], "asked_at": "2026-12-15T10:00:00+00:00", "answered_at": "2026-12-15T10:00:00+00:00"},
+            {"profile": {"id": "u2", "handle": "bala", "display_name": "Bala", "avatar_path": "u2/avatar-abc123.jpg"}, "answer": null, "votes": [], "asked_at": "2026-12-15T10:00:00+00:00", "answered_at": null}]},
+          {"id": "later", "owner_id": "u1", "starts_at": "2026-12-18T14:30:00+00:00", "status": "postponed", "settled_option_id": null, "updated_at": "2026-12-16T10:00:00+00:00", "options": [], "people": []}],
+         "notes": [{"id": "n1", "author": {"id": "u1", "handle": "asha", "display_name": "Asha", "avatar_path": null}, "reader": {"id": "u2", "handle": "bala", "display_name": "Bala", "avatar_path": null},
+          "place": {"id": "p1", "provider": "seed", "provider_place_id": "che_0007", "name": "Kaapi Kiosk", "lat": 13.03, "lng": 80.26, "city": "chennai", "category": "cafe"},
+          "place_label": null, "lat": null, "lng": null, "text": null, "created_at": "2026-12-15T10:00:00+00:00", "opened_at": null, "thanked_at": null}],
+         "replies": [{"id": "r1", "visit_id": "v1", "guest_id": "u2", "sender_id": "u1", "text": "Saturday", "created_at": "2026-12-15T10:00:00+00:00"}],
+         "favourites": [{"user_id": "u1", "position": 0, "place": {"id": "p2", "provider": "apple", "provider_place_id": "I1A2B3C", "name": null, "lat": null, "lng": null, "city": null, "category": null}, "place_label": null, "lat": null, "lng": null}],
+         "server_time": "2026-12-16T12:30:00+00:00"}
+        """
+
+    @Test("The answer of together() is read whole, and each key in it is one the migration writes")
+    func togetherAnswer() throws {
+        let answer = try SupabaseRows.together(from: Data(Self.togetherPage.utf8))
+        // A state from a newer server isn't shown.
+        let plan = try #require(answer.plans.first)
+        #expect(answer.plans.count == 1 && plan.status == .settled && plan.settledOptionID == plan.options[1].id && plan.people[0].votes == [plan.options[1].id])
+        #expect(plan.options[0].spot.name == "Kaapi Kiosk" && plan.options[1].spot.name == "My corner" && plan.options[1].spot.applePlaceID == "I1A2B3C")
+        #expect(plan.options[1].spot.coordinate == Coordinate(latitude: 13.0, longitude: 80.2) && plan.people[1].answer == nil)
+        #expect(answer.notes[0].text == nil && answer.notes[0].openedAt == nil && answer.replies[0].text == "Saturday" && answer.favourites[0].position == 0)
+        #expect(try SupabaseRows.noteText(from: Data("\"Try the podi\"".utf8)) == "Try the podi")
+
+        let sql = try #require(try Self.sql().components(separatedBy: "create function private.place_json(").last)
+        let keys = Self.keys(in: try JSONSerialization.jsonObject(with: Data(Self.togetherPage.utf8)))
+        #expect(WireWords.found(in: keys).isEmpty)
+        for key in keys { #expect(sql.contains("'\(key)'"), "together() never writes \(key)") }
+        // The phone stops where the server does.
+        let all = try Self.sql()
+        #expect(all.contains("private.clean_line(p_text, \(LeftNote.textLimit))") && all.contains("private.clean_line(p_text, \(VisitReply.textLimit))"))
+        #expect(all.contains("jsonb_array_length(p_options) not between 1 and \(SharedPlan.mostPlaces)"))
+        #expect(all.contains("cardinality(asked) not between 1 and \(SharedPlan.mostFriends)") && all.contains("jsonb_array_length(p_places) > \(Favourite.most)"))
+        #expect(all.contains("interval '\(Int(SharedPlan.furthestAhead / 86_400)) days'"))
+    }
+
     private var everythingSent: [(String, any Encodable)] {
         [
             ("profile", SupabaseRows.ProfileWrite(ProfileDraft(handle: "asha_t", displayName: "Asha", adultConfirmedAt: Fixture.now, consentAt: Fixture.now), userID: asha)),
@@ -448,6 +516,15 @@ struct SupabaseRowsTests {
             ("report", SupabaseRows.ReportArguments(.visit(visitID, reason: "Not a place"))),
             ("first read", SupabaseRows.ChangesArguments(after: nil, limit: 200)),
             ("next read", SupabaseRows.ChangesArguments(after: SocialCursor(at: "2026-12-15T07:31:02.123457+00:00", id: visitID.rawValue), limit: 200)),
+            ("plan", SupabaseRows.PlanArguments(plan, placeIDs: [placeID, placeID])),
+            ("answer", SupabaseRows.AnswerArguments(plan.id, .in, votes: plan.options.map(\.id))),
+            ("settling", SupabaseRows.SettleArguments(plan.id, plan.options[0].id)),
+            ("one plan", SupabaseRows.PlanArgument(plan.id)),
+            ("note", SupabaseRows.NoteArguments(note, placeID: placeID)),
+            ("one note", SupabaseRows.NoteArgument(note.id)),
+            ("reply", SupabaseRows.ReplyArguments(reply)),
+            ("one reply", SupabaseRows.ReplyArgument(reply.id)),
+            ("favourites", SupabaseRows.FavouritesArguments([corner, TogetherPlace(Spots.kiosk)], placeIDs: [placeID, placeID])),
             ("apple code", SupabaseRows.AppleTokenBody(authorizationCode: "made-up-code")),
             ("delete", SupabaseRows.DeleteAccountBody()),
         ]
@@ -467,6 +544,8 @@ struct SupabaseRowsTests {
             "p_lng", "p_city", "p_category", "user_id", "place_id", "visited_at", "note", "photo_path", "thumb_path", "lat", "lng", "place_label",
             "deleted_at",
             "visit_id", "kind", "device_id", "apns_token", "environment", "handle_prefix", "target", "other", "target_type", "target_id",
+            "p_plan", "p_starts_at", "p_options", "p_people", "p_answer", "p_votes", "p_option", "p_note", "p_reader", "p_place", "p_text", "p_place_label",
+            "p_reply", "p_visit", "p_guest", "p_places",
             "reason", "p_cursor", "p_limit", "at", "authorization_code", "confirm",
         ])
         // Table, function and bucket names are checked the same way.
@@ -532,7 +611,7 @@ struct SupabaseRowsTests {
             .compactMap { $0.components(separatedBy: ";").first }.joined()
         var limits: [String: Int] = [:]
         for match in rows.matches(of: /\('([a-z_]+)',\s*(\d+)\)/) { limits[String(match.1)] = Int(match.2) }
-        #expect(limits == ScriptedSocial.Limits.standard.byName && limits.count == 10)
+        #expect(limits == ScriptedSocial.Limits.standard.byName && limits.count == 13)
 
         // Every word of every insert, the first kind given winning as `on conflict do nothing` has it, then the one change of kind.
         var kinds: [String: String] = [:]
@@ -579,13 +658,26 @@ struct SupabaseRowsTests {
             (.removeFriend, SupabaseRows.Other(bala)),
             (.report, SupabaseRows.ReportArguments(.visit(visitID, reason: "Not a place"))),
             (.changesSince, SupabaseRows.ChangesArguments(after: SocialCursor(at: "1", id: "2"), limit: 200)),
+            (.savePlan, SupabaseRows.PlanArguments(plan, placeIDs: [placeID, placeID])),
+            (.answerPlan, SupabaseRows.AnswerArguments(plan.id, .out, votes: [])),
+            (.settlePlan, SupabaseRows.SettleArguments(plan.id, plan.options[0].id)),
+            (.cancelPlan, SupabaseRows.PlanArgument(plan.id)),
+            (.leavePlan, SupabaseRows.PlanArgument(plan.id)),
+            (.leaveNote, SupabaseRows.NoteArguments(note, placeID: placeID)),
+            (.openNote, SupabaseRows.NoteArgument(note.id)),
+            (.thankNote, SupabaseRows.NoteArgument(note.id)),
+            (.removeNote, SupabaseRows.NoteArgument(note.id)),
+            (.sendReply, SupabaseRows.ReplyArguments(reply)),
+            (.removeReply, SupabaseRows.ReplyArgument(reply.id)),
+            (.setFavourites, SupabaseRows.FavouritesArguments([corner], placeIDs: [placeID])),
         ]
         for (function, value) in sent {
             let keys = Set(try #require(try object(value).allKeys as? [String]))
             #expect(keys == Set(try Self.arguments(of: function.rawValue, in: sql)), "\(function.rawValue)")
         }
         #expect(try Self.arguments(of: SupabaseRows.Function.blockedProfiles.rawValue, in: sql).isEmpty)
-        #expect(Set(sent.map(\.0)).union([.blockedProfiles]) == Set(SupabaseRows.Function.allCases))
+        #expect(try Self.arguments(of: SupabaseRows.Function.together.rawValue, in: sql).isEmpty)
+        #expect(Set(sent.map(\.0)).union([.blockedProfiles, .together]) == Set(SupabaseRows.Function.allCases))
         // And a signed-in user is allowed to call each of them.
         let grants = sql.components(separatedBy: "grant execute on function").dropFirst()
             .compactMap { $0.components(separatedBy: ";").first }.filter { $0.contains("to authenticated") }.joined()

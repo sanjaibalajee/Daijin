@@ -26,10 +26,42 @@ struct SocialWireTests {
 
     // MARK: - No money, no bank, no ledger
 
+    /// Plans, notes, replies and favourites, and each change to them.
+    private func together(at place: SharedPlace) -> [(String, any Encodable)] {
+        let spot = TogetherPlace(
+            place: SharedPlace(id: place.id, reference: PlaceReference(provider: .apple, providerPlaceID: "I1A2B3C")), label: "My corner", photoSpot: Spots.mylapore
+        )
+        let options = [SharedPlan.Option(spot: spot), SharedPlan.Option(spot: TogetherPlace(Spots.kiosk))]
+        let plan = SharedPlan(
+            id: .init("p"), ownerID: asha.id, startsAt: Fixture.now, status: .settled, settledOptionID: options[0].id, updatedAt: Fixture.now, options: options,
+            people: [.init(profile: asha, answer: .in, votes: [options[0].id], askedAt: Fixture.now, answeredAt: Fixture.now)]
+        )
+        let note = LeftNote(id: .init("n"), author: asha, reader: asha, spot: spot, text: "Hello", createdAt: Fixture.now, openedAt: Fixture.now, thankedAt: Fixture.now)
+        let reply = VisitReply(id: .init("r"), visitID: visitID, guestID: asha.id, senderID: asha.id, text: "Hello", createdAt: Fixture.now)
+        let changes: [TogetherChange] = [
+            .savePlan(PlanDraft(plan)), .answerPlan(plan.id, .in, votes: [options[0].id]), .settlePlan(plan.id, options[0].id), .cancelPlan(plan.id), .leavePlan(plan.id),
+            .leaveNote(NoteDraft(readerID: asha.id, spot: spot, text: "Hello")), .openNote(note.id), .thankNote(note.id), .removeNote(note.id),
+            .sendReply(ReplyDraft(visitID: visitID, guestID: asha.id, text: "Hello")), .removeReply(reply.id), .setFavourites([spot]),
+        ]
+        return [
+            ("together", Together(plans: [plan], notes: [note], replies: [reply], favourites: [Favourite(userID: asha.id, position: 0, spot: spot)], serverTime: Fixture.now)),
+            ("report of a note", SocialReport.note(note.id, reason: "Rude")), ("report of a reply", SocialReport.reply(reply.id, reason: "Rude")),
+        ] + changes.enumerated().map { ("change \($0.offset)", $0.element) }
+    }
+
+    @Test("What together() answers is the same after being written down and read back")
+    func togetherRoundTrip() throws {
+        for (name, value) in together(at: SharedPlace(id: shared.placeID, reference: PlaceReference(Spots.kiosk))) {
+            if let value = value as? Together { #expect(try JSONDecoder().decode(Together.self, from: JSONEncoder().encode(value)) == value) }
+            if let value = value as? TogetherChange { #expect(try JSONDecoder().decode(TogetherChange.self, from: JSONEncoder().encode(value)) == value, "\(name)") }
+        }
+    }
+
     @Test("No type that leaves the phone has a key for an amount, an account, a card, a shop's bank name, an email or a ledger entry")
     func wireKeys() throws {
         let place = SharedPlace(id: shared.placeID, reference: PlaceReference(Spots.kiosk))
         let friendship = Friendship(userID: asha.id, status: .accepted, isRequestedByMe: true, createdAt: Fixture.date(1), acceptedAt: Fixture.date(2))
+        var seen: Set<String> = []
         let everything: [(String, any Encodable)] = [
             ("profile", asha),
             ("profile with a picture", SocialProfile(id: asha.id, handle: "asha_t", displayName: "Asha", avatarPath: "\(asha.id.rawValue)/avatar-abc123.jpg")),
@@ -58,8 +90,7 @@ struct SocialWireTests {
                 nextCursor: SocialCursor(at: "1", id: visitID.rawValue), hasMore: true, serverTime: Fixture.now
             )),
         ]
-        var seen: Set<String> = []
-        for (name, value) in everything {
+        for (name, value) in everything + together(at: place) {
             let keys = try AmountWords.keys(of: value)
             #expect(!keys.isEmpty, "\(name) encodes to nothing")
             #expect(WireWords.found(in: keys).isEmpty, "\(name) has a key it must not have")
@@ -76,6 +107,8 @@ struct SocialWireTests {
             "place_id", "visible_at", "updated_at", "hidden", "reactions", "target_type", "target_id", "reason", "blocked_at", "device_id",
             "apns_token", "environment", "at", "visits", "tombstones", "places", "profiles", "friendships", "next_cursor", "has_more",
             "server_time",
+            "plans", "notes", "replies", "favourites", "owner_id", "starts_at", "settled_option_id", "options", "people", "profile", "answer", "votes",
+            "asked_at", "answered_at", "author", "reader", "text", "opened_at", "thanked_at", "guest_id", "sender_id", "position", "reader_id",
         ]))
         #expect(try AmountWords.keys(of: upload) == [
             "id", "place", "visited_at", "note", "photo_path", "thumb_path", "deleted", "provider", "name", "lat", "lng", "city", "category",
