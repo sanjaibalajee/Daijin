@@ -51,10 +51,10 @@ struct InviteCard: View {
 struct InvitePage: View {
     var body: some View {
         CenteredPage { InviteCard().padding(Space.page) }
-        .background(Color.ground)
-        .navigationTitle("Invite")
-        .navigationBarTitleDisplayMode(.inline)
-        .bottomAction { InviteLink().padding(.bottom, Space.small) }
+            .background(Color.ground)
+            .navigationTitle("Invite")
+            .navigationBarTitleDisplayMode(.inline)
+            .bottomAction { InviteLink().padding(.bottom, Space.small) }
     }
 }
 
