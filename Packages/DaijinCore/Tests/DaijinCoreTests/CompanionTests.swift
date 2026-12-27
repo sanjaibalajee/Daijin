@@ -141,7 +141,7 @@ struct CompanionTests {
         // The whole of what is sent, by its keys: a field for them would have to be added here first.
         #expect(try AmountWords.keys(of: wanted).isSubset(of: [
             "id", "place", "visited_at", "note", "photo_path", "thumb_path", "deleted", "provider", "provider_place_id", "name", "lat", "lng", "city",
-            "category", "place_label",
+            "category", "place_label", "audience",
         ]))
         let picture = VisitPicture(place: Spots.kiosk, note: visit.note, area: nil, startedAt: visit.startedAt, calendar: Fixture.calendar)
         let cards = try await store.findable()
