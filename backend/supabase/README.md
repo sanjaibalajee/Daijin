@@ -12,7 +12,7 @@ Nothing here has run against a real Supabase project yet. What was proven locall
 
 | Path | What |
 | --- | --- |
-| `migrations/` | Nine SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too. The ninth adds "want to go" beside the paw, honest answers about handles, and lets a request you cancelled be asked again |
+| `migrations/` | Eleven SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too. The ninth adds "want to go" beside the paw, honest answers about handles, and lets a request you cancelled be asked again. The tenth is Together: plans, notes left at a place, private replies, favourites, and suspending someone. The eleventh changes no answer: reading starts from the caller's friends, so it doesn't slow down as more people join |
 | `load_seed_places.sh` | Loads the starter places the app ships (`Daijin/Resources/Places/places-*.json`) as the owner |
 | `functions/` | `delete-account`, `apple-token`, `report-notify`; `.env.example` lists the secret names |
 | `config.toml` | CLI settings: no Realtime, Apple provider, the bucket, which functions check a user's JWT |
@@ -20,6 +20,16 @@ Nothing here has run against a real Supabase project yet. What was proven locall
 | `tests/rules_test.sql` | The access rules, tried as each kind of user |
 | `tests/functions/` | The functions' logic with Apple and mail faked |
 | `tests/local/` | Test only: a stand-in for Supabase (`shim.sql`) and the runner (`run.sh`) |
+
+## First test on real iPhones
+
+Two iPhones, each signed in to its own Apple Account, are enough for all of Friends. Needed: steps 1 to 7, 9 and 10 with
+the three Apple secrets, 12 and 13 below, and a paid Apple Developer Program membership. Can wait until strangers use it: daily
+housekeeping (8), Resend and report mail (the rest of 9, and 11), and the terms and privacy pages.
+
+Then, on the phones: sign in on both; add each other; share a visit from one; paw, reply, plan and note from the
+other; block and unblock; delete one account. **A shared visit reaches a friend two hours after it was sent.** That is
+the rule, not a fault, so share one early and test plans, notes and favourites while waiting.
 
 ## Owner checklist
 
@@ -90,6 +100,10 @@ Moderating: a report arrives by mail, at most one mail per reporter per day; lat
 are counted in the next mail about them and are all in the `reports` table. Three different people hide a visit by
 themselves. To put it back, in the SQL editor set `visits.hidden_at` to null and the reports' `status` to `dismissed`.
 
+To stop a person, in the SQL editor: `select private.suspend('<user id>', 'why');`. Nobody sees them or anything of
+theirs, and they see nobody; they can still read their own and delete the account. Nothing is removed, and
+`select private.unsuspend('<user id>');` undoes it.
+
 The word list is `private.banned_words`; it is short on purpose and yours to extend. Text is compared after capitals
 are lowered, digits and signs that stand in for letters are put back (0 o, 1 i or l, 3 e, 4 a, 5 s, 7 t, 8 b, @ a,
 $ s, ! i) and everything that is not a to z is dropped, so words in the list are letters only. Four kinds:
@@ -110,6 +124,9 @@ The limits are rows of `private.limits`, changed with an `update` and in force a
 | `friend_request_wait_days` | 7 | Before the same person can be asked again after a request was declined or taken back |
 | `place_upserts_per_day` | 500 | Calls of `upsert_place()` for an Apple or manual place; every visit sent makes one |
 | `profile_searches_per_day` | 300 | Calls of `find_profiles()` |
+| `plans_per_day` | 20 | New plans per person per day |
+| `notes_per_day` | 20 | Notes left for friends per person per day |
+| `replies_per_day` | 200 | Private replies per person per day |
 | `stored_objects` | 4000 | Files one person may hold in the bucket |
 | `tombstone_days` | 30 | How long a deleted visit stays as a blank row |
 
@@ -165,7 +182,9 @@ What the privacy review changed, and why each rule is there:
   p_city, p_category)` returns the place id; `find_profiles(handle_prefix)`; `request_friend(target)` returns
   `pending` or `accepted`; `accept_friend(other)`; `remove_friend(other)`; `block_user(target)`;
   `unblock_user(target)`; `blocked_profiles()`; `report(target_type, target_id, reason)`;
-  `changes_since(p_cursor, p_limit)`.
+  `changes_since(p_cursor, p_limit)`; and for Together `save_plan`, `answer_plan`, `settle_plan`, `cancel_plan`,
+  `leave_plan`, `leave_note`, `open_note`, `thank_note`, `remove_note`, `send_reply`, `remove_reply`, `set_favourites`
+  and `together()`. Their arguments and rules are in `research/places/together.md`.
 - **`changes_since`** answers `{visits, tombstones, places, profiles, friendships, next_cursor, has_more,
   server_time}`. Pass null first, then each answer's `next_cursor`, until `has_more` is false. `friendships` and
   `profiles` are whole lists each time: when a friend is no longer in the list, drop what the phone holds of theirs.
@@ -217,7 +236,7 @@ The first needs only a local Postgres 15 or newer (no Docker, no Supabase). It s
 `tests/rules_test.sql` and removes the server. `tests/rules_test.sql` prints TAP by itself and rolls back, so it is
 also meant to run under `supabase test db`; that has not been tried.
 
-**Proven locally** (Postgres 17, 364 checks): every migration applies to an empty database; the seed applies and the
+**Proven locally** (Postgres 17, 507 checks): every migration applies to an empty database; the seed applies and the
 loader puts in all 478 starter places, and none the second time; every rule in the table above, in both directions for
 blocks; a pending request gives nothing; only the person asked can accept; the two-hour wait by the server's clock,
 for rows, places and files, including a visit claimed to be hours old, another picture and a file put back under the
