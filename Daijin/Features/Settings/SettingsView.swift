@@ -247,8 +247,9 @@ struct SettingLabel: View {
 /// `privacy`, `friend-notices`, `quiet-hours`, `who-sees-what`, `muted`,
 /// `storage`, `backup`, `help`, `report`, `about`), `icon`, or `all` for the
 /// list: that page of Settings, without tapping there. `-settingsQuery text`
-/// types into the search. `-backupScreen contents|password|failed|done` opens
-/// what follows on a backup, with made-up figures.
+/// types into the search. `-restoreScreen contents|password|working|done|failed`
+/// opens that step of bringing a backup back; `contents` makes a real one of
+/// this journal first.
 enum SettingsDebug {
     /// Opens Settings once, with the first Money of a launch.
     static var isSpent = false

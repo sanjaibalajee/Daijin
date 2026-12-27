@@ -8,7 +8,7 @@ import Synchronization
 ///
 /// Only numbers are taken from what iOS hands over. Its texts can quote what
 /// the app was working on, so they are dropped unread.
-nonisolated final class TroubleLog: NSObject, MXMetricManagerSubscriber {
+nonisolated final class TroubleLog: NSObject, MXMetricManagerSubscriber, Sendable {
     static let shared = TroubleLog()
 
     private let file: URL

@@ -51,11 +51,15 @@ struct FriendsAccountView: View {
             .accessibilityIdentifier("account-earlier")
             // The sample's friends do nothing while it is closed.
             if !app.isDemo {
-                Toggle("Notifications", isOn: Binding { social.notices.isOn } set: { isOn in Task { await social.notices.set(isOn) } })
-                    .tint(Color.secondaryInk)
+                NavigationLink { FriendNoticesView() } label: {
+                    HStack {
+                        Text("Notifications")
+                        Spacer(minLength: Space.medium)
+                        Text(social.notices.isOn && !app.permission.isDenied ? "On" : "Off").foregroundStyle(Color.secondaryInk)
+                    }
                     .airy()
-                    .accessibilityIdentifier("account-notices")
-                if social.notices.isBlocked { NotificationsOff() }
+                }
+                .accessibilityIdentifier("account-notices")
             }
             NavigationLink(value: FriendsRoute.agreement) { Text("What Daijin shares").airy() }
                 .accessibilityIdentifier("account-agreement")
@@ -89,6 +93,7 @@ struct FriendsAccountView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $isEditing) { ProfileEditor(name: social.displayName, handle: social.handle) }
         .task { await social.refreshBlocked() }
+        .followsNoticePermission()
         #if DEBUG
         .task { if FriendsDebug.screen == "edit" { isEditing = true } }
         #endif

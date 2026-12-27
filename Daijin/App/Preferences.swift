@@ -56,18 +56,23 @@ final class Preferences {
     /// Kept through `AppModel.setAudience`, which also tells the journal.
     fileprivate(set) var audience: AudienceDefaults { didSet { audience.save(to: defaults) } }
 
+    /// When the user last put a backup somewhere.
+    var lastBackupAt: Date? { didSet { defaults.set(lastBackupAt, forKey: Self.backupKey) } }
+
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let network = NWPathMonitor()
 
     private static let lookKey = "look"
     private static let hapticsKey = "haptics"
     private static let dataKey = "savesData"
+    private static let backupKey = "lastBackup"
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
         look = defaults.string(forKey: Self.lookKey).flatMap(Look.init) ?? .system
         hasHaptics = defaults.object(forKey: Self.hapticsKey) as? Bool ?? true
         savesData = defaults.bool(forKey: Self.dataKey)
+        lastBackupAt = defaults.object(forKey: Self.backupKey) as? Date
         notices = NoticeChoices.load(from: defaults)
         audience = AudienceDefaults.load(from: defaults)
         Haptic.isOn = hasHaptics
@@ -95,7 +100,8 @@ final class Preferences {
         savesData = false
         notices = NoticeChoices()
         audience = AudienceDefaults()
-        for key in [Self.lookKey, Self.hapticsKey, Self.dataKey] { defaults.removeObject(forKey: key) }
+        lastBackupAt = nil
+        for key in [Self.lookKey, Self.hapticsKey, Self.dataKey, Self.backupKey] { defaults.removeObject(forKey: key) }
         NoticeChoices.forget(in: defaults)
         AudienceDefaults.forget(in: defaults)
     }
@@ -136,8 +142,9 @@ extension AppModel {
         await round.reminder.recheck()
         await social.notices.recheck()
         await capture.recheckReminder()
-        await nudge.recheck(wanting: nil, calendar: calendar)
-        await dueReminder.recheck(wanting: nil, calendar: calendar)
+        // One that was never on waits for its own page, which knows the day and time.
+        if nudge.plan.nudge != nil { await nudge.recheck(wanting: nil, calendar: calendar) }
+        if dueReminder.reminder != nil { await dueReminder.recheck(wanting: nil, calendar: calendar) }
     }
 
     /// Other notices or other quiet hours. Reminders that wait at iOS move along.

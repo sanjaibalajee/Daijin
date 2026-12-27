@@ -843,7 +843,7 @@ final class AppModel {
         if let shows = settings.showsFriendsOnMap { showsFriendsOnMap = shows }
         if let isIn = settings.isInSpotlight, isIn != spotlight.isOn { spotlight.setOn(isIn) }
         if let notices = settings.notices { await setNotices(notices) }
-        // iOS asks for each iPhone. Without its yes they wait, as after any other no.
+        // iOS asks for each iPhone. After its no they stay off here, as after any other.
         guard let reminders = settings.reminders else { return }
         if let weekly = reminders.weekly { await nudge.turnOn(weekly, calendar: calendar) }
         if let bill = reminders.bill { await dueReminder.turnOn(bill, calendar: calendar) }

@@ -47,6 +47,12 @@ public enum Backup {
         /// Files of visits that were replaced, for the caller to remove now
         /// that nothing names them.
         public var obsoleteFiles: Set<String>
+
+        public init(visitCount: Int, paymentCount: Int, obsoleteFiles: Set<String>) {
+            self.visitCount = visitCount
+            self.paymentCount = paymentCount
+            self.obsoleteFiles = obsoleteFiles
+        }
     }
 
     enum Item {

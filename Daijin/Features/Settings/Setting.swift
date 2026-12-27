@@ -48,7 +48,7 @@ enum Setting: String, CaseIterable, Identifiable, Hashable {
         case .audience: "Who sees what"
         case .muted: "Muted"
         case .blocked: "Blocked"
-        case .friendNotices: "Friends"
+        case .friendNotices: "From friends"
         case .photoReminder: "Photo reminder"
         case .pickReminder: "Daily pick"
         case .weeklyReminder: "Weekly reminder"

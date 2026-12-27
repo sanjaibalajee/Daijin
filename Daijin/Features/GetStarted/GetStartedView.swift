@@ -7,6 +7,7 @@ struct GetStartedView: View {
     @Environment(AppModel.self) private var model
     @State private var path: [Step] = []
     @State private var isWorking = false
+    @State private var isPickingBackup = false
 
     private enum Step: Hashable { case places }
 
@@ -44,8 +45,16 @@ struct GetStartedView: View {
                     }
                 }
                 .accessibilityIdentifier("start-demo")
+                QuietButton("Bring back a backup") { isPickingBackup = true }
+                    .accessibilityIdentifier("start-restore")
             }
             .disabled(isWorking)
+        }
+        .fileImporter(isPresented: $isPickingBackup, allowedContentTypes: [.daijinBackup]) { result in
+            switch result {
+            case .success(let url): model.openBackup(url)
+            case .failure: model.problem = "That file couldn’t be opened. Try again."
+            }
         }
     }
 }

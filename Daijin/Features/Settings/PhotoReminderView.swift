@@ -4,32 +4,19 @@ import SwiftUI
 /// user turns it on, and only then does iOS ask about notifications.
 struct PhotoReminderView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.scenePhase) private var scenePhase
 
     private var capture: CaptureModel { model.capture }
 
     var body: some View {
         Page {
-            Toggle("Photo reminder", isOn: isOn)
-                .tint(Color.secondaryInk)
+            NoticeToggle("Photo reminder", isOn: capture.reminderIsOn) { await capture.setReminder($0) }
                 .disabled(capture.isChangingReminder)
                 .accessibilityHint("After you pay, a notification that says only: Take your photo")
                 .accessibilityIdentifier("photo-reminder-toggle")
-            if capture.reminderIsBlocked { NotificationsOff() }
+            if model.permission.isDenied { NotificationsOff() }
         }
         .navigationTitle("Photo reminder")
         .navigationBarTitleDisplayMode(.inline)
-        // It may have been allowed while another page was open.
-        .task { await capture.recheckReminder() }
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            Task { await capture.recheckReminder() }
-        }
-    }
-
-    private var isOn: Binding<Bool> {
-        Binding { capture.reminderIsOn } set: { isOn in
-            Task { await capture.setReminder(isOn) }
-        }
+        .followsNoticePermission()
     }
 }
