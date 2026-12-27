@@ -818,7 +818,7 @@ extension SupabaseRows {
             var time_zone: String
         }
         return try JSONDecoder().decode([Own].self, from: data).first.map {
-            NoticeChoices(off: Set($0.off.compactMap(NoticeKind.init)), quietFrom: $0.quiet_from, quietTo: $0.quiet_to, timeZone: $0.time_zone)
+            NoticeChoices(off: Set($0.off.compactMap { NoticeKind(rawValue: $0) }), quietFrom: $0.quiet_from, quietTo: $0.quiet_to, timeZone: $0.time_zone)
         }
     }
 
