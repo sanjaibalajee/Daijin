@@ -120,7 +120,7 @@ struct FavouritesEditor: View {
         .motion(Motion.move, value: chosen.map(\.place.id))
         .overlay {
             if places?.isEmpty == true, chosen.isEmpty {
-                CatNote("Go somewhere first, then pick what you liked", .pickPlaces, width: 220).accessibilityIdentifier("favourites-empty")
+                CatNote("Go somewhere first, then pick what you liked", .dosa, width: 200).accessibilityIdentifier("favourites-empty")
             } else if !wanted.isEmpty, offered.isEmpty, chosen.isEmpty {
                 CatNote("Nothing like that", .confused)
             }

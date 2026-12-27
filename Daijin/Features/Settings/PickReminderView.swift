@@ -9,7 +9,7 @@ struct PickReminderView: View {
 
     var body: some View {
         Page {
-            CatView(pose: .stretch).frame(width: 156).frame(maxWidth: .infinity).padding(.vertical, Space.large)
+            CatMotion(.wake).frame(width: 156).frame(maxWidth: .infinity).padding(.vertical, Space.large)
             Toggle("Daily pick", isOn: Binding { reminder.setting.isOn } set: { isOn in Task { await reminder.turn(on: isOn) } })
                 .tint(Color.secondaryInk)
                 .accessibilityIdentifier("pick-toggle")

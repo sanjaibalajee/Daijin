@@ -9,6 +9,8 @@ enum CatArt: String, CaseIterable {
     // One thing at a time.
     case love = "pose-love", confused = "pose-confused", sulk = "pose-sulk"
     case napping = "pose-sleep-back", wave = "pose-wave", letter = "pose-letter", unplugged = "pose-unplugged"
+    case cake = "pose-cake", dosa = "pose-dosa", map = "pose-map", binoculars = "pose-binoculars"
+    case magnifier = "pose-magnifier", umbrella = "pose-umbrella"
     case receipt = "pose-receipt", key = "pose-key", camera = "pose-camera", stretch = "pose-stretch"
 
     // The cat somewhere.
@@ -54,15 +56,15 @@ enum StampArt: String, CaseIterable {
 /// it at once. With Reduce Motion it is one still drawing.
 struct CatMotion: View {
     enum Clip: String, CaseIterable {
-        case tail, sleep, walk
+        case tail, sleep, walk, hello, wake, search, eat
         case lookAround = "look-around", sipCoffee = "sip-coffee"
 
         var frames: Int { self == .walk ? 8 : 6 }
 
         var framesPerSecond: Double {
             switch self {
-            case .walk: 10
-            case .tail: 8
+            case .walk, .hello: 10
+            case .tail, .wake, .search, .eat: 8
             case .sipCoffee: 7
             case .lookAround: 6
             case .sleep: 5
@@ -73,7 +75,19 @@ struct CatMotion: View {
         var rest: TimeInterval {
             switch self {
             case .tail, .lookAround, .sipCoffee: 1.2
+            case .search, .eat: 0.6
+            case .hello: 3
+            case .wake: 5
             case .sleep, .walk: 0
+            }
+        }
+
+        /// The one that says it standing still.
+        var still: Int {
+            switch self {
+            case .hello: 2
+            case .search: 4
+            default: 1
             }
         }
 
@@ -93,7 +107,7 @@ struct CatMotion: View {
 
     var body: some View {
         Living(framesPerSecond: clip.framesPerSecond) { moment in
-            clip.image(moment.map { clip.frame(at: $0 - start) } ?? 1)
+            clip.image(moment.map { clip.frame(at: $0 - start) } ?? clip.still)
                 .resizable()
                 .scaledToFit()
         }

@@ -55,9 +55,9 @@ struct JournalSearchView: View {
         .background(Color.ground)
         .overlay {
             if let result, result.found.rows.isEmpty {
-                CatNote("Nothing found", .confused).accessibilityIdentifier("search-empty")
+                CatNote("Nothing found", .magnifier).accessibilityIdentifier("search-empty")
             } else if search != nil, typed.isEmpty, dishes.isEmpty {
-                CatNote("Look for a dish, a place or a month", .letter).accessibilityIdentifier("search-start")
+                CatNote("Look for a dish, a place or a month", CatMotion.Clip.search).accessibilityIdentifier("search-start")
             }
         }
         .navigationTitle("Search")
