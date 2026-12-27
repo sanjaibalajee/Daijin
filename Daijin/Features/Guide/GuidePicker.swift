@@ -41,7 +41,7 @@ struct GuidePicker: View {
         }
         .overlay {
             if all != nil, shown.count < Guide.least {
-                CatNote("A guide needs three places you have been to", .pickPlaces, width: 220).accessibilityIdentifier("guide-empty")
+                CatNote("A guide needs three places you have been to", .map).accessibilityIdentifier("guide-empty")
             }
         }
         .bottomAction {

@@ -98,6 +98,8 @@ final class FriendsFlowTests: XCTestCase {
         tap(app.buttons["agree"])
 
         let next = app.buttons["name-continue"], check = any("handle-check").firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 90))
+        capture("name")
         tap(app.textFields["profile-name"])
         app.textFields["profile-name"].typeText("Ilango")
         XCTAssertFalse(next.isEnabled)

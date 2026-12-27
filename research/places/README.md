@@ -197,7 +197,7 @@ Stop after each step with tests passing.
       widget, Spotlight, Siri, changing the icon, Save to Photos
 - [x] The server reads from the caller's friends and no longer from everyone's rows (migration eleven)
 - [ ] `together()` still sends every reply and note each time. Give it a cursor before anyone has thousands
-- [ ] The rest of the cat's drawings: waking, searching, eating, a better wave, small props
+  - [x] The rest of its drawings: it waves, searches, eats and wakes up, and has a dosa, a cake, a map and an umbrella
 - [ ] Left from the audit: a visit hidden after reports says "Not shared" to its owner and should say why
 - [ ] Later: printed year book,
       front-and-back photo, Google sign-in, a Live Activity for the window

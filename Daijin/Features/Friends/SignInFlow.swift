@@ -195,7 +195,7 @@ private struct NameStep: View {
 
     var body: some View {
         StepPage(title: "Your name") {
-            CatView(pose: .wave)
+            CatMotion(.hello)
         } content: {
             ProfileFields(form: form)
         } action: {

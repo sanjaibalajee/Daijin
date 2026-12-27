@@ -56,7 +56,7 @@ struct NeighbourhoodsView: View {
         }
         .overlay {
             if loaded?.areas.isEmpty == true {
-                CatNote("No places known here", .confused).accessibilityIdentifier("areas-empty")
+                CatNote("No places known here", .binoculars).accessibilityIdentifier("areas-empty")
             }
         }
         .navigationTitle("Neighbourhoods")

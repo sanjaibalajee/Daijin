@@ -235,8 +235,8 @@ private struct PickCat: View {
     var body: some View {
         switch category {
         case .cafe: CatMotion(.sipCoffee)
-        case .restaurant: CatView(pose: .roundDone)
-        case .bakery, .dessert: CatView(pose: .love)
+        case .restaurant: CatMotion(.eat)
+        case .bakery, .dessert: CatView(pose: .cake)
         case .bar, .brewery, .other: CatMotion(.lookAround)
         }
     }

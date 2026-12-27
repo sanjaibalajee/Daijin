@@ -83,7 +83,7 @@ struct PeopleView: View {
     private var empty: some View {
         Group {
             if query.isEmpty {
-                CatNote("No friends here yet", CatMotion.Clip.lookAround)
+                CatNote("No friends here yet", CatMotion.Clip.search)
             } else if isUnreachable {
                 CatNote("Daijin couldn’t reach the server", .unplugged, width: 120)
             } else {

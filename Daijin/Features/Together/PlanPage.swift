@@ -67,7 +67,7 @@ struct PlanPage: View {
                     Text(app.planWords.moment(plan.startsAt)).type(.sub)
                 }
                 if plan.status == .cancelled {
-                    CatNote("\(plan.isMine ? "You" : plan.owner.firstName) called this off", .sulk)
+                    CatNote("\(plan.isMine ? "You" : plan.owner.firstName) called this off", .umbrella)
                         .frame(maxWidth: .infinity)
                         .padding(.top, Space.extraLarge)
                         .accessibilityIdentifier("plan-cancelled")
