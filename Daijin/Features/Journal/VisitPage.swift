@@ -79,6 +79,7 @@ struct VisitPage: View {
                     what(loaded)
                     payment(loaded)
                     SameTableSection(visit: loaded.visit, place: loaded.place)
+                    RepliesSection(visit: loaded.visit.id)
                     settings(loaded)
                 }
             }

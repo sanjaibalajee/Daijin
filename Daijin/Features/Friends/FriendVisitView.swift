@@ -28,7 +28,7 @@ struct FriendVisitView: View {
                 .buttonStyle(PressableStyle())
                 .accessibilityHint("Opens their page")
                 .accessibilityIdentifier("visit-author")
-                PersonMenu(profile: item.author, visit: item.visit)
+                PersonMenu(profile: item.author, visit: item.visit, spot: TogetherPlace(item))
             }
             if let moment = item.moment {
                 Button(action: open) { MomentPhoto(moment: moment, place: facts.name) }
@@ -83,14 +83,17 @@ struct VisitLines: View {
     }
 }
 
-/// What can be done about someone, or about one of their visits: mute, report
-/// and block, and on a friend's page also unfriend.
+/// What can be done about someone, or about one of their visits: go there
+/// together, mute, report and block, and on a friend's page also unfriend.
 struct PersonMenu: View {
     var profile: SocialProfile
     /// Set beside a visit: the report is then about that visit.
     var visit: SharedVisit?
+    /// Where that visit was, to go there together.
+    var spot: TogetherPlace?
     var allowsRemoving = false
     @Environment(AppModel.self) private var app
+    @State private var page: TogetherRoute?
     @State private var isReporting = false
     @State private var isBlocking = false
     @State private var isRemoving = false
@@ -98,6 +101,12 @@ struct PersonMenu: View {
     var body: some View {
         let isFriend = app.social.tie(with: profile.id) == .friend, isMuted = app.social.isMuted(profile.id)
         Menu {
+            if isFriend, let spot {
+                Button("Go there with \(profile.firstName)", systemImage: "calendar.badge.plus") {
+                    page = .newPlan(PlanStart(friends: [profile.id], spots: [spot]))
+                }
+                .accessibilityIdentifier("visit-plan")
+            }
             if isFriend {
                 Button(isMuted ? "Unmute \(profile.firstName)" : "Mute \(profile.firstName)", systemImage: isMuted ? "speaker.wave.2" : "speaker.slash") {
                     Task { await app.social.setMuted(!isMuted, profile.id) }
@@ -126,6 +135,7 @@ struct PersonMenu: View {
         }
         .accessibilityLabel("More about \(profile.firstName)")
         .accessibilityIdentifier("person-menu")
+        .togetherSheet($page)
         .sheet(isPresented: $isReporting) { ReportSheet(profile: profile, visit: visit) }
         .confirmationDialog("Block \(profile.displayName)?", isPresented: $isBlocking, titleVisibility: .visible) {
             Button("Block", role: .destructive) { Task { await app.social.block(profile.id) } }

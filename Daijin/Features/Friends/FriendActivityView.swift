@@ -2,11 +2,12 @@ import DaijinCore
 import SwiftUI
 
 /// What friends did that is about the user: paws, who wants to go where they
-/// went, and who became a friend.
+/// went, who became a friend, and plans, notes and replies.
 struct FriendActivityView: View {
     @Environment(AppModel.self) private var app
     @State private var opened: VisitRef?
     @State private var viewing: PhotoViewing?
+    @State private var page: TogetherRoute?
     @Namespace private var photos
     /// What was new when the page opened. Looking at it must not move it down.
     @State private var new: Set<SocialActivity.ID>?
@@ -34,6 +35,7 @@ struct FriendActivityView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await app.social.refresh() }
         .visitSheet($opened)
+        .togetherSheet($page)
         .photoViewer($viewing, in: photos)
         .motion(Motion.move, value: all.map(\.id))
         .task(id: app.social.revision) {
@@ -44,7 +46,10 @@ struct FriendActivityView: View {
 
     @ViewBuilder
     private func row(_ activity: SocialActivity) -> some View {
-        if let visit = activity.visit {
+        if let about = TogetherRoute(activity) {
+            Button { page = about } label: { FriendActivityRow(activity: activity) }
+                .buttonStyle(PressableStyle())
+        } else if let visit = activity.visit {
             Button { Task { await open(visit.id) } } label: {
                 FriendActivityRow(activity: activity)
             }

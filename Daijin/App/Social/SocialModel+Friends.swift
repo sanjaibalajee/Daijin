@@ -11,6 +11,8 @@ enum FriendsAsk: Equatable {
     case visit(SharedVisit.ID)
     /// One of the journal's visits: its page.
     case own(Visit.ID)
+    /// Something of Together: a plan, a note, a conversation.
+    case page(TogetherRoute)
     /// What a notice was about, by the name it was noted under. It is looked
     /// up only once Friends is open.
     case notice(String)
@@ -124,6 +126,12 @@ extension SocialModel {
         app?.tab = .friends
     }
 
+    /// A plan, a note or a conversation, over Friends.
+    func show(_ page: TogetherRoute) {
+        asked = .page(page)
+        app?.tab = .friends
+    }
+
     /// A notice was tapped.
     func openNotice(_ name: String?) {
         app?.tab = .friends
@@ -135,6 +143,7 @@ extension SocialModel {
         if name.hasPrefix("ask.") { return incoming.first { "ask.\($0.id.rawValue)" == name }.map { .person($0.profile) } ?? .people }
         if name.hasPrefix("visit.") { return .visit(.init(String(name.dropFirst("visit.".count)))) }
         guard let one = activity.first(where: { $0.id == name }) else { return .activity }
+        if let page = TogetherRoute(one) { return .page(page) }
         guard let visit = one.visit else { return .person(one.profile) }
         return await ask(for: visit.id)
     }
@@ -144,6 +153,12 @@ extension SocialModel {
     func ask(for visit: SharedVisit.ID) async -> FriendsAsk {
         if let own = await ownVisit(visit) { return .own(own) }
         return .visit(visit)
+    }
+
+    /// One shared visit, the user's own or a friend's. `nil` once it was taken back.
+    func item(_ id: SharedVisit.ID) async -> FeedItem? {
+        guard phase == .ready, let line else { return nil }
+        return try? await line.store.item(id)
     }
 
     /// A visit as the photo viewer takes it. `nil` when it is gone, or has no photo.

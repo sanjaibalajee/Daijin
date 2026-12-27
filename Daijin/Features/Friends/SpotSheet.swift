@@ -58,6 +58,7 @@ struct SpotSheet: View {
                     .buttonStyle(.quietCapsule)
                     .fontWeight(.medium)
                     .lineLimit(1)
+                    if facts.isNamed, let place = app.social.keepable(spot) { PlaceTogether(place: place) }
                     Map(initialPosition: .region(MKCoordinateRegion(center: coordinate.location, latitudinalMeters: 900, longitudinalMeters: 900)), interactionModes: [.pan, .zoom]) {
                         Annotation(facts.name, coordinate: coordinate.location) {
                             Circle().fill(.primary).frame(width: 18, height: 18).overlay { Circle().strokeBorder(Color.ground, lineWidth: 3) }
@@ -74,7 +75,7 @@ struct SpotSheet: View {
             .padding(.bottom, Space.page)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(480), .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(530), .large])
         .presentationDragIndicator(.visible)
         // Solid: glass over a photo takes on its colors.
         .presentationBackground(Color.ground)

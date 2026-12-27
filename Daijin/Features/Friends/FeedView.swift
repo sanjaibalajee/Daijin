@@ -5,6 +5,8 @@ import SwiftUI
 /// no place for one.
 struct FeedView: View {
     @Binding var path: [FriendsRoute]
+    /// A plan, a note or a conversation to open.
+    @Binding var page: TogetherRoute?
     @Environment(AppModel.self) private var app
     @State private var viewing: PhotoViewing?
     /// Typed to find a friend or a place.
@@ -22,9 +24,7 @@ struct FeedView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.extraLarge) {
                 if social.isOffline { OfflineLine() }
-                if let asking = social.incoming.first {
-                    RequestLine(first: asking.profile, count: social.incoming.count) { path.append(.people) }
-                }
+                if query.isEmpty, TogetherAbove.lines(app) != .none { TogetherAbove(path: $path, page: $page) }
                 ForEach(weeks) { week in
                     Text(app.title(of: week.interval))
                         .type(.display)
@@ -230,31 +230,6 @@ private struct FeedSearch: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-/// Who waits for an answer, ahead of everything else.
-private struct RequestLine: View {
-    var first: SocialProfile
-    var count: Int
-    var open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: Space.row) {
-                PersonMark(first.displayName, picture: first.avatarPath)
-                Text(count == 1 ? "\(first.displayName) wants to be friends" : "\(count) people want to be friends")
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .font(TextRole.stamp.font)
-                    .foregroundStyle(Color.secondaryInk)
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: Row.target)
-        }
-        .buttonStyle(PressableStyle())
-        .accessibilityIdentifier("feed-requests")
     }
 }
 

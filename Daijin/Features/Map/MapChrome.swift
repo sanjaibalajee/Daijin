@@ -8,6 +8,7 @@ struct MapChrome: View {
     @Bindable var map: MapModel
     var locate: () -> Void
     @Environment(AppModel.self) private var app
+    @State private var page: TogetherRoute?
 
     /// The capture button, the largest control on the map.
     static let captureSide: CGFloat = 60
@@ -27,6 +28,9 @@ struct MapChrome: View {
         // cover it. Held down, each shows itself large.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .motion(Motion.fade, value: map.sheet == .place || map.sheet == .round)
+        .motion(Motion.fade, value: TogetherStrip.Content(app)?.page)
+        // Here and not on the strip, which goes once its note is read.
+        .togetherSheet($page)
     }
 
     // MARK: - Top
@@ -85,7 +89,10 @@ struct MapChrome: View {
     private var bottom: some View {
         HStack(alignment: .bottom, spacing: Space.medium) {
             VStack(alignment: .leading, spacing: Space.small) {
-                if !app.round.stops.isEmpty {
+                // One thing at a time: a note that opened or today's plan goes before the round.
+                if let together = TogetherStrip.Content(app) {
+                    TogetherStrip(content: together) { page = together.page }.id(together.page).fades()
+                } else if !app.round.stops.isEmpty {
                     RoundStrip(stops: app.round.stops) { map.beginRound() }.fades()
                 }
                 if let window = app.capture.strip {

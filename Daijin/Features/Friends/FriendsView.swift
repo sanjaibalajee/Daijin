@@ -15,6 +15,8 @@ enum FriendsRoute: Hashable {
     case blocked
     /// The list agreed to at sign-in, to read again.
     case agreement
+    /// Plans, notes and shared wishes, all of them.
+    case together
 }
 
 /// The fourth tab: what friends had, week by week. Signed out it is the cat and
@@ -25,6 +27,8 @@ struct FriendsView: View {
     /// A visit another part of the app, or a notice, asked for.
     @State private var opened: VisitRef?
     @State private var viewing: PhotoViewing?
+    /// A plan, a note or a conversation over the feed.
+    @State private var page: TogetherRoute?
     @Namespace private var photos
 
     /// What another part of the app wants shown here.
@@ -56,11 +60,13 @@ struct FriendsView: View {
                     case .shares: OwnSharesView()
                     case .blocked: BlockedView()
                     case .agreement: AgreementPage()
+                    case .together: TogetherView()
                     }
                 }
         }
         .onChange(of: social.phase) { _, phase in if phase != .ready { path = [] } }
         .visitSheet($opened)
+        .togetherSheet($page)
         .photoViewer($viewing, in: photos)
         // A visit opened here can be deleted there.
         .visitUndoBar(isInFront: app.tab == .friends)
@@ -81,7 +87,10 @@ struct FriendsView: View {
             if let person = await social.openInvited() { path = [.people, .person(person)] }
         }
         #if DEBUG
-        .task(id: social.phase) { path = await FriendsDebug.path(app) ?? path }
+        .task(id: social.phase) {
+            path = await FriendsDebug.path(app) ?? path
+            page = await FriendsDebug.page(app) ?? page
+        }
         #endif
     }
 
@@ -98,6 +107,7 @@ struct FriendsView: View {
             path = []
             guard let photo = await app.social.photo(of: id) else { return app.problem = "That visit is no longer there." }
             viewing = PhotoViewing(photos: [photo], first: photo.id)
+        case .page(let page): self.page = page
         case .notice(let name): await show(app.social.resolve(notice: name))
         }
     }
@@ -136,7 +146,7 @@ struct FriendsView: View {
                 WideButton("Try again") { Task { await social.refresh() } }
             }
         case .ready:
-            FeedView(path: $path)
+            FeedView(path: $path, page: $page)
         }
     }
 }
