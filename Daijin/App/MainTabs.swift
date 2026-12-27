@@ -3,24 +3,30 @@ import SwiftUI
 /// The four places: the map, the journal, the money and, where there is a
 /// server, friends. Capture is a button on the map, never a tab.
 struct MainTabs: View {
-    enum Destination: String, Hashable { case map, journal, money, friends }
+    enum Destination: String, Hashable {
+        case map, journal, money, friends
+
+        static let tint: [Destination: Tint] = [.map: .sea, .journal: .rose, .money: .leaf, .friends: .honey]
+    }
 
     @Environment(AppModel.self) private var model
 
     var body: some View {
         TabView(selection: selection) {
-            Tab(value: Destination.map) { MapView() } label: { label("Map", "map") }
-            Tab(value: Destination.journal) { JournalView() } label: { label("Journal", "book") }
-            Tab(value: Destination.money) { HomeView() } label: { label("Money", "indianrupeesign.circle") }
+            Tab(value: Destination.map) { MapView().lit(.sea) } label: { label("Map", "map") }
+            Tab(value: Destination.journal) { JournalView().lit(.rose) } label: { label("Journal", "book") }
+            Tab(value: Destination.money) { HomeView().lit(.leaf) } label: { label("Money", "indianrupeesign.circle") }
                 // What waits in Review. Zero hides the badge.
                 .badge(model.reviewItems.count)
             // Without a server there is nobody to be friends with.
             if model.social.isOffered {
-                Tab(value: Destination.friends) { FriendsView() } label: { label("Friends", "person.2") }
+                Tab(value: Destination.friends) { FriendsView().lit(.honey) } label: { label("Friends", "person.2") }
                     // Who asked to be a friend and waits for an answer.
                     .badge(model.social.badge)
             }
         }
+        // The tab in front takes the color of its own page.
+        .tint((Destination.tint[model.tab] ?? .persimmon).color)
         // Signed out, Friends has nothing to scroll that would bring the bar back.
         .minimizesTabBar(model.tab != .friends || model.social.phase == .ready)
         // A reminder is about money, whatever was in front.
@@ -58,4 +64,9 @@ struct MainTabs: View {
     }
 
     private static var outlines: [String: UIImage] = [:]
+}
+
+private extension View {
+    /// The light of a tab's pages. Controls on them stay in ink.
+    func lit(_ tint: Tint) -> some View { environment(\.pageTint, tint).tint(.primary) }
 }

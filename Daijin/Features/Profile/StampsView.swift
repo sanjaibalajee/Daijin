@@ -91,7 +91,7 @@ struct StampsView: View {
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
-        .background(Color.ground)
+        .pageGround()
         .overlay {
             if held?.isEmpty == true {
                 VStack(spacing: Space.medium) {

@@ -52,7 +52,7 @@ struct CardView: View {
             }
         }
         .fadesIn(once: report != nil)
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle(report?.standing.account.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -56,7 +56,7 @@ struct TripEditor: View {
                 if photos.count > 1 { choices }
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.ground)
+            .pageGround()
             .navigationTitle("Name and cover")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

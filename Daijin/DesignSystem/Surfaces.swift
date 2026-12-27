@@ -3,21 +3,32 @@ import SwiftUI
 extension View {
     /// Liquid Glass on iOS 26 and later, a standard material before that.
     ///
-    /// - Parameter isInteractive: For a control: the glass answers the finger.
+    /// - Parameters:
+    ///   - isInteractive: For a control: the glass answers the finger.
+    ///   - tint: Colored glass, for what stands out for a reason: a payment that
+    ///     waits for its photo, today's pick. Most glass has none.
     @ViewBuilder
-    func floatingSurface(in shape: some InsettableShape = .capsule, isInteractive: Bool = false) -> some View {
+    func floatingSurface(in shape: some InsettableShape = .capsule, isInteractive: Bool = false, tint: Tint? = nil) -> some View {
         if #available(iOS 26, *) {
-            glassEffect(.regular.interactive(isInteractive), in: shape)
+            glassEffect(.regular.tint(tint?.color.opacity(0.32)).interactive(isInteractive), in: shape)
         } else {
-            background(.regularMaterial, in: shape)
+            background(tint?.soft ?? .clear, in: shape)
+                .background(.regularMaterial, in: shape)
                 .overlay { shape.strokeBorder(.separator) }
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
         }
     }
 
+    /// Names a piece of glass inside a `GlassGroup`, so that one flows out of the
+    /// other when it comes or goes. Before iOS 26 it does nothing.
+    @ViewBuilder
+    func flows(_ id: some Hashable & Sendable, in namespace: Namespace.ID) -> some View {
+        if #available(iOS 26, *) { glassEffectID(id, in: namespace) } else { self }
+    }
+
     /// The one main action on a screen.
     @ViewBuilder
-    func prominentAction(_ color: Color = .primary, ink: Color = .ground) -> some View {
+    func prominentAction(_ color: Color = .persimmon, ink: Color = .onAccent) -> some View {
         if #available(iOS 26, *) {
             buttonStyle(.glassProminent).tint(color).foregroundStyle(ink)
         } else {
@@ -83,5 +94,18 @@ struct PressableStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.5 : 1)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
             .animation(Motion.gentle(Motion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+    }
+}
+
+/// Lets neighbouring glass controls share one sheet of glass, where there is glass.
+struct GlassGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if #available(iOS 26, *) {
+            GlassEffectContainer(spacing: Space.small) { content }
+        } else {
+            content
+        }
     }
 }

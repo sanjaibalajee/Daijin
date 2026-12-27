@@ -53,7 +53,7 @@ struct InvitePage: View {
 
     var body: some View {
         CenteredPage { InviteCard().padding(Space.page) }
-            .background(Color.ground)
+            .pageGround()
             .navigationTitle("Invite")
             .navigationBarTitleDisplayMode(.inline)
             .bottomAction {

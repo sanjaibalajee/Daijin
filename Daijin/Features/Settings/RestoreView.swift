@@ -30,7 +30,7 @@ struct RestoreView: View {
         NavigationStack {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.ground)
+                .pageGround()
                 .navigationTitle("Backup")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

@@ -67,7 +67,7 @@ struct CitiesView: View {
             .frame(maxWidth: .infinity)
         }
         .followsPhotoViewer(viewing)
-        .background(Color.ground)
+        .pageGround()
         .overlay {
             if let loaded, loaded.isEmpty {
                 CatNote("No cities yet", .trip, width: 220).accessibilityElement(children: .combine).accessibilityIdentifier("cities-empty")

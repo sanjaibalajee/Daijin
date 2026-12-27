@@ -31,7 +31,7 @@ enum Row {
     /// A row is at least this tall, which also makes it easy to hit.
     static let height: CGFloat = 52
     /// The column a row's leading icon sits in, at the standard text size.
-    static let iconWidth: CGFloat = 28
+    static let iconWidth: CGFloat = 34
     /// Nothing that can be tapped is smaller than this, either way.
     static let target: CGFloat = 44
 }
@@ -55,6 +55,26 @@ struct IconSlot<Content: View>: View {
 extension IconSlot where Content == Image {
     init(_ symbol: String, alignment: Alignment = .center) {
         self.init(alignment: alignment) { Image(systemName: symbol) }
+    }
+}
+
+extension IconSlot where Content == TintedSymbol {
+    /// A symbol on a soft round of its own color, for a list where the kind of thing matters.
+    init(_ symbol: String, tint: Tint) { self.init { TintedSymbol(symbol: symbol, tint: tint) } }
+}
+
+/// A symbol on a soft round of its color, like a sticker.
+struct TintedSymbol: View {
+    var symbol: String
+    var tint: Tint
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = Row.iconWidth
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(TextRole.sub.font)
+            .foregroundStyle(tint.color)
+            .frame(width: side, height: side)
+            .background(tint.soft, in: .circle)
     }
 }
 

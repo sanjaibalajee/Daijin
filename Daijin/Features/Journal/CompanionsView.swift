@@ -99,7 +99,7 @@ struct CompanionView: View {
             .frame(maxWidth: .infinity)
         }
         .followsPhotoViewer(viewing)
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle(page?.companion.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
         // The name is the heading.

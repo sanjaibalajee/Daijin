@@ -25,7 +25,7 @@ struct WasHereSheet: View {
                 .accessibilityIdentifier("was-here-when")
             }
             .scrollBounceBehavior(.basedOnSize)
-            .background(Color.ground)
+            .pageGround()
             .navigationTitle(place.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

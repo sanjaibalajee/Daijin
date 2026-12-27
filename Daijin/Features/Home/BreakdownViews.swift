@@ -255,7 +255,7 @@ struct HistoryView: View {
             .motion(Motion.quick, value: hasLoaded ? selection : nil)
         }
         .fadesIn(once: hasLoaded)
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle(period.unit == .month ? "Months" : "Weeks")
         .navigationBarTitleDisplayMode(.inline)
         .ledgerBottomBar()

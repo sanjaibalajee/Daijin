@@ -21,7 +21,7 @@ struct SignInFlow: View {
                     .navigationDestination(for: SocialModel.Step.self) { screen($0) }
             }
         }
-        .background(Color.ground)
+        .pageGround()
         .presentsProblems()
         #if DEBUG
         .task { path = FriendsDebug.steps }
@@ -75,7 +75,7 @@ private struct StepPage<Art: View, Content: View, Action: View>: View {
             .padding(.bottom, Space.large)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .background(Color.ground)
+        .pageGround()
         .bottomAction { action.padding(.bottom, Space.small) }
         .navigationBarTitleDisplayMode(.inline)
         // The cat makes way for the keyboard, or what is said about the handle hides behind the button.
@@ -142,7 +142,7 @@ struct AgreementPage: View {
                 .padding(.horizontal, Space.page)
                 .padding(.vertical, Space.medium)
         }
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle("What Daijin shares")
         .navigationBarTitleDisplayMode(.inline)
     }

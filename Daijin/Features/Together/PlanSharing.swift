@@ -150,7 +150,7 @@ struct SharePlanView: View {
             .padding(.horizontal, Space.page)
             .frame(maxWidth: 480, maxHeight: .infinity)
             .frame(maxWidth: .infinity)
-            .background(Color.ground)
+            .pageGround()
             .bottomAction {
                 VStack(spacing: Space.small) {
                     if let made {

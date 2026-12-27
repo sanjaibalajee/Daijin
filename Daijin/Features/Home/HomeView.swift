@@ -50,7 +50,7 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
-            .background(Color.ground)
+            .pageGround()
             .navigationTitle("Money")
             .navigationBarTitleDisplayMode(.inline)
             .marksSample(model.isDemo)

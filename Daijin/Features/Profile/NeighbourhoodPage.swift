@@ -50,7 +50,7 @@ struct NeighbourhoodPage: View {
             .frame(maxWidth: .infinity)
         }
         .followsPhotoViewer(viewing)
-        .background(Color.ground)
+        .pageGround()
         .overlay {
             if let loaded, loaded.area == nil {
                 CatNote("Nothing here any more", .emptyBox).accessibilityIdentifier("area-empty")

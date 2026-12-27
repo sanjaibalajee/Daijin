@@ -32,7 +32,7 @@ struct GetStartedView: View {
             }
             .padding(Space.page)
         }
-        .background(Color.ground)
+        .pageGround()
         .bottomAction {
             VStack(spacing: Space.small) {
                 WideButton("Start") { path = [.places] }
@@ -107,7 +107,7 @@ private struct FirstPlaces: View {
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
-        .background(Color.ground)
+        .pageGround()
         .navigationBarTitleDisplayMode(.inline)
         .bottomAction {
             WideButton(chosen.isEmpty ? "Open my map" : "Add \(chosen.count) to my map") {

@@ -125,7 +125,7 @@ struct PersonTripPage: View {
         .followsPhotoViewer(viewing) { photo in
             lines.first { if case .part(let part) = $0 { part.photos.contains { $0.id == photo } } else { false } }?.id ?? ""
         }
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle(trip.trip.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)

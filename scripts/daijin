@@ -1,0 +1,151 @@
+#!/bin/bash
+# The one way to build, test and photograph Daijin, for people and agents.
+# One heavy job at a time on this Mac, whichever checkout asks.
+#
+#   scripts/daijin core [filter]       DaijinCore's tests, all or those matching
+#   scripts/daijin app                 compiles the app, prints errors and warnings
+#   scripts/daijin ui Class[/test] ... builds what changed, then runs these screen tests
+#   scripts/daijin shot name [args]    opens the sample with launch arguments, saves a picture
+#   scripts/daijin sql                 the server's rules (Postgres) and functions (Node)
+#   scripts/daijin space               what can be deleted, with the commands; deletes nothing
+#
+# DAIJIN_SIM   simulator name (default "iPhone 17")
+# DAIJIN_OUT   where logs and pictures go (default ~/Library/Caches/Daijin-dev/<checkout>)
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+base="$HOME/Library/Caches/Daijin-dev"
+out="${DAIJIN_OUT:-$base/$(basename "$root")}"
+derived="$HOME/Library/Developer/Xcode/DerivedData/Daijin-agents"
+bundle="com.sanjaibalajee.daijin"
+sim="${DAIJIN_SIM:-iPhone 17}"
+mkdir -p "$base" "$out"
+
+# The kernel holds this lock through file descriptor 9, which the build inherits:
+# it is free once the last of them has ended, however it ended. Perl, because
+# macOS's own `lockf` keeps a core busy while it waits on a descriptor.
+flock() { perl -e 'open(F, ">&=9") && flock(F, $ARGV[0]) or exit 1' "$1"; }
+
+lock() {
+  exec 9>>"$base/heavy.lock"
+  # 6 is exclusive and at once, 2 is exclusive and waits.
+  flock 6 || { echo "waiting for: $(cat "$base/holder" 2>/dev/null)"; flock 2; }
+  echo "$root: $*" >"$base/holder"
+}
+
+# Changes whenever a tracked or new file does.
+state() {
+  (cd "$root" && { git rev-parse HEAD; git diff HEAD --binary -- "$@"; git ls-files -o --exclude-standard -z -- "$@" | xargs -0 shasum; } | shasum | cut -c1-40)
+}
+
+sim_id() {
+  xcrun simctl list devices available | sed -nE "s/^ *$sim \(([0-9A-F-]{36})\).*/\1/p" | head -1
+}
+
+xcode() {
+  xcodebuild -project "$root/Daijin/Daijin.xcodeproj" -scheme Daijin -derivedDataPath "$derived" -jobs 2 "$@"
+}
+
+# Prints what matters of a build's log and passes its result on.
+build() {
+  local log="$out/build.log" result=0
+  rm -f "$derived/daijin-built"
+  xcode "$@" >"$log" 2>&1 || result=$?
+  grep -E '(error|warning):|BUILD (SUCCEEDED|FAILED)' "$log" | sort -u | tail -40 || true
+  return $result
+}
+
+command="${1:-help}"
+[ $# -gt 0 ] && shift
+case "$command" in
+core)
+  passed="$out/core-passed"
+  if [ "${1:-}" = --if-changed ]; then
+    shift
+    [ "$(cat "$passed" 2>/dev/null)" = "$(state Packages/DaijinCore backend/supabase/migrations)" ] && exit 0
+  fi
+  lock "core ${1:-all}"
+  now="$(state Packages/DaijinCore backend/supabase/migrations)"
+  swift test --package-path "$root/Packages/DaijinCore" -j 2 ${1:+--filter "$1"} >"$out/core.log" 2>&1 || {
+    grep -E 'error:|✘|recorded an issue' "$out/core.log" | head -40
+    echo "FAILED, all of it in $out/core.log"
+    exit 1
+  }
+  tail -1 "$out/core.log"
+  if [ $# -eq 0 ]; then echo "$now" >"$passed"; fi
+  ;;
+app)
+  lock app
+  build -destination 'generic/platform=iOS Simulator' ARCHS=arm64 build
+  ;;
+ui)
+  [ $# -gt 0 ] || { echo "Name a class or a test: scripts/daijin ui MapFlowTests" >&2; exit 2; }
+  id="$(sim_id)"
+  [ -n "$id" ] || { echo "No simulator named $sim" >&2; exit 2; }
+  # Held from the build to the last test: another checkout's build would replace the app.
+  lock "ui $*"
+  built="$root $(state Daijin Packages)"
+  if [ "$(cat "$derived/daijin-built" 2>/dev/null)" != "$built" ]; then
+    build -destination "platform=iOS Simulator,id=$id" build-for-testing
+    echo "$built" >"$derived/daijin-built"
+  fi
+  xcrun simctl bootstatus "$id" -b >/dev/null
+  # Every test makes a ledger of its own and nobody removed them.
+  if data="$(xcrun simctl get_app_container "$id" "$bundle" data 2>/dev/null)" && [ -d "$data/Library" ]; then
+    rm -rf "$data/Library/Application Support/UITests"
+    find "$data/Library/Preferences" -name 'uitests.*.plist' -delete
+  fi
+  only=()
+  for name in "$@"; do only+=("-only-testing:DaijinUITests/$name"); done
+  rm -rf "$out/ui.xcresult"
+  result=0
+  xcode -destination "platform=iOS Simulator,id=$id" -parallel-testing-enabled NO \
+    -resultBundlePath "$out/ui.xcresult" "${only[@]}" test-without-building >"$out/ui.log" 2>&1 || result=$?
+  grep -E "^Test Case.*(passed|failed)|error:|TEST EXECUTE" "$out/ui.log" | sort -u | cut -c1-300 || true
+  echo "log and pictures: $out/ui.log, $out/ui.xcresult"
+  exit $result
+  ;;
+shot)
+  [ $# -gt 0 ] || { echo "Name the picture: scripts/daijin shot map -startTab map" >&2; exit 2; }
+  id="$(sim_id)" name="$1"
+  shift
+  lock "shot $name"
+  xcrun simctl bootstatus "$id" -b >/dev/null
+  # Whatever was built last, so say whose it is.
+  xcrun simctl install "$id" "$derived/Build/Products/Debug-iphonesimulator/Daijin.app"
+  export SIMCTL_CHILD_DAIJIN_TEST_LEDGER=shots SIMCTL_CHILD_DAIJIN_OPEN_SAMPLE=1 SIMCTL_CHILD_DAIJIN_FAKE_LOCATION=12.97,77.59
+  xcrun simctl launch --terminate-running-process "$id" "$bundle" "$@" >/dev/null
+  last=0
+  for _ in 1 2 3 4 5 6 7 8; do
+    sleep 2.5
+    xcrun simctl io "$id" screenshot "$out/$name.png" >/dev/null 2>&1
+    size="$(stat -f %z "$out/$name.png")" change=$((size - last))
+    # Drawn, and standing still.
+    if [ "$size" -gt 160000 ] && [ "${change#-}" -lt 6000 ]; then break; fi
+    last=$size
+  done
+  echo "$out/$name.png"
+  ;;
+sql)
+  bash "$root/backend/supabase/tests/local/run.sh" >"$out/sql.log" 2>&1 || {
+    grep -E '^not ok|ERROR|RESULT' "$out/sql.log" | head -40
+    exit 1
+  }
+  tail -1 "$out/sql.log"
+  node --experimental-strip-types --test "$root"/backend/supabase/tests/functions/*.test.mjs
+  ;;
+space)
+  df -h "$HOME" | tail -1
+  du -sh "$HOME"/Library/Developer/Xcode/DerivedData/Daijin-* 2>/dev/null | sort -rh | head -8
+  echo "Merged into this branch and clean, so safe to remove:"
+  git -C "$root" worktree list --porcelain | sed -n 's/^worktree //p' | while read -r tree; do
+    [ "$tree" != "$root" ] && [ -d "$tree" ] || continue
+    [ -z "$(git -C "$tree" status --porcelain)" ] || continue
+    git -C "$root" merge-base --is-ancestor "$(git -C "$tree" rev-parse HEAD)" HEAD || continue
+    echo "  git worktree remove '$tree'"
+  done
+  ;;
+*)
+  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+  ;;
+esac

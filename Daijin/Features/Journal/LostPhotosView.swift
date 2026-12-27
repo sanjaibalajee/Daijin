@@ -24,7 +24,7 @@ struct LostPhotosView: View {
         }
         .followsPhotoViewer(viewing)
         .clearsBar()
-        .background(Color.ground)
+        .pageGround()
         .overlay {
             if rows?.isEmpty == true {
                 CatNote("Every photo has its place", .happy).accessibilityIdentifier("lost-empty")

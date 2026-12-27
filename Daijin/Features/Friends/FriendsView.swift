@@ -54,7 +54,7 @@ struct FriendsView: View {
         NavigationStack(path: $path) {
             ZStack { content }
                 .motion(Motion.fade, value: social.phase)
-                .background(Color.ground)
+                .pageGround()
                 .navigationTitle("Friends")
                 .navigationBarTitleDisplayMode(.inline)
                 // The week is the heading.
@@ -271,7 +271,7 @@ struct CatPage<Action: View>: View {
             }
             .padding(Space.page)
         }
-        .background(Color.ground)
+        .pageGround()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // Always something: with nothing in it the whole page goes missing.
             VStack(spacing: 0) { action }

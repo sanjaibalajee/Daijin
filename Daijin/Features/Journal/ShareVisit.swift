@@ -72,7 +72,7 @@ struct ShareVisitView: View {
             .padding(.vertical, Space.small)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
-            .background(Color.ground)
+            .pageGround()
             .bottomAction { action }
             .navigationTitle("Share")
             .navigationBarTitleDisplayMode(.inline)

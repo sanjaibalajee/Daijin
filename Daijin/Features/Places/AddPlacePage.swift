@@ -116,7 +116,7 @@ struct AddPlacePage: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
-        .background(Color.ground)
+        .pageGround()
         .bottomAction {
             WideButton(action, action: add)
                 .disabled(tidyName.isEmpty)

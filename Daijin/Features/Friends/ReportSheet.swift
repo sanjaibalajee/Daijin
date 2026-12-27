@@ -38,7 +38,7 @@ struct ReportSheet: View {
             Group {
                 if isSent { sent } else { choices }
             }
-            .background(Color.ground)
+            .pageGround()
             .navigationTitle(isSent ? "" : title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

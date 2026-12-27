@@ -24,7 +24,7 @@ struct OwnSharesView: View {
         }
         .followsPhotoViewer(viewing) { SharedVisit.ID($0.rawValue) }
         .clearsBar()
-        .background(Color.ground)
+        .pageGround()
         .overlay {
             if shares?.isEmpty == true {
                 CatNote("Friends see nothing of yours", .privacy, width: 200)

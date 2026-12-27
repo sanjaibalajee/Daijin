@@ -56,7 +56,7 @@ struct RepliesPage: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle(other?.firstName ?? "Replies")
         .navigationBarTitleDisplayMode(.inline)
         .hasClose { dismiss() }

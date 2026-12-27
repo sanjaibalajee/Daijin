@@ -167,7 +167,7 @@ struct PersonTownPage: View {
             .padding(.vertical, Space.small)
         }
         .followsPhotoViewer(viewing)
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle(town.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)

@@ -1,0 +1,92 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # 02:30 in India: every screen test on GitHub's Macs. Runs on the default branch.
+    - cron: "0 21 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+env:
+  # The newest one on the image that also has its simulator.
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+jobs:
+  core:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test --package-path Packages/DaijinCore --force-resolved-versions
+
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # With it the tests use the real PostGIS instead of the stand-in.
+      - run: sudo apt-get update -q && sudo apt-get install -yq postgresql-16-postgis-3
+      - run: bash backend/supabase/tests/local/run.sh
+      - run: node --experimental-strip-types --test backend/supabase/tests/functions/*.test.mjs
+
+  app:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Release too: `#if DEBUG` hides mistakes a Debug build never sees.
+      - name: Build Debug and Release
+        run: |
+          for configuration in Debug Release; do
+            xcodebuild -project Daijin/Daijin.xcodeproj -scheme Daijin -configuration "$configuration" \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+              -onlyUsePackageVersionsFromResolvedFile ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
+              build -quiet
+          done
+
+  screens:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: xcode-27
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: friends
+            classes: FriendsFlowTests TogetherFlowTests
+          - name: map
+            classes: MapFlowTests PlaceMemoryFlowTests CaptureFlowTests ShellFlowTests WidgetFlowTests
+          - name: journal
+            classes: JournalFlowTests JournalPagesFlowTests RememberFlowTests TravelFlowTests SettingsFlowTests
+          - name: money
+            classes: DaijinFlowTests HomeFlowTests CardFlowTests GuidanceFlowTests GmailFlowTests MessageFlowTests StatementFlowTests WalletFlowTests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Screen tests
+        env:
+          CLASSES: ${{ matrix.classes }}
+        run: |
+          only=()
+          for class in $CLASSES; do only+=("-only-testing:DaijinUITests/$class"); done
+          xcodebuild -project Daijin/Daijin.xcodeproj -scheme Daijin -derivedDataPath build \
+            -destination 'platform=iOS Simulator,name=iPhone 17' -onlyUsePackageVersionsFromResolvedFile \
+            -parallel-testing-enabled NO -retry-tests-on-failure -test-iterations 2 \
+            -resultBundlePath screens.xcresult "${only[@]}" test -quiet
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-${{ matrix.name }}
+          path: screens.xcresult
+          retention-days: 7

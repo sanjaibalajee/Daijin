@@ -73,7 +73,7 @@ private struct PlanComposer: View {
             .motion(Motion.move, value: [isTiming, isPlacing])
             .motion(Motion.fade, value: ideas)
         }
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle(start.plan == nil ? "Make a plan" : "Change the plan")
         .navigationBarTitleDisplayMode(.inline)
         // The meal and its day are the heading.

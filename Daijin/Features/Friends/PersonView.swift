@@ -89,7 +89,7 @@ struct PersonView: View {
             if let next = neighbour(step) { turn(to: next) }
         })
         .followsPhotoViewer(viewing) { row(of: $0) }
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle(profile.displayName)
         .navigationBarTitleDisplayMode(.inline)
         // Their name on the page is the heading, until it is out of sight.

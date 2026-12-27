@@ -5,6 +5,7 @@ import SwiftUI
 struct ChoiceChip: View {
     var title: String
     var isOn: Bool
+    @Environment(\.pageTint) private var tint
 
     var body: some View {
         HStack(spacing: Space.half) {
@@ -13,11 +14,11 @@ struct ChoiceChip: View {
             Text(title).font(TextRole.sub.font)
         }
         .lineLimit(1)
-        .foregroundStyle(isOn ? Color.ground : Color.primary)
+        .foregroundStyle(isOn ? tint.ink : Color.primary)
         .padding(.horizontal, Space.row)
         .padding(.vertical, Space.half)
         .frame(minHeight: 34)
-        .background(isOn ? Color.primary : Color.clear, in: .capsule)
+        .background(isOn ? tint.color : Color.clear, in: .capsule)
         .overlay { Capsule().strokeBorder(Color.secondaryInk.opacity(isOn ? 0 : 0.6)) }
         .frame(minHeight: Row.target)
         .contentShape(.rect)

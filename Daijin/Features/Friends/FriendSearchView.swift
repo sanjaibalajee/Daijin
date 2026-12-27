@@ -63,7 +63,7 @@ struct FriendSearchView: View {
         }
         .followsPhotoViewer(viewing)
         .scrollDismissesKeyboard(.immediately)
-        .background(Color.ground)
+        .pageGround()
         .overlay {
             if let result, result.isEmpty {
                 CatNote("Nothing from friends like that", .plate, width: 120).accessibilityIdentifier("friend-search-empty")

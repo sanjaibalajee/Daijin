@@ -209,16 +209,3 @@ struct GlassCircle: View {
         .accessibilityLabel(name)
     }
 }
-
-/// Lets neighbouring glass controls share one sheet of glass, where there is glass.
-struct GlassGroup<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        if #available(iOS 26, *) {
-            GlassEffectContainer(spacing: Space.small) { content }
-        } else {
-            content
-        }
-    }
-}

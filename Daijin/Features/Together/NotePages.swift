@@ -37,7 +37,7 @@ struct NewNotePage: View {
             }
         }
         .motion(Motion.move, value: isLeft)
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle("Leave a note")
         .navigationBarTitleDisplayMode(.inline)
         .hasClose { dismiss() }
@@ -150,7 +150,7 @@ struct NotePage: View {
                     .accessibilityIdentifier("note-gone")
             }
         }
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle("Note")
         .navigationBarTitleDisplayMode(.inline)
         // Who left it, or what it says, is the heading.

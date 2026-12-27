@@ -59,7 +59,7 @@ struct GuideView: View {
             .padding(.vertical, Space.small)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
-            .background(Color.ground)
+            .pageGround()
             .bottomAction { actions }
             // The picture stays as large while the title is typed above it.
             .ignoresSafeArea(.keyboard, edges: .bottom)

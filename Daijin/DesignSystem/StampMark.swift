@@ -2,8 +2,7 @@ import DaijinCore
 import SwiftUI
 
 /// A stamp as a small line drawing in ink, in the hand of the brush-pen cat:
-/// a paw print for a first visit, a tally of five for a regular. Never an
-/// emoji, never a colored badge.
+/// a paw print for a first visit, a tally of five for a regular. Never an emoji.
 struct StampMark: View {
     var kind: Stamp.Kind
     @ScaledMetric(relativeTo: .title2) private var side: CGFloat = 26
@@ -18,7 +17,7 @@ struct StampMark: View {
         .frame(width: side, height: side)
         // Pressed on by hand, so never quite straight.
         .rotationEffect(.degrees(kind == .firstVisit ? -10 : 4))
-        .foregroundStyle(.primary)
+        .foregroundStyle((kind == .firstVisit ? StampArt.first : .regular).ink.color)
         .accessibilityElement()
         .accessibilityLabel(kind == .firstVisit ? "First visit stamp" : "Regular stamp, five visits")
         .accessibilityAddTraits(.isImage)

@@ -173,7 +173,7 @@ struct RefusedNoteSheet: View {
                     .onChange(of: note) { tidy() }
                     .accessibilityIdentifier("refused-note")
             }
-            .background(Color.ground)
+            .pageGround()
             .navigationTitle("What you had")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

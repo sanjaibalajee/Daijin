@@ -4,12 +4,12 @@ import SwiftUI
 extension UIColor {
     /// Apple's muted map is still a blue and green one, most of all in the
     /// dark. A veil in the page's color under the labels takes most of the
-    /// color out and leaves roads and names readable. The dark one leans
-    /// warm, against the navy, and the two come out as a plain dark gray.
+    /// color out and leaves roads and names readable. Thin in the dark, or the
+    /// roads and the sea would go with it.
     static let mapWash = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.105, green: 0.075, blue: 0.035, alpha: 0.6)
-            : UIColor(white: 1, alpha: 0.34)
+            ? UIColor(red: 0.07, green: 0.06, blue: 0.09, alpha: 0.3)
+            : UIColor(red: 1, green: 0.98, blue: 0.95, alpha: 0.3)
     }
 }
 

@@ -1,14 +1,15 @@
 #!/bin/bash
-# Deterministic Stop hook for Claude Code:
-# Only runs DaijinCore tests when Swift files inside Packages/DaijinCore have uncommitted changes.
-set -euo pipefail
+# Stop hook for Claude Code: DaijinCore's tests, when its files changed since they
+# last passed. Goes through scripts/daijin, so it waits its turn on this Mac.
+set -uo pipefail
 
-[ -f "Packages/DaijinCore/Package.swift" ] || exit 0
+cd "$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+[ -x scripts/daijin ] || exit 0
 
-changed="$(git status --porcelain -- Packages/DaijinCore 2>/dev/null || true)"
-[ -n "$changed" ] || exit 0
+# Asked once already in this turn: say no more, or the turn never ends.
+grep -q '"stop_hook_active": *true' && exit 0
 
-if ! swift test --package-path Packages/DaijinCore 1>&2; then
-  echo "DaijinCore tests failed. Fix the failures before finishing." >&2
-  exit 2
-fi
+[ -n "$(git status --porcelain -- Packages/DaijinCore)" ] || exit 0
+scripts/daijin core --if-changed 1>&2 && exit 0
+echo "DaijinCore tests failed. Fix the failures before finishing." >&2
+exit 2

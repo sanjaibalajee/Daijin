@@ -186,7 +186,7 @@ struct ProfileEditor: View {
                     .padding(.horizontal, Space.page)
                     .padding(.vertical, Space.medium)
             }
-            .background(Color.ground)
+            .pageGround()
             .navigationTitle("Edit profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

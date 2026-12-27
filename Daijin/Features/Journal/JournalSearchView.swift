@@ -54,7 +54,7 @@ struct JournalSearchView: View {
         }
         .followsPhotoViewer(viewing)
         .scrollDismissesKeyboard(.immediately)
-        .background(Color.ground)
+        .pageGround()
         .overlay {
             if let result, result.found.rows.isEmpty {
                 CatNote("Nothing found", .magnifier).accessibilityIdentifier("search-empty")

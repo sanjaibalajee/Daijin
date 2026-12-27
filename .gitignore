@@ -29,3 +29,22 @@ Google.local.xcconfig
 
 # Agents work in their own checkouts here.
 /.claude/worktrees/
+
+# Never in a public repository: backups and statements hold real money, keys sign the app.
+*.daijinbackup
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+*.eml
+*.mbox
+/*.pdf
+/*.csv
+
+# What builds and tests leave behind
+*.xcresult
+*.xcarchive
+*.ipa
+*.dSYM/
+__pycache__/
+/build/

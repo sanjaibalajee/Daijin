@@ -15,7 +15,7 @@ struct Page<Content: View>: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color.ground)
+        .pageGround()
         .environment(\.defaultMinListRowHeight, Row.height)
     }
 }

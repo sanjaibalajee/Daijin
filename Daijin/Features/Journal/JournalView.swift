@@ -64,7 +64,7 @@ struct JournalView: View {
             }
             .followsPhotoViewer(viewing)
             .clearsBar()
-            .background(Color.ground)
+            .pageGround()
             #if DEBUG
             .defaultScrollAnchor(JournalDebug.startsAtEnd ? .bottom : .top)
             #endif

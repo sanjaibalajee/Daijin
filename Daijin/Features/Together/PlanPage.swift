@@ -38,7 +38,7 @@ struct PlanPage: View {
                     .accessibilityIdentifier("plan-gone")
             }
         }
-        .background(Color.ground)
+        .pageGround()
         .navigationTitle(plan.map { app.planWords.title($0.startsAt) } ?? "Plan")
         .navigationBarTitleDisplayMode(.inline)
         // It is the heading.

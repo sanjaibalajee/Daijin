@@ -79,7 +79,7 @@ struct TripView: View {
             .frame(maxWidth: .infinity)
         }
         .followsPhotoViewer(viewing)
-        .background(Color.ground)
+        .pageGround()
         #if DEBUG
         .defaultScrollAnchor(JournalDebug.startsAtEnd ? .bottom : .top)
         #endif

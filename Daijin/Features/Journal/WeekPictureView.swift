@@ -30,7 +30,7 @@ struct WeekPictureView: View {
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
-        .background(Color.ground)
+        .pageGround()
         .bottomAction { actions }
         .navigationTitle("Share")
         .navigationBarTitleDisplayMode(.inline)

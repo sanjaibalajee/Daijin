@@ -73,7 +73,7 @@ struct TownView: View {
             .frame(maxWidth: .infinity)
         }
         .followsPhotoViewer(viewing)
-        .background(Color.ground)
+        .pageGround()
         .overlay {
             if let loaded, loaded.page == nil {
                 CatNote("Nothing here any more", .emptyBox).accessibilityIdentifier("town-empty")

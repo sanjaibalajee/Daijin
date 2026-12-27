@@ -1,8 +1,8 @@
 import DaijinCore
 import SwiftUI
 
-/// Someone: their picture, or the first letter of their name in a gray circle.
-/// Always the same gray: no color stands for a person.
+/// Someone: their picture, or the first letter of their name on their own soft color,
+/// the same one wherever they appear (`Tint(for:)` of the name).
 struct PersonMark: View {
     var name: String
     /// The picture's path on the server.
@@ -22,11 +22,12 @@ struct PersonMark: View {
         Text(name.first.map { String($0).uppercased() } ?? "")
             .font(role.font)
             .fontWeight(.semibold)
-            .foregroundStyle(.primary)
+            .foregroundStyle(Tint(for: name).color)
             // The circle grows with its letter, up to a third more.
             .dynamicTypeSize(DynamicTypeSize.large...DynamicTypeSize.xxxLarge)
             .frame(width: drawn, height: drawn)
-            .background(Color.surfaceRaised, in: .circle)
+            .background(Tint(for: name).soft, in: .circle)
+            .background(Color.ground, in: .circle)
             .overlay {
                 // Until it is here, and without one, the letter stands.
                 if let picture, let image = image ?? model.moments.remembered(picture, side: Self.decoded) {

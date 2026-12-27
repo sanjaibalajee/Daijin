@@ -96,7 +96,7 @@ struct VisitPage: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .clearsBar()
-        .background(Color.ground)
+        .pageGround()
         #if DEBUG
         .defaultScrollAnchor(JournalDebug.startsAtEnd ? .bottom : .top)
         #endif

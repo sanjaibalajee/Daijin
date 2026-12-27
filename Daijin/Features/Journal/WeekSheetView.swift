@@ -48,7 +48,7 @@ struct WeekSheetView: View {
                 .frame(maxWidth: .infinity)
             }
             .followsPhotoViewer(viewing)
-            .background(Color.ground)
+            .pageGround()
             .bottomAction {
                 WideButton("Make a picture") { isMaking = true }.accessibilityIdentifier("week-make")
             }
