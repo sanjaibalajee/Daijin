@@ -64,6 +64,7 @@ struct HomeView: View {
         }
         .onChange(of: model.wantsWeek || model.wantsBills, initial: true) { openReminder() }
         #if DEBUG
+        .modifier(MoneyDebugPages())
         .onAppear {
             guard SettingsDebug.screen != nil, !SettingsDebug.isSpent else { return }
             SettingsDebug.isSpent = true

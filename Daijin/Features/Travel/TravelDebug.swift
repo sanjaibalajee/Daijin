@@ -40,7 +40,8 @@ struct TravelDebugPage: View {
     @State private var travels: Travels?
 
     var body: some View {
-        Group {
+        // A stack, because an empty group never starts its task.
+        ZStack {
             switch page {
             case "cities": CitiesView(close: close)
             case "trips": CitiesView(showing: .trips, close: close)

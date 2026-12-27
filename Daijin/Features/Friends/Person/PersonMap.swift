@@ -94,6 +94,7 @@ private struct PersonMapPicture: View, Equatable {
                 Annotation("", coordinate: dot.coordinate.location) { PersonDotMark(isKnown: dot.isKnown, placeCount: dot.placeCount) }
             }
         }
+        .leavesTabBarAlone()
         .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
         .mapControlVisibility(.hidden)
         .safeAreaPadding(.top, top)

@@ -166,6 +166,7 @@ struct PersonWayMap: View {
                     Annotation("", coordinate: spot.location) { PersonDotMark(isKnown: false, placeCount: 1) }
                 }
             }
+            .leavesTabBarAlone()
             .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
             .mapControlVisibility(.hidden)
             // Drawn again when Apple's answers bring more of the places.

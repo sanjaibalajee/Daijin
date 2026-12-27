@@ -50,6 +50,10 @@ extension View {
         }
     }
 
+    /// For a `Map` on a page with tabs: it gives its tab a bar of its own, and with it
+    /// red counts. This hands the bar back.
+    func leavesTabBarAlone() -> some View { toolbarBackgroundVisibility(.automatic, for: .tabBar) }
+
     /// Lets the tab bar shrink while reading, where the system supports it. A page
     /// with nothing to scroll passes `false`, or the bar would stay as it was left.
     @ViewBuilder

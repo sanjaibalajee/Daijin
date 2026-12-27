@@ -47,6 +47,9 @@ of the first visit in that month whose place or note says so), `-journalSheet re
 photo, `-startScreen places` or `town` (with `-startTown Pune`) is the first start, and `-widgetShows memories` or `friend` is what the widget in
 Settings is about.
 
+Money: `-startTab money -moneyPage entry` (or `card`, `categories`, `merchants`, `history`, `day`), or a sheet: `limit`, `budget`,
+`add`, `edit`, `paste`, `bill`, `cardlimit`, and `decision` with `-moneyItem 0` (which question of Review).
+
 Together and the second round: `-startTab friends -friendsScreen plan` (or `planNew`, `plans`, `note`, `noteNew`, `noteOpen`, `reply`,
 `favourites`, `common`). On the map: `-mapPairAt 0.4` (first and latest), `-mapCatPick 1`, `-photoTilt 1`; Adyar Brew Works has shut.
 With `-mapSheet profile`: `-profilePage guide`, `guide-picture`, `send` or `with` (and `-profilePerson Amma`). In the Journal:

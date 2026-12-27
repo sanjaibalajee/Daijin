@@ -229,6 +229,7 @@ struct TravelMap: View {
             }
             .annotationTitles(isOpen ? .automatic : .hidden)
         }
+        .leavesTabBarAlone()
         .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
         .mapControlVisibility(.hidden)
         .allowsHitTesting(isOpen)

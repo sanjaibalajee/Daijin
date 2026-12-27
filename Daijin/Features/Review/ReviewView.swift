@@ -33,31 +33,38 @@ struct ReviewView: View {
         .navigationBarTitleDisplayMode(.inline)
         .ledgerBottomBar()
         .sheet(isPresented: $isSettlingPeople) { PeopleDecisionSheet() }
-        .sheet(item: $deciding) { item in
-            switch item {
-            case .unknownMerchant(let group):
-                CategoryDecisionSheet(rows: group.rows, suggestion: group.suggestedCategoryID)
-            case .unidentifiedPayment(let row):
-                PaymentDecisionSheet(row: row)
-            case .possibleDuplicate(let pair):
-                DuplicateDecisionSheet(pair: pair)
-            case .alertsToCheck, .unmatchedTaps:
-                AlertsDecisionSheet(item: item)
-            case .declined(let row):
-                DeclineDecisionSheet(row: row)
-            case .draft(let draft):
-                DraftDecisionSheet(draft: draft)
-            case .unknownAccount(let group):
-                AccountDecisionSheet(group: group)
-            case .statementRow(let question):
-                StatementRowSheet(question: question)
-            case .possibleTransfer(let pair):
-                TransferDecisionSheet(pair: pair)
-            case .cardBill(let proposal):
-                BillEditor(subject: .proposal(proposal))
-            case .cardLimit(let proposal):
-                CreditLimitEditor(subject: .proposal(proposal))
-            }
+        .sheet(item: $deciding) { ReviewDecision(item: $0) }
+    }
+}
+
+/// The question a row of Review asks.
+struct ReviewDecision: View {
+    var item: ReviewItem
+
+    var body: some View {
+        switch item {
+        case .unknownMerchant(let group):
+            CategoryDecisionSheet(rows: group.rows, suggestion: group.suggestedCategoryID)
+        case .unidentifiedPayment(let row):
+            PaymentDecisionSheet(row: row)
+        case .possibleDuplicate(let pair):
+            DuplicateDecisionSheet(pair: pair)
+        case .alertsToCheck, .unmatchedTaps:
+            AlertsDecisionSheet(item: item)
+        case .declined(let row):
+            DeclineDecisionSheet(row: row)
+        case .draft(let draft):
+            DraftDecisionSheet(draft: draft)
+        case .unknownAccount(let group):
+            AccountDecisionSheet(group: group)
+        case .statementRow(let question):
+            StatementRowSheet(question: question)
+        case .possibleTransfer(let pair):
+            TransferDecisionSheet(pair: pair)
+        case .cardBill(let proposal):
+            BillEditor(subject: .proposal(proposal))
+        case .cardLimit(let proposal):
+            CreditLimitEditor(subject: .proposal(proposal))
         }
     }
 }

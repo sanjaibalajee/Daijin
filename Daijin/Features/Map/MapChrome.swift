@@ -92,16 +92,16 @@ struct MapChrome: View {
     private var bottom: some View {
         HStack(alignment: .bottom, spacing: Space.medium) {
             VStack(alignment: .leading, spacing: Space.small) {
+                // On top, so the cat that looks over it covers no other strip.
+                if let window = app.capture.strip { CaptureStrip(window: window).fades() }
                 // One thing at a time: a note that opened or today's plan goes before the round.
                 if let together = TogetherStrip.Content(app) {
                     TogetherStrip(content: together) { page = together.page }.id(together.page).fades()
                 } else if !app.round.stops.isEmpty {
                     RoundStrip(stops: app.round.stops) { map.beginRound() }.fades()
                 }
-                if let window = app.capture.strip {
-                    // A payment's half hour takes the week's place while it runs.
-                    CaptureStrip(window: window).fades()
-                } else if let week = map.week {
+                // A payment's half hour takes the week's place while it runs.
+                if app.capture.strip == nil, let week = map.week {
                     WeekStrip(week: week) { app.tab = .journal }.fades()
                 }
             }
