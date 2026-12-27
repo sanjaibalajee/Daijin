@@ -32,6 +32,11 @@ private struct MapScreen: View {
         var ledger: Int
     }
 
+    private struct FriendsKey: Equatable {
+        var friends: Int
+        var phase: SocialModel.Phase
+    }
+
     private struct RoundKey: Equatable {
         var journal: Int
         var friends: Int
@@ -66,6 +71,10 @@ private struct MapScreen: View {
             await app.round.load()
             startAskedRound()
         }
+        // Friends' news, on its own: the journal needn't be read again for it.
+        .task(id: FriendsKey(friends: app.social.revision, phase: app.social.phase)) { await map.loadFriends() }
+        // Gone to a friend's page, or to a visit: nothing stays open over the other tab.
+        .onChange(of: app.tab) { _, tab in if tab != .map, map.sheet == .place || map.sheet == .round { map.close() } }
         .onChange(of: app.wantsRound) { startAskedRound() }
         .onChange(of: app.placeToShow) { showAsked() }
         .onChange(of: app.locator.access, initial: true) { _, access in
@@ -145,10 +154,13 @@ private struct MapScreen: View {
 #if DEBUG
 /// Debug launch arguments for looking at a screen without tapping there:
 /// `-mapCity bengaluru`, `-mapSpan 1500` (metres across), `-mapPlace "Kaapi Kadai"`,
-/// `-mapDetent medium|large`, `-mapPhoto 1`, `-mapSheet search|profile|round`, `-mapQuery text`.
+/// `-mapDetent medium|large`, `-mapPhoto 1`, `-mapSheet search|profile|round`, `-mapQuery text`,
+/// `-mapFriend 1` or a name (a place only friends have been to).
 enum MapDebug {
     /// They apply to the first map of a launch only.
     static var isSpent = false
+    static var isFriendSpent = false
+    static var friend: String? { UserDefaults.standard.string(forKey: "mapFriend") }
     static var detent: String? { UserDefaults.standard.string(forKey: "mapDetent") }
     static var opensPhoto: Bool { UserDefaults.standard.bool(forKey: "mapPhoto") }
     static var query: String { UserDefaults.standard.string(forKey: "mapQuery") ?? "" }

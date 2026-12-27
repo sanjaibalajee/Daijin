@@ -266,6 +266,19 @@ enum SocialSchema {
                 ALTER TABLE signedIn ADD COLUMN togetherEdition INTEGER NOT NULL DEFAULT 0;
                 """)
         }
+        migrator.registerMigration("mute.social") { db in
+            try db.execute(sql: """
+                -- Friends whose visits the user doesn't want to see everywhere.
+                -- On this phone only, for the person who said so, and like a
+                -- report still there when they sign in again. Identifiers only.
+                CREATE TABLE mutedFriend (
+                    userID TEXT NOT NULL,
+                    friendID TEXT NOT NULL,
+                    mutedAt TEXT NOT NULL,
+                    PRIMARY KEY (userID, friendID)
+                ) STRICT;
+                """)
+        }
         return migrator
     }
 
@@ -287,6 +300,7 @@ enum SocialSchema {
     static func deleteAllRecords(_ db: Database) throws {
         try deleteSessionRecords(db)
         try db.execute(sql: "DELETE FROM reportedVisit")
+        try db.execute(sql: "DELETE FROM mutedFriend")
         try db.execute(sql: "DELETE FROM owedRemoval")
     }
 }

@@ -83,8 +83,8 @@ struct VisitLines: View {
     }
 }
 
-/// What can be done about someone, or about one of their visits: report and
-/// block, and on a friend's page also unfriend.
+/// What can be done about someone, or about one of their visits: mute, report
+/// and block, and on a friend's page also unfriend.
 struct PersonMenu: View {
     var profile: SocialProfile
     /// Set beside a visit: the report is then about that visit.
@@ -96,10 +96,18 @@ struct PersonMenu: View {
     @State private var isRemoving = false
 
     var body: some View {
+        let isFriend = app.social.tie(with: profile.id) == .friend, isMuted = app.social.isMuted(profile.id)
         Menu {
+            if isFriend {
+                Button(isMuted ? "Unmute \(profile.firstName)" : "Mute \(profile.firstName)", systemImage: isMuted ? "speaker.wave.2" : "speaker.slash") {
+                    Task { await app.social.setMuted(!isMuted, profile.id) }
+                }
+                .accessibilityHint(isMuted ? "" : "Their visits stay on their page only. They aren’t told.")
+                .accessibilityIdentifier("mute")
+            }
             Button(visit == nil ? "Report \(profile.firstName)" : "Report this visit", systemImage: "flag") { isReporting = true }
                 .accessibilityIdentifier("report")
-            if allowsRemoving, app.social.tie(with: profile.id) == .friend {
+            if allowsRemoving, isFriend {
                 Button("Remove friend", systemImage: "person.badge.minus") { isRemoving = true }
                     .accessibilityIdentifier("remove-friend")
             }

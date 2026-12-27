@@ -75,8 +75,8 @@ struct ScriptedSocialTests {
         #expect(try await guest.phone.findProfiles(handlePrefix: "ni").map(\.displayName) == ["Nikhil Das"])
         #expect(try await guest.phone.findProfiles(handlePrefix: "z").isEmpty)
 
-        // Twelve visits now: the one an hour old waits, and so does the one by someone not yet a friend.
-        #expect(page.visits.count == 12 && page.tombstones.isEmpty && !page.hasMore)
+        // Fifteen visits now: the one an hour old waits, and so does the one by someone not yet a friend.
+        #expect(page.visits.count == 15 && page.tombstones.isEmpty && !page.hasMore)
         #expect(page.visits.allSatisfy { $0.visibleAt <= Fixture.now && $0.visibleAt == $0.visitedAt + 7200 })
         #expect(Set(page.visits.map(\.userID)).count == 3 && page.places.count == Set(page.visits.map(\.placeID)).count)
         #expect(page.places.allSatisfy { $0.reference.provider == .manual })
@@ -91,13 +91,13 @@ struct ScriptedSocialTests {
         let backfilled = try await guest.phone.changes(after: later.nextCursor, limit: 500)
         #expect(backfilled.visits.map(\.note) == ["Idli"])
 
-        // One sample picture each, by the names the app ships them under.
+        // Every sample picture, by the names the app ships them under.
         let pictures = (page.visits + later.visits + backfilled.visits).compactMap(\.photoPath)
         #expect(Set(pictures) == Set([
             "filter-coffee", "masala-dosa", "idli", "cappuccino", "croissant", "biryani", "pizza", "ice-cream", "cake", "burger", "craft-beer",
             "thali", "pasta", "chai",
         ].map { "sample-\($0).jpg" }))
-        #expect(pictures.count == 14 && pictures.allSatisfy(SocialPaths.isSample))
+        #expect(pictures.count == 17 && pictures.allSatisfy(SocialPaths.isSample))
         await #expect(throws: SocialError.notFound) { try await guest.phone.fetchPhoto(at: pictures[0], to: shelf.directory.appending(path: "x.jpg")) }
     }
 

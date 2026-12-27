@@ -15,6 +15,7 @@ import UIKit
 final class FriendNotices: ReminderDelivery {
     static let task = "com.sanjaibalajee.daijin.friends"
     private nonisolated static let prefix = "friends-"
+    private nonisolated static let aboutKey = "about"
     private static let onKey = "social.notices"
     private static let toldKey = "social.told"
 
@@ -74,12 +75,23 @@ final class FriendNotices: ReminderDelivery {
         // One notice for all of it, however much there was.
         content.body = untold.count == 1 ? untold[0].words : "\(untold.count) new things from friends"
         content.sound = .default
+        // Tapped, it opens what it names: an identifier, never words.
+        let about = untold.count == 1 ? untold[0].id
+            : untold.allSatisfy { $0.id.hasPrefix("ask.") } ? Self.requests
+            : untold.allSatisfy { new in activity.contains { $0.id == new.id } } ? Self.all : nil
+        if let about { content.userInfo = [Self.aboutKey: about] }
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: Self.prefix + "news", content: content, trigger: nil))
     }
 
     func clearDelivered() {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.prefix + "news"])
     }
+
+    /// Several of one kind open the list they are in. No single thing is noted under these.
+    private static let requests = "ask.", all = "activity"
+
+    /// What a tapped notice was about. `nil` for a mix, which opens the feed.
+    nonisolated static func subject(in userInfo: [AnyHashable: Any]) -> String? { userInfo[aboutKey] as? String }
 
     nonisolated static func isFriends(_ identifier: String) -> Bool { identifier.hasPrefix(prefix) }
 }

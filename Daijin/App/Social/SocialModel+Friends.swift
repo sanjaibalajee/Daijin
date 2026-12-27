@@ -1,0 +1,142 @@
+import DaijinCore
+import Foundation
+
+/// Something for Friends to show, asked for from another tab or by a notice.
+enum FriendsAsk: Equatable {
+    case person(SocialProfile)
+    /// Who waits for an answer.
+    case people
+    case activity
+    /// A friend's visit, or the user's own as friends see it: its photo.
+    case visit(SharedVisit.ID)
+    /// One of the journal's visits: its page.
+    case own(Visit.ID)
+    /// What a notice was about, by the name it was noted under. It is looked
+    /// up only once Friends is open.
+    case notice(String)
+}
+
+// What friends' visits already on this iPhone can do: stand together as one
+// table, go on the map, and be left out.
+extension SocialModel {
+    func isMine(_ item: FeedItem) -> Bool { item.author.id == me?.session.userID }
+
+    // MARK: - Mute
+
+    func isMuted(_ id: SocialProfile.ID) -> Bool { muted.contains(id) }
+
+    /// Kept on this iPhone. Neither the friend nor the server is told.
+    func setMuted(_ isMuted: Bool, _ id: SocialProfile.ID) async {
+        guard let line else { return }
+        do {
+            try await line.store.setMuted(isMuted, id, now: clock)
+        } catch {
+            app?.problem = isMuted ? "Daijin couldn’t mute them. Try again." : "Daijin couldn’t unmute them. Try again."
+        }
+        await reload()
+        placesChanged()
+    }
+
+    // MARK: - Tables
+
+    /// Puts the visits of one table together, and finds the user's own photos
+    /// among them: the journal has those, also where the server has none.
+    func arrange(_ weeks: [FeedWeek], on line: Line) async throws -> ([FeedGroupWeek], [SharedVisit.ID: Moment]) {
+        let now = clock, mine = try await line.store.ownVisibleVisits(asOf: now)
+        let groups = await Task.detached(priority: .userInitiated) { FeedGroupWeek.arrange(weeks, with: mine, asOf: now) }.value
+        let own = Set(mine.map(\.id)).intersection(groups.flatMap(\.groups).filter(\.isTable).flatMap(\.items).map(\.id))
+        guard !own.isEmpty, let journal = journal(for: line) else { return (groups, [:]) }
+        let moments = try await journal.visits().compactMap { visit -> (SharedVisit.ID, Moment)? in
+            guard let moment = visit.moment else { return nil }
+            let id = SocialPaths.remoteID(for: visit.id)
+            return own.contains(id) ? (id, moment) : nil
+        }
+        return (groups, Dictionary(moments, uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// The photo of a visit: the journal's own, or the friend's.
+    func moment(of item: FeedItem) -> Moment? { ownMoments[item.id] ?? item.moment }
+
+    /// What friends shared from the table one of the user's visits was at.
+    func table(of visit: Visit, at place: Place) async -> [FeedItem] {
+        guard phase == .ready, let line else { return [] }
+        return (try? await line.store.table(of: visit, at: place, asOf: clock)) ?? []
+    }
+
+    // MARK: - Places
+
+    func friendVisits(at place: Place) async -> [FeedItem] {
+        guard phase == .ready, let line else { return [] }
+        return (try? await line.store.friendVisits(at: place)) ?? []
+    }
+
+    /// Where friends have been and the user hasn't. `mine` are the places the user's own pins stand for.
+    func friendSpots(beyond mine: [Place], known: [Place]) async -> [FriendSpot] {
+        guard phase == .ready, let line else { return [] }
+        return (try? await line.store.friendSpots(beyond: mine, known: known)) ?? []
+    }
+
+    // MARK: - Want to go
+
+    /// Whether a friend still believes the user wants to go to this place.
+    func isWanted(_ place: Place) async -> Bool {
+        await !wantedVisits(at: place).isEmpty
+    }
+
+    /// The place left the user's list, so no friend is told otherwise.
+    func withdrawWants(at place: Place) async {
+        var kept = wants
+        if kept.remove(place.id.rawValue) != nil { wants = kept }
+        guard let line else { return }
+        let wanted = await wantedVisits(at: place)
+        guard !wanted.isEmpty else { return }
+        for item in wanted {
+            _ = await attempt([.notFound: "That visit is no longer there."]) { try await $0.setWant(false, on: item.id, now: self.clock) }
+        }
+        await reload()
+        await inTurn { _ = try? await line.sync.push(now: self.clock) }
+    }
+
+    private func wantedVisits(at place: Place) async -> [FeedItem] {
+        guard phase == .ready, let line, let all = try? await line.store.wantedVisits() else { return [] }
+        let here = PlaceIdentity(place)
+        return all.filter { PlaceIdentity($0).isSame(as: here) || "friend.\($0.place.id.rawValue)" == place.id.rawValue }
+    }
+
+    // MARK: - Showing something in Friends
+
+    /// Someone's page, from wherever their name or picture is.
+    func show(_ person: SocialProfile) {
+        asked = .person(person)
+        app?.tab = .friends
+    }
+
+    /// A notice was tapped.
+    func openNotice(_ name: String?) {
+        app?.tab = .friends
+        if let name { asked = .notice(name) }
+    }
+
+    /// What is behind a notice's name by now. What has gone since leaves the list it was in.
+    func resolve(notice name: String) async -> FriendsAsk {
+        if name.hasPrefix("ask.") { return incoming.first { "ask.\($0.id.rawValue)" == name }.map { .person($0.profile) } ?? .people }
+        if name.hasPrefix("visit.") { return .visit(.init(String(name.dropFirst("visit.".count)))) }
+        guard let one = activity.first(where: { $0.id == name }) else { return .activity }
+        guard let visit = one.visit else { return .person(one.profile) }
+        return await ask(for: visit.id)
+    }
+
+    /// One of the user's own visits: the journal's page of it, or what friends
+    /// see when this iPhone's journal doesn't have it.
+    func ask(for visit: SharedVisit.ID) async -> FriendsAsk {
+        if let own = await ownVisit(visit) { return .own(own) }
+        return .visit(visit)
+    }
+
+    /// A visit as the photo viewer takes it. `nil` when it is gone, or has no photo.
+    func photo(of id: SharedVisit.ID) async -> ViewedPhoto? {
+        guard let line, let app, let item = try? await line.store.item(id) else { return nil }
+        await lookUp(item.applePlaceID)
+        return app.viewed([item]).first
+    }
+}

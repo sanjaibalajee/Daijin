@@ -175,11 +175,11 @@ extension SocialStore {
     // MARK: - Feed
 
     /// Friends' visits by week, newest first. The user's own visits are not in
-    /// here, and neither is anything hidden after reports.
+    /// here, and neither is anything hidden after reports or of a muted friend.
     public func feed(calendar: Calendar, limit: Int? = nil) async throws -> [FeedWeek] {
         try await writer.read { db in
             guard let me = try SignedIn.fetchOne(db)?.userID else { return [] }
-            var request = SharedVisit.filter(Column("userID") != me && Column("hidden") == false)
+            var request = SharedVisit.filter(Column("userID") != me && Column("hidden") == false).filter(sql: Self.isNotMuted)
                 .order(Column("visitedAt").desc, Column("id"))
             if let limit { request = request.limit(limit) }
             let items = try Self.items(try request.fetchAll(db), me: me, db)
@@ -267,35 +267,18 @@ extension SocialStore {
     /// Friends who have been to `place`: "you've both been here". Matched
     /// through the place's reference, so a starter place or an Apple place is
     /// the same one by its identifier, and any place by its name and spot.
+    /// The journal's own name and spot are compared here, on the phone.
     public func companions(at place: Place) async throws -> [PlaceCompanion] {
-        let reference = PlaceReference(place)
-        return try await writer.read { db in
-            guard let me = try SignedIn.fetchOne(db)?.userID else { return [] }
-            // The journal's own name and spot are compared here, on the phone.
-            let nameKey = SocialPaths.nameKey(place.name)
-            let placeIDs = try SharedPlace.fetchAll(db)
-                .filter { known in
-                    if reference.isSameListing(as: known.reference) { return true }
-                    guard let name = known.reference.name, let spot = known.reference.coordinate else { return false }
-                    return SocialPaths.nameKey(name) == nameKey && spot.distance(to: place.coordinate) <= Self.samePlaceDistance
-                }
-                .map(\.id)
-            let reported = try Self.reported(db)
-            let visits = try SharedVisit
-                .filter(placeIDs.contains(Column("placeID")) && Column("userID") != me && Column("hidden") == false)
-                .order(Column("visitedAt").desc, Column("id"))
-                .fetchAll(db)
-                .filter { !reported.contains($0.id) }
-            let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
-            return Dictionary(grouping: visits, by: \.userID)
-                .compactMap { userID, theirs -> PlaceCompanion? in
-                    guard let profile = profiles[userID], let newest = theirs.first else { return nil }
-                    return PlaceCompanion(
-                        profile: profile, visitCount: theirs.count, lastVisitAt: newest.visitedAt, thumbPath: theirs.lazy.compactMap(\.thumbPath).first
-                    )
-                }
-                .sorted { ($1.lastVisitAt, $0.profile.handle) < ($0.lastVisitAt, $1.profile.handle) }
-        }
+        let visits = try await friendVisits(at: place)
+        return Dictionary(grouping: visits, by: \.author.id).values
+            .compactMap { theirs -> PlaceCompanion? in
+                guard let newest = theirs.first else { return nil }
+                return PlaceCompanion(
+                    profile: newest.author, visitCount: theirs.count, lastVisitAt: newest.visit.visitedAt,
+                    thumbPath: theirs.lazy.compactMap(\.visit.thumbPath).first
+                )
+            }
+            .sorted { ($1.lastVisitAt, $0.profile.handle) < ($0.lastVisitAt, $1.profile.handle) }
     }
 
     // MARK: - People
@@ -390,6 +373,7 @@ extension SocialStore {
                     .fetchCount(db),
                 newVisitCount: try SharedVisit
                     .filter(Column("userID") != account.userID && Column("hidden") == false)
+                    .filter(sql: Self.isNotMuted)
                     .filter(Column("visibleAt") > (account.feedSeenAt ?? account.signedInAt))
                     .filter(sql: "id NOT IN (SELECT visitID FROM reportedVisit WHERE userID = (SELECT userID FROM signedIn))")
                     .fetchCount(db),

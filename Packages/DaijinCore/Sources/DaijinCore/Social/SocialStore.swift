@@ -170,6 +170,7 @@ public final class SocialStore: Sendable {
             if keepingOwed {
                 try SocialSchema.deleteSessionRecords(db)
                 try db.execute(sql: "DELETE FROM reportedVisit")
+                try db.execute(sql: "DELETE FROM mutedFriend")
             } else { try SocialSchema.deleteAllRecords(db) }
         }
         // As for the ledger: shrinking the file is housekeeping.
@@ -180,7 +181,10 @@ public final class SocialStore: Sendable {
     /// it. What someone else who used this phone still owes stays.
     func eraseAccount() async throws {
         try await writer.write { db in
-            if let account = try SignedIn.fetchOne(db) { try OwedRemoval.filter(Column("userID") == account.userID).deleteAll(db) }
+            if let account = try SignedIn.fetchOne(db) {
+                try OwedRemoval.filter(Column("userID") == account.userID).deleteAll(db)
+                try db.execute(sql: "DELETE FROM mutedFriend WHERE userID = ?", arguments: [account.userID])
+            }
             try SocialSchema.deleteSessionRecords(db)
         }
         try? await writer.vacuum()
@@ -810,6 +814,7 @@ public final class SocialStore: Sendable {
             DELETE FROM sharedVisit
             WHERE userID <> ? AND userID NOT IN (SELECT userID FROM friendship WHERE status = 'accepted')
             """, arguments: [me])
+        try dropOldMutes(me: me, db)
         try db.execute(sql: "DELETE FROM pawOutbox WHERE visitID NOT IN (SELECT id FROM sharedVisit)")
         try db.execute(sql: "DELETE FROM sharedPlace WHERE id NOT IN (SELECT placeID FROM sharedVisit)")
         try db.execute(sql: """

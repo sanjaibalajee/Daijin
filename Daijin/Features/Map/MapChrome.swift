@@ -51,6 +51,13 @@ struct MapChrome: View {
             Picker("City", selection: Binding { map.city } set: { map.choose($0) }) {
                 ForEach(City.allCases) { Text($0.name).tag($0) }
             }
+            if map.offersFriends {
+                Section {
+                    Toggle("Friends", systemImage: "person.2", isOn: Binding { map.showsFriends } set: { map.showFriends($0) })
+                        .accessibilityHint("Shows places only your friends have been to")
+                        .accessibilityIdentifier("map-friends")
+                }
+            }
         } label: {
             HStack(spacing: Space.half) {
                 Text(map.city.name).fontWeight(.semibold)
@@ -180,8 +187,7 @@ struct GlassCircle: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .type(.body)
-                .contentTransition(.symbolEffect(.replace))
-                .motion(Motion.quick, value: symbol)
+                .swapsSymbol(on: symbol)
                 .frame(width: Row.target, height: Row.target)
                 .contentShape(.circle)
                 .floatingSurface(in: .circle, isInteractive: true)

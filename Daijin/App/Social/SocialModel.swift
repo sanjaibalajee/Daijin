@@ -46,10 +46,16 @@ final class SocialModel {
     /// The user's own profile, once there is one.
     private(set) var me: MyProfile?
     private(set) var weeks: [FeedWeek] = []
+    /// The same weeks as Friends shows them, with everyone at one table together.
+    private(set) var tables: [FeedGroupWeek] = []
+    /// The user's own photos at those tables, as the journal has them.
+    private(set) var ownMoments: [SharedVisit.ID: Moment] = [:]
     private(set) var friends: [SocialProfile] = []
     private(set) var incoming: [FriendRequest] = []
     private(set) var outgoing: [FriendRequest] = []
     private(set) var blocked: [BlockedProfile] = []
+    /// Friends whose visits stay on their own page.
+    private(set) var muted: Set<SocialProfile.ID> = []
     /// Paws, wants, new friends, and what they did with plans, notes and replies, newest first.
     private(set) var activity: [SocialActivity] = []
     /// What came since the user last looked, by kind.
@@ -60,6 +66,8 @@ final class SocialModel {
     private(set) var hasLeft = false
     /// The account page was asked for from another tab. Friends shows it and clears this.
     var wantsAccount = false
+    /// Something another part of the app wants shown. Friends shows it and clears this.
+    var asked: FriendsAsk?
     /// Someone whose code was opened, until their page has been shown.
     private(set) var invited: String?
     /// The last read didn't get through. What is on screen is from before.
@@ -187,10 +195,13 @@ final class SocialModel {
     private func forgetScreens() {
         me = nil
         weeks = []
+        tables = []
+        ownMoments = [:]
         friends = []
         incoming = []
         outgoing = []
         blocked = []
+        muted = []
         activity = []
         news = SocialBadge()
         together = TogetherState()
@@ -326,6 +337,7 @@ final class SocialModel {
             for key in [Self.adultKey, Self.consentKey] { defaults.removeObject(forKey: key) }
         }
         if line?.kind == .demo { sampleAnswers = [:] }
+        asked = nil
         forgetScreens()
         phase = .signedOut
         placesChanged()
@@ -469,17 +481,22 @@ final class SocialModel {
             let friends = try await line.store.friends()
             let requests = try await line.store.requests()
             let blocked = try await line.store.blocked()
+            let muted = try await line.store.muted()
             let activity = try await line.store.activity()
             let news = try await line.store.badge()
             let places = try await journal(for: line)?.places() ?? []
             let together = try await readTogether(line)
+            let (tables, moments) = try await arrange(weeks, on: line)
             guard self.turn == turn, phase == .ready else { return }
             self.me = me
             self.weeks = weeks
+            self.tables = tables
+            ownMoments = moments
             self.friends = friends
             incoming = requests.incoming
             outgoing = requests.outgoing
             self.blocked = blocked
+            self.muted = muted
             self.activity = activity
             self.news = news
             self.together = together
@@ -780,7 +797,7 @@ final class SocialModel {
 
     /// Friends' places come and go with them, also from reminders already set,
     /// whichever tab is in front.
-    private func placesChanged() {
+    func placesChanged() {
         Task { await app?.round.load() }
     }
 
@@ -838,11 +855,9 @@ final class SocialModel {
             if isOn {
                 let wasSaved = (try? await app.journal?.savedPlaces().contains { $0.id == place.id }) ?? false
                 if !wasSaved, await app.wantToGo(place) { wants.insert(place.id.rawValue) }
-            } else if wants.contains(place.id.rawValue), !weeks.flatMap(\.items).contains(where: { other in
-                other.id != item.id && other.isWantedByMe && keepable(SharedSpot(other))?.id == place.id
-            }) {
+            } else if wants.contains(place.id.rawValue),
+                      await !isWanted(place) {
                 // Only what this put on the list. A place saved before stays.
-                wants.remove(place.id.rawValue)
                 await app.noLongerWantToGo(place.id)
             }
         }
@@ -851,7 +866,7 @@ final class SocialModel {
     }
 
     /// Places that are on the "Want to go" list because of a friend's visit.
-    private var wants: Set<String> {
+    var wants: Set<String> {
         get { isSample ? sampleWants : Set(defaults.stringArray(forKey: Self.wantsKey) ?? []) }
         set { if isSample { sampleWants = newValue } else { defaults.set(newValue.sorted(), forKey: Self.wantsKey) } }
     }
@@ -975,7 +990,7 @@ final class SocialModel {
         case sending
         case waiting(until: Date)
         /// Friends see it, and these gave it a paw.
-        case shared(paws: [String])
+        case shared(paws: [SocialProfile])
         /// Being taken back.
         case removing
     }
@@ -1007,8 +1022,7 @@ final class SocialModel {
 
     private func sharing(of item: FeedItem) -> Sharing {
         guard item.visit.visibleAt <= clock else { return .waiting(until: item.visit.visibleAt) }
-        let names = item.visit.reactions.filter { $0.kind == .paw }.compactMap { paw in friends.first { $0.id == paw.userID }?.firstName }
-        return .shared(paws: names)
+        return .shared(paws: item.visit.reactions.filter { $0.kind == .paw }.compactMap { paw in friends.first { $0.id == paw.userID } })
     }
 
     /// Everything of the user's that friends see or soon will, newest first.

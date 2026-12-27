@@ -1170,8 +1170,9 @@ public actor ScriptedSocial: SocialBackend {
         .init(handle: "zoya", name: "Zoya Khan", tie: .stranger),
     ]
 
-    /// Fourteen visits, one per sample picture. One is an hour old, so it is
+    /// Seventeen visits, with every sample picture. One is an hour old, so it is
     /// not yet anyone's to see; one belongs to someone who is not yet a friend.
+    /// New ones go to the end: a visit is named after its number.
     static let sampleVisits: [SampleVisit] = [
         .init(handle: "asha", spot: "poonga", hoursAgo: 1, note: "Cappuccino", photo: "cappuccino"),
         .init(handle: "asha", spot: "kaapi", hoursAgo: 5, note: "Filter coffee", photo: "filter-coffee"),
@@ -1187,6 +1188,12 @@ public actor ScriptedSocial: SocialBackend {
         .init(handle: "meera_eats", spot: "park-cafe", hoursAgo: 15 * 24, note: "Chai", photo: "chai", fromCatalogue: true),
         .init(handle: "meera_eats", spot: "cake", hoursAgo: 20 * 24, note: "Banana cake", photo: "cake"),
         .init(handle: "rohan_k", spot: "kaapi", hoursAgo: 30, note: "Idli", photo: "idli"),
+        // At Kabir's table.
+        .init(handle: "meera_eats", spot: "biryani", hoursAgo: 26.5, note: "Mutton biryani", photo: "biryani"),
+        // At the sample person's own table: the evening "a friend paid".
+        .init(handle: "asha", spot: "poonga", hoursAgo: 387, note: "Cappuccino", photo: "cappuccino"),
+        // Again where both go.
+        .init(handle: "asha", spot: "kaapi", hoursAgo: 8 * 24 + 2, note: "Idli", photo: "idli"),
     ]
 
     private struct World {

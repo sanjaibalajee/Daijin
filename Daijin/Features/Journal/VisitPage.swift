@@ -60,9 +60,10 @@ struct VisitPage: View {
                 if let loaded {
                     if let moment = loaded.visit.moment { photo(moment, loaded) }
                     headline(loaded)
-                    SharingLine(visit: loaded.visit)
+                    SharingLine(visit: loaded.visit) { if isSheet { dismiss() } }
                     what(loaded)
                     payment(loaded)
+                    SameTableSection(visit: loaded.visit, place: loaded.place)
                     settings(loaded)
                 }
             }
@@ -101,6 +102,9 @@ struct VisitPage: View {
                 }
             }
         }
+        // From its photo the user went to the map, or to a friend's page.
+        .onChange(of: app.placeToShow) { _, place in if isSheet, place != nil { dismiss() } }
+        .onChange(of: app.social.asked) { _, ask in if isSheet, ask != nil { dismiss() } }
         .onChange(of: isWriting) { _, writing in if !writing { saveNote() } }
         .onChange(of: note) { _, text in tidy(text) }
         .onChange(of: scenePhase) { _, phase in if phase != .active { saveNote() } }

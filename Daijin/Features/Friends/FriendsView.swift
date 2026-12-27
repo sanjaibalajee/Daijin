@@ -22,18 +22,24 @@ enum FriendsRoute: Hashable {
 struct FriendsView: View {
     @Environment(AppModel.self) private var app
     @State private var path: [FriendsRoute] = []
+    /// A visit another part of the app, or a notice, asked for.
+    @State private var opened: VisitRef?
+    @State private var viewing: PhotoViewing?
+    @Namespace private var photos
 
     /// What another part of the app wants shown here.
     private struct Asked: Equatable {
         var isReady: Bool
         var invited: String?
         var wantsAccount: Bool
+        var ask: FriendsAsk?
     }
 
     var body: some View {
         let social = app.social
         NavigationStack(path: $path) {
-            content
+            ZStack { content }
+                .motion(Motion.fade, value: social.phase)
                 .background(Color.ground)
                 .navigationTitle("Friends")
                 .navigationBarTitleDisplayMode(.inline)
@@ -54,18 +60,44 @@ struct FriendsView: View {
                 }
         }
         .onChange(of: social.phase) { _, phase in if phase != .ready { path = [] } }
+        .visitSheet($opened)
+        .photoViewer($viewing, in: photos)
+        // A visit opened here can be deleted there.
+        .visitUndoBar(isInFront: app.tab == .friends)
         .fullScreenCover(isPresented: Binding { social.setup != nil } set: { _ in }) { SignInFlow() }
-        .task(id: Asked(isReady: social.phase == .ready && social.setup == nil, invited: social.invited, wantsAccount: social.wantsAccount)) {
+        .task(id: Asked(isReady: social.phase == .ready && social.setup == nil, invited: social.invited, wantsAccount: social.wantsAccount, ask: social.asked)) {
             guard social.phase == .ready, social.setup == nil else { return }
             if social.wantsAccount {
                 social.wantsAccount = false
                 path = [.account]
+            }
+            if let ask = social.asked {
+                social.asked = nil
+                // Its own task: clearing the question ends this one.
+                Task { await show(ask) }
             }
             if let person = await social.openInvited() { path = [.people, .person(person)] }
         }
         #if DEBUG
         .task(id: social.phase) { path = await FriendsDebug.path(app) ?? path }
         #endif
+    }
+
+    private func show(_ ask: FriendsAsk) async {
+        switch ask {
+        case .person(let person):
+            // Back from their photo, their page is already there.
+            if case .person(let shown) = path.last, shown.id == person.id { return }
+            path.append(.person(person))
+        case .people: path = [.people]
+        case .activity: path = [.activity]
+        case .own(let id): opened = VisitRef(id: id)
+        case .visit(let id):
+            path = []
+            guard let photo = await app.social.photo(of: id) else { return app.problem = "That visit is no longer there." }
+            viewing = PhotoViewing(photos: [photo], first: photo.id)
+        case .notice(let name): await show(app.social.resolve(notice: name))
+        }
     }
 
     private var signedOutLine: String {

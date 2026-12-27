@@ -9,10 +9,18 @@ struct SpotSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The journal's place for this spot while it is on the "Want to go" list.
+    @State private var saved: Place.ID?
+    @State private var saves = 0
+
+    private struct SavedKey: Equatable {
+        var journal: Int
+        var friends: Int
+    }
 
     var body: some View {
         let facts = app.social.facts(spot)
-        let isSaved = app.social.own(spot) != nil
+        let isSaved = saved != nil
         ScrollView {
             VStack(alignment: .leading, spacing: Space.medium) {
                 HStack(alignment: .top, spacing: Space.small) {
@@ -33,15 +41,13 @@ struct SpotSheet: View {
                         : AnyLayout(HStackLayout(spacing: Space.small))
                     layout {
                         Button {
-                            guard let place = app.social.place(for: spot) else { return }
-                            Task { _ = await app.wantToGo(place) }
+                            Task { await toggle() }
                         } label: {
                             Label("Want to go", systemImage: isSaved ? "bookmark.fill" : "bookmark")
-                                .contentTransition(.symbolEffect(.replace))
-                                .motion(Motion.quick, value: isSaved)
+                                .swapsSymbol(on: isSaved)
                                 .frame(maxWidth: .infinity, minHeight: Row.target - 14)
                         }
-                        .disabled(isSaved || !facts.isNamed)
+                        .disabled(!isSaved && !facts.isNamed)
                         .accessibilityValue(isSaved ? "Saved" : "Not saved")
                         .accessibilityIdentifier("spot-save")
                         Button { MapDirections.open(coordinate, name: facts.name) } label: {
@@ -72,7 +78,18 @@ struct SpotSheet: View {
         .presentationDragIndicator(.visible)
         // Solid: glass over a photo takes on its colors.
         .presentationBackground(Color.ground)
+        .sensoryFeedback(Haptic.saved, trigger: saves)
+        .task(id: SavedKey(journal: app.journalRevision, friends: app.social.revision)) {
+            let places = (try? await app.journal?.savedPlaces()) ?? []
+            let known = app.social.keepable(spot)?.id
+            saved = places.first { $0.id == known }?.id
+        }
         .presentsProblems()
+    }
+
+    private func toggle() async {
+        if let saved { return await app.noLongerWantToGo(saved) }
+        if let place = app.social.keepable(spot), await app.wantToGo(place) { saves += 1 }
     }
 }
 

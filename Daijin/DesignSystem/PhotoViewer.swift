@@ -17,6 +17,15 @@ struct ViewedPhoto: Identifiable, Hashable {
     var amount: String?
     /// For a friend's photo: the visit a paw goes to, and whether it has one of the user's.
     var paw: Paw?
+    /// Who took it, for a friend's photo. Their name opens their page.
+    var author: SocialProfile?
+    /// The visit a report would be about.
+    var visit: SharedVisit?
+    /// Where it was, when the journal doesn't know.
+    var spot: SharedSpot?
+
+    /// Taken by the user, and so theirs to hand on.
+    var isOwn: Bool { author == nil }
 
     struct Paw: Hashable {
         var visit: SharedVisit.ID
@@ -54,10 +63,41 @@ extension View {
 
     /// Opens photos full screen on black, growing out of the cell marked with
     /// `photoSource`. Set `viewing` to open it; it clears itself on closing.
+    ///
+    /// The place and the person under a photo lead to the map and to their page
+    /// by themselves, from wherever the viewer was opened.
     func photoViewer(_ viewing: Binding<PhotoViewing?>, in namespace: Namespace.ID) -> some View {
-        fullScreenCover(item: viewing) { shown in
+        modifier(PhotoViewerCover(viewing: viewing, namespace: namespace))
+    }
+}
+
+extension EnvironmentValues {
+    /// Hands one of the user's own photos on. Without it the viewer offers no sharing.
+    @Entry var sharePhoto: PhotoSharing?
+}
+
+/// What happens when the user shares one of their photos. Set once, above everything that opens the viewer.
+struct PhotoSharing {
+    var share: (ViewedPhoto) -> Void
+}
+
+private struct PhotoViewerCover: ViewModifier {
+    @Binding var viewing: PhotoViewing?
+    var namespace: Namespace.ID
+    /// Where the user went from a photo. Followed once the viewer is off the
+    /// screen: a page opened under it would never be seen to open.
+    @State private var next: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        content.fullScreenCover(item: $viewing) {
+            next?()
+            next = nil
+        } content: { shown in
             PhotoViewer(viewing: shown, namespace: namespace) { front in
-                if viewing.wrappedValue != nil, viewing.wrappedValue?.front != front { viewing.wrappedValue?.front = front }
+                if viewing != nil, viewing?.front != front { viewing?.front = front }
+            } leave: { then in
+                next = then
+                viewing = nil
             }
         }
     }
@@ -65,19 +105,28 @@ extension View {
 
 /// A photo on black, in both modes, with nothing drawn on it. Under it: the
 /// place and the time; then who, what was had, the area, and the amount last.
+/// Pinched or tapped twice it gets larger, and the lines make way.
 struct PhotoViewer: View {
     var viewing: PhotoViewing
     var namespace: Namespace.ID
     /// Told which photo is in front as the user pages.
     var onPage: (Visit.ID) -> Void
+    /// Closes the viewer, then does this.
+    var leave: (@escaping () -> Void) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sharePhoto) private var share
     @State private var current: Visit.ID?
+    @State private var isZoomed = false
+    @State private var reporting: ViewedPhoto?
+    @State private var spotShown: SharedSpot?
+
+    private var front: ViewedPhoto? { viewing.photos.first { $0.id == current ?? viewing.first } }
 
     var body: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(viewing.photos) { photo in
-                    PhotoPage(photo: photo)
+                    PhotoPage(photo: photo, isInFront: photo.id == front?.id, isZoomed: $isZoomed, leave: leave) { spotShown = $0 }
                         .containerRelativeFrame(.horizontal)
                         .id(photo.id)
                 }
@@ -87,46 +136,105 @@ struct PhotoViewer: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $current)
         .scrollIndicators(.hidden)
+        // A photo made larger runs to the screen's edges.
+        .scrollClipDisabled()
         .background(Color.black.ignoresSafeArea())
-        .overlay(alignment: .topLeading) {
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .type(.body)
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .frame(width: Row.target, height: Row.target)
-                    .contentShape(.circle)
-                    .floatingSurface(in: .circle, isInteractive: true)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.white)
-            .padding(.horizontal, Space.page)
-            .padding(.top, Space.small)
-            .accessibilityLabel("Close")
-            .accessibilityIdentifier("photo-close")
-        }
+        .overlay(alignment: .top) { controls }
         // Black whatever the iPhone is set to.
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
         // It returns to the cell of the photo in front, not the one it came from.
         .navigationTransition(.zoom(sourceID: current ?? viewing.first, in: namespace))
-        .onChange(of: current) { _, front in if let front { onPage(front) } }
+        .onChange(of: current) { _, front in
+            isZoomed = false
+            if let front { onPage(front) }
+        }
         .onAppear { if current == nil { current = viewing.first } }
         .accessibilityAction(.escape) { dismiss() }
+        .sheet(item: $reporting) { photo in
+            if let author = photo.author {
+                // Reported, the visit is gone from everywhere, and from here.
+                ReportSheet(profile: author, visit: photo.visit) { dismiss() }
+            }
+        }
+        .sheet(item: $spotShown) { SpotSheet(spot: $0) }
+        .presentsProblems()
+    }
+
+    /// Close at one side; at the other what can be done with this photo.
+    private var controls: some View {
+        HStack {
+            Button { dismiss() } label: { ViewerCircle(symbol: "xmark") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("photo-close")
+            Spacer()
+            if let front, !isZoomed {
+                if front.isOwn, let share {
+                    Button { share.share(front) } label: { ViewerCircle(symbol: "square.and.arrow.up") }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Share")
+                        .accessibilityIdentifier("photo-share")
+                        .fades()
+                } else if front.author != nil, front.visit != nil {
+                    Menu {
+                        Button("Report this visit", systemImage: "flag") { reporting = front }
+                            .accessibilityIdentifier("photo-report")
+                    } label: {
+                        ViewerCircle(symbol: "ellipsis")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("More about this photo")
+                    .accessibilityIdentifier("photo-more")
+                    .fades()
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, Space.page)
+        .padding(.top, Space.small)
+        .motion(Motion.fade, value: isZoomed)
+    }
+}
+
+/// A control over the photo's black.
+private struct ViewerCircle: View {
+    var symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .type(.body)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(width: Row.target, height: Row.target)
+            .contentShape(.circle)
+            .floatingSurface(in: .circle, isInteractive: true)
     }
 }
 
 private struct PhotoPage: View {
     var photo: ViewedPhoto
+    var isInFront: Bool
+    @Binding var isZoomed: Bool
+    var leave: (@escaping () -> Void) -> Void
+    /// A place only the friend has, which the user's map can't show.
+    var showSpot: (SharedSpot) -> Void
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Given or taken back here, before the photo's own facts say so.
     @State private var hasPaw: Bool?
+    /// The journal's place of the user's own photo.
+    @State private var ownPlace: Place.ID?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.row) {
-            MomentPhoto(moment: photo.moment, place: photo.place)
-                .frame(maxWidth: .infinity)
-            HStack(alignment: .top, spacing: Space.small) {
+        VStack(alignment: .leading, spacing: 0) {
+            Zooming(isZoomed: isInFront ? $isZoomed : .constant(false), isInFront: isInFront) {
+                MomentPhoto(moment: photo.moment, place: photo.place).environment(app)
+            }
+            .aspectRatio(3 / 4, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            // Larger, it covers what stands around it.
+            .zIndex(isZoomed ? 1 : 0)
+            HStack(spacing: Space.small) {
                 lines
                 if let paw = photo.paw {
                     PawButton(isOn: hasPaw ?? paw.isOn, name: "\(photo.person ?? "")’s visit to \(photo.place)") { isOn in
@@ -136,25 +244,60 @@ private struct PhotoPage: View {
                 }
             }
             .padding(.horizontal, Space.small)
+            .opacity(isZoomed && isInFront ? 0 : 1)
+            .allowsHitTesting(!isZoomed)
+            .accessibilityHidden(isZoomed)
+            .motion(Motion.fade, value: isZoomed)
         }
         .padding(.horizontal, Space.small)
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: photo.id) {
+            guard photo.isOwn, photo.spot == nil else { return }
+            ownPlace = try? await app.journal?.visit(photo.id)?.placeID
+        }
     }
 
+    /// The place opens on the map, and the second line the friend's page.
+    /// Heard, they are one thing with an action for each.
     private var lines: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            let line = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
-            line {
-                Text(photo.place).fontWeight(.semibold).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
-                Text(photo.time.stamp).type(.sub).fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: openPlace) {
+                let line = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
+                line {
+                    Text(photo.place).fontWeight(.semibold).foregroundStyle(.white).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(photo.time.stamp).type(.sub).fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+                }
+                // Easy to hit, and still close to the line below.
+                .frame(minHeight: Row.target, alignment: .bottom)
             }
-            Facts([photo.person, photo.note, photo.area, photo.amount]).type(.sub)
+            .allowsHitTesting(photo.spot != nil || ownPlace != nil)
+            .accessibilityHint("Shows the place on the map")
+            if let author = photo.author {
+                Button { leave { app.social.show(author) } } label: { facts.frame(minHeight: Row.target, alignment: .top) }
+                    .accessibilityHint("Opens their page")
+            } else {
+                facts
+            }
         }
+        .buttonStyle(PressableStyle())
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("photo-lines")
+    }
+
+    private var facts: some View {
+        Facts([photo.person, photo.note, photo.area, photo.amount]).type(.sub).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func openPlace() {
+        if let spot = photo.spot {
+            guard app.social.mapID(of: spot) != nil else { return showSpot(spot) }
+            leave { _ = app.showOnMap(spot) }
+        } else if let ownPlace {
+            leave { app.showPlace(ownPlace) }
+        }
     }
 }

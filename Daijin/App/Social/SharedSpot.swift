@@ -119,11 +119,18 @@ extension SocialModel {
     func place(for spot: SharedSpot) -> Place? {
         let facts = facts(spot)
         guard facts.isNamed, let coordinate = facts.coordinate else { return nil }
-        let isApple = spot.appleID != nil
+        return spot.place(named: facts.name, at: coordinate, category: facts.category)
+    }
+}
+
+extension SharedSpot {
+    /// A place only friends have been to. It has the same identifier each time,
+    /// so the map's pin and the place once it is kept are one.
+    func place(named name: String, at coordinate: Coordinate, category: PlaceCategory) -> Place {
+        let isApple = appleID != nil
         return Place(
-            // The same place saved twice is one place.
-            id: Place.ID(spot.appleID.map { "apple.\($0)" } ?? "friend.\(spot.id)"), name: facts.name, coordinate: coordinate,
-            category: isApple ? .other : facts.category, origin: isApple ? .apple : .manual, appleID: spot.appleID, createdAt: .now
+            id: Place.ID(appleID.map { "apple.\($0)" } ?? "friend.\(id)"), name: name, coordinate: coordinate,
+            category: isApple ? .other : category, origin: isApple ? .apple : .manual, appleID: appleID, createdAt: .now
         )
     }
 }

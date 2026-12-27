@@ -53,7 +53,7 @@ struct PeopleView: View {
         ForEach(social.incoming) { RequestRow(profile: $0.profile) }
         if !social.friends.isEmpty {
             GroupHeading("Friends")
-            ForEach(social.friends) { PersonRow(profile: $0) }
+            ForEach(social.friends) { PersonRow(profile: $0, note: social.isMuted($0.id) ? "Muted" : nil) }
         }
         if !social.outgoing.isEmpty {
             GroupHeading("Asked")
@@ -137,6 +137,7 @@ struct PersonRow: View {
     var act: (() async -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isBusy = false
+    @State private var taps = 0
 
     init(profile: SocialProfile, note: String? = nil) {
         self.profile = profile
@@ -177,6 +178,7 @@ struct PersonRow: View {
             if let action, let act {
                 Button {
                     isBusy = true
+                    taps += 1
                     Task {
                         await act()
                         isBusy = false
@@ -186,6 +188,8 @@ struct PersonRow: View {
                 }
                 .buttonStyle(.quietCapsule)
                 .disabled(isBusy)
+                // Felt at the tap: the answer may take a moment.
+                .sensoryFeedback(action == "Cancel" ? Haptic.selection : Haptic.cat, trigger: taps)
                 .accessibilityLabel("\(action) \(profile.displayName)")
                 .accessibilityIdentifier("person-action")
             }
@@ -216,21 +220,25 @@ struct RequestAnswers: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isBusy = false
+    @State private var accepted = 0
+    @State private var declined = 0
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Space.small)) : AnyLayout(HStackLayout(spacing: Space.small))
         layout {
-            Button { answer { await app.social.accept(profile.id) } } label: { label("Accept") }
+            Button { accepted += 1; answer { await app.social.accept(profile.id) } } label: { label("Accept") }
                 .prominentAction()
                 .accessibilityLabel("Accept \(profile.displayName)")
                 .accessibilityIdentifier("request-accept")
-            Button { answer { await app.social.remove(profile.id) } } label: { label("Decline") }
+            Button { declined += 1; answer { await app.social.remove(profile.id) } } label: { label("Decline") }
                 .buttonStyle(.quietCapsule)
                 .accessibilityLabel("Decline \(profile.displayName)")
                 .accessibilityIdentifier("request-decline")
         }
         .buttonBorderShape(.capsule)
         .disabled(isBusy)
+        .sensoryFeedback(Haptic.cat, trigger: accepted)
+        .sensoryFeedback(Haptic.selection, trigger: declined)
     }
 
     private func label(_ title: String) -> some View {

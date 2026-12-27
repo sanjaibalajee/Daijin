@@ -43,7 +43,7 @@ struct OwnSharesView: View {
     private func viewed(_ share: SocialModel.OwnShare) -> ViewedPhoto? {
         share.moment.map {
             let facts = app.social.facts(share.spot)
-            return ViewedPhoto(id: photoID(share), moment: $0, place: facts.name, time: share.visitedAt, note: share.note, area: facts.area)
+            return ViewedPhoto(id: photoID(share), moment: $0, place: facts.name, time: share.visitedAt, note: share.note, area: facts.area, spot: share.spot)
         }
     }
 }
