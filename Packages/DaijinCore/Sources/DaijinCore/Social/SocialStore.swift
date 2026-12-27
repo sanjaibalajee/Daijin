@@ -167,7 +167,10 @@ public final class SocialStore: Sendable {
     ///   remove: identifiers and paths, and nothing of what they stood for.
     public func eraseAllRecords(keepingOwed: Bool = false) async throws {
         try await writer.write { db in
-            if keepingOwed { try SocialSchema.deleteSessionRecords(db) } else { try SocialSchema.deleteAllRecords(db) }
+            if keepingOwed {
+                try SocialSchema.deleteSessionRecords(db)
+                try db.execute(sql: "DELETE FROM reportedVisit")
+            } else { try SocialSchema.deleteAllRecords(db) }
         }
         // As for the ledger: shrinking the file is housekeeping.
         try? await writer.vacuum()
@@ -599,7 +602,7 @@ public final class SocialStore: Sendable {
     /// The user reported this visit: it leaves their screens at once.
     func hideReported(_ visitID: SharedVisit.ID, now: Date) async throws {
         try await writer.write { db in
-            try db.execute(sql: "INSERT OR IGNORE INTO reportedVisit (visitID, reportedAt) VALUES (?, ?)", arguments: [visitID, now])
+            try db.execute(sql: "INSERT OR IGNORE INTO reportedVisit (userID, visitID, reportedAt) SELECT userID, ?, ? FROM signedIn", arguments: [visitID, now])
         }
     }
 
@@ -784,10 +787,11 @@ public final class SocialStore: Sendable {
         }
     }
 
-    /// The user has looked at the feed.
+    /// The user has looked at the feed as far as visits that became visible at
+    /// `now`. Never goes back.
     public func markFeedSeen(now: Date = .now) async throws {
         try await writer.write { db in
-            try db.execute(sql: "UPDATE signedIn SET feedSeenAt = ?", arguments: [now])
+            try db.execute(sql: "UPDATE signedIn SET feedSeenAt = max(coalesce(feedSeenAt, ''), ?)", arguments: [now])
         }
     }
 }

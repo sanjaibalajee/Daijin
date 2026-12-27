@@ -200,7 +200,7 @@ extension SocialStore {
 
     /// Visits the user reported, which this phone no longer shows them.
     private static func reported(_ db: Database) throws -> Set<SharedVisit.ID> {
-        try SharedVisit.ID.fetchSet(db, sql: "SELECT visitID FROM reportedVisit")
+        try SharedVisit.ID.fetchSet(db, sql: "SELECT visitID FROM reportedVisit WHERE userID = (SELECT userID FROM signedIn)")
     }
 
     // MARK: - What friends did
@@ -368,7 +368,7 @@ extension SocialStore {
                 newVisitCount: try SharedVisit
                     .filter(Column("userID") != account.userID && Column("hidden") == false)
                     .filter(Column("visibleAt") > (account.feedSeenAt ?? account.signedInAt))
-                    .filter(sql: "id NOT IN (SELECT visitID FROM reportedVisit)")
+                    .filter(sql: "id NOT IN (SELECT visitID FROM reportedVisit WHERE userID = (SELECT userID FROM signedIn))")
                     .fetchCount(db),
                 newActivityCount: try Self.activity(limit: 100, db).count(where: \.isNew)
             )

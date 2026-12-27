@@ -52,6 +52,9 @@ public actor SocialSync {
     /// Changes whenever someone signs in or out, so a run that was waiting on
     /// the network meanwhile writes nothing for the wrong person.
     private var epoch = 0
+    /// Pictures of people a search found. They aren't friends, so no row names
+    /// them, and they are kept until the session ends.
+    private var strangersPictures: Set<String> = []
     private var isPushing = false
     private var isPulling = false
 
@@ -212,6 +215,7 @@ public actor SocialSync {
 
     private func endSession(now: Date) async throws {
         epoch += 1
+        strangersPictures = []
         try await store.endSession(now: now)
         await cache?.removeAllCached()
     }
@@ -519,7 +523,7 @@ public actor SocialSync {
         let isKept = FileManager.default.fileExists(atPath: cache.file(for: path).path(percentEncoded: false))
         let file = try await fetch(path, to: cache.file(for: path))
         // Taken back, or the friend gone, while it was on its way: it isn't kept.
-        if !isKept, try await !store.shows(path) {
+        if !isKept, !strangersPictures.contains(path), try await !store.shows(path) {
             await cache.removeCached(paths: [path])
             throw SocialError.notFound
         }
@@ -542,7 +546,9 @@ public actor SocialSync {
     // MARK: - People
 
     public func findProfiles(handlePrefix: String) async throws -> [SocialProfile] {
-        try await backend.findProfiles(handlePrefix: handlePrefix)
+        let found = try await backend.findProfiles(handlePrefix: handlePrefix)
+        strangersPictures.formUnion(found.compactMap(\.avatarPath))
+        return found
     }
 
     /// Asks someone to be a friend, or accepts if they had asked already.
@@ -570,7 +576,9 @@ public actor SocialSync {
     /// Blocks someone: the friendship ends and neither sees the other again.
     public func block(_ id: SocialProfile.ID, now: Date = .now) async throws {
         try await backend.block(id)
-        await cache?.removeCached(paths: try await store.forget(id))
+        let theirs = strangersPictures.filter { $0.hasPrefix(id.rawValue + "/") }
+        strangersPictures.subtract(theirs)
+        await cache?.removeCached(paths: try await store.forget(id) + theirs)
         if let blocked = try? await backend.blockedProfiles() { try await store.replaceBlocked(blocked) }
         await readAfterChange(now: now)
     }

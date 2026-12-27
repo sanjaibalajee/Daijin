@@ -971,6 +971,38 @@ struct SocialSyncTests {
         #expect(try await me.store.companions(at: Spots.kiosk).isEmpty)
         #expect(try await me.store.friendPage(asha.me)?.visits.isEmpty == true)
         #expect(try await me.store.badge().newVisitCount == 0)
+
+        // Still gone after signing out and in, and back for someone else on this phone.
+        try await me.sync.signOut(now: t)
+        try await me.sync.signIn(with: .scripted("me"), sharingEarlierVisits: true, now: t)
+        try await me.sync.pull(now: t)
+        #expect(try await me.feedNotes().isEmpty)
+        try await me.sync.eraseEverything(keepingOwed: true)
+        try await me.sync.signIn(with: .scripted("me"), sharingEarlierVisits: true, now: t)
+        try await me.sync.pull(now: t)
+        #expect(try await me.feedNotes() == ["Idli"])
+    }
+
+    @Test("Seen is as far as the last visit shown, and never goes back")
+    func seenUpTo() async throws {
+        let server = server()
+        let me = try await Handset.joined("me", on: server), asha = try await Handset.joined("asha", on: server)
+        try await server.befriend(me, asha)
+        try await me.store.markFeedSeen(now: t - 86_400)
+        for (index, note) in ["Idli", "Vada", "Dosa"].enumerated() {
+            try await asha.visit(note: note, photo: "p\(index)")
+            try await asha.share()
+            await server.advance(by: 600)
+        }
+        await server.passTwoHours()
+        try await me.sync.pull(now: t)
+        let times = try await me.store.feed(calendar: calendar).flatMap(\.items).map(\.visit.visibleAt).sorted()
+        #expect(try await me.store.badge().newVisitCount == 3)
+        try await me.store.markFeedSeen(now: times[0])
+        #expect(try await me.store.badge().newVisitCount == 2)
+        try await me.store.markFeedSeen(now: times[2])
+        try await me.store.markFeedSeen(now: times[1])
+        #expect(try await me.store.badge().newVisitCount == 0)
     }
 
     @Test("A profile picture is uploaded, shown to friends, and its old file goes")
@@ -982,6 +1014,14 @@ struct SocialSyncTests {
         let first = try #require(try await me.sync.setAvatar(from: file).avatarPath)
         try await asha.sync.pull(now: t)
         #expect(try await asha.store.friends().first?.avatarPath == first)
+        // Someone who only searched sees it too. A path nobody named stays out.
+        let bala = try await Handset.joined("bala", on: server)
+        await #expect(throws: SocialError.notFound) { try await bala.sync.photo(at: first) }
+        #expect(try await bala.sync.findProfiles(handlePrefix: "me_test").first?.avatarPath == first)
+        _ = try await bala.sync.photo(at: first)
+        #expect(bala.hasCached(first))
+        try await bala.sync.block(me.me, now: t)
+        #expect(!bala.hasCached(first))
         let second = try #require(try await me.sync.setAvatar(from: file).avatarPath)
         let stored = await server.storedPaths()
         #expect(stored.contains(second) && !stored.contains(first))

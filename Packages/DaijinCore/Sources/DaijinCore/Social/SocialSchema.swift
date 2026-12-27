@@ -218,13 +218,28 @@ enum SocialSchema {
                 ) STRICT;
                 """)
         }
+        migrator.registerMigration("v4.social") { db in
+            try db.execute(sql: """
+                -- A reported visit stays out of sight when the same person signs
+                -- in again, so the row says whose report it was. Identifiers only.
+                CREATE TABLE reportedVisitNew (
+                    userID TEXT NOT NULL,
+                    visitID TEXT NOT NULL,
+                    reportedAt TEXT NOT NULL,
+                    PRIMARY KEY (userID, visitID)
+                ) STRICT;
+                INSERT INTO reportedVisitNew SELECT signedIn.userID, visitID, reportedAt FROM reportedVisit, signedIn;
+                DROP TABLE reportedVisit;
+                ALTER TABLE reportedVisitNew RENAME TO reportedVisit;
+                """)
+        }
         return migrator
     }
 
     /// The tables a session fills. Not the row that says which file this is,
     /// and not what is still owed to the server.
     private static let sessionTables = [
-        "reportedVisit", "pawOutbox", "outbox", "reaction", "sharedVisit", "sharedPlace", "blockedProfile", "friendship", "profile", "signedIn",
+        "pawOutbox", "outbox", "reaction", "sharedVisit", "sharedPlace", "blockedProfile", "friendship", "profile", "signedIn",
     ]
 
     /// Ends a session on this phone. What it owed the server stays.
@@ -237,6 +252,7 @@ enum SocialSchema {
     /// Everything but the row that says which file this is.
     static func deleteAllRecords(_ db: Database) throws {
         try deleteSessionRecords(db)
+        try db.execute(sql: "DELETE FROM reportedVisit")
         try db.execute(sql: "DELETE FROM owedRemoval")
     }
 }
