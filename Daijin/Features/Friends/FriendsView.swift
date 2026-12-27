@@ -54,6 +54,8 @@ struct FriendsView: View {
                 }
         }
         .onChange(of: social.phase) { _, phase in if phase != .ready { path = [] } }
+        // The feed shows it, so nothing may lie over the feed.
+        .onChange(of: social.visitToShow, initial: true) { _, asked in if asked != nil { path = [] } }
         .fullScreenCover(isPresented: Binding { social.setup != nil } set: { _ in }) { SignInFlow() }
         .task(id: Asked(isReady: social.phase == .ready && social.setup == nil, invited: social.invited, wantsAccount: social.wantsAccount)) {
             guard social.phase == .ready, social.setup == nil else { return }

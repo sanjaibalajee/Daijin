@@ -204,19 +204,27 @@ final class CaptureModel {
     /// one, and the half hour would run out behind it. One with something half
     /// typed in it is not closed. The camera waits until the user is done there.
     func openFromNotice(_ windowID: String?) {
+        // Asked for more than half an hour ago, or answered otherwise: nobody expects it any more.
+        openOver(in: .personal, awaiting: windowID) { [weak self] in self?.window != nil }
+    }
+
+    /// A control, Siri or a shortcut asked for the camera: the same way, for
+    /// the ledger the user has open. Two minutes later nobody waits for it.
+    func openFromOutside(in kind: LedgerKind) {
+        let asked = Date.now
+        openOver(in: kind, awaiting: nil) { Date.now.timeIntervalSince(asked) < 120 }
+    }
+
+    private func openOver(in kind: LedgerKind, awaiting windowID: String?, while isWanted: @escaping () -> Bool) {
         guard session == nil, let app else { return }
         waiting?.cancel()
-        let session = CaptureSession(model: self, app: app, kind: .personal, window: window, awaiting: windowID)
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let root = scenes.lazy.compactMap({ $0.keyWindow?.rootViewController }).first(where: { $0.presentedViewController != nil }) else {
-            return open(session, isAnimated: false)
-        }
-        guard app.social.setup == nil, !Self.isHeld(root) else {
+        let session = CaptureSession(model: self, app: app, kind: kind, window: kind == .personal ? window : nil, awaiting: windowID)
+        guard let root = FrontScreen.covered else { return open(session, isAnimated: false) }
+        guard app.social.setup == nil, !FrontScreen.isHeld(root) else {
             waiting = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-                // Asked for more than half an hour ago, or answered otherwise: nobody expects it any more.
-                guard let self, self.window != nil else { return }
-                openFromNotice(windowID)
+                guard let self, isWanted() else { return }
+                openOver(in: kind, awaiting: windowID, while: isWanted)
             }
             return
         }
@@ -224,17 +232,6 @@ final class CaptureModel {
             guard let self, self.session == nil else { return }
             open(session, isAnimated: false)
         }
-    }
-
-    /// Whether a sheet on screen refuses to be swiped away, as one with
-    /// something unsaved in it does.
-    private static func isHeld(_ root: UIViewController) -> Bool {
-        var front = root.presentedViewController
-        while let sheet = front {
-            if sheet.isModalInPresentation { return true }
-            front = sheet.presentedViewController
-        }
-        return false
     }
 
     func open(_ session: CaptureSession, isAnimated: Bool) {

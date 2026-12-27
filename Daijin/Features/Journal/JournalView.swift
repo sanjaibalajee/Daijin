@@ -80,6 +80,11 @@ struct JournalView: View {
             }
             .task(id: LoadKey(journal: model.journalRevision, ledger: model.revision, period: period)) { await load() }
         }
+        .onChange(of: model.visitToShow, initial: true) { _, asked in
+            guard let asked else { return }
+            model.visitToShow = nil
+            path = [.visit(asked)]
+        }
         .photoViewer($viewing, in: photos)
         .recap($recap)
         .sheet(item: $placing) { item in

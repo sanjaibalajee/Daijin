@@ -13,6 +13,8 @@
 		DA1100000000000000000083 /* Functions in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000084 /* Functions */; };
 		DA1100000000000000000085 /* PostgREST in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000086 /* PostgREST */; };
 		DA1100000000000000000087 /* Storage in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000088 /* Storage */; };
+		DA1100000000000000000101 /* DaijinCore in Frameworks */ = {isa = PBXBuildFile; productRef = DA1100000000000000000102 /* DaijinCore */; };
+		DA1100000000000000000103 /* DaijinWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = DA1100000000000000000104 /* DaijinWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -23,7 +25,28 @@
 			remoteGlobalIDString = DA1100000000000000000020;
 			remoteInfo = Daijin;
 		};
+		DA1100000000000000000105 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = DA1100000000000000000010 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DA1100000000000000000120;
+			remoteInfo = DaijinWidget;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		DA1100000000000000000106 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				DA1100000000000000000103 /* DaijinWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		DA1100000000000000000004 /* Daijin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Daijin.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -33,6 +56,10 @@
 		DA1100000000000000000074 /* Google.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Google.xcconfig; sourceTree = "<group>"; };
 		DA1100000000000000000075 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		DA1100000000000000000092 /* Supabase.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Supabase.xcconfig; sourceTree = "<group>"; };
+		DA1100000000000000000104 /* DaijinWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DaijinWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		DA1100000000000000000107 /* DaijinWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DaijinWidget.entitlements; sourceTree = "<group>"; };
+		DA1100000000000000000108 /* Widget.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Widget.xcconfig; sourceTree = "<group>"; };
+		DA1100000000000000000109 /* Widget-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Widget-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -66,6 +93,16 @@
 			path = Intents;
 			sourceTree = "<group>";
 		};
+		DA1100000000000000000131 /* Widget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Widget;
+			sourceTree = "<group>";
+		};
+		DA1100000000000000000132 /* WidgetShared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = WidgetShared;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -89,6 +126,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DA1100000000000000000121 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DA1100000000000000000101 /* DaijinCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -102,6 +147,8 @@
 				DA1100000000000000000036 /* Intents */,
 				DA1100000000000000000034 /* Resources */,
 				DA1100000000000000000035 /* UITests */,
+				DA1100000000000000000131 /* Widget */,
+				DA1100000000000000000132 /* WidgetShared */,
 				DA1100000000000000000012 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -111,6 +158,7 @@
 			children = (
 				DA1100000000000000000004 /* Daijin.app */,
 				DA1100000000000000000005 /* DaijinUITests.xctest */,
+				DA1100000000000000000104 /* DaijinWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -120,9 +168,12 @@
 			children = (
 				DA1100000000000000000090 /* App.xcconfig */,
 				DA1100000000000000000091 /* Daijin.entitlements */,
+				DA1100000000000000000107 /* DaijinWidget.entitlements */,
 				DA1100000000000000000074 /* Google.xcconfig */,
 				DA1100000000000000000075 /* Info.plist */,
 				DA1100000000000000000092 /* Supabase.xcconfig */,
+				DA1100000000000000000109 /* Widget-Info.plist */,
+				DA1100000000000000000108 /* Widget.xcconfig */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -137,10 +188,12 @@
 				DA1100000000000000000022 /* Sources */,
 				DA1100000000000000000021 /* Frameworks */,
 				DA1100000000000000000023 /* Resources */,
+				DA1100000000000000000106 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				DA1100000000000000000110 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				DA1100000000000000000031 /* App */,
@@ -148,6 +201,7 @@
 				DA1100000000000000000033 /* Features */,
 				DA1100000000000000000034 /* Resources */,
 				DA1100000000000000000036 /* Intents */,
+				DA1100000000000000000132 /* WidgetShared */,
 			);
 			name = Daijin;
 			packageProductDependencies = (
@@ -183,6 +237,30 @@
 			productReference = DA1100000000000000000005 /* DaijinUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		DA1100000000000000000120 /* DaijinWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DA1100000000000000000150 /* Build configuration list for PBXNativeTarget "DaijinWidget" */;
+			buildPhases = (
+				DA1100000000000000000122 /* Sources */,
+				DA1100000000000000000121 /* Frameworks */,
+				DA1100000000000000000123 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				DA1100000000000000000131 /* Widget */,
+				DA1100000000000000000132 /* WidgetShared */,
+			);
+			name = DaijinWidget;
+			packageProductDependencies = (
+				DA1100000000000000000102 /* DaijinCore */,
+			);
+			productName = DaijinWidget;
+			productReference = DA1100000000000000000104 /* DaijinWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -199,6 +277,9 @@
 					DA1100000000000000000040 = {
 						CreatedOnToolsVersion = 27.3;
 						TestTargetID = DA1100000000000000000020;
+					};
+					DA1100000000000000000120 = {
+						CreatedOnToolsVersion = 27.3;
 					};
 				};
 			};
@@ -223,6 +304,7 @@
 			targets = (
 				DA1100000000000000000020 /* Daijin */,
 				DA1100000000000000000040 /* DaijinUITests */,
+				DA1100000000000000000120 /* DaijinWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -236,6 +318,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		DA1100000000000000000043 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DA1100000000000000000123 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -259,6 +348,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DA1100000000000000000122 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -266,6 +362,11 @@
 			isa = PBXTargetDependency;
 			target = DA1100000000000000000020 /* Daijin */;
 			targetProxy = DA1100000000000000000003 /* PBXContainerItemProxy */;
+		};
+		DA1100000000000000000110 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DA1100000000000000000120 /* DaijinWidget */;
+			targetProxy = DA1100000000000000000105 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -394,6 +495,52 @@
 			};
 			name = Release;
 		};
+		DA1100000000000000000151 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = DA1100000000000000000108 /* Widget.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = Ground;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Widget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Daijin;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sanjaibalajee.daijin.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		DA1100000000000000000152 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = DA1100000000000000000108 /* Widget.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = Ground;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Widget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Daijin;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sanjaibalajee.daijin.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -420,6 +567,15 @@
 			buildConfigurations = (
 				DA1100000000000000000065 /* Debug */,
 				DA1100000000000000000066 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DA1100000000000000000150 /* Build configuration list for PBXNativeTarget "DaijinWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DA1100000000000000000151 /* Debug */,
+				DA1100000000000000000152 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -481,6 +637,10 @@
 			isa = XCSwiftPackageProductDependency;
 			package = DA1100000000000000000089 /* XCRemoteSwiftPackageReference "supabase-swift" */;
 			productName = Storage;
+		};
+		DA1100000000000000000102 /* DaijinCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = DaijinCore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
