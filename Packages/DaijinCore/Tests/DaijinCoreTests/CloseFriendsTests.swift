@@ -103,8 +103,8 @@ struct CloseFriendsTests {
         try await read(me, second)
         #expect(try await me.store.closeFriends().isEmpty)
         #expect(try await second.store.closeFriends().isEmpty)
-        // Friends again, she starts off it.
-        try await server.befriend(me, asha)
+        // Friends again, she starts off it. Her asking, since the same person can't ask twice in a week.
+        try await server.befriend(asha, me)
         try await read(me)
         #expect(try await me.store.closeFriends().isEmpty)
     }
@@ -222,6 +222,13 @@ struct NoticeChoicesTests {
         let second = try await Handset.joined("tablet", as: "me", on: server)
         try await second.sync.pull(now: t)
         #expect(try await second.store.noticeChoices() == choices)
+
+        // Asked for once, also when there are none.
+        let asha = try await Handset.joined("asha", on: server)
+        try await asha.sync.pull(now: t)
+        await server.forgetCalls()
+        try await asha.sync.pull(now: t)
+        #expect(await server.calls == [.changes, .together])
     }
 
     @Test("Only a phone that is sent pushes tells the server who is muted")

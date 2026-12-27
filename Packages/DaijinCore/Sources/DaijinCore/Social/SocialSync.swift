@@ -282,11 +282,13 @@ public actor SocialSync {
         try await store.noticesSent(row.choices)
     }
 
-    /// After signing in on this phone: what the user chose on another.
+    /// Once after signing in on this phone: what the user chose on another.
+    /// Nothing chosen is an answer too, so it isn't asked at every read.
     private func readNotices() async throws {
         guard try await store.noticeRow() == nil else { return }
         let started = epoch
-        guard let choices = try await backend.noticeChoices(), epoch == started, try await store.noticeRow() == nil else { return }
+        let choices = try await backend.noticeChoices() ?? NoticeChoices()
+        guard epoch == started, try await store.noticeRow() == nil else { return }
         try await store.keep(choices, waiting: false)
     }
 
