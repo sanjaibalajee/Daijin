@@ -41,6 +41,27 @@ extension SocialModel {
         await inTurn { _ = try? await line.sync.push(now: self.clock) }
     }
 
+    // MARK: - Hidden after a report
+
+    func isHidden(_ id: SocialProfile.ID) -> Bool { hidden.contains { $0.id == id } }
+
+    /// The friends to choose from: nobody the user reported.
+    var shownFriends: [SocialProfile] { friends.filter { !isHidden($0.id) } }
+
+    /// The user wants to see someone again whom they reported. Like muting, it
+    /// is kept here, and the server only learns whose notices to send.
+    func unhide(_ id: SocialProfile.ID) async {
+        guard let line else { return }
+        do {
+            try await line.store.show(id)
+        } catch {
+            app?.problem = "Daijin couldn’t show them. Try again."
+        }
+        await reload()
+        placesChanged()
+        await inTurn { _ = try? await line.sync.push(now: self.clock) }
+    }
+
     // MARK: - Tables
 
     /// Puts the visits of one table together, and finds the user's own photos
@@ -68,9 +89,14 @@ extension SocialModel {
     }
 
     /// Who sat at the user's own tables in a stretch of time, and how often, most often first.
-    func companions(during interval: DateInterval) -> [YearRecap.Companion] {
-        guard let me = me?.session.userID else { return [] }
-        let mine = tables.flatMap(\.groups).filter { group in
+    /// From everything on this iPhone: the feed holds only the newest visits, and a year has more.
+    func companions(during interval: DateInterval) async -> [YearRecap.Companion] {
+        guard phase == .ready, let me = me?.session.userID, let line, let shared = await sharedByFriends(),
+              let own = try? await line.store.ownVisibleVisits(asOf: clock)
+        else { return [] }
+        let theirs = shared.filter { !isMuted($0.author.id) }, now = clock
+        let tables = await Task.detached(priority: .userInitiated) { FeedGroup.shared(theirs, with: own, asOf: now) }.value
+        let mine = tables.filter { group in
             group.isTable && group.items.contains { $0.author.id == me && interval.contains($0.visit.visitedAt) }
         }
         // Once for each table, however many photos somebody took there.

@@ -104,13 +104,17 @@ public struct MyProfile: Hashable, Sendable {
     public var friendCount: Int
     /// Visits friends can see or soon will.
     public var sharedVisitCount: Int
-    /// Visits, paws and changes to plans, notes, replies and favourites not yet confirmed by the server.
+    /// Visits, paws and changes to plans, notes, replies and favourites not
+    /// yet confirmed by the server. Not what it refused: nothing waits there.
     public var waitingCount: Int
     /// Earlier visits stay private from this moment back, unless picked one by one.
     public var sharingSince: Date?
     public var about = ""
     /// The moderator stopped this account: the server takes nothing from it.
     public var isSuspended = false
+    /// Whether people who search for the handle find the user. Friends and an
+    /// invitation do either way.
+    public var isFindable = true
 }
 
 /// Something a friend did that is about the user.
@@ -172,6 +176,12 @@ public enum ShareStatus: Hashable, Sendable {
     case shared
     /// A tombstone is on its way.
     case removing
+    /// The server won't take it as it is. It isn't sent again until it changes.
+    case refused
+    /// The server has it and shows it to nobody, after reports.
+    case hidden
+    /// The account is stopped: nothing of it shows, and nothing is sent.
+    case suspended
 }
 
 extension SocialStore {
@@ -182,7 +192,9 @@ extension SocialStore {
     public func feed(calendar: Calendar, limit: Int? = nil) async throws -> [FeedWeek] {
         try await writer.read { db in
             guard let me = try SignedIn.fetchOne(db)?.userID else { return [] }
+            // Left out here and not after, so that a feed shorter than the limit is all there is.
             var request = SharedVisit.filter(Column("userID") != me && Column("hidden") == false).filter(sql: Self.isNotMuted)
+                .filter(sql: "sharedVisit.id NOT IN (SELECT visitID FROM reportedVisit WHERE userID = (SELECT userID FROM signedIn))")
                 .order(Column("visitedAt").desc, Column("id"))
             if let limit { request = request.limit(limit) }
             let items = try Self.items(try request.fetchAll(db), me: me, db)
@@ -197,18 +209,19 @@ extension SocialStore {
     }
 
     /// Visits with their author, place and paws. One whose author or place
-    /// this phone doesn't hold is left out.
+    /// this phone doesn't hold is left out, and so is everything of somebody
+    /// the user hid.
     static func items(_ visits: [SharedVisit], me: SocialProfile.ID, _ db: Database) throws -> [FeedItem] {
         let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
         let places = Dictionary(uniqueKeysWithValues: try SharedPlace.fetchAll(db).map { ($0.id, $0) })
         let reactions = Dictionary(
             grouping: try StoredReaction.order(Column("createdAt"), Column("userID")).fetchAll(db), by: \.visitID
         )
-        let reported = try reported(db)
+        let reported = try reported(db), hiddenPeople = try hiddenIDs(db)
         return visits.compactMap { visit in
-            guard !reported.contains(visit.id), let author = profiles[visit.userID], let place = places[visit.placeID] else { return nil }
+            guard !reported.contains(visit.id), !hiddenPeople.contains(visit.userID), let author = profiles[visit.userID], let place = places[visit.placeID] else { return nil }
             var visit = visit
-            let given = reactions[visit.id] ?? []
+            let given = (reactions[visit.id] ?? []).filter { !hiddenPeople.contains($0.userID) }
             visit.reactions = given.map { Reaction(userID: $0.userID, kind: $0.kind, createdAt: $0.createdAt) }
             return FeedItem(
                 visit: visit, author: author, place: place, isPawedByMe: given.contains { $0.userID == me && $0.kind == .paw },
@@ -233,7 +246,8 @@ extension SocialStore {
     static func activity(limit: Int, _ db: Database) throws -> [SocialActivity] {
         guard let account = try SignedIn.fetchOne(db) else { return [] }
         let me = account.userID, seen = account.activitySeenAt ?? account.signedInAt
-        let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
+        let hiddenPeople = try hiddenIDs(db)
+        let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).filter { !hiddenPeople.contains($0.id) }.map { ($0.id, $0) })
         let mine = Dictionary(
             uniqueKeysWithValues: try items(try SharedVisit.filter(Column("userID") == me).fetchAll(db), me: me, db).map { ($0.id, $0) }
         )
@@ -298,7 +312,10 @@ extension SocialStore {
 
     public func requests() async throws -> FriendRequests {
         try await writer.read { db in
-            let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
+            let hiddenPeople = try Self.hiddenIDs(db)
+            let profiles = Dictionary(
+                uniqueKeysWithValues: try SocialProfile.fetchAll(db).filter { !hiddenPeople.contains($0.id) }.map { ($0.id, $0) }
+            )
             let pending = try Friendship.filter(Column("status") == Friendship.Status.pending.rawValue)
                 .order(Column("createdAt").desc, Column("userID"))
                 .fetchAll(db)
@@ -346,14 +363,16 @@ extension SocialStore {
                     SELECT COUNT(*) FROM (
                         SELECT id FROM sharedVisit WHERE userID = ? AND id NOT IN (SELECT remoteID FROM outbox WHERE removal = 1)
                         UNION
-                        SELECT remoteID FROM outbox WHERE removal = 0
+                        SELECT remoteID FROM outbox WHERE removal = 0 AND (refusedAt IS NULL OR sent IS NOT NULL)
                     )
                     """, arguments: [account.userID]) ?? 0,
-                waitingCount: try OutboxRow.filter(Column("pendingSince") != nil).fetchCount(db) + PawRow.fetchCount(db) + TogetherRow.fetchCount(db)
+                waitingCount: try OutboxRow.filter(Column("pendingSince") != nil && Column("refusedAt") == nil).fetchCount(db)
+                    + PawRow.fetchCount(db) + TogetherRow.fetchCount(db)
                     + OwedRemoval.filter(Column("userID") == account.userID).fetchCount(db),
                 sharingSince: account.sharingSince,
                 about: account.about,
-                isSuspended: account.isSuspended
+                isSuspended: account.isSuspended,
+                isFindable: account.isFindable
             )
         }
     }
@@ -365,6 +384,7 @@ extension SocialStore {
             return SocialBadge(
                 requestCount: try Friendship
                     .filter(Column("status") == Friendship.Status.pending.rawValue && Column("requestedByMe") == false)
+                    .filter(sql: "userID NOT IN (SELECT personID FROM hiddenPerson WHERE hiddenPerson.userID = (SELECT signedIn.userID FROM signedIn))")
                     .fetchCount(db),
                 newVisitCount: try SharedVisit
                     .filter(Column("userID") != account.userID && Column("hidden") == false)
@@ -382,6 +402,9 @@ extension SocialStore {
         try await writer.read { db in
             guard let row = try OutboxRow.fetchOne(db, key: visitID) else { return .notShared }
             if row.removal { return row.isPending ? .removing : .notShared }
+            if try SignedIn.fetchOne(db)?.isSuspended == true { return .suspended }
+            if try SharedVisit.fetchOne(db, key: row.remoteID)?.isHidden == true { return .hidden }
+            if row.refusedAt != nil { return .refused }
             return row.isPending ? .waiting : .shared
         }
     }
@@ -414,7 +437,9 @@ extension SocialStore {
                 SELECT p.* FROM reaction r
                 JOIN outbox o ON o.remoteID = r.visitID
                 JOIN profile p ON p.id = r.userID
-                WHERE o.visitID = ? AND r.kind = 'paw' ORDER BY r.createdAt, r.userID
+                WHERE o.visitID = ? AND r.kind = 'paw'
+                  AND r.userID NOT IN (SELECT personID FROM hiddenPerson WHERE hiddenPerson.userID = (SELECT signedIn.userID FROM signedIn))
+                ORDER BY r.createdAt, r.userID
                 """, arguments: [visitID])
         }
     }

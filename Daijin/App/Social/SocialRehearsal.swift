@@ -8,20 +8,21 @@ import Foundation
 ///
 /// `DAIJIN_FAKE_FRIENDS=1` is the server alone. `visits` also puts four visits
 /// with a photo into the journal: two at cafés, one at a brewery, and one at a
-/// café that is "Only me".
+/// café that is "Only me". `refused` is the same, with a word at the first one
+/// that the server takes from nobody.
 enum SocialRehearsal {
     static func backend(for app: AppModel?) async -> ScriptedSocial? {
         guard let name = ProcessInfo.processInfo.environment["DAIJIN_FAKE_FRIENDS"], !name.isEmpty, let app else { return nil }
-        if name == "visits" { try? await addVisits(to: app) }
+        if ["visits", "refused"].contains(name) { try? await addVisits(to: app, isRefused: name == "refused") }
         return ScriptedSocial(now: .now, catalogue: app.catalogue, delay: .milliseconds(30))
     }
 
-    private static func addVisits(to app: AppModel) async throws {
+    private static func addVisits(to app: AppModel, isRefused: Bool) async throws {
         guard let journal = app.personalJournal, try await journal.visits().isEmpty else { return }
         let cafes = app.catalogue.places(in: .chennai).filter { $0.category == .cafe && !$0.isChain }
         let breweries = app.catalogue.places(in: .bengaluru).filter { $0.category == .brewery }
         let picks: [(place: SeedPlace?, picture: String, note: String, daysAgo: Double, isOnlyMe: Bool)] = [
-            (cafes.first, "cappuccino", "Cappuccino", 1, false),
+            (cafes.first, "cappuccino", isRefused ? "Bastard cappuccino" : "Cappuccino", 1, false),
             (cafes.dropFirst().first, "croissant", "Croissant", 2, false),
             (breweries.first, "craft-beer", "Wheat beer", 3, false),
             (cafes.dropFirst(2).first, "cake", "Secret cake", 4, true),

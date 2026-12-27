@@ -68,9 +68,9 @@ struct PeopleView: View {
             // A new friend is in the list before their order is read again.
             let known = roll.map { FriendRoll($0, of: social.friends) } ?? FriendRoll(friends: social.friends, last: [:])
             if roll == nil || !known.sharing.isEmpty { GroupHeading("Friends") }
-            ForEach(known.sharing) { PersonRow(profile: $0.profile, note: social.isMuted($0.id) ? "Muted" : app.friendlyDay($0.lastAt)) }
+            ForEach(known.sharing) { PersonRow(profile: $0.profile, note: kept(from: $0.id) ?? app.friendlyDay($0.lastAt)) }
             if roll != nil, !known.quiet.isEmpty { GroupHeading("Nothing shared yet") }
-            ForEach(known.quiet) { PersonRow(profile: $0, note: social.isMuted($0.id) ? "Muted" : nil) }
+            ForEach(known.quiet) { PersonRow(profile: $0, note: kept(from: $0.id)) }
         }
         if !social.outgoing.isEmpty {
             GroupHeading("Asked")
@@ -80,6 +80,11 @@ struct PeopleView: View {
         }
     }
 
+    /// Why nothing of a friend is in the feed.
+    private func kept(from id: SocialProfile.ID) -> String? {
+        app.social.isHidden(id) ? "Hidden" : app.social.isMuted(id) ? "Muted" : nil
+    }
+
     // MARK: - Search
 
     private var hasNoResult: Bool { query.count >= 2 && answered == query && found.isEmpty }
@@ -87,7 +92,7 @@ struct PeopleView: View {
     @ViewBuilder
     private var results: some View {
         let social = app.social
-        ForEach(answered.isEmpty ? [] : found) { profile in
+        ForEach(answered.isEmpty ? [] : found.filter { !social.isHidden($0.id) }) { profile in
             switch social.tie(with: profile.id) {
             case .stranger: PersonRow(profile: profile, action: "Add") { await social.ask(profile.id) }
             case .askedMe: PersonRow(profile: profile, action: "Accept") { await social.accept(profile.id) }
@@ -296,49 +301,86 @@ struct RequestAnswers: View {
 /// People the user blocked. Unblocking doesn't make anyone friends again.
 struct BlockedView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let social = app.social
         Page {
-            let isLarge = typeSize.isAccessibilitySize
-            let row = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small)) : AnyLayout(HStackLayout(spacing: Space.row))
-            let line = isLarge
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
             ForEach(social.blocked) { person in
-                row {
-                    HStack(spacing: Space.row) {
-                        PersonMark(person.displayName, side: 40)
-                        line {
-                            Text(person.displayName).lineLimit(isLarge ? 2 : 1).layoutPriority(1)
-                            Text("@\(person.handle)").type(.sub).lineLimit(1)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("blocked-person")
-                    Button { Task { await social.unblock(person.id) } } label: {
-                        Text("Unblock").font(TextRole.sub.font).fontWeight(.semibold).frame(minHeight: Row.target - 14)
-                    }
-                    .buttonStyle(.quietCapsule)
-                    .accessibilityLabel("Unblock \(person.displayName)")
-                    .accessibilityIdentifier("unblock")
+                LeftOutRow(name: person.displayName, handle: person.handle, action: "Unblock", identifiers: ("blocked-person", "unblock")) {
+                    _ = await social.unblock(person.id)
                 }
-                .padding(.vertical, isLarge ? Space.row : 0)
-                .frame(minHeight: Row.height)
             }
         }
-        .overlay {
-            if social.blocked.isEmpty {
-                Text("Nobody is blocked")
-                    .foregroundStyle(Color.secondaryInk)
-                    .multilineTextAlignment(.center)
-                    .accessibilityIdentifier("blocked-empty")
-            }
-        }
+        .overlay { if social.blocked.isEmpty { Nobody("Nobody is blocked").accessibilityIdentifier("blocked-empty") } }
         .navigationTitle("Blocked")
         .navigationBarTitleDisplayMode(.inline)
         .task { await social.refreshBlocked() }
+    }
+}
+
+/// People the user reported. Shown again, a friend is as before.
+struct HiddenView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let social = app.social
+        Page {
+            ForEach(social.hidden) { person in
+                LeftOutRow(name: person.displayName, handle: person.handle, action: "Show", identifiers: ("hidden-person", "unhide")) {
+                    await social.unhide(person.id)
+                }
+            }
+        }
+        .overlay { if social.hidden.isEmpty { Nobody("Nobody is hidden").accessibilityIdentifier("hidden-empty") } }
+        .navigationTitle("Hidden")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Somebody kept off the user's screens, and the way back.
+private struct LeftOutRow: View {
+    var name: String
+    var handle: String
+    var action: String
+    var identifiers: (person: String, action: String)
+    var act: () async -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let isLarge = typeSize.isAccessibilitySize
+        let row = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small)) : AnyLayout(HStackLayout(spacing: Space.row))
+        let line = isLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
+        row {
+            HStack(spacing: Space.row) {
+                PersonMark(name, side: 40)
+                line {
+                    Text(name).lineLimit(isLarge ? 2 : 1).layoutPriority(1)
+                    Text("@\(handle)").type(.sub).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(identifiers.person)
+            Button { Task { await act() } } label: {
+                Text(action).font(TextRole.sub.font).fontWeight(.semibold).frame(minHeight: Row.target - 14)
+            }
+            .buttonStyle(.quietCapsule)
+            .accessibilityLabel("\(action) \(name)")
+            .accessibilityIdentifier(identifiers.action)
+        }
+        .padding(.vertical, isLarge ? Space.row : 0)
+        .frame(minHeight: Row.height)
+    }
+}
+
+private struct Nobody: View {
+    var words: String
+
+    init(_ words: String) { self.words = words }
+
+    var body: some View {
+        Text(words).foregroundStyle(Color.secondaryInk).multilineTextAlignment(.center)
     }
 }

@@ -55,6 +55,8 @@ actor HeldBackend: SocialBackend {
     func saveProfile(_ draft: ProfileDraft) async throws -> SocialProfile { try await line.saveProfile(draft) }
     func handleStatus(_ handle: String) async throws -> HandleStatus { try await line.handleStatus(handle) }
     func setAvatar(_ path: String?) async throws -> SocialProfile { try await line.setAvatar(path) }
+    func setFindable(_ isFindable: Bool) async throws { try await line.setFindable(isFindable) }
+    func invitedProfile(handle: String) async throws -> SocialProfile? { try await line.invitedProfile(handle: handle) }
     func deleteAccount() async throws { try await line.deleteAccount() }
     func push(_ change: SocialChange) async throws { try await line.push(change) }
     func uploadPhoto(from file: URL, to path: String) async throws { try await line.uploadPhoto(from: file, to: path) }

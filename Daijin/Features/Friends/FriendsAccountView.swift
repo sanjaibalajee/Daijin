@@ -54,6 +54,20 @@ struct FriendsAccountView: View {
             .disabled(isWorking)
             .airy()
             .accessibilityIdentifier("account-earlier")
+            Toggle("Found by search", isOn: Binding {
+                social.me?.isFindable != false
+            } set: { isFindable in
+                isWorking = true
+                Task {
+                    await social.setFindable(isFindable)
+                    isWorking = false
+                }
+            })
+            .tint(Color.secondaryInk)
+            .disabled(isWorking)
+            .airy()
+            .accessibilityHint("Off, only your code or link leads to you")
+            .accessibilityIdentifier("account-findable")
             // The sample's friends do nothing while it is closed.
             if !app.isDemo {
                 NavigationLink { FriendNoticesView() } label: {
@@ -68,6 +82,10 @@ struct FriendsAccountView: View {
             }
             NavigationLink(value: FriendsRoute.agreement) { Text("What Daijin shares").airy() }
                 .accessibilityIdentifier("account-agreement")
+            if !social.hidden.isEmpty {
+                NavigationLink(value: FriendsRoute.hidden) { count("Hidden", social.hidden.count) }
+                    .accessibilityIdentifier("account-hidden")
+            }
             NavigationLink(value: FriendsRoute.blocked) { count("Blocked", social.blocked.count) }
                 .accessibilityIdentifier("account-blocked")
             Gap()

@@ -13,7 +13,7 @@ import Storage
 /// line and two photos, a handle and a name, and nothing from the ledger.
 ///
 /// Nothing the server or the network said is kept, shown or logged. A failure
-/// leaves here as one of the five `SocialError`s, and the log gets that word.
+/// leaves here as one of the `SocialError`s, and the log gets that word.
 actor SupabaseSocial: SocialBackend {
     /// Where the server is, and the key that tells it which app is asking.
     nonisolated struct Configuration: Hashable, Sendable {
@@ -220,6 +220,17 @@ actor SupabaseSocial: SocialBackend {
         }
     }
 
+    func setFindable(_ isFindable: Bool) async throws {
+        let id = try userID()
+        try await attempt {
+            let data = try await self.body(
+                self.database.from(SupabaseRows.Table.profiles.rawValue).update(SupabaseRows.FindableWrite(isFindable)).eq("id", value: id.rawValue)
+                    .select(SupabaseRows.profileColumns)
+            )
+            guard try !SupabaseRows.profiles(from: data).isEmpty else { throw SocialError.refused }
+        }
+    }
+
     func deleteAccount() async throws {
         _ = try userID()
         try await attempt {
@@ -244,7 +255,7 @@ actor SupabaseSocial: SocialBackend {
                 )
             }
         case .visit(let upload):
-            try await attempt {
+            try await attempt(.visit) {
                 let answer = try await self.body(
                     self.database.rpc(SupabaseRows.Function.upsertPlace.rawValue, params: SupabaseRows.PlaceArguments(upload.place))
                 )
@@ -362,6 +373,10 @@ actor SupabaseSocial: SocialBackend {
                 from: try await self.body(self.database.rpc(SupabaseRows.Function.findProfiles.rawValue, params: SupabaseRows.HandlePrefix(prefix)))
             )
         }
+    }
+
+    func invitedProfile(handle: String) async throws -> SocialProfile? {
+        try SupabaseRows.profiles(from: try await call(.invitedProfile, SupabaseRows.InvitedHandle(handle))).first
     }
 
     func requestFriend(_ id: SocialProfile.ID) async throws -> Friendship.Status {
@@ -513,6 +528,8 @@ actor SupabaseSocial: SocialBackend {
         case signIn
         /// Giving a paw, where "not allowed" can only mean the visit is gone.
         case paw
+        /// Sending a visit, where a day's limit is worth waiting out.
+        case visit
     }
 
     private func attempt<Value>(_ kind: Attempt = .plain, _ work: () async throws -> Value) async throws -> Value {
@@ -530,7 +547,11 @@ actor SupabaseSocial: SocialBackend {
         case let error as SocialError:
             return error
         case let error as PostgrestError:
-            return kind == .paw ? SupabaseFailure.paw(code: error.code) : SupabaseFailure.database(code: error.code)
+            return switch kind {
+            case .paw: SupabaseFailure.paw(code: error.code)
+            case .visit: SupabaseFailure.visit(code: error.code)
+            case .plain, .signIn: SupabaseFailure.database(code: error.code)
+            }
         case let error as StorageError:
             return SupabaseFailure.storage(status: error.statusCode, word: error.error)
         case let error as FunctionsError:

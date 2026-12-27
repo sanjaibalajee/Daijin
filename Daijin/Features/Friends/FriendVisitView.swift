@@ -122,7 +122,8 @@ struct PersonMenu: View {
                 }
                 .accessibilityIdentifier("visit-plan")
             }
-            if isFriend {
+            // Hidden, there is nothing left to mute.
+            if isFriend, !app.social.isHidden(profile.id) {
                 Button(isMuted ? "Unmute \(profile.firstName)" : "Mute \(profile.firstName)", systemImage: isMuted ? "speaker.wave.2" : "speaker.slash") {
                     Task { await app.social.setMuted(!isMuted, profile.id) }
                 }

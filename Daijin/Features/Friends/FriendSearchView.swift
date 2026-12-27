@@ -173,7 +173,7 @@ struct FriendSearchView: View {
             }()
             return FriendSearch.Shared(item, place: facts.isNamed ? facts.name : nil, area: facts.area, town: town)
         }
-        let (ready, usual) = await Self.build(shared, friends: app.social.friends, calendar: app.calendar)
+        let (ready, usual) = await Self.build(shared, friends: app.social.shownFriends, calendar: app.calendar)
         guard !Task.isCancelled else { return }
         search = ready
         dishes = usual

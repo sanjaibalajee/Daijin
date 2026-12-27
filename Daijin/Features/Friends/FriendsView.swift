@@ -17,6 +17,8 @@ enum FriendsRoute: Hashable {
     /// The user's own visits as friends see them.
     case shares
     case blocked
+    /// Whom the user reported, to show them again.
+    case hidden
     /// The user's own list of close friends.
     case close
     /// The list agreed to at sign-in, to read again.
@@ -69,6 +71,7 @@ struct FriendsView: View {
                     case .invite: InvitePage()
                     case .shares: OwnSharesView()
                     case .blocked: BlockedView()
+                    case .hidden: HiddenView()
                     case .close: CloseFriendsView()
                     case .agreement: AgreementPage()
                     case .together: TogetherView()
@@ -143,10 +146,13 @@ struct FriendsView: View {
             Color.ground.ignoresSafeArea()
         case .signedOut:
             CatPage(line: signedOutLine, pose: signedOutCat) {
-                if social.isSigningIn {
-                    ProgressView().frame(height: AppleButton.height)
-                } else {
-                    AppleButton { Task { await social.signIn() } }
+                VStack(spacing: Space.small) {
+                    if social.isSigningIn {
+                        ProgressView().frame(height: AppleButton.height)
+                    } else {
+                        AppleButton { Task { await social.signIn() } }
+                    }
+                    OwnerLinks()
                 }
             }
         case .unfinished:
@@ -166,6 +172,40 @@ struct FriendsView: View {
         case .ready:
             FeedView(path: $path, page: $page)
         }
+    }
+}
+
+/// The pages of who publishes this build, to read before signing in. Only
+/// those the owner of the build has set, and nothing when there are none.
+private struct OwnerLinks: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var pages: OwnerPages {
+        #if DEBUG
+        FriendsDebug.pages ?? OwnerPages.ofThisBuild
+        #else
+        OwnerPages.ofThisBuild
+        #endif
+    }
+
+    var body: some View {
+        let pages = pages
+        if !pages.isEmpty {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: Space.large))
+            layout {
+                if let terms = pages.terms { link("Terms", terms, "sign-in-terms") }
+                if let policy = pages.policy { link("Privacy policy", policy, "sign-in-policy") }
+                if let support = pages.support { link("Write to us", support, "sign-in-support") }
+            }
+        }
+    }
+
+    private func link(_ title: String, _ page: URL, _ identifier: String) -> some View {
+        Link(destination: page) {
+            Text(title).type(.sub).frame(minWidth: Row.target, minHeight: Row.target).contentShape(.rect)
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityIdentifier(identifier)
     }
 }
 

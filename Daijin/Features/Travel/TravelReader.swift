@@ -15,7 +15,7 @@ extension AppModel {
     func friendsTravels() async -> [FriendTravels] {
         guard social.phase == .ready else { return [] }
         var all: [FriendTravels] = []
-        for person in social.friends where !social.isMuted(person.id) {
+        for person in social.shownFriends where !social.isMuted(person.id) {
             guard let page = await social.page(of: person.id) else { continue }
             let travels = await travels(of: page)
             if !travels.isEmpty { all.append(FriendTravels(person: person, travels: travels)) }

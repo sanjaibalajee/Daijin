@@ -88,14 +88,18 @@ public struct SocialSession: Hashable, Codable, Sendable {
     public var displayName: String?
     /// When the profile was made, on whichever phone. `nil` when not known here.
     public var joinedAt: Date?
+    /// Whether people who search find this one. `nil` when the server wasn't
+    /// asked; `MyProfile` has it as last heard.
+    public var isFindable: Bool?
 
     public var hasProfile: Bool { handle != nil }
 
-    public init(userID: SocialProfile.ID, handle: String? = nil, displayName: String? = nil, joinedAt: Date? = nil) {
+    public init(userID: SocialProfile.ID, handle: String? = nil, displayName: String? = nil, joinedAt: Date? = nil, isFindable: Bool? = nil) {
         self.userID = userID
         self.handle = handle
         self.displayName = displayName
         self.joinedAt = joinedAt
+        self.isFindable = isFindable
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -103,6 +107,7 @@ public struct SocialSession: Hashable, Codable, Sendable {
         case handle
         case displayName = "display_name"
         case joinedAt = "created_at"
+        case isFindable = "findable"
     }
 }
 

@@ -104,7 +104,7 @@ extension SocialStore {
     func toldPlaces() async throws -> [ToldPlace] {
         try await writer.read { db in
             guard let me = try SignedIn.fetchOne(db)?.userID else { return [] }
-            let friends = try Self.friendIDs(db)
+            let friends = try Self.shownFriendIDs(db)
             let items = try Self.items(try SharedVisit.filter(Column("hidden") == false).order(Column("visitedAt").desc, Column("id")).fetchAll(db), me: me, db)
             let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).map { ($0.id, $0) })
             return items.flatMap { item -> [ToldPlace] in
@@ -300,7 +300,7 @@ struct TogetherScene {
         var all = try SocialStore.answer(db) ?? Together(serverTime: account.signedInAt)
         for row in rows { all = all.applying(row.change, by: me, at: row.queuedAt, known: known) }
         together = all.limited(
-            to: try SocialStore.friendIDs(db), of: me.id, blocked: try SocialProfile.ID.fetchSet(db, sql: "SELECT id FROM blockedProfile"), authors: authors
+            to: try SocialStore.shownFriendIDs(db), of: me.id, blocked: try SocialProfile.ID.fetchSet(db, sql: "SELECT id FROM blockedProfile"), authors: authors
         )
         seen = Dictionary(
             uniqueKeysWithValues: try ReplySeen.fetchAll(db).map { ("\($0.visitID.rawValue).\($0.personID.rawValue)", $0.seenAt) }

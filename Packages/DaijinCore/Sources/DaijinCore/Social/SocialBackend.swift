@@ -16,6 +16,8 @@ public enum SocialError: Error, Hashable, Sendable {
     case notFound
     /// Already there: a handle someone has, a file under that path.
     case conflict
+    /// As many visits as one day takes. The same one goes through tomorrow.
+    case tooMany
 }
 
 extension SocialError: LocalizedError {
@@ -26,6 +28,7 @@ extension SocialError: LocalizedError {
         case .refused: "That wasn’t accepted. Change it and try again."
         case .notFound: "That’s no longer there."
         case .conflict: "That’s already taken."
+        case .tooMany: "That’s all for today. Try again tomorrow."
         }
     }
 }
@@ -53,6 +56,9 @@ public protocol SocialBackend: Sendable {
     func handleStatus(_ handle: String) async throws -> HandleStatus
     /// Points the profile at a picture that is already uploaded, or at none.
     func setAvatar(_ path: String?) async throws -> SocialProfile
+    /// Whether people who don't know this user find them by searching. Friends
+    /// and an invitation do either way.
+    func setFindable(_ isFindable: Bool) async throws
     /// Removes the account and everything of it on the server, then signs out.
     func deleteAccount() async throws
 
@@ -60,7 +66,8 @@ public protocol SocialBackend: Sendable {
 
     /// Sends one change. The same change again is harmless: a visit is
     /// replaced by itself, a paw given twice is one paw, and a tombstone for a
-    /// visit the server never had does nothing.
+    /// visit the server never had does nothing. `.tooMany` is past a day's
+    /// worth of visits.
     func push(_ change: SocialChange) async throws
     /// Puts a JPEG under `path`. A file is never replaced: `.conflict` means
     /// one is already there.
@@ -81,8 +88,12 @@ public protocol SocialBackend: Sendable {
     // MARK: People
 
     /// Up to twenty people whose handle starts this way, an exact match first.
-    /// Fewer than two characters find no one.
+    /// Fewer than two characters find no one. Whoever doesn't want to be found
+    /// is only there for those who are connected to them.
     func findProfiles(handlePrefix: String) async throws -> [SocialProfile]
+    /// The one person with exactly this handle, as an invitation names them,
+    /// also when a search doesn't find them.
+    func invitedProfile(handle: String) async throws -> SocialProfile?
     /// Asks someone to be a friend. If they had already asked, this accepts.
     func requestFriend(_ id: SocialProfile.ID) async throws -> Friendship.Status
     /// Accepts a request the other person sent.

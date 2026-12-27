@@ -180,7 +180,7 @@ final class WidgetCourier {
     /// The newest visit whose picture is here, or can be fetched now, and the
     /// newest of each friend for widgets about one of them.
     private func add(friendsOf social: SocialModel, asked: Set<SocialProfile.ID>, to draft: inout Draft, now: Date) async {
-        let feed = social.weeks.flatMap(\.items), friends = Set(social.friends.map(\.id)), hidden = social.muted.union(social.blocked.map(\.id))
+        let feed = social.weeks.flatMap(\.items), friends = Set(social.shownFriends.map(\.id)), hidden = social.muted.union(social.blocked.map(\.id))
         for item in WidgetSnapshot.candidates(in: feed, friends: friends, leavingOut: hidden, now: now).prefix(3) {
             guard let visit = await visit(item, social, in: &draft) else { continue }
             draft.snapshot.friend = visit
@@ -189,7 +189,7 @@ final class WidgetCourier {
         let recent = WidgetSnapshot.candidates(in: feed, friends: friends, leavingOut: hidden, now: now, freshFor: WidgetSnapshot.friendFreshness)
         var visits: [SocialProfile.ID: WidgetSnapshot.FriendVisit] = [:]
         for item in WidgetSnapshot.newestByFriend(recent, asked: asked) { visits[item.author.id] = await visit(item, social, in: &draft) }
-        draft.snapshot.friends = social.friends.filter { !hidden.contains($0.id) }
+        draft.snapshot.friends = social.shownFriends.filter { !hidden.contains($0.id) }
             .sorted { ($0.firstName, $0.id.rawValue) < ($1.firstName, $1.id.rawValue) }
             .map { .init(id: $0.id, firstName: $0.firstName, visit: visits[$0.id]) }
     }

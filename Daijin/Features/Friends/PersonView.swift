@@ -121,8 +121,9 @@ struct PersonView: View {
     // MARK: - Reading
 
     private var isMe: Bool { app.social.isMe(profile.id) }
-    /// Everything but the name is for friends.
-    private var opens: Bool { isMe || app.social.tie(with: profile.id) == .friend }
+    private var isHidden: Bool { app.social.isHidden(profile.id) }
+    /// Everything but the name is for friends, and nothing of somebody the user reported.
+    private var opens: Bool { isMe || app.social.tie(with: profile.id) == .friend && !isHidden }
     /// Before anything is read the map's room is kept. With nothing to put on it there is none.
     private var hasMap: Bool { opens && (content.map { !$0.dots.isEmpty } ?? (loaded == nil)) }
     /// With oneself there is nothing to do together.
@@ -221,14 +222,15 @@ struct PersonView: View {
     // MARK: - Above the pages
 
     private var header: some View {
-        let tie = app.social.tie(with: profile.id), isMuted = !isMe && app.social.isMuted(profile.id)
+        let tie = app.social.tie(with: profile.id), isHidden = isHidden
+        let isMuted = !isMe && !isHidden && app.social.isMuted(profile.id)
         return VStack(alignment: .leading, spacing: 0) {
             if hasMap {
                 PersonMap(name: isMe ? "Your" : "\(profile.firstName)’s", dots: content?.dots, top: topInset, scroll: scroll, zoom: map) { showsMap = true }
             }
             VStack(alignment: .leading, spacing: Space.medium) {
                 identity
-                if !isMe, tie != .friend { answer(tie) }
+                if isHidden { hiddenRow } else if !isMe, tie != .friend { answer(tie) }
                 if isMuted { muted }
                 if opens { actions(isMuted: isMuted) }
                 if opens, let content, !content.favourites.isEmpty {
@@ -244,6 +246,7 @@ struct PersonView: View {
         }
         .motion(Motion.move, value: tie)
         .motion(Motion.move, value: isMuted)
+        .motion(Motion.move, value: isHidden)
         .motion(Motion.move, value: hasMap)
     }
 
@@ -314,6 +317,19 @@ struct PersonView: View {
             Button("Unmute") { Task { await app.social.setMuted(false, profile.id) } }
                 .buttonStyle(.quietCapsule)
                 .accessibilityIdentifier("person-unmute")
+        }
+        .fades()
+    }
+
+    /// Reported, and why there is nothing here.
+    private var hiddenRow: some View {
+        HStack {
+            Text("Hidden").foregroundStyle(Color.secondaryInk).accessibilityIdentifier("person-hidden")
+            Spacer(minLength: Space.medium)
+            Button("Show") { Task { await app.social.unhide(profile.id) } }
+                .buttonStyle(.quietCapsule)
+                .accessibilityLabel("Show \(profile.firstName)")
+                .accessibilityIdentifier("person-show")
         }
         .fades()
     }

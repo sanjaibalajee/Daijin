@@ -23,7 +23,7 @@ struct SharingLine: View {
 
     var body: some View {
         // The stack is there before the words are, for the task to run.
-        VStack(spacing: 0) { SharingWords(sharing: sharing, isClose: visit.audience == .closeFriends, saysShared: true, leave: leave).padding(.top, Space.half) }
+        VStack(spacing: 0) { SharingWords(sharing: sharing, visit: visit, isClose: visit.audience == .closeFriends, saysShared: true, leave: leave).padding(.top, Space.half) }
             .pawsWalkIn(arrivals)
             .task(id: Key(visit: visit, revision: app.social.revision)) {
                 let now = await app.social.sharing(of: visit)
@@ -37,6 +37,8 @@ struct SharingLine: View {
 /// The line itself, for a state already known.
 struct SharingWords: View {
     var sharing: SocialModel.Sharing
+    /// The journal's visit, to change it where the server refused it.
+    var visit: Visit?
     /// Only close friends see it.
     var isClose = false
     /// Says "Friends see this" when nobody left a paw yet. Not needed where
@@ -64,6 +66,8 @@ struct SharingWords: View {
             .padding(.vertical, -Space.row)
             .accessibilityHint(people.count == 1 ? "Opens their page" : "Opens one of their pages")
             .accessibilityIdentifier("sharing")
+        } else if case .refused = sharing, let line, let visit {
+            RefusedMenu(visit: visit) { label(line) }
         } else if let line {
             label(line)
                 .padding(.vertical, -Space.row)
@@ -97,12 +101,108 @@ struct SharingWords: View {
         case .sending: ("clock", "Waiting to be sent")
         case .waiting(let time): ("clock", "\(friends) see this from \(time.formatted(date: .omitted, time: .shortened))")
         case .removing: ("clock", "Being taken back")
+        case .refused(let hasEarlier): ("exclamationmark.circle", hasEarlier ? "Your change couldn’t be shared" : "Couldn’t be shared")
+        case .hidden: ("eye.slash", "Hidden after reports")
+        case .suspended: ("eye.slash", "Not shown while suspended")
         case .shared(let paws):
             if paws.isEmpty {
                 saysShared ? (isClose ? "heart" : "person.2", "\(friends) see this") : nil
             } else {
                 ("pawprint", "\(paws.map(\.firstName).formatted(.list(type: .and))) left a paw")
             }
+        }
+    }
+}
+
+/// The line of a visit the server refused, which offers what may help.
+private struct RefusedMenu<Words: View>: View {
+    var visit: Visit
+    @ViewBuilder var words: Words
+    @State private var isEditing = false
+
+    var body: some View {
+        Menu {
+            RefusedActions(visit: visit, isEditing: $isEditing)
+        } label: {
+            words
+        }
+        .buttonStyle(PressableStyle())
+        .padding(.vertical, -Space.row)
+        .accessibilityHint("Offers to change it or to try again")
+        .accessibilityIdentifier("sharing-refused")
+        .sheet(isPresented: $isEditing) { RefusedNoteSheet(visit: visit) }
+    }
+}
+
+/// Other words, or the same visit once more. For any menu about the visit; the
+/// page with the menu presents `RefusedNoteSheet`.
+struct RefusedActions: View {
+    var visit: Visit
+    @Binding var isEditing: Bool
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Button("Change what you had", systemImage: "pencil") { isEditing = true }
+            .accessibilityIdentifier("sharing-edit")
+        Button("Try again", systemImage: "arrow.clockwise") { Task { await app.social.retry(visit.id) } }
+            .accessibilityIdentifier("sharing-retry")
+    }
+}
+
+/// What the user had, in other words. Saved, the visit goes to friends again.
+struct RefusedNoteSheet: View {
+    var visit: Visit
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var note: String
+    @State private var isSaving = false
+    @FocusState private var isWriting: Bool
+
+    init(visit: Visit) {
+        self.visit = visit
+        _note = State(initialValue: visit.note)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Page {
+                TextField("What did you have?", text: $note, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused($isWriting)
+                    .padding(.vertical, Space.row)
+                    .onChange(of: note) { tidy() }
+                    .accessibilityIdentifier("refused-note")
+            }
+            .background(Color.ground)
+            .navigationTitle("What you had")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(isSaving || text == visit.note)
+                        .accessibilityIdentifier("refused-save")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .onAppear { isWriting = true }
+        .presentsProblems()
+    }
+
+    private var text: String { note.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// One line, however it wraps.
+    private func tidy() {
+        if note.contains(where: \.isNewline) { note = note.split(whereSeparator: \.isNewline).joined(separator: " ") }
+        if note.count > VisitUpload.noteLimit { note = String(note.prefix(VisitUpload.noteLimit)) }
+    }
+
+    private func save() {
+        isSaving = true
+        Task {
+            if await app.setNote(text, for: visit.id) { dismiss() }
+            isSaving = false
         }
     }
 }

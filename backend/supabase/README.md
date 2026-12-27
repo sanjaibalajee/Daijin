@@ -12,7 +12,7 @@ Nothing here has run against a real Supabase project yet. What was proven locall
 
 | Path | What |
 | --- | --- |
-| `migrations/` | Thirteen SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too. The ninth adds "want to go" beside the paw, honest answers about handles, and lets a request you cancelled be asked again. The tenth is Together: plans, notes left at a place, private replies, favourites, and suspending someone. The eleventh changes no answer: reading starts from the caller's friends, so it doesn't slow down as more people join. The twelfth is close friends and the line about oneself. The thirteenth is notifications: what each person wants to hear, and an outbox that `push` empties |
+| `migrations/` | Fourteen SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too. The ninth adds "want to go" beside the paw, honest answers about handles, and lets a request you cancelled be asked again. The tenth is Together: plans, notes left at a place, private replies, favourites, and suspending someone. The eleventh changes no answer: reading starts from the caller's friends, so it doesn't slow down as more people join. The twelfth is close friends and the line about oneself. The thirteenth is notifications: what each person wants to hear, and an outbox that `push` empties. The fourteenth lets people stay out of the search and has the longer word list |
 | `load_seed_places.sh` | Loads the starter places the app ships (`Daijin/Resources/Places/places-*.json`) as the owner |
 | `functions/` | `delete-account`, `apple-token`, `report-notify`, `push`; `.env.example` lists the secret names |
 | `config.toml` | CLI settings: no Realtime, Apple provider, the bucket, which functions check a user's JWT |
@@ -140,7 +140,7 @@ To stop a person, in the SQL editor: `select private.suspend('<user id>', 'why')
 theirs, and they see nobody; they can still read their own and delete the account. Nothing is removed, and
 `select private.unsuspend('<user id>');` undoes it.
 
-The word list is `private.banned_words`; it is short on purpose and yours to extend. Text is compared after capitals
+The word list is `private.banned_words`; words inside other words, and words by themselves (`whole`); yours to extend. Text is compared after capitals
 are lowered, digits and signs that stand in for letters are put back (0 o, 1 i or l, 3 e, 4 a, 5 s, 7 t, 8 b, @ a,
 $ s, ! i) and everything that is not a to z is dropped, so words in the list are letters only. Four kinds:
 
@@ -215,7 +215,9 @@ What the privacy review changed, and why each rule is there:
   place_label, deleted_at`. Upserts work. There is no row delete: set `deleted_at`, then remove the two files. The
   server sets `visible_at`, `updated_at`, `hidden_at` and its own `created_at` and `photo_changed_at`.
 - **Functions** (POST `/rest/v1/rpc/<name>`): `upsert_place(p_provider, p_provider_place_id, p_name, p_lat, p_lng,
-  p_city, p_category)` returns the place id; `find_profiles(handle_prefix)`; `request_friend(target)` returns
+  p_city, p_category)` returns the place id; `find_profiles(handle_prefix)`, which leaves out
+  whoever switched `profiles.findable` off unless the two are connected; `invited_profile(p_handle)`, one exact handle
+  from an invitation, found either way; `request_friend(target)` returns
   `pending` or `accepted`; `accept_friend(other)`; `remove_friend(other)`; `block_user(target)`;
   `unblock_user(target)`; `blocked_profiles()`; `report(target_type, target_id, reason)`;
   `changes_since(p_cursor, p_limit)`; and for Together `save_plan`, `answer_plan`, `settle_plan`, `cancel_plan`,
@@ -261,8 +263,9 @@ What the privacy review changed, and why each rule is there:
 
 Known limits: a visit given another picture, or brought back after a delete, stops being readable by friends until
 two hours have passed again, and their phones keep the old copy until then. Account deletion removes rows at once,
-so friends learn of it from the friend list, not from tombstones. The word list folds ASCII only: a look-alike letter
-from another alphabet is not caught. An Apple row's city is kept only if the starter catalogue has that city. Two
+so friends learn of it from the friend list, not from tombstones. The word list knows English and
+romanised Hindi, Tamil, Kannada, Telugu and Malayalam, read past accents, digits, repeated letters and look-alike
+letters; words that are also names, towns or dishes were left out, so reports still matter. An Apple row's city is kept only if the starter catalogue has that city. Two
 report webhooks arriving in the same instant can each send a mail; the limit is one a day otherwise. The daily
 limits count by UTC day.
 
@@ -278,7 +281,7 @@ The first needs only a local Postgres 15 or newer (no Docker, no Supabase). It s
 `tests/rules_test.sql` and removes the server. `tests/rules_test.sql` prints TAP by itself and rolls back, so it is
 also meant to run under `supabase test db`; that has not been tried.
 
-**Proven locally** (Postgres 17, 668 checks): every migration applies to an empty database; the seed applies and the
+**Proven locally** (Postgres 17, 691 checks): every migration applies to an empty database; the seed applies and the
 loader puts in all 478 starter places, and none the second time; every rule in the table above, in both directions for
 blocks; a pending request gives nothing; only the person asked can accept; the two-hour wait by the server's clock,
 for rows, places and files, including a visit claimed to be hours old, another picture and a file put back under the

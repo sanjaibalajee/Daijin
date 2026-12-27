@@ -241,6 +241,139 @@ final class FriendsFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["report-sent"].waitForNonExistence(timeout: 90))
     }
 
+    /// Reported, a person is gone from the feed at once. Their page and the
+    /// account say so, and "Show" brings everything back.
+    func testReportingAPersonHidesThem() {
+        opensSample(screen: "people")
+        let row = any("person").matching(NSPredicate(format: "label BEGINSWITH 'Asha Raman'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 90))
+        row.tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "person-photo").firstMatch.waitForExistence(timeout: 90))
+        tap(app.buttons["person-menu"])
+        tap(app.buttons["report"])
+        tap(app.buttons.matching(identifier: "report-reason").firstMatch)
+        tap(app.buttons["report-send"])
+        expect(app.staticTexts["report-sent"], "label CONTAINS 'Asha is hidden'")
+        capture("report-person-sent")
+        XCTAssertTrue(app.buttons["report-block"].exists)
+        tap(app.buttons["report-done"])
+
+        XCTAssertTrue(app.staticTexts["person-hidden"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.buttons.matching(identifier: "person-photo").firstMatch.exists)
+        XCTAssertFalse(app.buttons["person-plan"].exists)
+        capture("person-hidden")
+        back()
+        XCTAssertTrue(app.staticTexts["Hidden"].waitForExistence(timeout: 90))
+        back()
+        XCTAssertTrue(app.buttons.matching(identifier: "friend-photo").firstMatch.waitForExistence(timeout: 90))
+        for _ in 0..<6 {
+            XCTAssertFalse(author("Asha Raman").exists)
+            app.swipeUp()
+        }
+
+        tap(app.buttons["friends-account"])
+        for _ in 0..<3 where !app.buttons["account-hidden"].exists { app.swipeUp() }
+        tap(app.buttons["account-hidden"])
+        XCTAssertTrue(any("hidden-person").firstMatch.waitForExistence(timeout: 90))
+        XCTAssertTrue(any("hidden-person").firstMatch.label.contains("Asha Raman"))
+        capture("hidden")
+        tap(app.buttons["unhide"])
+        XCTAssertTrue(app.staticTexts["hidden-empty"].waitForExistence(timeout: 90))
+        back()
+        XCTAssertTrue(app.buttons["account-hidden"].waitForNonExistence(timeout: 90))
+        back()
+        for _ in 0..<8 where !author("Asha Raman").exists { app.swipeDown() }
+        XCTAssertTrue(author("Asha Raman").waitForExistence(timeout: 90))
+    }
+
+    /// The same way back stands on the person's own page.
+    func testShowingAHiddenPersonFromTheirPage() {
+        opensSample(screen: "hiddenPerson")
+        XCTAssertTrue(app.staticTexts["person-hidden"].waitForExistence(timeout: 90))
+        tap(app.buttons["person-show"])
+        XCTAssertTrue(app.staticTexts["person-hidden"].waitForNonExistence(timeout: 90))
+        XCTAssertTrue(app.buttons.matching(identifier: "person-photo").firstMatch.waitForExistence(timeout: 90))
+    }
+
+    /// Off, the switch is still off on coming back to the page.
+    func testBeingFoundBySearchCanBeSwitchedOff() {
+        opensSample(screen: "account")
+        let toggle = app.switches["account-findable"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 90))
+        XCTAssertEqual(toggle.value as? String, "1")
+        toggle.switches.firstMatch.tap()
+        expect(toggle, "value == '0'")
+        capture("findable-off")
+        back()
+        tap(app.buttons["friends-account"])
+        XCTAssertTrue(toggle.waitForExistence(timeout: 90))
+        XCTAssertEqual(toggle.value as? String, "0")
+    }
+
+    /// What the server won't take says so instead of waiting for ever, and goes once it is changed.
+    func testARefusedVisitIsChangedAndShared() {
+        app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "refused"
+        app.launchArguments += ["-startTab", "friends"]
+        app.launch()
+        tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
+        tap(app.buttons["apple-sign-in"])
+        tap(app.buttons["adult-yes"])
+        for _ in 0..<4 where !app.buttons["agree"].isHittable { app.swipeUp() }
+        tap(app.buttons["agree"])
+        tap(app.textFields["profile-name"])
+        app.textFields["profile-name"].typeText("Ilango")
+        app.textFields["profile-handle"].tap()
+        app.textFields["profile-handle"].typeText("ilango")
+        expect(any("handle-check").firstMatch, "label CONTAINS 'is free'")
+        app.buttons["name-continue"].tap()
+        tap(app.buttons["earlier-yes"])
+        tap(app.buttons["setup-done"])
+
+        tap(app.buttons["friends-account"])
+        tap(app.buttons["account-shares"])
+        let refused = any("sharing-refused").firstMatch
+        XCTAssertTrue(refused.waitForExistence(timeout: 90))
+        XCTAssertTrue(refused.label.contains("Couldn’t be shared"), refused.label)
+        capture("refused")
+        // As it is, it is refused again.
+        refused.tap()
+        tap(app.buttons["sharing-retry"])
+        // On its way for a moment, and then back.
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertTrue(refused.waitForExistence(timeout: 90))
+
+        refused.tap()
+        tap(app.buttons["sharing-edit"])
+        let note = any("refused-note").firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 90))
+        XCTAssertFalse(app.buttons["refused-save"].isEnabled)
+        note.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        note.typeText(delete(30) + "Cappuccino")
+        capture("refused-note")
+        tap(app.buttons["refused-save"])
+        XCTAssertTrue(refused.waitForNonExistence(timeout: 90))
+        XCTAssertTrue(own("Cappuccino").waitForExistence(timeout: 90))
+        expect(any("sharing").firstMatch, "label CONTAINS 'Friends see this from'")
+    }
+
+    /// Terms, policy and contact can be read before signing in, and don't stand there in a build without them.
+    func testTheSignInPageLeadsToTheOwnersPages() {
+        app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "1"
+        app.launchArguments += ["-startTab", "friends", "-friendsScreen", "signInLinks"]
+        app.launch()
+        tap(app.buttons["start-personal"])
+        tap(app.buttons["start-open"])
+        XCTAssertTrue(app.buttons["apple-sign-in"].waitForExistence(timeout: 90))
+        for name in ["sign-in-terms", "sign-in-policy", "sign-in-support"] {
+            let link = any(name).firstMatch
+            XCTAssertTrue(link.waitForExistence(timeout: 90), name)
+            XCTAssertTrue(link.isHittable, name)
+            XCTAssertGreaterThanOrEqual(link.frame.height, 44, name)
+        }
+        capture("sign-in-links")
+    }
+
     /// The sample's brewery visit never was with friends. One that is goes with "Only me".
     func testOnlyMeNeverShowsUnderWhatFriendsSee() {
         opensSample()

@@ -45,7 +45,7 @@ struct NewNotePage: View {
         .onAppear {
             explains = app.social.keeper.explainsNotes(inSample: app.isDemo)
             if reader.isEmpty {
-                if let chosen { reader = [chosen] } else if app.social.friends.count == 1 { reader = app.social.friends.map(\.id) }
+                if let chosen { reader = [chosen] } else if app.social.shownFriends.count == 1 { reader = app.social.shownFriends.map(\.id) }
             }
         }
         .task { await app.social.lookUp(spot.applePlaceID) }
@@ -62,7 +62,7 @@ struct NewNotePage: View {
                     Text(facts.name).type(.display).shrinksToFit(.display, lines: 2).accessibilityAddTraits(.isHeader)
                     Facts([facts.area]).type(.sub)
                 }
-                FriendCircles(friends: app.social.friends, chosen: $reader, most: 1)
+                FriendCircles(friends: app.social.shownFriends, chosen: $reader, most: 1)
                 VStack(alignment: .leading, spacing: Space.small) {
                     TextField(friend.map { "A line for \($0.firstName)" } ?? "One line", text: $text, axis: .vertical)
                         .type(.title)

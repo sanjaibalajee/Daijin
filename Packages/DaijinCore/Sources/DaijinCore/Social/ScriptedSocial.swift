@@ -25,8 +25,8 @@ public actor ScriptedSocial: SocialBackend {
         case setCloseFriend, savePushChoices
         case changes
         case fetch(String)
-        case handleStatus, setAvatar
-        case findProfiles, requestFriend, acceptFriend, removeFriend, block, unblock, blockedProfiles, report
+        case handleStatus, setAvatar, setFindable
+        case findProfiles, invitedProfile, requestFriend, acceptFriend, removeFriend, block, unblock, blockedProfiles, report
         case together
         case savePlan, answerPlan, settlePlan, cancelPlan, leavePlan, leaveNote, openNote, thankNote, removeNote, sendReply, removeReply, setFavourites
     }
@@ -91,6 +91,7 @@ public actor ScriptedSocial: SocialBackend {
         var avatarPath: String?
         var createdAt: Date
         var about = ""
+        var isFindable = true
     }
 
     struct Pair: Hashable {
@@ -443,7 +444,7 @@ public actor ScriptedSocial: SocialBackend {
     func session(on device: String) -> SocialSession? {
         guard let id = sessions[device], people[id] != nil else { return nil }
         let profile = profile(of: id)
-        return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName, joinedAt: profile?.createdAt)
+        return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName, joinedAt: profile?.createdAt, isFindable: profile?.isFindable)
     }
 
     func signIn(with credential: AppleCredential, on device: String) async throws -> SocialSession {
@@ -454,7 +455,7 @@ public actor ScriptedSocial: SocialBackend {
         sessions[device] = id
         try finish()
         let profile = profile(of: id)
-        return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName, joinedAt: profile?.createdAt)
+        return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName, joinedAt: profile?.createdAt, isFindable: profile?.isFindable)
     }
 
     /// The phone forgets its session whether or not the server heard.
@@ -488,7 +489,8 @@ public actor ScriptedSocial: SocialBackend {
         // As on the server: no profile without the two confirmations.
         guard !isNew || draft.isComplete else { throw SocialError.refused }
         people[id] = Profile(
-            handle: handle, displayName: name, avatarPath: old?.avatarPath, createdAt: old?.createdAt ?? clock, about: about ?? old?.about ?? ""
+            handle: handle, displayName: name, avatarPath: old?.avatarPath, createdAt: old?.createdAt ?? clock, about: about ?? old?.about ?? "",
+            isFindable: old?.isFindable ?? true
         )
         if isNew, !castIDs.contains(id) { meetCast(id) }
         try finish()
@@ -528,6 +530,13 @@ public actor ScriptedSocial: SocialBackend {
         try finish()
         guard let card = card(me) else { throw SocialError.refused }
         return card
+    }
+
+    func setFindable(_ isFindable: Bool, on device: String) async throws {
+        try await begin(.setFindable)
+        let me = try member(on: device)
+        people[me]??.isFindable = isFindable
+        try finish()
     }
 
     func deleteAccount(on device: String) async throws {
@@ -611,7 +620,7 @@ public actor ScriptedSocial: SocialBackend {
         guard SocialPaths.isLowercaseUUID(upload.id.rawValue) else { throw SocialError.refused }
         // As the phone does it: the place first, in a call of its own. It
         // stays, and counts against the day, even if the visit is refused.
-        let place = try place(for: upload.place, by: me)
+        let place = try place(for: upload.place, by: me, past: .tooMany)
         if let existing, existing.userID != me { throw SocialError.refused }
         // Past visits only, with five minutes for a phone whose clock runs fast.
         guard upload.visitedAt <= clock + 300 else { throw SocialError.refused }
@@ -707,7 +716,9 @@ public actor ScriptedSocial: SocialBackend {
     ///
     /// A name, coordinate or kind sent with a starter or Apple identifier is
     /// refused outright.
-    func place(for sent: PlaceReference, by me: SocialProfile.ID) throws -> PlaceRow {
+    ///
+    /// - Parameter limit: What a phone makes of being past the day's limit.
+    func place(for sent: PlaceReference, by me: SocialProfile.ID, past limit: SocialError = .refused) throws -> PlaceRow {
         func tidy(_ text: String?) -> String? {
             let line = (text ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
             return line.isEmpty ? nil : line
@@ -731,7 +742,7 @@ public actor ScriptedSocial: SocialBackend {
                     && ($0.reference.coordinate?.distance(to: spot) ?? .infinity) <= 75
             }
             guard known != nil || !Self.hasBannedWord(name, .text) else { throw SocialError.refused }
-            try spend(.placeUpserts, by: me)
+            try spend(.placeUpserts, by: me, past: limit)
             if let known { return known }
             let row = PlaceRow(
                 id: nextPlaceID(), reference: PlaceReference(provider: .manual, providerPlaceID: nil, name: name, coordinate: spot, city: city, category: category),
@@ -752,7 +763,7 @@ public actor ScriptedSocial: SocialBackend {
         }
         // Every call counts, found or made, so the limit says nothing about
         // whether somebody has been there before.
-        try spend(.placeUpserts, by: me)
+        try spend(.placeUpserts, by: me, past: limit)
         if let known = places.first(where: { $0.reference.provider == .apple && $0.reference.providerPlaceID == providerID }) { return known }
         let row = PlaceRow(
             id: nextPlaceID(),
@@ -770,7 +781,7 @@ public actor ScriptedSocial: SocialBackend {
 
     /// Counts one more of `what` for this person today, and refuses the one
     /// past the limit.
-    func spend(_ what: Limited, by me: SocialProfile.ID) throws {
+    func spend(_ what: Limited, by me: SocialProfile.ID, past limit: SocialError = .refused) throws {
         let cap = switch what {
         case .reports: limits.reportsPerDay
         case .friendRequests: limits.friendRequestsPerDay
@@ -782,7 +793,7 @@ public actor ScriptedSocial: SocialBackend {
         case .replies: limits.repliesPerDay
         }
         let key = Spend(user: me, what: what, day: Self.day(clock))
-        guard spent[key, default: 0] < cap else { throw SocialError.refused }
+        guard spent[key, default: 0] < cap else { throw limit }
         spent[key, default: 0] += 1
     }
 
@@ -941,12 +952,21 @@ public actor ScriptedSocial: SocialBackend {
         guard wanted.count >= 2 else { return [] }
         try spend(.profileSearches, by: me)
         return people.keys
-            .filter { $0 != me && !isBlocked(me, $0) }
+            .filter { $0 != me && !isBlocked(me, $0) && (profile(of: $0)?.isFindable == true || bonds[Pair(me, $0)] != nil) }
             .compactMap(card)
             .filter { $0.handle.hasPrefix(wanted) }
             .sorted { ($0.handle != wanted ? 1 : 0, $0.handle) < ($1.handle != wanted ? 1 : 0, $1.handle) }
             .prefix(20)
             .map(\.self)
+    }
+
+    func invitedProfile(handle: String, on device: String) async throws -> SocialProfile? {
+        try await begin(.invitedProfile)
+        let me = try user(on: device)
+        let wanted = handle.trimmingCharacters(in: .whitespaces).lowercased()
+        guard wanted.wholeMatch(of: /[a-z0-9_]{3,20}/) != nil else { return nil }
+        try spend(.profileSearches, by: me)
+        return people.keys.first { $0 != me && !isBlocked(me, $0) && profile(of: $0)?.handle == wanted }.flatMap(card)
     }
 
     func requestFriend(_ id: SocialProfile.ID, on device: String) async throws -> Friendship.Status {
@@ -1205,9 +1225,12 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     /// Whether the server's word list refuses `text`: a reserved or blocked
-    /// word anywhere in it, through digits, separators and capitals.
+    /// word anywhere in it, through digits, separators, capitals and letters
+    /// that only look like it, or a word of the longer list by itself.
     static func hasBannedWord(_ text: String, _ usage: Usage) -> Bool {
-        [Character("i"), Character("l")].contains { one in
+        let text = plain(text)
+        if hasWholeWord(text) { return true }
+        return [Character("i"), Character("l")].contains { one in
             let folded = fold(text, one: one)
             if blockedWords.contains(where: { folded.contains($0) }) { return true }
             if usage == .handle, exactWords.contains(folded) { return true }
@@ -1403,6 +1426,7 @@ extension ScriptedSocial {
     public func saveProfile(_ draft: ProfileDraft) async throws -> SocialProfile { try await saveProfile(draft, on: Self.thisPhone) }
     public func handleStatus(_ handle: String) async throws -> HandleStatus { try await handleStatus(handle, on: Self.thisPhone) }
     public func setAvatar(_ path: String?) async throws -> SocialProfile { try await setAvatar(path, on: Self.thisPhone) }
+    public func setFindable(_ isFindable: Bool) async throws { try await setFindable(isFindable, on: Self.thisPhone) }
     public func deleteAccount() async throws { try await deleteAccount(on: Self.thisPhone) }
     public func push(_ change: SocialChange) async throws { try await push(change, on: Self.thisPhone) }
     public func uploadPhoto(from file: URL, to path: String) async throws { try await uploadPhoto(from: file, to: path, on: Self.thisPhone) }
@@ -1420,6 +1444,7 @@ extension ScriptedSocial {
     public func findProfiles(handlePrefix: String) async throws -> [SocialProfile] {
         try await findProfiles(handlePrefix: handlePrefix, on: Self.thisPhone)
     }
+    public func invitedProfile(handle: String) async throws -> SocialProfile? { try await invitedProfile(handle: handle, on: Self.thisPhone) }
     public func requestFriend(_ id: SocialProfile.ID) async throws -> Friendship.Status { try await requestFriend(id, on: Self.thisPhone) }
     public func acceptFriend(_ id: SocialProfile.ID) async throws { try await acceptFriend(id, on: Self.thisPhone) }
     @discardableResult
@@ -1445,6 +1470,7 @@ extension ScriptedSocial {
         public func saveProfile(_ draft: ProfileDraft) async throws -> SocialProfile { try await server.saveProfile(draft, on: name) }
         public func handleStatus(_ handle: String) async throws -> HandleStatus { try await server.handleStatus(handle, on: name) }
         public func setAvatar(_ path: String?) async throws -> SocialProfile { try await server.setAvatar(path, on: name) }
+        public func setFindable(_ isFindable: Bool) async throws { try await server.setFindable(isFindable, on: name) }
         public func deleteAccount() async throws { try await server.deleteAccount(on: name) }
         public func push(_ change: SocialChange) async throws { try await server.push(change, on: name) }
         public func uploadPhoto(from file: URL, to path: String) async throws { try await server.uploadPhoto(from: file, to: path, on: name) }
@@ -1462,6 +1488,7 @@ extension ScriptedSocial {
         public func findProfiles(handlePrefix: String) async throws -> [SocialProfile] {
             try await server.findProfiles(handlePrefix: handlePrefix, on: name)
         }
+        public func invitedProfile(handle: String) async throws -> SocialProfile? { try await server.invitedProfile(handle: handle, on: name) }
         public func requestFriend(_ id: SocialProfile.ID) async throws -> Friendship.Status { try await server.requestFriend(id, on: name) }
         public func acceptFriend(_ id: SocialProfile.ID) async throws { try await server.acceptFriend(id, on: name) }
         @discardableResult

@@ -91,10 +91,10 @@ select t.is(
   (select string_agg(p.proname, ', ' order by p.proname)
    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')),
-  'accept_friend, answer_plan, block_user, blocked_profiles, cancel_plan, changes_since, find_profiles, handle_status, '
+  'accept_friend, answer_plan, block_user, blocked_profiles, cancel_plan, changes_since, find_profiles, handle_status, invited_profile, '
     || 'leave_note, leave_plan, open_note, remove_friend, remove_note, remove_reply, report, request_friend, '
     || 'save_plan, save_visit, send_reply, set_close_friend, set_favourites, settle_plan, thank_note, together, unblock_user, upsert_place',
-  'a signed-in user can call exactly the twenty-six app functions'
+  'a signed-in user can call exactly the twenty-seven app functions'
 );
 
 select t.is(
