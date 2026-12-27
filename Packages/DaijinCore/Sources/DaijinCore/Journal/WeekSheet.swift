@@ -8,7 +8,7 @@ public struct WeekSheet: Hashable, Sendable {
         public var moment: Moment
         public var place: String?
         public var startedAt: Date
-        /// The user keeps this visit from friends, so it isn't on the picture to
+        /// The user keeps this visit from friends, or from all but the close ones, so it isn't on the picture to
         /// share unless they put it there.
         public var isOnlyMe: Bool
     }
@@ -51,7 +51,7 @@ public struct WeekSheet: Hashable, Sendable {
             .sorted { ($0.startedAt, $0.id.rawValue) < ($1.startedAt, $1.id.rawValue) }
             .compactMap { visit in
                 visit.moment.map {
-                    Item(id: visit.id, moment: $0, place: visit.placeID.flatMap { names[$0] }, startedAt: visit.startedAt, isOnlyMe: visit.audience == .onlyMe)
+                    Item(id: visit.id, moment: $0, place: visit.placeID.flatMap { names[$0] }, startedAt: visit.startedAt, isOnlyMe: visit.audience != .friends)
                 }
             }
         guard items.count >= Self.fewest else { return nil }

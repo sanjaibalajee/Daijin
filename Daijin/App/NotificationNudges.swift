@@ -179,9 +179,12 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
         let windowID = NotificationCapturePrompts.windowID(in: response.notification.request.content.userInfo)
         let subject = FriendNotices.subject(in: response.notification.request.content.userInfo)
         let plan = NotificationPlans.plan(in: response.notification.request.content.userInfo)
+        let isPushed = FriendNotices.isPushed(response.notification.request.content.userInfo)
         Task { @MainActor in
             guard isTap else { return }
-            if NotificationCapturePrompts.isCapture(identifier) {
+            if isPushed {
+                app?.social.openNotice(subject)
+            } else if NotificationCapturePrompts.isCapture(identifier) {
                 // Straight to the camera, before anything else is drawn.
                 app?.capture.openFromNotice(windowID)
             } else if NotificationNudges.isNudge(identifier) {
@@ -206,6 +209,12 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        // With the app in front Friends shows it by itself, as it does with
+        // what it finds on its own.
+        guard !FriendNotices.isPushed(notification.request.content.userInfo) else {
+            Task { @MainActor in await app?.social.refresh(force: false) }
+            return completionHandler([])
+        }
         completionHandler([.banner, .list])
     }
 }

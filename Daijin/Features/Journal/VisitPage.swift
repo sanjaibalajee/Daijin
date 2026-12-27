@@ -312,15 +312,20 @@ struct VisitPage: View {
 
         when(loaded)
 
-        Toggle(isOn: onlyMe(loaded)) {
-            HStack(spacing: Space.medium) {
-                IconSlot("lock")
-                Text("Only me")
+        if app.social.offersAudience {
+            AudienceMenu(audience: audience(loaded))
+        } else {
+            // Without friends there is one thing to say, for the day there are some.
+            Toggle(isOn: onlyMe(loaded)) {
+                HStack(spacing: Space.medium) {
+                    IconSlot("lock")
+                    Text("Only me")
+                }
             }
+            .tint(Color.secondaryInk)
+            .frame(minHeight: Row.height)
+            .accessibilityIdentifier("visit-only-me")
         }
-        .tint(Color.secondaryInk)
-        .frame(minHeight: Row.height)
-        .accessibilityIdentifier("visit-only-me")
 
         if loaded.visit.moment != nil, loaded.place != nil { ShareVisitButton(visitID: visitID) }
 
@@ -355,13 +360,18 @@ struct VisitPage: View {
     }
 
     /// Follows the kind of place until it is set here.
-    private func onlyMe(_ loaded: Loaded) -> Binding<Bool> {
+    private func audience(_ loaded: Loaded) -> Binding<Visit.Audience> {
         Binding {
-            loaded.visit.audience == .onlyMe
-        } set: { onlyMe in
-            self.loaded?.visit.audience = onlyMe ? .onlyMe : .friends
-            Task { await app.setOnlyMe(onlyMe, for: visitID) }
+            loaded.visit.audience
+        } set: { audience in
+            self.loaded?.visit.audience = audience
+            Task { await app.setAudience(audience, for: visitID) }
         }
+    }
+
+    private func onlyMe(_ loaded: Loaded) -> Binding<Bool> {
+        let audience = audience(loaded)
+        return Binding { audience.wrappedValue == .onlyMe } set: { audience.wrappedValue = $0 ? .onlyMe : .friends }
     }
 
     // MARK: - Doing

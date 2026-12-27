@@ -13,6 +13,8 @@ enum FriendsRoute: Hashable {
     /// The user's own visits as friends see them.
     case shares
     case blocked
+    /// The user's own list of close friends.
+    case close
     /// The list agreed to at sign-in, to read again.
     case agreement
     /// Plans, notes and shared wishes, all of them.
@@ -59,6 +61,7 @@ struct FriendsView: View {
                     case .invite: InvitePage()
                     case .shares: OwnSharesView()
                     case .blocked: BlockedView()
+                    case .close: CloseFriendsView()
                     case .agreement: AgreementPage()
                     case .together: TogetherView()
                     }
@@ -145,6 +148,12 @@ struct FriendsView: View {
             CatPage(line: "Daijin couldn’t reach the server", pose: .unplugged) {
                 WideButton("Try again") { Task { await social.refresh() } }
             }
+        case .ready where social.isSuspended:
+            // Nobody sees them and nothing they do is taken, so the feed would only mislead.
+            CatPage(line: "Your account is suspended", pose: .sulk) {
+                SuspendedActions { path = [.account] }
+            }
+            .accessibilityIdentifier("suspended")
         case .ready:
             FeedView(path: $path, page: $page)
         }
@@ -170,6 +179,22 @@ private struct UnfinishedActions: View {
                         Text("Removes everything of yours on the server. Your journal and your money stay on this iPhone. This can’t be undone.")
                     }
             }
+        }
+    }
+}
+
+/// Somebody to write to, where the owner of this build named an address, and
+/// the account with its ways out.
+private struct SuspendedActions: View {
+    var openAccount: () -> Void
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(spacing: Space.small) {
+            if let support = OwnerPages.ofThisBuild.support {
+                WideButton("Write to us") { openURL(support) }.accessibilityIdentifier("suspended-support")
+            }
+            QuietButton("Account", action: openAccount).accessibilityIdentifier("suspended-account")
         }
     }
 }

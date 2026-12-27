@@ -56,6 +56,10 @@ final class SocialModel {
     private(set) var blocked: [BlockedProfile] = []
     /// Friends whose visits stay on their own page.
     private(set) var muted: Set<SocialProfile.ID> = []
+    /// Friends on the user's own list. None of them knows.
+    private(set) var close: Set<SocialProfile.ID> = []
+    /// What the user wants to be told about friends, and when not.
+    private(set) var noticeChoices = NoticeChoices()
     /// Paws, wants, new friends, and what they did with plans, notes and replies, newest first.
     private(set) var activity: [SocialActivity] = []
     /// What came since the user last looked, by kind.
@@ -105,6 +109,8 @@ final class SocialModel {
     var together = TogetherState()
     /// Says on the lock screen what friends did, if the user wants that.
     let notices: FriendNotices
+    /// Has Apple bring them while Daijin is closed, in a build that may.
+    let pushes: PushDesk
     /// Envelopes already opened here, and the reminder before a plan.
     let keeper: TogetherKeeper
     @ObservationIgnored private let hasServer: Bool
@@ -128,6 +134,7 @@ final class SocialModel {
         journalDirectory = configuration.journalDirectory
         defaults = configuration.defaults
         notices = FriendNotices(defaults: configuration.defaults)
+        pushes = PushDesk(defaults: configuration.defaults)
         keeper = TogetherKeeper(defaults: configuration.defaults)
         invited = configuration.defaults.string(forKey: Self.invitedKey)
         #if DEBUG
@@ -142,6 +149,7 @@ final class SocialModel {
 
     func attach(to app: AppModel) {
         self.app = app
+        pushes.social = self
         // A friend's picture is named by its path on the server.
         app.moments.elsewhere = { [weak self] path in await self?.picture(at: path) }
         app.companionsInYear = { [weak self] in self?.companions(during: $0) ?? [] }
@@ -210,6 +218,8 @@ final class SocialModel {
         outgoing = []
         blocked = []
         muted = []
+        close = []
+        noticeChoices = NoticeChoices()
         activity = []
         news = SocialBadge()
         together = TogetherState()
@@ -346,6 +356,7 @@ final class SocialModel {
             // Nobody gets them now. Signed in again, they are made again.
             photos(for: .personal).copies.removeAll(except: [String]())
             keeper.forgetReminders()
+            pushes.stop()
         }
         if line?.kind == .demo { sampleAnswers = [:] }
         asked = nil
@@ -484,7 +495,7 @@ final class SocialModel {
     private func removeCopies(of journal: JournalStore) async {
         guard let visits = try? await journal.visits(), let places = try? await journal.places() else { return }
         let byID = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let shared = visits.filter { visit in SharePolicy.audience(of: visit, at: visit.placeID.flatMap { byID[$0] }) == .friends }
+        let shared = visits.filter { visit in SharePolicy.audience(of: visit, at: visit.placeID.flatMap { byID[$0] }) != .onlyMe }
         photos(for: .personal).copies.removeAll(except: shared.compactMap(\.moment?.fileName))
     }
 
@@ -508,6 +519,9 @@ final class SocialModel {
             let requests = try await line.store.requests()
             let blocked = try await line.store.blocked()
             let muted = try await line.store.muted()
+            let close = try await line.store.closeFriends()
+            let choices = try await line.store.noticeChoices()
+            let isPushed = try await line.store.getsPushes()
             let activity = try await line.store.activity()
             let news = try await line.store.badge()
             let places = try await journal(for: line)?.places() ?? []
@@ -523,6 +537,8 @@ final class SocialModel {
             outgoing = requests.outgoing
             self.blocked = blocked
             self.muted = muted
+            self.close = close
+            noticeChoices = choices
             self.activity = activity
             self.news = news
             self.together = together
@@ -530,7 +546,8 @@ final class SocialModel {
             revision += 1
             if line.kind == .personal {
                 app?.widget.changed()
-                await notices.follow(requests: incoming, activity: activity, visits: newVisits)
+                await notices.follow(requests: incoming, activity: activity, visits: newVisits, choices: choices, isPushed: isPushed)
+                await pushes.follow()
                 await keeper.follow(together.plans, now: clock, calendar: calendar)
             }
         } catch {
@@ -646,14 +663,16 @@ final class SocialModel {
         return isDone
     }
 
-    /// Makes the profile, or changes its handle and name.
-    func saveProfile(handle: String, name: String) async throws {
+    /// Makes the profile, or changes its handle, name and line.
+    ///
+    /// - Parameter about: The line about the user. `nil` leaves it as it is.
+    func saveProfile(handle: String, name: String, about: String? = nil) async throws {
         guard let line else { throw SocialError.signedOut }
         // When these were said, if that was on this iPhone and in this session.
         // Otherwise the server keeps the times it has.
         let adult = noted(Self.adultKey)
         let consent = noted(Self.consentKey)
-        try await line.sync.saveProfile(ProfileDraft(handle: handle, displayName: name, adultConfirmedAt: adult, consentAt: consent))
+        try await line.sync.saveProfile(ProfileDraft(handle: handle, displayName: name, about: about, adultConfirmedAt: adult, consentAt: consent))
         await reload()
     }
 
@@ -1049,6 +1068,8 @@ final class SocialModel {
         var visitedAt: Date
         var note: String
         var sharing: Sharing
+        /// Only close friends see it.
+        var isClose = false
     }
 
     func sharing(of visit: Visit) async -> Sharing {
@@ -1056,7 +1077,7 @@ final class SocialModel {
         let place: Place? = if let id = visit.placeID { try? await journal.place(id) } else { nil }
         let status = (try? await line.store.shareStatus(of: visit.id)) ?? .notShared
         if status == .removing { return .removing }
-        guard SharePolicy.audience(of: visit, at: place) == .friends else { return .onlyYou }
+        guard SharePolicy.audience(of: visit, at: place) != .onlyMe else { return .onlyYou }
         let remote = SocialPaths.remoteID(for: visit.id)
         if let known = (try? await line.store.friendPage(me.session.userID))?.visits.first(where: { $0.id == remote }) {
             return sharing(of: known)
@@ -1087,14 +1108,16 @@ final class SocialModel {
                 if let visit, try await line.store.shareStatus(of: visit.id) == .removing { state = .removing }
                 shares.append(OwnShare(
                     id: item.id, moment: visit?.moment ?? item.moment, spot: spot(visit) ?? SharedSpot(item), visit: visit,
-                    visitedAt: item.visit.visitedAt, note: item.visit.note ?? "", sharing: state
+                    visitedAt: item.visit.visitedAt, note: item.visit.note ?? "", sharing: state,
+                    isClose: visit.map { $0.audience == .closeFriends } ?? (item.visit.audience == .close)
                 ))
             }
             for visit in visits {
                 let id = SocialPaths.remoteID(for: visit.id)
                 guard !listed.contains(id), let spot = spot(visit), try await line.store.shareStatus(of: visit.id) == .waiting else { continue }
                 shares.append(OwnShare(
-                    id: id, moment: visit.moment, spot: spot, visit: visit, visitedAt: visit.startedAt, note: visit.note, sharing: .sending
+                    id: id, moment: visit.moment, spot: spot, visit: visit, visitedAt: visit.startedAt, note: visit.note, sharing: .sending,
+                    isClose: visit.audience == .closeFriends
                 ))
             }
             return shares.sorted { ($1.visitedAt, $0.id.rawValue) < ($0.visitedAt, $1.id.rawValue) }

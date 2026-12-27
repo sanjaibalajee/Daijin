@@ -64,6 +64,8 @@ final class CaptureSession: Identifiable {
     var company: [String] = []
     /// Who was there before, most often first.
     private(set) var knownCompany: [String] = []
+    /// Who sees it, once the user said so. Until then it follows the place.
+    private var chosenAudience: Visit.Audience?
     /// "Back after 8 months", at a place the user used to come to.
     private(set) var back: String?
     /// What the payment behind the window came to, in whole rupees.
@@ -400,6 +402,20 @@ final class CaptureSession: Identifiable {
         note.split(separator: ",").contains { $0.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(dish) == .orderedSame }
     }
 
+    /// Whether there is anybody to ask about. The sample's friends see the
+    /// sample's visits, the user's own friends the user's.
+    var offersAudience: Bool { app.map { $0.social.offersAudience && $0.ledger == kind } ?? false }
+
+    /// Who sees the visit when it is kept as it stands.
+    var audience: Visit.Audience {
+        get {
+            if let chosenAudience { return chosenAudience }
+            if let visit, visit.isAudienceChosen { return visit.audience }
+            return Visit.defaultAudience(at: place?.category)
+        }
+        set { chosenAudience = newValue }
+    }
+
     /// Writes the photo, then the visit. Nothing was saved before this.
     func keep() async {
         guard stage == .look, !isKeeping, let shot, let app else { return }
@@ -436,10 +452,12 @@ final class CaptureSession: Identifiable {
                 // The sample lives in its own time.
                 let startedAt = kind == .demo ? app.now : shot.takenAt
                 if let known = self.visit {
+                    // First who sees it: with its photo on it a visit is ready to go to friends.
+                    if let chosenAudience { try await journal.setAudience(chosenAudience, for: known.id, now: startedAt) }
                     visit = try await journal.addPhoto(moment, to: known.id, at: placeID, note: note, with: company, calendar: app.calendar, now: startedAt)
                 } else {
                     visit = try await journal.addVisit(
-                        at: placeID, startedAt: startedAt, note: note, origin: .photo, moment: moment, window: window?.sourceItemID,
+                        at: placeID, startedAt: startedAt, note: note, origin: .photo, audience: chosenAudience, moment: moment, window: window?.sourceItemID,
                         with: company, now: startedAt
                     )
                 }

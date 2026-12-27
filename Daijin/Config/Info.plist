@@ -28,6 +28,8 @@
 	<string>$(DAIJIN_POLICY_PAGE)</string>
 	<key>DaijinTermsPage</key>
 	<string>$(DAIJIN_TERMS_PAGE)</string>
+	<key>DaijinInviteHost</key>
+	<string>$(DAIJIN_INVITE_HOST)</string>
 	<key>DaijinSupportEmail</key>
 	<string>$(DAIJIN_SUPPORT_EMAIL)</string>
 	<key>CFBundleURLTypes</key>

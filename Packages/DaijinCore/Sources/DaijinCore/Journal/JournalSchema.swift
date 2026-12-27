@@ -156,6 +156,10 @@ enum JournalSchema {
                 CREATE INDEX visitCompanion_companionID ON visitCompanion(companionID);
                 """)
         }
+        migrator.registerMigration("close.friends") { db in
+            // A visit for close friends alone has this mark and 'onlyMe' as its audience.
+            try db.execute(sql: "ALTER TABLE visit ADD COLUMN forCloseFriends INTEGER NOT NULL DEFAULT 0")
+        }
         return migrator
     }
 

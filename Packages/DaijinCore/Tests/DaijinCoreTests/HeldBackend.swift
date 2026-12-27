@@ -60,6 +60,10 @@ actor HeldBackend: SocialBackend {
     func uploadPhoto(from file: URL, to path: String) async throws { try await line.uploadPhoto(from: file, to: path) }
     func removePhotos(at paths: [String]) async throws { try await line.removePhotos(at: paths) }
     func registerPushToken(_ registration: PushRegistration) async throws { try await line.registerPushToken(registration) }
+    func removePushToken(deviceID: String) async throws { try await line.removePushToken(deviceID: deviceID) }
+    func setCloseFriend(_ id: SocialProfile.ID, _ isClose: Bool) async throws { try await line.setCloseFriend(id, isClose) }
+    func noticeChoices() async throws -> NoticeChoices? { try await line.noticeChoices() }
+    func saveNoticeChoices(_ choices: NoticeChoices, silent: [SocialProfile.ID]?) async throws { try await line.saveNoticeChoices(choices, silent: silent) }
     func fetchPhoto(at path: String, to file: URL) async throws { try await line.fetchPhoto(at: path, to: file) }
     func findProfiles(handlePrefix: String) async throws -> [SocialProfile] { try await line.findProfiles(handlePrefix: handlePrefix) }
     func requestFriend(_ id: SocialProfile.ID) async throws -> Friendship.Status { try await line.requestFriend(id) }

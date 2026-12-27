@@ -6,6 +6,7 @@ import SwiftUI
 @main
 struct DaijinApp: App {
     @State private var model: AppModel
+    @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
 
     init() {
         let model = AppModel(configuration: .current)
@@ -14,6 +15,7 @@ struct DaijinApp: App {
         AppDependencyManager.shared.add(dependency: model)
         // Set before launch ends, or a tap that starts the app is lost.
         NudgeTap.shared.listen(for: model)
+        PushDelegate.desk = model.social.pushes
         AppDoor.openCamera = { model.openCamera() }
         #if DEBUG
         TapRehearsal.listen(for: model)
@@ -44,7 +46,7 @@ struct DaijinApp: App {
                 .environment(model)
                 .tint(.primary)
                 .onOpenURL { url in
-                    if let invite = FriendInvite(url) {
+                    if let invite = FriendInvite(url, host: FriendInvite.hostOfThisBuild) {
                         model.social.take(invite)
                     } else if let link = WidgetLink(url) {
                         model.widget.open(link)

@@ -43,7 +43,7 @@ struct WeekPictureView: View {
     @ViewBuilder
     private var picture: some View {
         if content.photos.isEmpty {
-            CatNote("Every photo of this week is “Only me”", .napping)
+            CatNote("Every photo of this week is private", .napping)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, Space.large)
                 .accessibilityIdentifier("week-picture-empty")

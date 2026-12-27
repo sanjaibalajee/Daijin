@@ -41,7 +41,7 @@ public enum Findable {
     public static func cards(visits: [Visit], places: [Place], saved: Set<Place.ID>, catalogue: SeedCatalogue) -> Cards {
         let live = visits.filter { !$0.isDeleted }.sorted { ($1.startedAt, $0.id.rawValue) < ($0.startedAt, $1.id.rawValue) }
         // A note is the user's own line, and some write the bill into it.
-        let open = live.filter { $0.audience != .onlyMe }.map { visit in
+        let open = live.filter { $0.audience == .friends }.map { visit in
             var visit = visit
             visit.note = VisitPicture.withoutPrices(visit.note)
             return visit

@@ -248,9 +248,8 @@ actor SupabaseSocial: SocialBackend {
                 let answer = try await self.body(
                     self.database.rpc(SupabaseRows.Function.upsertPlace.rawValue, params: SupabaseRows.PlaceArguments(upload.place))
                 )
-                let row = SupabaseRows.VisitWrite(upload, userID: user, placeID: try SupabaseRows.placeID(from: answer))
-                let table = SupabaseRows.Table.visits
-                _ = try await self.body(self.database.from(table.rawValue).upsert(row, onConflict: table.conflictColumns, returning: .minimal))
+                let visit = SupabaseRows.VisitWrite(upload, placeID: try SupabaseRows.placeID(from: answer))
+                _ = try await self.body(self.database.rpc(SupabaseRows.Function.saveVisit.rawValue, params: visit))
             }
         case .reaction(let change) where change.isRemoved:
             let row = SupabaseRows.ReactionWrite(change, userID: user)
@@ -299,6 +298,33 @@ actor SupabaseSocial: SocialBackend {
         let row = SupabaseRows.PushTokenWrite(registration, userID: try userID())
         try await attempt {
             let table = SupabaseRows.Table.pushTokens
+            _ = try await self.body(self.database.from(table.rawValue).upsert(row, onConflict: table.conflictColumns, returning: .minimal))
+        }
+    }
+
+    func removePushToken(deviceID: String) async throws {
+        let user = try userID()
+        try await attempt {
+            _ = try await self.body(
+                self.database.from(SupabaseRows.Table.pushTokens.rawValue).delete(returning: .minimal)
+                    .eq("user_id", value: user.rawValue).eq("device_id", value: deviceID)
+            )
+        }
+    }
+
+    func noticeChoices() async throws -> NoticeChoices? {
+        let user = try userID()
+        return try await attempt {
+            try SupabaseRows.noticeChoices(from: try await self.body(
+                self.database.from(SupabaseRows.Table.noticeChoices.rawValue).select(SupabaseRows.noticeColumns).eq("user_id", value: user.rawValue)
+            ))
+        }
+    }
+
+    func saveNoticeChoices(_ choices: NoticeChoices, silent: [SocialProfile.ID]?) async throws {
+        let row = SupabaseRows.NoticeWrite(choices, silent: silent, userID: try userID())
+        try await attempt {
+            let table = SupabaseRows.Table.noticeChoices
             _ = try await self.body(self.database.from(table.rawValue).upsert(row, onConflict: table.conflictColumns, returning: .minimal))
         }
     }
@@ -373,6 +399,10 @@ actor SupabaseSocial: SocialBackend {
         return try await attempt {
             try SupabaseRows.blocked(from: try await self.body(self.database.rpc(SupabaseRows.Function.blockedProfiles.rawValue)))
         }
+    }
+
+    func setCloseFriend(_ id: SocialProfile.ID, _ isClose: Bool) async throws {
+        _ = try await call(.setCloseFriend, SupabaseRows.CloseArguments(id, isClose))
     }
 
     func report(_ report: SocialReport) async throws {

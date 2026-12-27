@@ -23,3 +23,7 @@ SUPABASE_PUBLISHABLE_KEY = sb_publishable_example
 // DAIJIN_POLICY_PAGE = example.org/privacy
 // DAIJIN_TERMS_PAGE = example.org/terms
 // DAIJIN_SUPPORT_EMAIL = help@example.org
+
+// The host that serves the pages in web/, and nothing after it. An invitation
+// then carries https://<host>/add/<handle>.
+// DAIJIN_INVITE_HOST = example.org

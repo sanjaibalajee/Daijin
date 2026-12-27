@@ -67,6 +67,11 @@ private struct OwnShareView: View {
                 VisitLines(name: facts.name, time: app.friendlyTime(share.visitedAt), detail: [share.note, facts.area])
                     .accessibilityIdentifier("own-share")
                 Menu {
+                    if let visit = share.visit {
+                        let other: Visit.Audience = share.isClose ? .friends : .closeFriends
+                        Button(other.name, systemImage: other.symbol) { Task { await app.setAudience(other, for: visit.id) } }
+                            .accessibilityIdentifier("share-other-friends")
+                    }
                     Button("Only me", systemImage: "lock") { Task { await app.social.stopSharing(share) } }
                         .accessibilityIdentifier("share-only-me")
                 } label: {
@@ -80,7 +85,8 @@ private struct OwnShareView: View {
                 .accessibilityLabel("Who sees \(facts.name)")
                 .accessibilityIdentifier("share-menu")
             }
-            SharingWords(sharing: share.sharing)
+            // The page is what friends see. That only some of them do has to be said.
+            SharingWords(sharing: share.sharing, isClose: share.isClose, saysShared: share.isClose)
         }
         .task(id: share.spot.appleID) { await app.social.lookUp(share.spot.appleID) }
     }

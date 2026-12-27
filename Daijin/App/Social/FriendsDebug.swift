@@ -4,7 +4,7 @@ import Foundation
 
 /// Debug launch arguments for looking at a Friends screen without tapping there:
 /// `-startTab friends`, and `-friendsScreen` with `people`, `search`, `person`,
-/// `stranger`, `account`, `edit`, `shares`, `blocked`, `activity`, `invite`, `agreement`, `photo`,
+/// `stranger`, `account`, `edit`, `shares`, `close` (the close friends), `suspended`, `blocked`, `activity`, `invite`, `agreement`, `photo`,
 /// `visit`, `spot`, `report`, `common` (what the two have in common), `muted` (somebody's
 /// page, muted), `table` (the feed at a shared table; `-friendsQuery Nila` takes the one with that
 /// name at it), `find`, `plans` (everything of Together), or one page of it: `plan` (one that
@@ -46,6 +46,8 @@ enum FriendsDebug {
         case "invite": [.people, .invite]
         case "shares": [.account, .shares]
         case "blocked": await blocked(social)
+        case "close": [.account, .close]
+        case "suspended": await suspended(social)
         case "alone": await alone(social)
         case "agreement": [.account, .agreement]
         default: nil
@@ -82,6 +84,13 @@ enum FriendsDebug {
         guard let first = social.friends.first else { return [] }
         await Task { await social.setMuted(true, first.id) }.value
         return [.person(first)]
+    }
+
+    /// What somebody sees after the owner stopped their account.
+    private static func suspended(_ social: SocialModel) async -> [FriendsRoute] {
+        if let server = social.line?.backend as? ScriptedSocial, let me = social.me { await server.suspend(me.profile.id) }
+        await Task { await social.refresh() }.value
+        return []
     }
 
     /// With somebody on the list.

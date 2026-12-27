@@ -68,6 +68,8 @@ public protocol SocialBackend: Sendable {
     /// Removes this user's files. One that is already gone is not an error.
     func removePhotos(at paths: [String]) async throws
     func registerPushToken(_ registration: PushRegistration) async throws
+    /// This phone is told nothing more. One that was never registered is not an error.
+    func removePushToken(deviceID: String) async throws
 
     // MARK: Down
 
@@ -92,6 +94,14 @@ public protocol SocialBackend: Sendable {
     func block(_ id: SocialProfile.ID) async throws
     func unblock(_ id: SocialProfile.ID) async throws
     func blockedProfiles() async throws -> [BlockedProfile]
+    /// Puts a friend on the user's own list of close friends, or takes them
+    /// off. They are never told. Taking off someone who isn't on it does nothing.
+    func setCloseFriend(_ id: SocialProfile.ID, _ isClose: Bool) async throws
+    /// What this user wants to hear of, and when not. `nil` when they never said.
+    func noticeChoices() async throws -> NoticeChoices?
+    /// - Parameter silent: Friends nothing is told of. `nil` leaves the
+    ///   server's list alone: only a phone that gets pushes has reason to send it.
+    func saveNoticeChoices(_ choices: NoticeChoices, silent: [SocialProfile.ID]?) async throws
     /// Reporting the same thing twice counts once.
     func report(_ report: SocialReport) async throws
 

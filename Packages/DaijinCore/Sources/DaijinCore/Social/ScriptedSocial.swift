@@ -9,8 +9,8 @@ import Foundation
 /// catalogue, an Apple place is an identifier and nothing else, a deleted
 /// visit is blanked, only connected people's profiles are sent, each person
 /// has daily limits, a pending request gives nothing, friendships are mutual,
-/// a block hides both people from each other, and nothing is read without a
-/// session. A test holds its numbers and word lists against the SQL.
+/// a block hides both people from each other, a visit for close friends isn't
+/// there for anyone else, and nothing is read without a session. A test holds its numbers and word lists against the SQL.
 ///
 /// One instance is one server. `phone(_:)` gives each pretend device its own
 /// session; the actor itself answers as the phone named `thisPhone`.
@@ -21,7 +21,8 @@ public actor ScriptedSocial: SocialBackend {
         case push(SharedVisit.ID)
         case upload(String)
         case removePhotos
-        case registerPushToken
+        case registerPushToken, removePushToken
+        case setCloseFriend, noticeChoices, saveNoticeChoices
         case changes
         case fetch(String)
         case handleStatus, setAvatar
@@ -89,6 +90,7 @@ public actor ScriptedSocial: SocialBackend {
         var displayName: String
         var avatarPath: String?
         var createdAt: Date
+        var about = ""
     }
 
     struct Pair: Hashable {
@@ -148,6 +150,13 @@ public actor ScriptedSocial: SocialBackend {
         var updatedAt: Date
         var deletedAt: Date?
         var hiddenAt: Date?
+        var audience = SharedVisit.Audience.friends
+    }
+
+    /// What one person wants to be told, and the friends nothing is told of.
+    struct Notices {
+        var choices: NoticeChoices
+        var silent: [SocialProfile.ID] = []
     }
 
     private struct Given: Hashable {
@@ -207,6 +216,11 @@ public actor ScriptedSocial: SocialBackend {
     /// People the owner suspended.
     var suspended: Set<SocialProfile.ID> = []
     private var pushTokens: [String: PushRegistration] = [:]
+    /// By whose list it is: who is on it, and since when.
+    private var closeLists: [SocialProfile.ID: [SocialProfile.ID: Date]] = [:]
+    /// By viewer: visits they could read and can't any more, though others can.
+    private var takenBack: [SocialProfile.ID: [SharedVisit.ID: Date]] = [:]
+    private var notices: [SocialProfile.ID: Notices] = [:]
     /// Which person each pretend device is signed in as.
     private var sessions: [String: SocialProfile.ID] = [:]
 
@@ -321,6 +335,16 @@ public actor ScriptedSocial: SocialBackend {
     public func deletedRow(_ id: SharedVisit.ID) -> SharedVisit? {
         guard let row = visits[id], row.deletedAt != nil else { return nil }
         return shared(row, for: row.userID)
+    }
+
+    /// The phones that get pushes for this person.
+    public func pushDevices(of user: SocialProfile.ID) -> [String] {
+        pushTokens.keys.filter { $0.hasPrefix(user.rawValue + "/") }.map { String($0.dropFirst(user.rawValue.count + 1)) }.sorted()
+    }
+
+    /// What the server was told about this person's notices.
+    public func noticesOnServer(of user: SocialProfile.ID) -> (choices: NoticeChoices, silent: [SocialProfile.ID])? {
+        notices[user].map { ($0.choices, $0.silent) }
     }
 
     public func storedPaths() -> [String] { files.keys.sorted() }
@@ -448,6 +472,8 @@ public actor ScriptedSocial: SocialBackend {
         guard (1...40).contains(name.count), name == name.trimmingCharacters(in: .whitespacesAndNewlines),
               !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
               !Self.hasBannedWord(name, .name) else { throw SocialError.refused }
+        let about = draft.about.map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        guard (about ?? "").unicodeScalars.count <= SocialProfile.aboutLimit, !Self.hasBannedWord(about ?? "", .text) else { throw SocialError.refused }
         guard !people.contains(where: { $0.key != id && $0.value?.handle == handle }) else { throw SocialError.conflict }
         let old = profile(of: id)
         if old?.handle != handle {
@@ -461,10 +487,14 @@ public actor ScriptedSocial: SocialBackend {
         let isNew = profile(of: id) == nil
         // As on the server: no profile without the two confirmations.
         guard !isNew || draft.isComplete else { throw SocialError.refused }
-        people[id] = Profile(handle: handle, displayName: name, avatarPath: old?.avatarPath, createdAt: old?.createdAt ?? clock)
+        people[id] = Profile(
+            handle: handle, displayName: name, avatarPath: old?.avatarPath, createdAt: old?.createdAt ?? clock, about: about ?? old?.about ?? ""
+        )
         if isNew, !castIDs.contains(id) { meetCast(id) }
         try finish()
-        return SocialProfile(id: id, handle: handle, displayName: name, avatarPath: profile(of: id)?.avatarPath)
+        return SocialProfile(
+            id: id, handle: handle, displayName: name, avatarPath: profile(of: id)?.avatarPath, about: profile(of: id)?.about ?? ""
+        )
     }
 
     private func isHeld(_ handle: String, from id: SocialProfile.ID) -> Bool {
@@ -519,6 +549,10 @@ public actor ScriptedSocial: SocialBackend {
         }
         files = files.filter { !$0.key.hasPrefix(id.rawValue + "/") }
         pushTokens = pushTokens.filter { !$0.key.hasPrefix(id.rawValue + "/") }
+        closeLists[id] = nil
+        for owner in closeLists.keys { closeLists[owner]?[id] = nil }
+        takenBack[id] = nil
+        notices[id] = nil
         // Reports about them and their visits have nothing left to point at.
         // Reports they made stay as a count, without their name.
         reports.removeAll { $0.owner == id }
@@ -612,8 +646,60 @@ public actor ScriptedSocial: SocialBackend {
             visibleAt: max(upload.visitedAt, createdAt, photoChangedAt) + Self.visibilityDelay,
             wasVisible: existing.map { $0.wasVisible || ($0.deletedAt == nil && $0.visibleAt <= moment) } ?? false,
             updatedAt: moment, deletedAt: nil,
-            hiddenAt: existing?.hiddenAt
+            hiddenAt: existing?.hiddenAt, audience: upload.audience
         )
+        if let existing, existing.audience == .friends, upload.audience == .close { narrow(upload.id) }
+    }
+
+    /// For close friends only from now on. Everyone else who could read it is
+    /// told that it is gone, and leaves nothing on it.
+    private func narrow(_ id: SharedVisit.ID) {
+        guard let visit = visits[id] else { return }
+        let others = friends(of: visit.userID).keys.filter { closeLists[visit.userID]?[$0] == nil }
+        for viewer in others where visit.wasVisible || visit.visibleAt <= clock { takenBack[viewer, default: [:]][id] = lastStamp }
+        for viewer in Set((reactions[id] ?? [:]).keys.map(\.user) + world.replies.values.filter { $0.visit == id }.map(\.guest))
+        where viewer != visit.userID && closeLists[visit.userID]?[viewer] == nil { leaveNothing(of: viewer, on: id) }
+    }
+
+    /// Takes a person's paws, wants and replies off a visit.
+    private func leaveNothing(of person: SocialProfile.ID, on id: SharedVisit.ID) {
+        world.replies = world.replies.filter { $0.value.visit != id || $0.value.guest != person }
+        guard let given = reactions[id], given.keys.contains(where: { $0.user == person }) else { return }
+        reactions[id] = given.filter { $0.key.user != person }
+        touch(id)
+    }
+
+    func setCloseFriend(_ friend: SocialProfile.ID, _ isClose: Bool, on device: String) async throws {
+        try await begin(.setCloseFriend)
+        let me = try member(on: device)
+        if isClose {
+            guard friend != me, canSee(friend, viewer: me) else { throw SocialError.notFound }
+            if closeLists[me]?[friend] == nil { closeLists[me, default: [:]][friend] = stamp() }
+        } else if let since = closeLists[me]?.removeValue(forKey: friend) {
+            let moment = stamp()
+            for visit in visits.values where visit.userID == me && visit.audience == .close {
+                let couldRead = visit.visibleAt <= clock || (visit.wasVisible && visit.visibleAt - Self.visibilityDelay > since)
+                if couldRead, visit.deletedAt == nil && visit.hiddenAt == nil || visit.updatedAt >= since {
+                    takenBack[friend, default: [:]][visit.id] = moment
+                }
+                leaveNothing(of: friend, on: visit.id)
+            }
+        }
+        try finish()
+    }
+
+    func noticeChoices(on device: String) async throws -> NoticeChoices? {
+        try await begin(.noticeChoices)
+        return notices[try user(on: device)]?.choices
+    }
+
+    func saveNoticeChoices(_ choices: NoticeChoices, silent: [SocialProfile.ID]?, on device: String) async throws {
+        try await begin(.saveNoticeChoices)
+        let me = try member(on: device)
+        guard TimeZone(identifier: choices.timeZone) != nil, (0...1439).contains(choices.quietFrom), (0...1439).contains(choices.quietTo),
+              (silent ?? []).count <= 1000 else { throw SocialError.refused }
+        notices[me] = Notices(choices: choices, silent: silent ?? notices[me]?.silent ?? [])
+        try finish()
     }
 
     /// The place a reference means, as `upsert_place` decides it.
@@ -751,7 +837,16 @@ public actor ScriptedSocial: SocialBackend {
         let me = try writer(on: device)
         guard registration.deviceID.wholeMatch(of: /[A-Za-z0-9-]{8,64}/) != nil,
               registration.token.wholeMatch(of: /[0-9a-f]{64,200}/) != nil else { throw SocialError.refused }
+        // A token belongs to whoever registered it last.
+        pushTokens = pushTokens.filter { $0.value.token != registration.token }
         pushTokens["\(me.rawValue)/\(registration.deviceID)"] = registration
+        try finish()
+    }
+
+    func removePushToken(deviceID: String, on device: String) async throws {
+        try await begin(.removePushToken)
+        let me = try user(on: device)
+        pushTokens["\(me.rawValue)/\(deviceID)"] = nil
         try finish()
     }
 
@@ -770,9 +865,14 @@ public actor ScriptedSocial: SocialBackend {
             if visit.userID == me {
                 feed.append((Self.micros(visit.updatedAt), visit.id, visit.deletedAt != nil))
             } else if let since = friends[visit.userID] {
+                let close = closeLists[visit.userID]?[me]
                 if readable(visit, by: me) {
-                    // Never behind the cursor when it turns visible, or when we became friends.
-                    feed.append((Self.micros(max(visit.updatedAt, visit.visibleAt, since)), visit.id, false))
+                    // Never behind the cursor when it turns visible, when we became friends, or when I was put on the list.
+                    let start = visit.audience == .close ? max(since, close ?? since) : since
+                    feed.append((Self.micros(max(visit.updatedAt, visit.visibleAt, start)), visit.id, false))
+                } else if visit.audience == .close, close == nil {
+                    // Not for me. If it once was, I am told that it is gone and nothing else.
+                    if let moment = takenBack[me]?[visit.id] { feed.append((Self.micros(moment), visit.id, true)) }
                 } else if let gone = visit.deletedAt ?? visit.hiddenAt, visit.wasVisible || visit.visibleAt <= gone, Self.micros(visit.updatedAt) >= after.at {
                     // Deleted or hidden after friends could see it.
                     feed.append((Self.micros(visit.updatedAt), visit.id, true))
@@ -808,6 +908,7 @@ public actor ScriptedSocial: SocialBackend {
                         acceptedAt: bond.acceptedAt
                     )
                 },
+            closeFriends: (closeLists[me] ?? [:]).keys.sorted { $0.rawValue < $1.rawValue }, isSuspended: suspended.contains(me),
             nextCursor: page.last.map { SocialCursor(at: String($0.at), id: $0.id.rawValue) } ?? cursor,
             hasMore: page.count == size,
             serverTime: clock
@@ -998,7 +1099,8 @@ public actor ScriptedSocial: SocialBackend {
 
     func readable(_ visit: VisitRow, by viewer: SocialProfile.ID) -> Bool {
         visit.userID == viewer
-            || (visit.hiddenAt == nil && visit.deletedAt == nil && visit.visibleAt <= clock && canSee(visit.userID, viewer: viewer))
+            || (visit.hiddenAt == nil && visit.deletedAt == nil && visit.visibleAt <= clock && canSee(visit.userID, viewer: viewer)
+                && (visit.audience == .friends || closeLists[visit.userID]?[viewer] != nil))
     }
 
     /// Accepted friends who can be seen, with when each friendship began.
@@ -1023,6 +1125,12 @@ public actor ScriptedSocial: SocialBackend {
     /// each other's visits.
     private func endFriendship(_ pair: Pair) {
         world.removeAll(between: pair.a, and: pair.b)
+        // Off each other's lists. Their phones drop everything of the other's,
+        // so nothing is left to take back.
+        for (one, other) in [(pair.a, pair.b), (pair.b, pair.a)] {
+            closeLists[one]?[other] = nil
+            takenBack[one] = takenBack[one]?.filter { visits[$0.key]?.userID != other }
+        }
         guard bonds.removeValue(forKey: pair) != nil else { return }
         for visit in visits.values where pair.has(visit.userID) {
             let other = pair.other(than: visit.userID)
@@ -1039,7 +1147,7 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     func card(_ id: SocialProfile.ID) -> SocialProfile? {
-        profile(of: id).map { SocialProfile(id: id, handle: $0.handle, displayName: $0.displayName, avatarPath: $0.avatarPath) }
+        profile(of: id).map { SocialProfile(id: id, handle: $0.handle, displayName: $0.displayName, avatarPath: $0.avatarPath, about: $0.about) }
     }
 
     private func shared(_ visit: VisitRow, for viewer: SocialProfile.ID) -> SharedVisit {
@@ -1048,6 +1156,7 @@ public actor ScriptedSocial: SocialBackend {
             note: visit.note, photoPath: visit.photoPath, thumbPath: visit.thumbPath,
             coordinate: visit.latitude.flatMap { latitude in visit.longitude.map { Coordinate(latitude: latitude, longitude: $0) } },
             placeLabel: visit.placeLabel, updatedAt: visit.updatedAt, isHidden: visit.hiddenAt != nil,
+            audience: visit.userID == viewer ? visit.audience : nil,
             reactions: (reactions[visit.id] ?? [:])
                 .filter { $0.key.user == viewer || !isBlocked(viewer, $0.key.user) }
                 .sorted { ($0.value, $0.key.user.rawValue) < ($1.value, $1.key.user.rawValue) }
@@ -1143,6 +1252,7 @@ public actor ScriptedSocial: SocialBackend {
         var tie: Tie
         /// A picture the app ships, for the few who have one.
         var picture: String?
+        var about = ""
 
         /// Signing in with this identity token signs in as them.
         var token: String { "scripted.\(handle)" }
@@ -1161,9 +1271,9 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     static let samplePeople: [SamplePerson] = [
-        .init(handle: "asha", name: "Asha Raman", tie: .friend, picture: "chai"),
+        .init(handle: "asha", name: "Asha Raman", tie: .friend, picture: "chai", about: "Filter coffee, then everything else"),
         .init(handle: "kabir", name: "Kabir Menon", tie: .friend),
-        .init(handle: "meera_eats", name: "Meera Iyer", tie: .friend, picture: "thali"),
+        .init(handle: "meera_eats", name: "Meera Iyer", tie: .friend, picture: "thali", about: "Will travel for a good thali"),
         .init(handle: "rohan_k", name: "Rohan Kapoor", tie: .askedYou),
         .init(handle: "tara", name: "Tara Joseph", tie: .youAsked),
         .init(handle: "nikhil", name: "Nikhil Das", tie: .stranger),
@@ -1216,7 +1326,8 @@ public actor ScriptedSocial: SocialBackend {
         world.places = places
         for person in samplePeople {
             world.people[userID(for: person.token)] = Profile(
-                handle: person.handle, displayName: person.name, avatarPath: person.picture.map { "\(Moment.samplePrefix)\($0).jpg" }, createdAt: now - 90 * 86_400
+                handle: person.handle, displayName: person.name, avatarPath: person.picture.map { "\(Moment.samplePrefix)\($0).jpg" }, createdAt: now - 90 * 86_400,
+                about: person.about
             )
         }
         // The best-known starter places of each kind, taken in turn.
@@ -1280,6 +1391,12 @@ extension ScriptedSocial {
     public func uploadPhoto(from file: URL, to path: String) async throws { try await uploadPhoto(from: file, to: path, on: Self.thisPhone) }
     public func removePhotos(at paths: [String]) async throws { try await removePhotos(at: paths, on: Self.thisPhone) }
     public func registerPushToken(_ registration: PushRegistration) async throws { try await registerPushToken(registration, on: Self.thisPhone) }
+    public func removePushToken(deviceID: String) async throws { try await removePushToken(deviceID: deviceID, on: Self.thisPhone) }
+    public func setCloseFriend(_ id: SocialProfile.ID, _ isClose: Bool) async throws { try await setCloseFriend(id, isClose, on: Self.thisPhone) }
+    public func noticeChoices() async throws -> NoticeChoices? { try await noticeChoices(on: Self.thisPhone) }
+    public func saveNoticeChoices(_ choices: NoticeChoices, silent: [SocialProfile.ID]?) async throws {
+        try await saveNoticeChoices(choices, silent: silent, on: Self.thisPhone)
+    }
     public func changes(after cursor: SocialCursor?, limit: Int) async throws -> SocialChanges {
         try await changes(after: cursor, limit: limit, on: Self.thisPhone)
     }
@@ -1317,6 +1434,12 @@ extension ScriptedSocial {
         public func uploadPhoto(from file: URL, to path: String) async throws { try await server.uploadPhoto(from: file, to: path, on: name) }
         public func removePhotos(at paths: [String]) async throws { try await server.removePhotos(at: paths, on: name) }
         public func registerPushToken(_ registration: PushRegistration) async throws { try await server.registerPushToken(registration, on: name) }
+        public func removePushToken(deviceID: String) async throws { try await server.removePushToken(deviceID: deviceID, on: name) }
+        public func setCloseFriend(_ id: SocialProfile.ID, _ isClose: Bool) async throws { try await server.setCloseFriend(id, isClose, on: name) }
+        public func noticeChoices() async throws -> NoticeChoices? { try await server.noticeChoices(on: name) }
+        public func saveNoticeChoices(_ choices: NoticeChoices, silent: [SocialProfile.ID]?) async throws {
+            try await server.saveNoticeChoices(choices, silent: silent, on: name)
+        }
         public func changes(after cursor: SocialCursor?, limit: Int) async throws -> SocialChanges {
             try await server.changes(after: cursor, limit: limit, on: name)
         }
