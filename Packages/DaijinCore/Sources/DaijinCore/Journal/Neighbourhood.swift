@@ -108,11 +108,13 @@ public struct Neighbourhood: Identifiable, Hashable, Sendable {
         let byPlace = Dictionary(grouping: visits.filter { !$0.isDeleted && $0.placeID != nil }) { $0.placeID! }
             .mapValues { $0.sorted { ($1.startedAt, $1.id.rawValue) < ($0.startedAt, $0.id.rawValue) } }
         // A place that is neither visited nor saved any more is nobody's.
-        let own = places.filter { $0.city == city && (byPlace[$0.id] != nil || saved.contains($0.id)) }
+        let own = places.filter { $0.city == city && (byPlace[$0.id] != nil || saved.contains($0.id) && !$0.isClosed) }
         let ownIDs = Set(own.map(\.id))
+        // Been to, a place that shut still counts. Otherwise it is nothing to try.
+        let shut = places.filter { $0.isClosed && !ownIDs.contains($0.id) }, shutIDs = Set(shut.map(\.id))
         let added = own.filter { $0.origin.seedID == nil }
         let starters = catalogue.places(in: city).filter { seed in
-            !ownIDs.contains(seed.placeID) && !added.contains { isSame($0, seed) }
+            !ownIDs.contains(seed.placeID) && !shutIDs.contains(seed.placeID) && !(added + shut).contains { isSame($0, seed) }
         }
 
         var fame: [Place.ID: Double] = [:]

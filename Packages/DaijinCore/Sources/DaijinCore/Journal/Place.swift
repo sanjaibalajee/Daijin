@@ -109,6 +109,11 @@ public struct Place: Identifiable, Hashable, Codable, Sendable {
     /// Apple's place identifier, the one thing its terms let an app keep.
     public var appleID: String?
     public var createdAt: Date
+    /// When the user said it has shut for good. Only `closePlace` and
+    /// `reopenPlace` change it; keeping the place again leaves it as it is.
+    public var closedAt: Date?
+
+    public var isClosed: Bool { closedAt != nil }
 
     /// - Parameter city: Worked out from the coordinate when left out.
     public init(
@@ -120,7 +125,8 @@ public struct Place: Identifiable, Hashable, Codable, Sendable {
         city: City? = nil,
         origin: Origin,
         appleID: String? = nil,
-        createdAt: Date
+        createdAt: Date,
+        closedAt: Date? = nil
     ) {
         self.id = id
         self.name = name
@@ -131,6 +137,7 @@ public struct Place: Identifiable, Hashable, Codable, Sendable {
         self.origin = origin
         self.appleID = appleID
         self.createdAt = createdAt
+        self.closedAt = closedAt
     }
 }
 
@@ -147,6 +154,7 @@ extension Place: FetchableRecord, PersistableRecord {
         origin = Origin(kind: row["origin"], seedID: row["seedID"])
         appleID = row["appleID"]
         createdAt = row["createdAt"]
+        closedAt = row["closedAt"]
     }
 
     public func encode(to container: inout PersistenceContainer) throws {
@@ -161,5 +169,6 @@ extension Place: FetchableRecord, PersistableRecord {
         container["seedID"] = origin.seedID
         container["appleID"] = appleID
         container["createdAt"] = createdAt
+        container["closedAt"] = closedAt
     }
 }

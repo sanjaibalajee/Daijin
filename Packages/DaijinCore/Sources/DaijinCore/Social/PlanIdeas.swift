@@ -83,7 +83,7 @@ public enum PlanIdeas {
             var latest: Date
         }
         guard !friends.isEmpty else { return [] }
-        var candidates = own.filter { $0.isWanted || $0.visitCount > 0 }.map { Candidate(spot: $0.spot, own: $0, latest: $0.lastVisitAt ?? .distantPast) }
+        var candidates = own.filter { $0.isWanted || $0.visitCount > 0 || $0.place.isClosed }.map { Candidate(spot: $0.spot, own: $0, latest: $0.lastVisitAt ?? .distantPast) }
         for one in told where friends.contains(one.friend.id) {
             var index = candidates.firstIndex { candidate in candidate.own.map { one.spot.isSame(as: $0.place) } ?? one.spot.isSame(as: candidate.spot) }
             if index == nil {
@@ -100,6 +100,8 @@ public enum PlanIdeas {
         }
 
         func idea(_ candidate: Candidate) -> PlanIdea? {
+            // Shut for good, also where a friend still talks of it.
+            if candidate.own?.place.isClosed == true { return nil }
             func named(_ people: some Sequence<SocialProfile>) -> [SocialProfile] {
                 people.sorted { ($0.displayName, $0.handle) < ($1.displayName, $1.handle) }
             }

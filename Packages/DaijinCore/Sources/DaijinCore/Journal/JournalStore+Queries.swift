@@ -19,13 +19,14 @@ extension JournalStore {
             let saved = Set(try SavedPlace.fetchAll(db).map(\.placeID))
             return places.compactMap { place -> MapPin? in
                 let here = visits[place.id] ?? []
-                guard !here.isEmpty || saved.contains(place.id) else { return nil }
+                let isSaved = saved.contains(place.id) && !place.isClosed
+                guard !here.isEmpty || isSaved else { return nil }
                 return MapPin(
                     place: place,
                     visitCount: here.count,
                     lastVisitAt: here.first?.startedAt,
                     thumbName: here.lazy.compactMap(\.moment?.thumbName).first,
-                    isSaved: saved.contains(place.id),
+                    isSaved: isSaved,
                     hasOnlyUnphotographedVisits: !here.isEmpty && here.allSatisfy { $0.moment == nil }
                 )
             }
@@ -43,7 +44,7 @@ extension JournalStore {
             let visits = try Self.liveVisits(db, where: Column("placeID") == id)
             return PlacePage(
                 place: place,
-                isSaved: try SavedPlace.exists(db, key: id),
+                isSaved: try !place.isClosed && SavedPlace.exists(db, key: id),
                 visits: visits,
                 firstVisitAt: visits.last?.startedAt,
                 usual: Self.usual(in: visits),
