@@ -26,6 +26,8 @@ struct NewNotePage: View {
                 CatPage(line: "It’s there for \(friend?.firstName ?? "them")", pose: .letter) {
                     WideButton("Done") { dismiss() }.accessibilityIdentifier("note-done")
                 }
+                // A page of its own, so its name doesn't replace the button's.
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("note-left")
                 .fades()
             } else {
