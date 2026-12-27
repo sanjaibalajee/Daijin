@@ -8,207 +8,7 @@
 \set ON_ERROR_STOP 1
 begin;
 
--- ---------------------------------------------------------------------------
--- A very small test kit
--- ---------------------------------------------------------------------------
-create schema t;
-create sequence t.n;
-create table t.ids (name text primary key, id uuid not null);
-create table t.kept (name text primary key, body jsonb);
-
-create function t.id(wanted text) returns uuid language sql stable as $$
-  select i.id from t.ids i where i.name = wanted;
-$$;
-
--- {owner}/{visit}-{tail}
-create function t.path(owner text, visit text, tail text) returns text language sql stable as $$
-  select t.id(owner)::text || '/' || t.id(visit)::text || '-' || tail;
-$$;
-
-create function t.ok(passed boolean, what text) returns text language plpgsql as $$
-begin
-  return case when coalesce(passed, false) then 'ok ' else 'not ok ' end
-    || nextval('t.n') || ' - ' || what;
-end
-$$;
-
-create function t.is(got anyelement, want anyelement, what text) returns text language plpgsql as $$
-begin
-  if got is not distinct from want then
-    return t.ok(true, what);
-  end if;
-  return t.ok(false, what) || E'\n#   got:  ' || coalesce(got::text, 'NULL')
-    || E'\n#   want: ' || coalesce(want::text, 'NULL');
-end
-$$;
-
-create function t.finish() returns text language sql as $$
-  select '1..' || (select last_value from t.n);
-$$;
-
--- who: a name from t.ids (signed in as that user), 'anon' or 'service'.
-create function t.become(who text) returns void language plpgsql as $$
-begin
-  if who = 'anon' then
-    perform set_config('request.jwt.claims', '{"role":"anon"}', true);
-    perform set_config('request.jwt.claim.sub', '', true);
-    set local role anon;
-  elsif who = 'service' then
-    perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
-    perform set_config('request.jwt.claim.sub', '', true);
-    set local role service_role;
-  else
-    if t.id(who) is null then
-      raise exception 'test kit: nobody is called %', who;
-    end if;
-    perform set_config(
-      'request.jwt.claims',
-      jsonb_build_object('sub', t.id(who), 'role', 'authenticated')::text,
-      true
-    );
-    perform set_config('request.jwt.claim.sub', t.id(who)::text, true);
-    set local role authenticated;
-  end if;
-end
-$$;
-
-create function t.back() returns void language plpgsql as $$
-begin
-  reset role;
-  perform set_config('request.jwt.claims', '', true);
-  perform set_config('request.jwt.claim.sub', '', true);
-end
-$$;
-
--- How many rows `q` gives `who`. -1 when the database refuses outright (42501).
-create function t.rows(who text, q text) returns bigint language plpgsql as $$
-declare
-  n bigint;
-begin
-  begin
-    perform t.become(who);
-    execute format('select count(*) from (%s) q', q) into n;
-    perform t.back();
-    return n;
-  exception when insufficient_privilege then
-    return -1;
-  end;
-end
-$$;
-
--- Rows changed by `q` run as `who`. -1 when refused outright (42501).
-create function t.changed(who text, q text) returns bigint language plpgsql as $$
-declare
-  n bigint;
-begin
-  begin
-    perform t.become(who);
-    execute q;
-    get diagnostics n = row_count;
-    perform t.back();
-    return n;
-  exception when insufficient_privilege then
-    return -1;
-  end;
-end
-$$;
-
--- The SQLSTATE `q` fails with for `who`, or null when it works (and stays done).
-create function t.err(who text, q text) returns text language plpgsql as $$
-begin
-  begin
-    perform t.become(who);
-    execute q;
-    perform t.back();
-    return null;
-  exception when others then
-    return sqlstate;
-  end;
-end
-$$;
-
--- The first column of the first row of `q` for `who`, as text.
-create function t.value(who text, q text) returns text language plpgsql as $$
-declare
-  v text;
-begin
-  perform t.become(who);
-  execute q into v;
-  perform t.back();
-  return v;
-end
-$$;
-
-create function t.keep(label text, body text) returns text language sql as $$
-  insert into t.kept (name, body) values (label, body::jsonb)
-  on conflict (name) do update set body = excluded.body
-  returning '# kept ' || name;
-$$;
-
-create function t.kept(label text) returns jsonb language sql stable as $$
-  select k.body from t.kept k where k.name = label;
-$$;
-
--- Names of the visits in a changes_since answer, sorted.
-create function t.names(answer jsonb, part text) returns text language sql stable as $$
-  select coalesce(string_agg(coalesce(i.name, e ->> 'id'), ',' order by coalesce(i.name, e ->> 'id')), '')
-  from jsonb_array_elements(answer -> part) e
-  left join t.ids i on i.id = (e ->> 'id')::uuid;
-$$;
-
--- "Two hours later": the moment a visit turns visible, without waiting. The
--- visit, the moment the server first had it and its files are moved back so
--- that its two hours end right now; updated_at stays as it was, as it would
--- have. Only the table's owner can do this, never the app.
-create function t.turn_visible(visit text) returns text language plpgsql as $$
-declare
-  at_once timestamptz := clock_timestamp();
-begin
-  alter table public.visits disable trigger visits_before_write;
-  update public.visits
-  set visited_at = at_once - interval '2 hours',
-      created_at = least(created_at, at_once - interval '2 hours'),
-      photo_changed_at = least(photo_changed_at, at_once - interval '2 hours'),
-      visible_at = at_once
-  where id = t.id(visit);
-  alter table public.visits enable trigger visits_before_write;
-  update storage.objects
-  set created_at = at_once - interval '2 hours'
-  where name like '%/' || t.id(visit)::text || '-%';
-  return '# two hours pass for ' || visit;
-end
-$$;
-
--- As if the visit and its files had gone up that long ago. A visit written
--- now is otherwise two hours from being anyone else's to read, whatever time
--- it says it happened at.
-create function t.age(visit text, how_long interval) returns text language plpgsql as $$
-declare
-  back_then timestamptz := clock_timestamp() - how_long;
-begin
-  alter table public.visits disable trigger visits_before_write;
-  update public.visits
-  set created_at = back_then,
-      photo_changed_at = back_then,
-      visible_at = greatest(visited_at, back_then) + interval '2 hours'
-  where id = t.id(visit);
-  alter table public.visits enable trigger visits_before_write;
-  update storage.objects
-  set created_at = back_then
-  where name like '%/' || t.id(visit)::text || '-%';
-  return '# ' || visit || ' went up ' || how_long || ' ago';
-end
-$$;
-
--- changes_since holds back the last two seconds.
-create function t.settle() returns text language sql as $$
-  select '# waited' from pg_sleep(2.2);
-$$;
-
-grant usage on schema t to public;
-grant all on all tables in schema t to public;
-grant all on all sequences in schema t to public;
-grant execute on all functions in schema t to public;
+\ir kit.psql
 
 -- ---------------------------------------------------------------------------
 -- People
@@ -293,8 +93,8 @@ select t.is(
    where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')),
   'accept_friend, answer_plan, block_user, blocked_profiles, cancel_plan, changes_since, find_profiles, handle_status, '
     || 'leave_note, leave_plan, open_note, remove_friend, remove_note, remove_reply, report, request_friend, '
-    || 'save_plan, send_reply, set_favourites, settle_plan, thank_note, together, unblock_user, upsert_place',
-  'a signed-in user can call exactly the twenty-four app functions'
+    || 'save_plan, save_visit, send_reply, set_close_friend, set_favourites, settle_plan, thank_note, together, unblock_user, upsert_place',
+  'a signed-in user can call exactly the twenty-six app functions'
 );
 
 select t.is(
@@ -965,7 +765,7 @@ select t.ok(t.kept('bala_1')::text !~* '(created_by|consent|adult|photo_changed)
 select t.is(
   (select string_agg(distinct k, ',' order by k)
    from jsonb_array_elements(t.kept('bala_1') -> 'profiles') e, jsonb_object_keys(e) k),
-  'avatar_path,display_name,handle,id', 'a synced profile is the four card fields');
+  'about,avatar_path,display_name,handle,id', 'a synced profile is the five card fields');
 select t.is(
   (select string_agg(distinct k, ',' order by k)
    from jsonb_array_elements(t.kept('bala_1') -> 'places') e, jsonb_object_keys(e) k),
@@ -976,9 +776,10 @@ select t.is(t.rows('ana', $$select 1 from private.cards_for(array[t.id('gita')])
   'and for someone whose request is waiting');
 select t.is(
   (select string_agg(distinct k, ',' order by k)
-   from jsonb_array_elements(t.kept('bala_1') -> 'visits') e, jsonb_object_keys(e) k),
+   from jsonb_array_elements(t.kept('bala_1') -> 'visits') e, jsonb_object_keys(e) k
+   where e ->> 'user_id' <> t.id('bala')::text),
   'hidden,id,lat,lng,note,photo_path,place_id,place_label,reactions,thumb_path,updated_at,user_id,visible_at,visited_at',
-  'a synced visit has exactly these fields');
+  'a friend''s synced visit has exactly these fields: who else sees it is not among them');
 
 select t.keep('bala_2', t.value('bala',
   format('select public.changes_since(%L::jsonb)', t.kept('bala_1') -> 'next_cursor')));
