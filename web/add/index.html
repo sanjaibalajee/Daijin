@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; script-src 'sha256-DbHSjQO+tkfwLxBSx69rvBTKkC5ddYGhsZra0XD8l3I='">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="An invitation to Daijin.">
+  <meta name="robots" content="noindex">
+  <title>Add a friend on Daijin</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header><a href="/">Daijin</a></header>
+  <main>
+<img class="cat" src="/cat.png" width="480" height="401" alt="">
+    <h1 id="title">Somebody invited you to Daijin</h1>
+    <p>Daijin is a map of where you’ve been eating. Friends see each other’s places, never what anybody paid.</p>
+    <a class="button" id="open" hidden>Open in Daijin</a>
+    <p>Don’t have it yet? Get it for your iPhone, then open this link again: <mark>[APP STORE LINK]</mark></p>
+    <p class="quiet" id="find">Or open Friends in Daijin, then People, and search for the handle at the end of this page’s address.</p>
+  </main>
+  <footer>
+    <nav aria-label="Pages">
+      <a href="/privacy/">Privacy</a>
+      <a href="/terms/">Terms</a>
+      <a href="/rules/">Community rules</a>
+      <a href="/support/">Support</a>
+      <a href="/delete-account/">Delete your account</a>
+    </nav>
+  </footer>
+  <script>
+// The handle is in this page's own address. Nothing is sent anywhere.
+const handle = location.pathname.match(/^\/add\/([a-z0-9_]{3,20})\/?$/i)?.[1]?.toLowerCase()
+if (handle) {
+  const open = document.getElementById('open')
+  open.href = 'daijin://add/' + handle
+  open.hidden = false
+  document.getElementById('title').textContent = 'Add @' + handle + ' on Daijin'
+  document.getElementById('find').textContent = 'Or open Friends in Daijin, then People, and search for ' + handle + '.'
+}
+</script>
+</body>
+</html>
