@@ -46,8 +46,8 @@ extension SocialModel {
 
     // MARK: - Notify me
 
-    /// Whether the user hears of this friend's new visits by name. A muted friend rings for nobody.
-    func hasBell(_ id: SocialProfile.ID) -> Bool { !isMuted(id) && notices.hasBell(id, inSample: isSample) }
+    /// Whether the user hears of this friend's new visits by name. A muted or hidden friend rings for nobody.
+    func hasBell(_ id: SocialProfile.ID) -> Bool { !isMuted(id) && !isHidden(id) && notices.hasBell(id, inSample: isSample) }
 
     /// Kept on this iPhone, like muting. The friend isn't told.
     func setBell(_ isOn: Bool, _ id: SocialProfile.ID) async {

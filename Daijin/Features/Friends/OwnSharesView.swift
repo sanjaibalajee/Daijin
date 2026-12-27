@@ -57,6 +57,7 @@ private struct OwnShareView: View {
     var photos: Namespace.ID
     var open: () -> Void
     @Environment(AppModel.self) private var app
+    @State private var isEditing = false
 
     var body: some View {
         let facts = app.social.facts(share.spot)
@@ -72,6 +73,7 @@ private struct OwnShareView: View {
                     .accessibilityIdentifier("own-share")
                 Menu {
                     if let visit = share.visit {
+                        if case .refused = share.sharing { RefusedActions(visit: visit, isEditing: $isEditing) }
                         let other: Visit.Audience = share.isClose ? .friends : .closeFriends
                         Button(other.name, systemImage: other.symbol) { Task { await app.setAudience(other, for: visit.id) } }
                             .accessibilityIdentifier("share-other-friends")
@@ -88,9 +90,10 @@ private struct OwnShareView: View {
                 .padding(.top, -Space.row)
                 .accessibilityLabel("Who sees \(facts.name)")
                 .accessibilityIdentifier("share-menu")
+                .sheet(isPresented: $isEditing) { if let visit = share.visit { RefusedNoteSheet(visit: visit) } }
             }
             // The page is what friends see. That only some of them do has to be said.
-            SharingWords(sharing: share.sharing, isClose: share.isClose, saysShared: share.isClose)
+            SharingWords(sharing: share.sharing, visit: share.visit, isClose: share.isClose, saysShared: share.isClose)
         }
         .task(id: share.spot.appleID) { await app.social.lookUp(share.spot.appleID) }
     }

@@ -270,14 +270,14 @@ private struct PlanComposer: View {
             followPlace()
             if friends.isEmpty { friends = likely }
         }
-        everyone = social.friends.filter { friends.contains($0.id) } + social.friends.filter { !friends.contains($0.id) }
+        everyone = social.friends.filter { friends.contains($0.id) } + social.shownFriends.filter { !friends.contains($0.id) }
     }
 
     /// From a place: whoever wants to go there too, or the only friend there is.
     private var likely: [SocialProfile.ID] {
         let social = app.social
         if let spot = options.first?.spot, let want = social.sharedWants.first(where: { spot.isSame(as: $0.place) }) { return want.friends.map(\.id) }
-        return social.friends.count == 1 ? social.friends.map(\.id) : []
+        return social.shownFriends.count == 1 ? social.shownFriends.map(\.id) : []
     }
 
     private func findIdeas() async {

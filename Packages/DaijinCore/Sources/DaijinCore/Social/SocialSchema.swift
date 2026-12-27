@@ -305,6 +305,28 @@ enum SocialSchema {
                 ) STRICT;
                 """)
         }
+        migrator.registerMigration("safety.social") { db in
+            try db.execute(sql: """
+                -- The server won't take the visit as it is. It isn't sent
+                -- again until it changes or the user asks.
+                ALTER TABLE outbox ADD COLUMN refusedAt TEXT;
+                -- Whether people who search find the user, as last heard.
+                ALTER TABLE signedIn ADD COLUMN isFindable INTEGER NOT NULL DEFAULT 1;
+
+                -- People the user reported. Nothing of theirs shows until the
+                -- user says so. Friends or not, on this phone only, and like a
+                -- mute still there at the next sign-in. Their name is kept so
+                -- that the list can say who it is about.
+                CREATE TABLE hiddenPerson (
+                    userID TEXT NOT NULL,
+                    personID TEXT NOT NULL,
+                    handle TEXT NOT NULL,
+                    displayName TEXT NOT NULL,
+                    hiddenAt TEXT NOT NULL,
+                    PRIMARY KEY (userID, personID)
+                ) STRICT;
+                """)
+        }
         return migrator
     }
 
@@ -327,6 +349,7 @@ enum SocialSchema {
         try deleteSessionRecords(db)
         try db.execute(sql: "DELETE FROM reportedVisit")
         try db.execute(sql: "DELETE FROM mutedFriend")
+        try db.execute(sql: "DELETE FROM hiddenPerson")
         try db.execute(sql: "DELETE FROM owedRemoval")
     }
 }
@@ -365,6 +388,7 @@ struct SignedIn: Codable, FetchableRecord, PersistableRecord {
     var about = ""
     var isSuspended = false
     var pushDeviceID: String?
+    var isFindable = true
 
     var profile: SocialProfile {
         SocialProfile(id: userID, handle: handle ?? "", displayName: displayName ?? "", avatarPath: avatarPath, about: about)
@@ -396,6 +420,8 @@ struct OutboxRow: Codable, Hashable, FetchableRecord, PersistableRecord {
     var withdrawnAt: Date?
     var attempts: Int
     var nextAttemptAt: Date?
+    /// The server won't take it as it is. It stays pending, and isn't sent.
+    var refusedAt: Date?
 
     var isPending: Bool { pendingSince != nil }
 }

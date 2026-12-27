@@ -104,6 +104,9 @@ public actor SocialSync {
             // except those the server already has: nobody took them back.
             try await store.begin(live, sharingSince: now, keepsEarlierShares: true, now: now)
             await cache?.removeAllCached()
+        } else if let isFindable = live.isFindable {
+            // Switched on another phone.
+            try await store.setFindable(isFindable)
         }
         return try await store.session()
     }
@@ -169,6 +172,14 @@ public actor SocialSync {
             try? await backend.removePhotos(at: [old])
         }
         return profile
+    }
+
+    /// Whether people who search find this user. An invitation always does.
+    public func setFindable(_ isFindable: Bool) async throws {
+        let started = epoch
+        try await backend.setFindable(isFindable)
+        guard epoch == started else { throw SocialError.signedOut }
+        try await store.setFindable(isFindable)
     }
 
     /// Signs out and erases everything about friends from this phone, the
@@ -274,10 +285,10 @@ public actor SocialSync {
     private func sendNotices() async throws {
         guard let row = try await store.noticeRow(), row.waiting else { return }
         let started = epoch
-        let silent = try await store.getsPushes() ? try await store.muted().sorted { $0.rawValue < $1.rawValue } : nil
+        let silent = try await store.getsPushes() ? try await store.silenced().sorted { $0.rawValue < $1.rawValue } : nil
         try await backend.savePushChoices(row.choices, silent: silent)
-        // Muted somebody meanwhile: that goes with the next one.
-        if let silent, try await store.muted() != Set(silent) { return }
+        // Muted or hid somebody meanwhile: that goes with the next one.
+        if let silent, try await store.silenced() != Set(silent) { return }
         guard epoch == started else { return }
         try await store.noticesSent(row.choices)
     }
@@ -332,18 +343,11 @@ public actor SocialSync {
     ) async throws -> Int {
         guard journal.kind == .personal, store.kind == .personal else { return 0 }
         try await takeWithdrawals(in: journal, now: now)
-        let visits = try await journal.writer.read { db in try Visit.order(Column("startedAt"), Column("id")).fetchAll(db) }
-        let held = await held()
-        var queued = 0
-        for visit in visits where !held.contains(visit.id) {
-            let decision = try await store.queue(visit, at: try await place(of: visit, in: journal), now: now)
-            if decision == .queued || decision == .removalQueued { queued += 1 }
+        let (visits, places) = try await journal.writer.read { db in
+            (try Visit.order(Column("startedAt"), Column("id")).fetchAll(db), try Place.fetchAll(db))
         }
-        let known = Set(visits.map(\.id))
-        for row in try await store.outbox() where !known.contains(row.visitID) {
-            if try await store.queueRemoval(of: row.visitID, now: now) == .removalQueued { queued += 1 }
-        }
-        return queued
+        let byID = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return try await store.queueAll(visits, places: byID, holding: await held(), now: now)
     }
 
     /// Sets every visit that was taken back from another phone to "Only me" in
@@ -419,6 +423,12 @@ public actor SocialSync {
             outcome.waiting = try await waitingCount()
             return outcome
         }
+        // A stopped account may change nothing. All of it waits until a read
+        // says that it is taken again.
+        guard !account.isSuspended else {
+            outcome.waiting = try await waitingCount()
+            return outcome
+        }
         let started = epoch
         do {
             // What earlier sessions still owed goes first, so a visit shared
@@ -448,7 +458,11 @@ public actor SocialSync {
                     try await send(row, now: now, epoch: started)
                     outcome.confirmed += 1
                 } catch let error as SocialError where error != .offline && error != .signedOut {
-                    try await store.noteFailure(for: row.visitID, now: now)
+                    if Self.isFinal(error, for: row) {
+                        try await store.noteRefusal(for: row.visitID, revision: row.revision, now: now)
+                    } else {
+                        try await store.noteFailure(for: row.visitID, now: now)
+                    }
                     outcome.refused += 1
                 }
             }
@@ -491,6 +505,27 @@ public actor SocialSync {
         }
         outcome.waiting = try await waitingCount()
         return outcome
+    }
+
+    /// How often a visit is tried whose photo can't be made ready, or whose
+    /// place the server doesn't have.
+    static let triesBeforeRefused = 5
+
+    /// Whether sending the same thing again is of no use. What takes a visit
+    /// back is never given up, and tomorrow has a new day's worth.
+    private static func isFinal(_ error: SocialError, for row: OutboxRow) -> Bool {
+        guard row.isPending, !row.removal else { return false }
+        return switch error {
+        case .refused: true
+        case .notFound, .conflict: row.attempts + 1 >= triesBeforeRefused
+        case .offline, .signedOut, .tooMany: false
+        }
+    }
+
+    /// Sends a refused visit once more as it is, with the next run. A change
+    /// to the visit does the same by itself.
+    public func retry(_ visitID: Visit.ID) async throws {
+        try await store.retry(visitID)
     }
 
     private func waitingCount() async throws -> Int {
@@ -654,8 +689,17 @@ public actor SocialSync {
     // MARK: - People
 
     public func findProfiles(handlePrefix: String) async throws -> [SocialProfile] {
-        let found = try await backend.findProfiles(handlePrefix: handlePrefix)
+        let hidden = Set(try await store.hiddenPeople().map(\.id))
+        let found = try await backend.findProfiles(handlePrefix: handlePrefix).filter { !hidden.contains($0.id) }
         strangersPictures.formUnion(found.compactMap(\.avatarPath))
+        return found
+    }
+
+    /// Who an invitation is from. They may not want to be found by searching,
+    /// but they gave this one away themselves.
+    public func invitedProfile(handle: String) async throws -> SocialProfile? {
+        let found = try await backend.invitedProfile(handle: handle)
+        if let path = found?.avatarPath { strangersPictures.insert(path) }
         return found
     }
 
@@ -706,13 +750,21 @@ public actor SocialSync {
         return blocked
     }
 
-    /// Tells the moderator. A reported visit, note or reply is gone from this phone at once.
-    public func report(_ report: SocialReport, now: Date = .now) async throws {
+    /// Tells the moderator. A reported visit, note or reply is gone from this
+    /// phone at once, and so is everything of a reported person, until
+    /// `SocialStore.show`.
+    ///
+    /// - Parameter person: Whom a report of a profile is about, for someone
+    ///   this phone has no card of: the "Hidden" list says who it is.
+    public func report(_ report: SocialReport, of person: SocialProfile? = nil, now: Date = .now) async throws {
         try await backend.report(report)
         switch report.targetType {
         case .visit: try await store.hideReported(.init(report.targetID), now: now)
         case .note, .reply: try await store.hideReported(line: report.targetID)
-        case .profile: break
+        case .profile:
+            let id = SocialProfile.ID(report.targetID)
+            try await store.hide(id, as: person?.id == id ? person : nil, now: now)
+            try? await sendNotices()
         }
     }
 

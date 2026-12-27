@@ -537,6 +537,8 @@ struct SupabaseRowsTests {
             ("paw", SupabaseRows.ReactionWrite(ReactionChange(visitID: visitID), userID: asha)),
             ("device", SupabaseRows.PushTokenWrite(PushRegistration(deviceID: "device-0001", token: Data(repeating: 1, count: 32), environment: .production), userID: asha)),
             ("search", SupabaseRows.HandlePrefix("ba")),
+            ("invitation", SupabaseRows.InvitedHandle("bala_t")),
+            ("found by search", SupabaseRows.FindableWrite(false)),
             ("target", SupabaseRows.Target(bala)),
             ("other", SupabaseRows.Other(bala)),
             ("report", SupabaseRows.ReportArguments(.visit(visitID, reason: "Not a place"))),
@@ -575,6 +577,7 @@ struct SupabaseRowsTests {
             "p_plan", "p_starts_at", "p_options", "p_people", "p_answer", "p_votes", "p_option", "p_note", "p_reader", "p_place", "p_text", "p_place_label",
             "p_reply", "p_visit", "p_guest", "p_places",
             "about", "p_audience", "p_friend", "p_is_close", "off", "silent", "quiet_from", "quiet_to", "time_zone",
+            "p_handle", "findable",
             "reason", "p_cursor", "p_limit", "at", "authorization_code", "confirm",
         ])
         // Table, function and bucket names are checked the same way.
@@ -660,13 +663,20 @@ struct SupabaseRowsTests {
         #expect(words("exact") == ScriptedSocial.exactWords)
         #expect(words("blocked") == ScriptedSocial.blockedWords)
         #expect(words("allowed") == ScriptedSocial.allowedWords)
-        #expect(Set(kinds.values) == ["reserved", "exact", "blocked", "allowed"])
+        #expect(words("whole") == ScriptedSocial.wholeWords)
+        #expect(Set(kinds.values) == ["reserved", "exact", "blocked", "allowed", "whole"])
 
         // Text is folded the same way before it is looked at.
         #expect(sql.contains("'ABCDEFGHIJKLMNOPQRSTUVWXYZ0134578@$!'") && sql.contains("'abcdefghijklmnopqrstuvwxyz' || 'o' || one || 'eastbasi'"))
         #expect(sql.contains("'[^a-z]', '', 'g'"))
         #expect(ScriptedSocial.fold("D4!J1N_0ff1c!al 578 ÀB", one: "i") == "daijinofficialstbb")
         #expect(ScriptedSocial.fold("he1p", one: "l") == "help")
+
+        // And read plainly before that, with the same letters taken for the same Latin ones.
+        #expect(sql.contains("'\(ScriptedSocial.lookAlikes)',") && sql.contains("'\(ScriptedSocial.lookedLike)'"))
+        #expect(ScriptedSocial.lookAlikes.unicodeScalars.count == ScriptedSocial.lookedLike.unicodeScalars.count)
+        #expect(Set(ScriptedSocial.lookAlikes.unicodeScalars).count == ScriptedSocial.lookAlikes.unicodeScalars.count)
+        #expect(sql.contains("normalize(coalesce(value, ''), nfkd)") && sql.contains("'[^a-z0-9@$!]+'"))
 
         // The waits and distances.
         #expect(ScriptedSocial.visibilityDelay == 7_200)
@@ -683,6 +693,7 @@ struct SupabaseRowsTests {
             (.upsertPlace, SupabaseRows.PlaceArguments(PlaceReference(Spots.kiosk))),
             (.handleStatus, SupabaseRows.WantedHandle("ba")),
             (.findProfiles, SupabaseRows.HandlePrefix("ba")),
+            (.invitedProfile, SupabaseRows.InvitedHandle("bala_t")),
             (.requestFriend, SupabaseRows.Target(bala)),
             (.blockUser, SupabaseRows.Target(bala)),
             (.unblockUser, SupabaseRows.Target(bala)),
@@ -730,7 +741,9 @@ struct SupabaseRowsTests {
         #expect(profile.isSubset(of: try Self.granted("insert", on: "profiles", in: sql)))
         #expect(profile.isSubset(of: try Self.granted("update", on: "profiles", in: sql)))
         #expect(try keys(SupabaseRows.AvatarWrite(nil)).isSubset(of: try Self.granted("update", on: "profiles", in: sql)))
-        #expect(profile.union(["avatar_path"]) == (try Self.granted("insert", on: "profiles", in: sql)))
+        #expect(try keys(SupabaseRows.FindableWrite(true)) == ["findable"])
+        #expect(profile.union(["avatar_path", "findable"]) == (try Self.granted("insert", on: "profiles", in: sql)))
+        #expect(profile.union(["avatar_path", "findable"]) == (try Self.granted("update", on: "profiles", in: sql)))
 
         // `save_visit` writes as the user, so it can write no more than the user may.
         let visit = Set(try #require(try row(SupabaseRows.VisitWrite(upload, placeID: placeID)).allKeys as? [String]))
@@ -769,6 +782,7 @@ struct SupabaseRowsTests {
             #expect(sync.contains("'\(key)'"), "changes_since never writes \(key)")
         }
         #expect(try Self.resultColumns(of: "find_profiles", in: sql) == Set(SupabaseRows.profileColumns.split(separator: ",").map(String.init)))
+        #expect(try Self.resultColumns(of: "invited_profile", in: sql) == Self.resultColumns(of: "find_profiles", in: sql))
         #expect(try Self.resultColumns(of: "blocked_profiles", in: sql) == ["id", "handle", "display_name", "blocked_at"])
         #expect(sql.contains("values ('\(SupabaseRows.bucket)', '\(SupabaseRows.bucket)', false, \(SocialPaths.photoByteLimit), array['\(SupabaseRows.photoContentType)'])"))
         // The server's limits are the ones the phone cuts to.
@@ -838,6 +852,9 @@ struct SupabaseRowsTests {
     func otherFailures() {
         #expect(SupabaseFailure.database(code: nil) == .offline)
         #expect(SupabaseFailure.paw(code: "42501") == .notFound)
+        // A day's limit is over tomorrow, a word that isn't allowed never.
+        #expect(SupabaseFailure.visit(code: "54000") == .tooMany && SupabaseFailure.visit(code: "23514") == .refused)
+        #expect(SupabaseFailure.visit(code: "57014") == .offline && SupabaseFailure.visit(code: nil) == .offline)
         #expect(SupabaseFailure.paw(code: "23503") == .refused && SupabaseFailure.paw(code: "28000") == .signedOut)
 
         #expect(SupabaseFailure.status(401) == .signedOut && SupabaseFailure.status(403) == .refused && SupabaseFailure.status(404) == .notFound)

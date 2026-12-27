@@ -42,6 +42,8 @@ struct FeedView: View {
                         }
                     }
                 }
+                // A year of friends is more than one read. Looking for something has a page of its own.
+                if social.hasEarlier, query.isEmpty { Color.clear.frame(height: 1).accessibilityHidden(true).onAppear { social.showEarlier() } }
             }
             .padding(.horizontal, Space.page)
             .padding(.vertical, Space.small)
@@ -124,8 +126,10 @@ struct FeedView: View {
     private var waiting: String {
         let social = app.social
         if !social.friends.isEmpty {
-            // An empty page after muting somebody is no riddle.
-            return social.friends.allSatisfy { social.isMuted($0.id) } ? "Everyone here is muted" : "Nothing from friends yet"
+            // An empty page after muting or reporting somebody is no riddle.
+            let shown = social.shownFriends
+            if shown.isEmpty { return "Everyone here is hidden" }
+            return shown.allSatisfy { social.isMuted($0.id) } ? "Everyone here is muted" : "Nothing from friends yet"
         }
         let asked = social.outgoing.map(\.profile.firstName)
         return asked.isEmpty ? "Friends scan this to find you" : "Waiting for \(asked.formatted(.list(type: .and)))"

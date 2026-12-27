@@ -612,11 +612,11 @@ struct ScriptedSocialTests {
         // Places: every visit sent names its place. A tombstone names none, so a visit can always be taken back.
         let first = upload(1, by: chitra.id)
         for _ in 0..<3 { try await chitra.phone.push(.visit(first)) }
-        await #expect(throws: SocialError.refused) { try await chitra.phone.push(.visit(first)) }
+        await #expect(throws: SocialError.tooMany) { try await chitra.phone.push(.visit(first)) }
         // The same Apple place counts every time, so the limit says nothing about who has been there.
         let apple = upload(1, by: devi.id, at: PlaceReference(provider: .apple, providerPlaceID: "I1A2B3C4D5"))
         for _ in 0..<3 { try await devi.phone.push(.visit(apple)) }
-        await #expect(throws: SocialError.refused) { try await devi.phone.push(.visit(apple)) }
+        await #expect(throws: SocialError.tooMany) { try await devi.phone.push(.visit(apple)) }
         try await chitra.phone.push(.visit(first.tombstone))
         #expect(await server.rows(of: chitra.id).isEmpty)
 

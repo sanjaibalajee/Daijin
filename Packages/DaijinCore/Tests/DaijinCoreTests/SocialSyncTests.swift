@@ -157,7 +157,7 @@ struct SocialSyncTests {
         #expect(await server.rows(of: me.me).count == 2)
     }
 
-    @Test("A visit the server won't take waits by itself and goes once it is changed")
+    @Test("A visit the server won't take isn't sent again until it is changed, and one without its picture waits")
     func refusedVisitsWait() async throws {
         let server = server()
         let me = try await Handset.joined("me", on: server)
@@ -168,17 +168,24 @@ struct SocialSyncTests {
         #expect(try await me.sync.noteAll(in: me.journal, now: t) == 3)
 
         var outcome = try await me.sync.push(now: t)
-        #expect(outcome == SocialSync.PushOutcome(confirmed: 1, refused: 2, waiting: 2))
+        // Nothing waits for the refused one: only a change can help it.
+        #expect(outcome == SocialSync.PushOutcome(confirmed: 1, refused: 2, waiting: 1))
         #expect(await server.rows(of: me.me).map(\.note) == ["Idli"])
-        #expect(try await me.store.outboxRow(rude.id)?.nextAttemptAt == t + 30)
-        #expect(try await me.store.outboxRow(lost.id)?.attempts == 1)
+        #expect(try await me.store.shareStatus(of: rude.id) == .refused)
+        #expect(try await me.store.shareStatus(of: lost.id) == .waiting)
+        #expect(try await me.store.outboxRow(lost.id)?.nextAttemptAt == t + 30)
 
         await server.forgetCalls()
-        #expect(try await me.sync.push(now: t + 10) == SocialSync.PushOutcome(waiting: 2))
+        #expect(try await me.sync.push(now: t + 10) == SocialSync.PushOutcome(waiting: 1))
         #expect(await server.calls.isEmpty)
         outcome = try await me.sync.push(now: t + 31)
-        #expect(outcome.refused == 2)
-        #expect(try await me.store.outboxRow(rude.id)?.nextAttemptAt == t + 31 + 60)
+        #expect(outcome.refused == 1)
+        #expect(try await me.store.outboxRow(lost.id)?.nextAttemptAt == t + 31 + 60)
+        // Not even when the user pulls down.
+        let refused = try #require(try await me.store.outboxRow(rude.id))
+        #expect(try await me.share(now: t + 32, force: true).refused == 1)
+        #expect(try await me.store.outboxRow(rude.id) == refused)
+        #expect(await server.calls.isEmpty)
 
         // Changed, it is tried at once, and its photo is not sent a second time.
         try await me.journal.setNote("Filter coffee", for: rude.id, now: t + 40)

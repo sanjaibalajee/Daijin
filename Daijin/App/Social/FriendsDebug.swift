@@ -5,7 +5,9 @@ import Foundation
 /// Debug launch arguments for looking at a Friends screen without tapping there:
 /// `-startTab friends`, and `-friendsScreen` with `people`, `search`, `person`,
 /// `stranger`, `account`, `edit`, `shares`, `close` (the close friends), `suspended`, `blocked`, `activity`, `invite`, `agreement`, `photo`,
-/// `visit`, `spot`, `report`, `muted` (somebody's page, muted), `own` (the user's own page),
+/// `visit`, `spot`, `report`, `muted` (somebody's page, muted),
+/// `hidden` (whom the user reported), `hiddenPerson` (the page of one of them), `signInLinks`
+/// (signed out, with made-up pages of a publisher), `own` (the user's own page),
 /// `friendSearch` (what friends shared; `-friendsQuery dosa` types into it), one side of Asha's
 /// page, or with `-friendsQuery Meera` of Meera's: `common` (Together), `personCities`, `personMap`
 /// (full screen), `personTrip` or `personTown`, `table` (the feed at a shared table;
@@ -16,6 +18,10 @@ import Foundation
 enum FriendsDebug {
     static var screen: String? { UserDefaults.standard.string(forKey: "friendsScreen") }
     static var query: String { UserDefaults.standard.string(forKey: "friendsQuery") ?? "" }
+    /// Pages for the sign-in, whatever this build has.
+    static var pages: OwnerPages? {
+        screen == "signInLinks" ? OwnerPages(policy: "example.org/privacy", terms: "example.org/terms", support: "help@example.org") : nil
+    }
     private static var step: String? { UserDefaults.standard.string(forKey: "friendsStep") }
     private static var isSpent = false
     private static var isPageSpent = false
@@ -44,6 +50,8 @@ enum FriendsDebug {
         case "own": [.account, .own]
         case "friendSearch": [.people, .search]
         case "muted": await muted(social)
+        case "hidden": await reported(social).map { _ in [.account, .hidden] }
+        case "hiddenPerson": await reported(social).map { [.person($0)] }
         case "stranger": (try? await social.find("nikhil"))?.first.map { [.people, .person($0)] }
         case "account", "edit": [.account]
         case "activity": [.activity]
@@ -101,6 +109,16 @@ enum FriendsDebug {
         guard let first = social.friends.first else { return [] }
         await Task { await social.setMuted(true, first.id) }.value
         return [.person(first)]
+    }
+
+    /// Asha, or the friend `-friendsQuery` names, reported and so hidden.
+    private static func reported(_ social: SocialModel) async -> SocialProfile? {
+        guard let person = asked(social) else { return nil }
+        await Task {
+            _ = await social.report(.profile(person.id, reason: "Spam, or not who they say"), of: person)
+            await social.reportClosed()
+        }.value
+        return person
     }
 
     /// What somebody sees after the owner stopped their account.

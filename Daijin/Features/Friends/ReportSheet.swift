@@ -96,7 +96,7 @@ struct ReportSheet: View {
     private var sent: some View {
         VStack(spacing: Space.medium) {
             Image(systemName: "checkmark").type(.title).accessibilityHidden(true)
-            Text("Thank you. A person will look at it.").multilineTextAlignment(.center).accessibilityIdentifier("report-sent")
+            Text(sentLine).multilineTextAlignment(.center).accessibilityIdentifier("report-sent")
         }
         .padding(Space.page)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -115,6 +115,13 @@ struct ReportSheet: View {
         .sensoryFeedback(Haptic.saved, trigger: isSent, condition: { $1 })
     }
 
+    private var isAboutPerson: Bool { visit == nil && line == nil }
+
+    private var sentLine: String {
+        let thanks = "Thank you. A person will look at it."
+        return isAboutPerson ? thanks + " \(profile.firstName) is hidden now." : thanks
+    }
+
     private var text: String {
         guard let reason else { return "" }
         return reason == .other ? words.trimmingCharacters(in: .whitespacesAndNewlines) : reason.rawValue
@@ -128,7 +135,7 @@ struct ReportSheet: View {
         case nil: if let visit { .visit(visit.id, reason: text) } else { .profile(profile.id, reason: text) }
         }
         Task {
-            isSent = await app.social.report(report)
+            isSent = await app.social.report(report, of: isAboutPerson ? profile : nil)
             isSending = false
         }
     }

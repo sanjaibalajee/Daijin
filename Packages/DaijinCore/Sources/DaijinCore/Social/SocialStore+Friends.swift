@@ -43,8 +43,14 @@ extension SocialStore {
         }
     }
 
-    /// For any query of `sharedVisit` that a muted friend's visits stay out of.
-    static let isNotMuted = "sharedVisit.userID NOT IN (SELECT friendID FROM mutedFriend WHERE mutedFriend.userID = (SELECT signedIn.userID FROM signedIn))"
+    /// For any query of `sharedVisit` that a muted friend's visits stay out
+    /// of, and those of somebody who is hidden.
+    static let isNotMuted = """
+        sharedVisit.userID NOT IN (
+            SELECT friendID FROM mutedFriend WHERE mutedFriend.userID = (SELECT signedIn.userID FROM signedIn)
+            UNION SELECT personID FROM hiddenPerson WHERE hiddenPerson.userID = (SELECT signedIn.userID FROM signedIn)
+        )
+        """
 
     /// Whoever is no friend any more is not muted either: a new friendship starts fresh.
     static func dropOldMutes(me: SocialProfile.ID, _ db: Database) throws {

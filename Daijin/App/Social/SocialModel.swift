@@ -48,6 +48,8 @@ final class SocialModel {
     private(set) var weeks: [FeedWeek] = []
     /// The same weeks as Friends shows them, with everyone at one table together.
     private(set) var tables: [FeedGroupWeek] = []
+    /// There are visits older than the ones in `weeks`.
+    private(set) var hasEarlier = false
     /// The user's own photos at those tables, as the journal has them.
     private(set) var ownMoments: [SharedVisit.ID: Moment] = [:]
     private(set) var friends: [SocialProfile] = []
@@ -56,6 +58,8 @@ final class SocialModel {
     private(set) var blocked: [BlockedProfile] = []
     /// Friends whose visits stay on their own page.
     private(set) var muted: Set<SocialProfile.ID> = []
+    /// People the user reported, of whom nothing shows, the last one first.
+    private(set) var hidden: [HiddenPerson] = []
     /// Friends on the user's own list. None of them knows.
     private(set) var closeFriends: Set<SocialProfile.ID> = []
     /// Paws, wants, new friends, and what they did with plans, notes and replies, newest first.
@@ -131,7 +135,9 @@ final class SocialModel {
     private static let wantsKey = "social.wantedPlaces"
     private static let pawsKey = "social.pawsSeen"
     private static let invitedKey = "social.invited"
-    private static let feedLimit = 300
+    private static let feedStep = 300
+    /// How many visits the feed holds by now. Its end asks for more.
+    @ObservationIgnored private var feedLimit = SocialModel.feedStep
 
     init(configuration: LaunchConfiguration) {
         journalDirectory = configuration.journalDirectory
@@ -155,7 +161,7 @@ final class SocialModel {
         pushes.social = self
         // A friend's picture is named by its path on the server.
         app.moments.elsewhere = { [weak self] path in await self?.picture(at: path) }
-        app.companionsInYear = { [weak self] in self?.companions(during: $0) ?? [] }
+        app.companionsInYear = { [weak self] in await self?.companions(during: $0) ?? [] }
         #if DEBUG
         FriendsDebug.begin(app)
         #endif
@@ -215,12 +221,15 @@ final class SocialModel {
         me = nil
         weeks = []
         tables = []
+        hasEarlier = false
+        feedLimit = Self.feedStep
         ownMoments = [:]
         friends = []
         incoming = []
         outgoing = []
         blocked = []
         muted = []
+        hidden = []
         closeFriends = []
         activity = []
         news = SocialBadge()
@@ -538,18 +547,19 @@ final class SocialModel {
     /// Reads the file again for the screens.
     func reload() async {
         guard let line, phase == .ready else { return }
-        let turn = turn, calendar = app?.calendar ?? .autoupdatingCurrent
+        let turn = turn, limit = feedLimit, calendar = app?.calendar ?? .autoupdatingCurrent
         // Every read may bring word of a visit taken back on another phone.
         if let journal = journal(for: line), let taken = try? await line.sync.takeWithdrawals(in: journal), !taken.isEmpty, self.turn == turn {
             app?.journalChanged()
         }
         do {
             let me = try await line.store.myProfile()
-            let weeks = try await line.store.feed(calendar: calendar, limit: Self.feedLimit)
+            let weeks = try await line.store.feed(calendar: calendar, limit: limit)
             let friends = try await line.store.friends()
             let requests = try await line.store.requests()
             let blocked = try await line.store.blocked()
             let muted = try await line.store.muted()
+            let hidden = try await line.store.hiddenPeople()
             let close = try await line.store.closeFriends()
             let isPushed = try await line.store.getsPushes()
             let activity = try await line.store.activity()
@@ -562,12 +572,14 @@ final class SocialModel {
             self.me = me
             self.weeks = weeks
             self.tables = tables
+            hasEarlier = weeks.reduce(0) { $0 + $1.items.count } >= limit
             ownMoments = moments
             self.friends = friends
             incoming = requests.incoming
             outgoing = requests.outgoing
             self.blocked = blocked
             self.muted = muted
+            self.hidden = hidden
             self.closeFriends = close
             self.activity = activity
             self.news = news
@@ -585,6 +597,15 @@ final class SocialModel {
         } catch {
             // What is on screen stays. The next round reads again.
         }
+    }
+
+    /// The end of the feed came into sight, so it goes further back.
+    func showEarlier() {
+        guard hasEarlier else { return }
+        // Asked once, until the next read says whether there is still more.
+        hasEarlier = false
+        feedLimit += Self.feedStep
+        Task { await reload() }
     }
 
     // MARK: - Signing in and out
@@ -729,6 +750,12 @@ final class SocialModel {
     func earlierShared() async -> Int {
         let joined = joinedAt
         return await ownShares().count { $0.visitedAt < joined && $0.visit?.isAudienceChosen != true }
+    }
+
+    /// Whether people who search for the handle find the user. The code and
+    /// the link do either way.
+    func setFindable(_ isFindable: Bool) async {
+        _ = await change { try await $0.setFindable(isFindable) }
     }
 
     /// Changes the answer about visits from before joining.
@@ -895,12 +922,17 @@ final class SocialModel {
         await reload()
     }
 
-    /// Whether the moderator was told.
-    func report(_ report: SocialReport) async -> Bool {
-        await attempt([
+    /// Whether the moderator was told. What was reported is hidden from then
+    /// on, and with a report of a profile everything of that person.
+    ///
+    /// - Parameter person: Whom a report of a profile is about.
+    func report(_ report: SocialReport, of person: SocialProfile? = nil) async -> Bool {
+        let isSent = await attempt([
             .refused: "That report wasn’t accepted. You may have sent many today.",
             .notFound: "That’s no longer there, so there is nothing to report.",
-        ]) { try await $0.report(report) }
+        ]) { try await $0.report(report, of: person, now: self.clock) }
+        if isSent, person != nil { placesChanged() }
+        return isSent
     }
 
     /// Everything a person's page shows, or `nil` for someone this phone
@@ -1017,7 +1049,9 @@ final class SocialModel {
     func openInvited() async -> SocialProfile? {
         guard line?.kind == .personal, phase == .ready, setup == nil, let handle = invited else { return nil }
         do {
-            let person = try await find(handle).first { $0.handle == handle }
+            guard let line else { return nil }
+            // Also someone who isn't found by searching: the code is from them.
+            let person = try await line.sync.invitedProfile(handle: handle)
             forgetInvited()
             if person == nil, handle != self.handle { app?.problem = "Nobody is called @\(handle) on Daijin." }
             return person
@@ -1103,6 +1137,13 @@ final class SocialModel {
         case notShared
         /// Not with the server yet.
         case sending
+        /// The server won't take it as it is. Nothing is sent until it changes
+        /// or the user asks. Friends may still see it as it was before.
+        case refused(hasEarlier: Bool)
+        /// Friends don't see it, after reports.
+        case hidden
+        /// Nobody sees anything of the user's while the account is stopped.
+        case suspended
         case waiting(until: Date)
         /// Friends see it, and these gave it a paw.
         case shared(paws: [SocialProfile])
@@ -1131,13 +1172,25 @@ final class SocialModel {
         if status == .removing { return .removing }
         guard SharePolicy.audience(of: visit, at: place) != .onlyMe else { return .onlyYou }
         let remote = SocialPaths.remoteID(for: visit.id)
-        if let known = (try? await line.store.friendPage(me.session.userID))?.visits.first(where: { $0.id == remote }) {
-            return sharing(of: known)
-        }
+        let known = (try? await line.store.friendPage(me.session.userID))?.visits.first { $0.id == remote }
+        if let held = Self.held(status, hasEarlier: known != nil) { return held }
+        if let known { return sharing(of: known) }
         return status == .waiting || (status == .shared && isSettling) ? .sending : .notShared
     }
 
+    /// Why friends don't see a visit as it is now, if something keeps it from them.
+    private static func held(_ status: ShareStatus, hasEarlier: Bool) -> Sharing? {
+        switch status {
+        case .removing: .removing
+        case .refused: .refused(hasEarlier: hasEarlier)
+        case .hidden: .hidden
+        case .suspended: .suspended
+        case .notShared, .waiting, .shared: nil
+        }
+    }
+
     private func sharing(of item: FeedItem) -> Sharing {
+        if isSuspended { return .suspended }
         guard item.visit.visibleAt <= clock else { return .waiting(until: item.visit.visibleAt) }
         return .shared(paws: item.visit.reactions.filter { $0.kind == .paw }.compactMap { paw in friends.first { $0.id == paw.userID } })
     }
@@ -1157,7 +1210,7 @@ final class SocialModel {
                 listed.insert(item.id)
                 let visit = byRemote[item.id]
                 var state = sharing(of: item)
-                if let visit, try await line.store.shareStatus(of: visit.id) == .removing { state = .removing }
+                if let visit, let held = Self.held(try await line.store.shareStatus(of: visit.id), hasEarlier: true) { state = held }
                 shares.append(OwnShare(
                     id: item.id, moment: visit?.moment ?? item.moment, spot: spot(visit) ?? SharedSpot(item), visit: visit,
                     visitedAt: item.visit.visitedAt, note: item.visit.note ?? "", sharing: state,
@@ -1168,9 +1221,11 @@ final class SocialModel {
                 let id = SocialPaths.remoteID(for: visit.id)
                 guard !listed.contains(id), let spot = spot(visit) else { continue }
                 let status = try await line.store.shareStatus(of: visit.id)
-                guard status == .waiting || (status == .shared && isSettling) else { continue }
+                let isSending = status == .waiting || (status == .shared && isSettling)
+                // Being taken back, there is nothing left of it to show.
+                guard status != .removing, let state = isSending ? Sharing.sending : Self.held(status, hasEarlier: false) else { continue }
                 shares.append(OwnShare(
-                    id: id, moment: visit.moment, spot: spot, visit: visit, visitedAt: visit.startedAt, note: visit.note, sharing: .sending,
+                    id: id, moment: visit.moment, spot: spot, visit: visit, visitedAt: visit.startedAt, note: visit.note, sharing: state,
                     isClose: visit.audience == .closeFriends
                 ))
             }
@@ -1178,6 +1233,19 @@ final class SocialModel {
         } catch {
             return []
         }
+    }
+
+    /// Sends a visit the server refused once more, as it is.
+    func retry(_ visit: Visit.ID) async {
+        guard let line, await attempt([:], { try await $0.retry(visit) }) else { return }
+        // It shows as on its way before it is.
+        await reload()
+        await inTurn {
+            guard let sent = try? await line.sync.push(now: self.clock), sent.confirmed > 0 else { return }
+            self.settle()
+            _ = try? await line.sync.pull(now: self.clock)
+        }
+        await reload()
     }
 
     /// Takes one back: "Only me" in the journal, or straight from the server

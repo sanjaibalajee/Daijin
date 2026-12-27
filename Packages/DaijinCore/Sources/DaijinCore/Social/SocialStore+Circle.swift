@@ -54,7 +54,7 @@ extension SocialStore {
         }
     }
 
-    /// Who is muted has changed. Where the server sends the notices, it has to
+    /// Who is muted or hidden has changed. Where the server sends the notices, it has to
     /// know whose to leave out.
     static func mutesChanged(_ db: Database) throws {
         guard try SignedIn.fetchOne(db)?.pushDeviceID != nil else { return }
@@ -79,8 +79,11 @@ extension SocialStore {
             account.pushDeviceID = deviceID
             try account.update(db)
             // From here on the server decides what is told, so it hears who is
-            // muted. Nothing to say if nobody is and the choices are its own.
-            let isMuting = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM mutedFriend WHERE userID = ?)", arguments: [account.userID]) ?? false
+            // muted or hidden. Nothing to say if nobody is and the choices are its own.
+            let isMuting = try Bool.fetchOne(
+                db, sql: "SELECT EXISTS (SELECT 1 FROM mutedFriend WHERE userID = ?) OR EXISTS (SELECT 1 FROM hiddenPerson WHERE userID = ?)",
+                arguments: [account.userID, account.userID]
+            ) ?? false
             if isNew, isMuting { try Self.mutesChanged(db) }
         }
     }

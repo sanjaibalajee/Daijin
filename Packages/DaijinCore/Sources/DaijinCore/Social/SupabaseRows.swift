@@ -38,6 +38,7 @@ public enum SupabaseRows {
         case saveVisit = "save_visit"
         case setCloseFriend = "set_close_friend"
         case findProfiles = "find_profiles"
+        case invitedProfile = "invited_profile"
         case handleStatus = "handle_status"
         case requestFriend = "request_friend"
         case acceptFriend = "accept_friend"
@@ -71,8 +72,8 @@ public enum SupabaseRows {
     /// What is read of a profile. Never the two confirmation times.
     public static let profileColumns = "id,handle,display_name,avatar_path,about"
 
-    /// The same of the user's own, with when they joined.
-    public static let ownProfileColumns = profileColumns + ",created_at"
+    /// The same of the user's own, with when they joined and whether a search finds them.
+    public static let ownProfileColumns = profileColumns + ",created_at,findable"
 
     /// What is read of the user's own choices of notices. Not who is silent:
     /// each phone knows that itself.
@@ -266,6 +267,13 @@ extension SupabaseRows {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encode(avatarPath, forKey: .avatarPath)
         }
+    }
+
+    /// An update of whether a search finds the user, and of nothing else.
+    public struct FindableWrite: Encodable, Hashable, Sendable {
+        public var findable: Bool
+
+        public init(_ isFindable: Bool) { findable = isFindable }
     }
 
     /// The argument of `handle_status`.
@@ -528,6 +536,17 @@ extension SupabaseRows {
 
         private enum CodingKeys: String, CodingKey {
             case handlePrefix = "handle_prefix"
+        }
+    }
+
+    /// The argument of `invited_profile`: a whole handle.
+    public struct InvitedHandle: Encodable, Hashable, Sendable {
+        public var handle: String
+
+        public init(_ handle: String) { self.handle = handle.lowercased() }
+
+        private enum CodingKeys: String, CodingKey {
+            case handle = "p_handle"
         }
     }
 
@@ -804,7 +823,7 @@ extension SupabaseRows {
         }
     }
 
-    /// Rows of `profiles` or of `find_profiles`.
+    /// Rows of `profiles`, `find_profiles` or `invited_profile`.
     public static func profiles(from data: Data) throws -> [SocialProfile] {
         try JSONDecoder().decode([ProfileRow].self, from: data).map(\.profile)
     }
@@ -815,9 +834,10 @@ extension SupabaseRows {
             var handle: String
             var display_name: String
             var created_at: Timestamp?
+            var findable: Bool?
         }
         let own = try JSONDecoder().decode([Own].self, from: data).first
-        return SocialSession(userID: userID, handle: own?.handle, displayName: own?.display_name, joinedAt: own?.created_at?.date)
+        return SocialSession(userID: userID, handle: own?.handle, displayName: own?.display_name, joinedAt: own?.created_at?.date, isFindable: own?.findable)
     }
 
     /// The answer of `handle_status`. A word this version doesn't know is no.
@@ -876,7 +896,7 @@ extension AppleCredential {
 
 // MARK: - What went wrong
 
-/// Turns what the server answered into the five things the app can do
+/// Turns what the server answered into the few things the app can do
 /// something about. Only codes and status numbers come in here, never the
 /// server's words, so nothing it said can reach a screen or a log.
 public enum SupabaseFailure {
@@ -907,6 +927,12 @@ public enum SupabaseFailure {
     /// the visit must be one this user can read and that is still there.
     public static func paw(code: String?) -> SocialError {
         code == "42501" ? .notFound : database(code: code)
+    }
+
+    /// A visit that wasn't taken. Past a day's limit the same one goes through
+    /// tomorrow; anything else the server refused, it refuses then too.
+    public static func visit(code: String?) -> SocialError {
+        code == "54000" ? .tooMany : database(code: code)
     }
 
     /// An answer that carried nothing but its HTTP status.
