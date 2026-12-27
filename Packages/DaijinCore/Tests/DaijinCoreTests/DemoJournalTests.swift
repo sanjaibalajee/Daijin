@@ -20,7 +20,7 @@ struct DemoJournalTests {
         try #require(try await journal.placePage(DemoJournal.placeID(key)))
     }
 
-    @Test("Thirteen invented places in two cities, twenty-five visits, and two places saved for later")
+    @Test("Thirteen invented places in two cities, forty-two visits, and two places saved for later")
     func shape() async throws {
         let (journal, _) = try await demo()
         let places = try await journal.places()
@@ -31,7 +31,7 @@ struct DemoJournalTests {
         #expect(try await journal.mapPins(in: .bengaluru).count == 3)
 
         let visits = try await journal.visits()
-        #expect(visits.count == 25)
+        #expect(visits.count == 42)
         #expect(visits.allSatisfy { $0.placeID != nil && !$0.note.isEmpty })
         #expect(visits.count { $0.moment == nil } == 11)
         #expect(try await journal.unplacedVisits().isEmpty)
@@ -41,15 +41,15 @@ struct DemoJournalTests {
         for place in saved { #expect(try await journal.placePage(place.id)?.visits.isEmpty == true) }
         // A bar or a brewery stays with the person who went.
         let brewery = try await page(journal, "brew")
-        #expect(brewery.visits.count == 2 && brewery.visits.allSatisfy { $0.audience == .onlyMe })
-        #expect(visits.count { $0.audience == .friends } == 23)
+        #expect(brewery.visits.count == 3 && brewery.visits.allSatisfy { $0.audience == .onlyMe })
+        #expect(visits.count { $0.audience == .friends } == 39)
     }
 
-    @Test("Every photo is one of the fourteen sample pictures, each used once, and none is ever swept")
+    @Test("Every photo is one of the fourteen sample pictures, each of them is used, and none is ever swept")
     func photos() async throws {
         let (journal, _) = try await demo()
         let moments = try await journal.visits().compactMap(\.moment)
-        #expect(moments.count == 14)
+        #expect(moments.count == 31)
         #expect(moments.allSatisfy { $0.isSample && $0.fileName == $0.thumbName })
         #expect(Set(moments.map(\.fileName)) == Set(Self.samples.map { "sample-\($0).jpg" }))
 
@@ -74,14 +74,18 @@ struct DemoJournalTests {
         #expect(last.place.id == kaapi.place.id && last.visit.id == DemoJournal.visitID("kaapi-7"))
     }
 
-    @Test("Every visit but the one a friend paid for stands on an eating-out payment of the demo ledger")
+    @Test("Since the demo ledger began, every visit but the one a friend paid for stands on an eating-out payment")
     func payments() async throws {
         let (journal, ledger) = try await demo()
         let visits = try await journal.visits()
         let links = try await ledger.visitLinks()
         #expect(links.count == 24 && Set(links.map(\.entryID)).count == 24)
         let unpaid = Set(visits.map(\.id)).subtracting(links.map(\.visitID))
-        #expect(unpaid == [DemoJournal.visitID("poonga-2")])
+        let early = unpaid.filter { $0.rawValue.contains(".early-") }
+        #expect(early.count == 17 && unpaid.subtracting(early) == [DemoJournal.visitID("poonga-2")])
+        // They are all from before the first payment behind a visit, and each has its photo.
+        let paid = visits.filter { !unpaid.contains($0.id) }
+        #expect(visits.filter { early.contains($0.id) }.allSatisfy { $0.moment != nil && $0.startedAt < paid.last!.startedAt })
         #expect(try await journal.visit(DemoJournal.visitID("poonga-2"))?.moment != nil)
 
         for link in links {
@@ -161,6 +165,27 @@ struct DemoJournalTests {
         for visitID in whole.keys.sorted(by: { $0.rawValue < $1.rawValue }).prefix(3) { try await ledger.unlinkVisit(visitID) }
         let journal = try await vault.loadDemo(alongside: ledger, now: Fixture.now, calendar: Fixture.calendar)
         #expect(try await ties() == whole)
-        #expect(try await journal.visits().count == 25)
+        #expect(try await journal.visits().count == 42)
+    }
+
+    /// Whatever day of the year the sample is opened on, the year just over or
+    /// the one ending has every page.
+    @Test("The sample's year is rich enough for every page", arguments: [(2026, 12, 16), (2026, 12, 27), (2027, 1, 2), (2027, 1, 14)])
+    func year(_ year: Int, _ month: Int, _ day: Int) async throws {
+        let now = Fixture.calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 22))!
+        let ledger = try LedgerVault.inMemory(now: now).demo
+        let journal = try await JournalVault.inMemory(now: now).loadDemo(alongside: ledger, now: now, calendar: Fixture.calendar)
+        let clock = try await ledger.currentDate()
+        // The sample's own clock may stand a few days back, never more than a week.
+        let offered = try #require(YearRecap.offered(on: clock, calendar: Fixture.calendar) ?? Fixture.calendar.dateInterval(of: .year, for: clock))
+        let recap = try await journal.yearRecap(containing: offered.start, catalogue: .empty, calendar: Fixture.calendar)
+        // In January the last mornings at the café are the new year's already.
+        #expect(recap.returned != nil && recap.home != nil)
+        if month == 12 { #expect(recap.returned?.place.name == "Kaapi Kadai" && recap.home?.area == "Mylapore") }
+        #expect(recap.dish?.name == "Filter coffee")
+        #expect(recap.first != nil && recap.busiest != nil)
+        #expect(!recap.newPlaces.isEmpty && recap.newPlaces.count < recap.placeCount)
+        #expect(recap.wall.count == YearRecap.largestWall && Set(recap.wall.map(\.fileName)).count == recap.wall.count)
+        #expect(try await ledger.eatingOutSpending(in: recap.interval).confirmed.minorUnits > 0)
     }
 }

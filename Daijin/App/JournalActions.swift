@@ -18,6 +18,13 @@ extension AppModel {
         await changeJournal { journal, _ in try await journal.setNote(note, for: id) }
     }
 
+    /// When it was. Never later than now.
+    @discardableResult
+    func setStart(_ date: Date, for id: Visit.ID) async -> Bool {
+        let latest = now
+        return await changeJournal { journal, _ in try await journal.setStart(date, for: id, latest: latest) }
+    }
+
     /// Says where a visit was. A place found in search enters the journal here.
     @discardableResult
     func setPlace(_ place: Place, for id: Visit.ID) async -> Bool {
@@ -50,6 +57,20 @@ extension AppModel {
         await changeJournal { journal, ledger in
             try await JournalKeeper.unlink(id, journal: journal, ledger: ledger)
         }
+    }
+
+    // MARK: - A place the user added
+
+    /// Another name, kind or spot.
+    @discardableResult
+    func changePlace(_ place: Place) async -> Bool {
+        await changeJournal { journal, _ in try await journal.changePlace(place) }
+    }
+
+    /// Takes the place out of the journal. Its visits stay, without a place.
+    @discardableResult
+    func removePlace(_ id: Place.ID) async -> Bool {
+        await changeJournal { journal, _ in try await journal.removePlace(id) }
     }
 
     // MARK: - A payment that has no place yet

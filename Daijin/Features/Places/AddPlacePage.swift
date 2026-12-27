@@ -14,6 +14,19 @@ struct PlaceDraft: Hashable {
 
     static let nameLimit = 80
 
+    /// A place the user added, to be changed.
+    init(_ place: Place) {
+        self.init(name: place.name, coordinate: place.coordinate, category: place.category)
+    }
+
+    init(name: String, coordinate: Coordinate, category: PlaceCategory = .other, isApple: Bool = false, appleID: String? = nil) {
+        self.name = name
+        self.coordinate = coordinate
+        self.category = category
+        self.isApple = isApple
+        self.appleID = appleID
+    }
+
     func place(category: PlaceCategory, neighbourhood: String?) -> Place {
         Place(
             // The same listing added twice is one place.
@@ -28,8 +41,13 @@ struct PlaceDraft: Hashable {
 /// symbol: only some kinds are shown to friends without being asked.
 struct AddPlacePage: View {
     var draft: PlaceDraft
+    var title: String
+    var action: String
+    /// Under the kind, for a place that can be removed again.
+    var onRemove: (() -> Void)?
     var onAdd: (Place) -> Void
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var name: String
     @State private var category: PlaceCategory
     @State private var centre: Coordinate
@@ -38,8 +56,14 @@ struct AddPlacePage: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var isNaming: Bool
 
-    init(draft: PlaceDraft, onAdd: @escaping (Place) -> Void) {
+    init(
+        draft: PlaceDraft, title: String = "New place", action: String = "Add place", onRemove: (() -> Void)? = nil,
+        onAdd: @escaping (Place) -> Void
+    ) {
         self.draft = draft
+        self.title = title
+        self.action = action
+        self.onRemove = onRemove
         self.onAdd = onAdd
         _name = State(initialValue: String(draft.name.prefix(PlaceDraft.nameLimit)))
         _category = State(initialValue: draft.category)
@@ -74,7 +98,16 @@ struct AddPlacePage: View {
                     // Follows the pin, so the user can tell it landed in the right part of town.
                     Text(area ?? " ").type(.sub).accessibilityHidden(area == nil).accessibilityIdentifier("add-area")
                 }
-                kind
+                VStack(alignment: .leading, spacing: 0) {
+                    kind
+                    if let onRemove {
+                        Button(role: .destructive, action: onRemove) {
+                            ActionRow(symbol: "trash", title: "Remove place").foregroundStyle(.red)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("place-remove")
+                    }
+                }
             }
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
@@ -85,12 +118,12 @@ struct AddPlacePage: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Color.ground)
         .bottomAction {
-            WideButton("Add place", action: add)
+            WideButton(action, action: add)
                 .disabled(tidyName.isEmpty)
                 .padding(.bottom, Space.small)
                 .accessibilityIdentifier("add-place")
         }
-        .navigationTitle("New place")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
         .sensoryFeedback(Haptic.selection, trigger: isMoving) { _, moving in !moving }
@@ -127,7 +160,7 @@ struct AddPlacePage: View {
             .overlay(alignment: .bottom) {
                 Image(systemName: category.symbol)
                     .font(.body)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                     .foregroundStyle(.primary)
                     .frame(width: 44, height: 44)
                     .background(Color.ground, in: .circle)

@@ -28,6 +28,9 @@ final class CaptureSession: Identifiable {
     /// The journal the visit goes to: the user's own, or the sample's while
     /// looking around it. A payment's window always means the user's own.
     let kind: LedgerKind
+    /// A visit of today that has no photo yet. The photo then goes to it, and
+    /// there is no new visit.
+    let visit: Visit?
     /// The payment this photo answers, if one opened the camera.
     private(set) var window: CaptureWindow?
     private(set) var stage = Stage.camera {
@@ -84,9 +87,17 @@ final class CaptureSession: Identifiable {
     @ObservationIgnored var debug: CaptureDebug.Preset?
     #endif
 
-    /// - Parameter awaiting: A window to read once the journal is open, when a
-    ///   notification started the app.
-    init(model: CaptureModel, app: AppModel, kind: LedgerKind, window: CaptureWindow?, awaiting: String? = nil) {
+    /// - Parameters:
+    ///   - awaiting: A window to read once the journal is open, when a
+    ///     notification started the app.
+    ///   - visit: The visit the photo is for, with its place, when it has one already.
+    init(
+        model: CaptureModel, app: AppModel, kind: LedgerKind, window: CaptureWindow?, awaiting: String? = nil, visit: Visit? = nil, place: Place? = nil
+    ) {
+        self.visit = visit
+        self.place = place
+        choseSelf = place != nil
+        note = visit?.note ?? ""
         self.model = model
         self.app = app
         self.kind = kind
@@ -120,6 +131,7 @@ final class CaptureSession: Identifiable {
         if await applyDebug() { return }
         #endif
         await loadAmount()
+        if visit != nil, place != nil { await loadUsual() }
         await findEarly()
     }
 
@@ -313,7 +325,7 @@ final class CaptureSession: Identifiable {
 
     /// A payment made while the camera was open: the photo answers it after all.
     private func adoptWindow() {
-        guard window == nil, kind == .personal, let open = model?.window, open.isOpen(at: .now) else { return }
+        guard visit == nil, window == nil, kind == .personal, let open = model?.window, open.isOpen(at: .now) else { return }
         window = open
     }
 
@@ -394,23 +406,29 @@ final class CaptureSession: Identifiable {
                 )
                 // The sample lives in its own time.
                 let startedAt = kind == .demo ? app.now : shot.takenAt
-                visit = try await journal.addVisit(
-                    at: placeID, startedAt: startedAt, note: note, origin: .photo, moment: moment, window: window?.sourceItemID, now: startedAt
-                )
+                if let known = self.visit {
+                    visit = try await journal.addPhoto(moment, to: known.id, at: placeID, note: note, calendar: app.calendar, now: startedAt)
+                } else {
+                    visit = try await journal.addVisit(
+                        at: placeID, startedAt: startedAt, note: note, origin: .photo, moment: moment, window: window?.sourceItemID, now: startedAt
+                    )
+                }
                 // The user's answer holds for this shop from now on.
                 if choseSelf, let placeID, let shop = window?.merchantKey {
                     // What was wrong here isn't offered here again.
                     if let suggested, suggested != placeID, fix != nil { try? await journal.forgetShop(shop, at: suggested) }
                     _ = try? await journal.rememberShop(shop, at: placeID)
                 }
-                keptPlace = placeID
+                // A visit that was there already doesn't land on the map again.
+                keptPlace = self.visit == nil ? placeID : nil
                 didKeep = true
             } catch {
                 // No row names them, so the files go again.
                 try? await app.moments.remove([written.fileName, written.thumbName])
                 throw error
             }
-            stamps = ((try? await journal.stampsEarned(by: visit.id)) ?? []).map(\.kind)
+            // Its stamp, if it has one, was earned without the photo.
+            stamps = self.visit == nil ? ((try? await journal.stampsEarned(by: visit.id)) ?? []).map(\.kind) : []
             await app.captured(in: kind)
             if stamps.isEmpty {
                 close()

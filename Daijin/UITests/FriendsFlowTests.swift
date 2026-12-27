@@ -265,7 +265,7 @@ final class FriendsFlowTests: XCTestCase {
         capture("delete")
         confirm("Delete account")
         XCTAssertTrue(app.buttons["apple-sign-in"].waitForExistence(timeout: 90))
-        expectJournal("25 visits")
+        expectJournal("42 visits")
 
         // Nothing of the old account is left: signing in asks from the start.
         app.tabBars.buttons["Friends"].firstMatch.tap()

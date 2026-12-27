@@ -46,8 +46,12 @@ struct StampsView: View {
         .background(Color.ground)
         .overlay {
             if places?.isEmpty == true {
-                CatNote("No stamps yet", .sulk)
-                .accessibilityIdentifier("stamps-empty")
+                VStack(spacing: Space.medium) {
+                    CatNote("No stamps yet", .sulk).accessibilityIdentifier("stamps-empty")
+                    Button("Take a photo") { app.capture.beginFromSheet() }
+                        .buttonStyle(.quietCapsule)
+                        .accessibilityIdentifier("stamps-capture")
+                }
             }
         }
         .navigationTitle("Stamps")

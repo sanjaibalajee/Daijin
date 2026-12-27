@@ -197,6 +197,33 @@ final class CaptureModel {
         open(CaptureSession(model: self, app: app, kind: window == nil ? app.ledger : .personal, window: window), isAnimated: isAnimated)
     }
 
+    /// Opens the camera for a visit of today that has no photo. The photo goes
+    /// to that visit, whatever payment has a window open.
+    func begin(for visit: Visit, at place: Place?) {
+        guard session == nil, let app, visit.canStillBePhotographed(on: app.now, calendar: app.calendar) else { return }
+        let session = CaptureSession(model: self, app: app, kind: app.ledger, window: nil, visit: visit, place: place)
+        clearSheets { [weak self] in self?.open(session, isAnimated: true) }
+    }
+
+    /// The same as `begin`, from a page inside a sheet.
+    func beginFromSheet() {
+        clearSheets { [weak self] in self?.begin() }
+    }
+
+    /// The camera can't come up over a sheet, so what covers the tabs goes first.
+    private func clearSheets(then start: @escaping () -> Void) {
+        guard let root = Self.coveredRoot else { return start() }
+        root.dismiss(animated: true) { [weak self] in
+            if self?.session == nil { start() }
+        }
+    }
+
+    /// The root of the app, while something is presented over it.
+    private static var coveredRoot: UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.lazy.compactMap { $0.keyWindow?.rootViewController }.first { $0.presentedViewController != nil }
+    }
+
     /// "Take your photo" was tapped. The camera is up before the first frame;
     /// its window is read as soon as the journal is.
     ///
@@ -207,10 +234,7 @@ final class CaptureModel {
         guard session == nil, let app else { return }
         waiting?.cancel()
         let session = CaptureSession(model: self, app: app, kind: .personal, window: window, awaiting: windowID)
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let root = scenes.lazy.compactMap({ $0.keyWindow?.rootViewController }).first(where: { $0.presentedViewController != nil }) else {
-            return open(session, isAnimated: false)
-        }
+        guard let root = Self.coveredRoot else { return open(session, isAnimated: false) }
         guard app.social.setup == nil, !Self.isHeld(root) else {
             waiting = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(500)) } catch { return }

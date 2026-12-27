@@ -308,7 +308,7 @@ final class MapFlowTests: XCTestCase {
         tap(app.buttons["map-profile"])
         let header = app.descendants(matching: .any)["profile-header"]
         XCTAssertTrue(header.waitForExistence(timeout: 90))
-        let counted = NSPredicate(format: "label CONTAINS 'Chennai' AND label CONTAINS '11 places' AND label CONTAINS '25 visits'")
+        let counted = NSPredicate(format: "label CONTAINS 'Chennai' AND label CONTAINS '11 places' AND label CONTAINS '42 visits'")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: counted, object: header)], timeout: 90), .completed, header.label)
         XCTAssertEqual(app.descendants(matching: .any)["profile-amounts"].label, "Amounts, Only you")
         XCTAssertTrue(app.buttons["clear-demo"].exists)

@@ -7,7 +7,8 @@ import SwiftUI
 /// way to add a place that nobody lists.
 struct PlacePicker: View {
     enum Purpose {
-        /// To see a place on the map. One of Apple's opens as it is, and nothing is kept.
+        /// To see a place on the map. One of Apple's opens as it is, and nothing is
+        /// kept. A place nobody lists can be added, and is then under "Want to go".
         case look
         /// To say where something was. A place that is new to Daijin is looked over first.
         case choose
@@ -91,11 +92,12 @@ struct PlacePicker: View {
             .searchable(text: $text, isPresented: $isTyping, placement: .navigationBarDrawer(displayMode: .always), prompt: "Cafés, restaurants, bars")
             .autocorrectionDisabled()
             .navigationDestination(item: $draft) { draft in
-                AddPlacePage(draft: draft) { pick($0) }
+                AddPlacePage(draft: draft) { add($0) }
             }
             .task { await load() }
         }
         .presentationDetents([.large])
+        .presentsProblems()
         .onChange(of: typed) { apple.suggest(typed, in: searchCity) }
         #if DEBUG
         .onAppear { if !hasLoaded, purpose == .look { text = MapDebug.query } }
@@ -163,7 +165,7 @@ struct PlacePicker: View {
     }
 
     /// Any name can be added, once there is enough of it to be one.
-    private var canAdd: Bool { purpose == .choose && typed.count >= 2 }
+    private var canAdd: Bool { typed.count >= 2 }
 
     private var isEmpty: Bool {
         guard let own else { return false }
@@ -273,12 +275,18 @@ struct PlacePicker: View {
         }
         let last = city == nil ? try? await journal.lastVisit(asOf: app.now) : nil
         searchCity = city ?? last?.place.city ?? app.chosenCity ?? .chennai
-        own = (try? await journal.mapPins()) ?? []
+        do {
+            own = try await journal.mapPins()
+        } catch {
+            // What the screen before had stays listed.
+            own = own ?? []
+            app.problem = "Your places couldn’t be loaded. Unlock your iPhone and try again."
+        }
         hasLoaded = true
         if !typed.isEmpty { apple.suggest(typed, in: searchCity) }
         #if DEBUG
         // To look at the page that adds a place without typing: `-pickerAdd "Amma Kitchen"`.
-        if purpose == .choose, let name = UserDefaults.standard.string(forKey: "pickerAdd") {
+        if let name = UserDefaults.standard.string(forKey: "pickerAdd") {
             draft = PlaceDraft(name: name, coordinate: ground, category: .restaurant)
         }
         #endif
@@ -289,12 +297,22 @@ struct PlacePicker: View {
         onPick(place)
     }
 
+    /// A new place, looked over. From the map there is no visit to hold it, so
+    /// it is kept as somewhere to go.
+    private func add(_ place: Place) {
+        guard purpose == .look else { return pick(place) }
+        Task { if await app.wantToGo(place) { pick(place) } }
+    }
+
     /// Asks Apple where the suggestion is. To keep it, the user looks it over
     /// first: what is kept is what they agreed to, not Apple's listing.
     private func pick(_ suggestion: AppleSearch.Suggestion) async {
         resolving = suggestion.id
         defer { resolving = nil }
-        guard let found = await apple.place(for: suggestion, in: searchCity) else { return }
+        guard let found = await apple.place(for: suggestion, in: searchCity) else {
+            app.problem = "This place couldn’t be found. Check your connection and try again."
+            return
+        }
         // One of the user's own, under a name they gave it.
         if let appleID = found.appleID, let known = own?.first(where: { $0.place.appleID == appleID }) { return pick(known.place) }
         switch purpose {
