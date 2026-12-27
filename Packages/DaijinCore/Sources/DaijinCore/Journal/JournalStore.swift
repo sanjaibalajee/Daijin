@@ -507,7 +507,8 @@ public final class JournalStore: Sendable {
                 windows: try CaptureWindow.order(Column("sourceItemID")).fetchAll(db),
                 discarded: try DiscardedFile.order(Column("name")).fetchAll(db),
                 companions: try Companion.order(Column("key")).fetchAll(db),
-                company: try VisitCompanion.order(Column("visitID"), Column("position")).fetchAll(db)
+                company: try VisitCompanion.order(Column("visitID"), Column("position")).fetchAll(db),
+                looks: try TripLookRow.order(Column("tripID")).fetchAll(db)
             )
         }
     }
@@ -530,6 +531,9 @@ struct JournalContents: Equatable, Sendable {
     var discarded: [DiscardedFile]
     var companions: [Companion]
     var company: [VisitCompanion]
+    var looks: [TripLookRow]
 
-    var isEmpty: Bool { places.isEmpty && visits.isEmpty && saved.isEmpty && shops.isEmpty && windows.isEmpty && discarded.isEmpty && companions.isEmpty }
+    var isEmpty: Bool {
+        places.isEmpty && visits.isEmpty && saved.isEmpty && shops.isEmpty && windows.isEmpty && discarded.isEmpty && companions.isEmpty && looks.isEmpty
+    }
 }

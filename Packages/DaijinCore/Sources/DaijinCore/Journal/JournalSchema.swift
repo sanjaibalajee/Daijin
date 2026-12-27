@@ -156,11 +156,26 @@ enum JournalSchema {
                 CREATE INDEX visitCompanion_companionID ON visitCompanion(companionID);
                 """)
         }
+        migrator.registerMigration("v4.trips") { db in
+            try db.execute(sql: """
+                -- What the user made of a trip. The trip itself is worked out from
+                -- the visits. Its first visit may go and the name stay, so this
+                -- points at the visit without being bound to it.
+                CREATE TABLE tripLook (
+                    tripID TEXT PRIMARY KEY NOT NULL,
+                    startedAt TEXT NOT NULL,
+                    name TEXT CHECK (name <> ''),
+                    coverID TEXT,
+                    seenAt TEXT,
+                    changedAt TEXT NOT NULL
+                ) STRICT;
+                """)
+        }
         return migrator
     }
 
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["visitCompanion", "companion", "discardedFile", "captureWindow", "shopPlace", "savedPlace", "visit", "place"] {
+        for table in ["tripLook", "visitCompanion", "companion", "discardedFile", "captureWindow", "shopPlace", "savedPlace", "visit", "place"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
     }

@@ -25,6 +25,14 @@ public struct JournalExport: Codable, Equatable, Sendable {
         public var visitIDs: [Visit.ID]
     }
 
+    /// A trip the user gave a name or a cover, by its first visit.
+    public struct TripNote: Codable, Equatable, Sendable {
+        public var firstVisitID: Visit.ID
+        public var startedAt: Date
+        public var name: String?
+        public var coverVisitID: Visit.ID?
+    }
+
     public var formatVersion = 1
     public var journal: LedgerKind
     public var exportedAt: Date
@@ -33,6 +41,7 @@ public struct JournalExport: Codable, Equatable, Sendable {
     public var wantToGo: [WantToGo]
     public var shopAnswers: [ShopAnswer]
     public var companions: [Company]
+    public var trips: [TripNote]
 
     /// The photo of every visit that has one, without the thumbnails.
     public var photoNames: [String] { visits.compactMap(\.moment?.fileName) }
@@ -63,7 +72,10 @@ extension JournalStore {
                         WHERE w.companionID = ? AND v.deletedAt IS NULL ORDER BY v.startedAt, v.id
                         """, arguments: [companion.id])
                     return ids.isEmpty ? nil : .init(name: companion.name, visitIDs: ids)
-                }
+                },
+                // That one was looked at says nothing worth keeping.
+                trips: try TripLookRow.filter(Column("name") != nil || Column("coverID") != nil).order(Column("startedAt"), Column("tripID")).fetchAll(db)
+                    .map { .init(firstVisitID: $0.tripID, startedAt: $0.startedAt, name: $0.name, coverVisitID: $0.coverID) }
             )
         }
     }

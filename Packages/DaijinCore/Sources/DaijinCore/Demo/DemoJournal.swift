@@ -136,8 +136,8 @@ enum DemoJournal {
     static let stays: [Stay] = beforeTheLedger + sinceTheLedger
 
     /// Twenty-three visits from before they kept track of money, a trip to Goa and a weekend in Pondicherry among them, so a year has
-    /// something to look back on. Each is a photo without a payment, of the
-    /// pictures the later visits use too. The three oldest are always in the
+    /// something to look back on. Each is a photo of the pictures the later visits
+    /// use too, and only the weekend was paid for by card. The three oldest are always in the
     /// year before, or by January in the one before that.
     private static let beforeTheLedger: [Stay] = [
         .init(id: "early-pizzeria-1", spot: "pizzeria", day: -380, hour: 20, minute: 10, note: "Margherita", photo: "pizza", with: ["Karthik", "Divya"]),
@@ -159,8 +159,8 @@ enum DemoJournal {
         .init(id: "early-park-cafe-2", spot: "park-cafe", day: -209, hour: 10, minute: 40, note: "Filter coffee", photo: "filter-coffee"),
         .init(id: "early-brew-1", spot: "brew", day: -197, hour: 20, minute: 35, note: "Wheat beer", photo: "craft-beer"),
         .init(id: "early-poonga-2", spot: "poonga", day: -190, hour: 19, minute: 45, note: "Pasta", photo: "pasta", with: ["Divya"]),
-        .init(id: "early-pondy-1", spot: "creperie", day: -176, hour: 20, minute: 15, note: "Mushroom crêpe", photo: "pizza", with: ["Amma", "Appa"]),
-        .init(id: "early-pondy-2", spot: "creperie", day: -175, hour: 9, minute: 40, note: "Croissant, coffee", photo: "croissant", with: ["Amma", "Appa"]),
+        .init(id: "early-pondy-1", spot: "creperie", payment: "pondy-1", minutesBeforePaying: 55, note: "Mushroom crêpe", photo: "pizza", with: ["Amma", "Appa"]),
+        .init(id: "early-pondy-2", spot: "creperie", payment: "pondy-2", minutesBeforePaying: 45, note: "Croissant, coffee", photo: "croissant", with: ["Amma", "Appa"]),
         .init(id: "early-bakehouse-3", spot: "bakehouse", day: -156, hour: 16, minute: 20, note: "Croissant", photo: "croissant"),
         .init(id: "early-burger-2", spot: "burger", day: -148, hour: 20, minute: 25, note: "Smash burger, fries", photo: "burger", with: ["Karthik"]),
     ]
