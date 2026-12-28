@@ -160,6 +160,42 @@ select t.is(concat_ws('/', t.err('ana', $$select public.settle_plan(t.id('plan')
 select t.is(coalesce(t.plan(3, '{opt3@p1}', '{bala,chitra}'), '') || t.guests() || ' ' || t.told(), 'open: bala -, chitra - plan_asked>bala plan_asked>chitra', 'other places open it as well');
 select t.is(t.err('bala', format('select public.save_plan(%L, now() + interval ''4 days'', ''[]'', array[%L]::uuid[])', t.id('plan'), t.id('ana'))), '22023', 'by its maker alone');
 
+-- One more friend on a settled plan.
+select t.is(concat_ws('/', t.err('ana', $$select public.settle_plan(t.id('plan'), t.id('opt3'))$$)) || t.told(), 'plan_settled>bala plan_settled>chitra', 'it is settled again');
+select t.keep('spent', t.used('ana', 'plan_notices')::text);
+select t.is(coalesce(t.plan(3, '{opt3@p1}', '{bala,chitra,dev}'), '') || t.guests() || ' ' || t.told(), 'settled: bala -, chitra -, dev - plan_asked>dev', 'dev, never asked before, is asked to the settled plan, and nobody else hears of it');
+select t.is(coalesce(t.plan(3, '{opt3@p1}', '{bala,chitra,dev}'), '') || t.told() || (t.used('ana', 'plan_notices') - t.kept('spent')::text::integer), '1', 'sent twice he is asked once, and it counts once');
+select t.is(coalesce(t.err('dev', $$select public.leave_plan(t.id('plan'))$$), '') || coalesce(t.plan(3, '{opt3@p1}', '{bala,chitra,dev,esha}'), '') || t.guests() || t.told(), 'settled: bala -, chitra -, dev left', 'once he left it doesn''t put him back, nor a stranger on it');
+insert into t.ids select 'more' || n, gen_random_uuid() from generate_series(1, 10) n;
+insert into auth.users (id) select id from t.ids where name like 'more%';
+insert into public.profiles (id, handle, display_name, adult_confirmed_at, consent_at) select id, name || '_first', 'More K', now(), now() from t.ids where name like 'more%';
+insert into public.friendships (user_a, user_b, requested_by, status) select least(t.id('ana'), id), greatest(t.id('ana'), id), id, 'accepted' from t.ids where name like 'more%';
+select t.is(coalesce(t.err('bala', $$select public.answer_plan(t.id('plan'), 'in', array[t.id('opt3')])$$), '') || t.told(), 'plan_in>ana', 'bala is in');
+select t.is(coalesce(t.plan(3, '{opt3@p1}', '{bala}'), '') || t.guests() || t.told(), 'settled: bala in, dev left', 'chitra is taken off the settled plan, which stays settled, and nobody hears of it');
+select t.is((t.shown('chitra') is null) || '/' || (select settled_option_id = t.id('opt3') from public.plans where id = t.id('plan')) || '/' || (t.used('ana', 'plan_notices') - t.kept('spent')::text::integer), 'true/true/1', 'she sees it no more, its place stays, and it counts nothing');
+select t.is(coalesce(t.plan(3, '{opt3@p1}', '{bala}', '{chitra}'), '') || t.guests() || ' ' || t.told(), 'settled: bala in, chitra -, dev left plan_asked>chitra', 'named only among those to ask again she is on it');
+select t.is(t.plan(3, '{opt3@p1}', '{esha}') || t.guests(), 'P0002settled: bala in, chitra -, dev left', 'with no friend left on it nothing changes');
+select t.is(t.plan(3, '{opt3@p1}', array(select 'more' || n from generate_series(1, 10) n) || '{bala,chitra}'::text[]), '22023', 'twelve are too many');
+select t.is(t.plan(3, '{opt3@p1}', array(select 'more' || n from generate_series(1, 10) n) || '{bala}'::text[]), null, 'eleven are not, when one goes as ten come');
+select t.is((select count(*) from public.plan_people where plan_id = t.id('plan') and left_at is null and user_id <> t.id('ana')), 11::bigint, 'and all eleven are on it');
+delete from auth.users where id in (select id from t.ids where name like 'more%');
+select t.plan(3, '{opt3@p1}', '{bala,chitra}');
+
+-- Bala mutes ana.
+select t.told();
+delete from public.plan_people where plan_id = t.id('plan') and user_id = t.id('dev');
+select t.is(t.err('bala', $$update public.notice_choices set silent = array[t.id('ana')] where user_id = auth.uid()$$), null, 'bala mutes ana');
+select t.is(coalesce(t.plan(4, '{opt3@p1}', '{bala,chitra}'), '') || t.told(), 'plan_asked>bala plan_asked>chitra', 'that the plan he is on has another time is told all the same');
+select t.is(coalesce(t.plan(4, '{opt3@p2}', '{bala,chitra}'), '') || t.told(), 'plan_asked>bala plan_asked>chitra', 'and another place');
+select t.is(concat_ws('/', t.err('ana', $$select public.settle_plan(t.id('plan'), t.id('opt3'))$$), t.err('ana', $$select public.say_in_plan(t.id('plan'), t.id('l4'), 'Bring cash')$$)) || t.told(), 'plan_line>chitra plan_settled>chitra', 'that it is settled isn''t, nor what she says there');
+select t.is(coalesce(t.err('bala', $$select public.leave_plan(t.id('plan'))$$), '') || coalesce(t.plan(4, '{opt3@p2}', '{bala,chitra}', '{bala}'), '') || t.guests() || t.told(), 'settled: bala -, chitra -', 'nor that he is asked again after he left');
+select t.is(coalesce(t.plan(5, '{opt3@p2}', '{chitra}'), '') || t.told() || coalesce(t.plan(5, '{opt3@p2}', '{bala,chitra}'), '') || t.told(), 'plan_asked>chitra', 'nor that he is asked for the first time');
+update public.notice_choices set off = '{plans}' where user_id = t.id('bala');
+select t.is(coalesce(t.plan(6, '{opt3@p2}', '{bala,chitra}'), '') || t.told(), 'plan_asked>chitra', 'with plans switched off he hears of no move either');
+update public.notice_choices set off = '{}', silent = '{}' where user_id = t.id('bala');
+delete from public.plan_lines;
+select t.is(coalesce(t.plan(3, '{opt3@p1}', '{bala,chitra}'), '') || t.guests() || ' ' || t.told(), 'open: bala -, chitra - plan_asked>bala plan_asked>chitra', 'unmuted he hears of all of it');
+
 -- Lines.
 select t.is(concat_ws('/', t.err('bala', $$select public.say_in_plan(t.id('plan'), t.id('l1'), '  Running late  ')$$), t.err('bala', $$select public.say_in_plan(t.id('plan'), t.id('l1'), 'Twice')$$)), '', 'bala says something in the plan, and his phone sends it twice');
 select t.is(t.lines('ana') || '/' || t.lines('chitra') || '/' || t.lines('bala'), 'Running late/Running late/Running late', 'everybody on it reads it, friends of his or not');
@@ -209,6 +245,10 @@ select t.is(t.err('bala', $$select public.say_in_plan(t.id('plan'), gen_random_u
 update public.plans set starts_at = now() - interval '11 hours' where id = t.id('plan');
 select t.is(t.err('ana', $$select public.cancel_plan(t.id('plan'))$$), null, 'ana calls it off');
 select t.is(t.told(), 'plan_cancelled>bala', 'which is told until twelve hours after its time');
+update public.notice_choices set silent = array[t.id('ana')] where user_id = t.id('bala');
+select private.tell(t.id('bala'), t.id('ana'), 'plan_cancelled', t.id('plan'), again => true);
+select t.is(t.told(), 'plan_cancelled>bala', 'also to somebody who muted her');
+update public.notice_choices set silent = '{}' where user_id = t.id('bala');
 update public.plans set starts_at = now() - interval '13 hours' where id = t.id('plan');
 select private.tell(t.id('bala'), t.id('ana'), 'plan_cancelled', t.id('plan'), again => true);
 select t.is(t.told(), '', 'and then not any more');

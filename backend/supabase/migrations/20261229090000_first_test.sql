@@ -568,9 +568,22 @@ begin
       and ids = array(select o.id from public.plan_options o where o.plan_id = p_plan order by o.position)
       and spots = array(select o.place_id from public.plan_options o where o.plan_id = p_plan order by o.position);
     -- Sent again after its answer was lost, and settled or begun meanwhile. Or
-    -- only to ask somebody again.
+    -- only to ask one more friend, to take one off, or to ask somebody again.
     if is_same and (existing.status <> 'open' or existing.starts_at <= now()) then
       if existing.status = 'settled' and existing.starts_at > now() then
+        friends := private.friends_among(asked);
+        if cardinality(friends) = 0 then
+          raise exception 'friend_not_found' using errcode = 'P0002';
+        end if;
+        -- As on an open plan: who isn't named any more is taken off, which
+        -- leaves no more than the eleven of `asked`.
+        delete from public.plan_people p
+        where p.plan_id = p_plan and p.user_id <> me and p.left_at is null and p.user_id <> all (friends);
+        -- A friend who was never asked is asked now. Who left has a row, and
+        -- stays away. By the running clock: still_so() wants it later than the settling.
+        insert into public.plan_people (plan_id, user_id, asked_at)
+        select p_plan, x, clock_timestamp() from unnest(friends) x
+        on conflict on constraint plan_people_pkey do nothing;
         perform private.ask_again(p_plan, private.friends_among(p_again));
       end if;
       return;
@@ -678,6 +691,156 @@ alter table private.push_outbox add constraint push_outbox_kind_check check (kin
   'request', 'friend', 'paw', 'want', 'plan_asked', 'plan_in', 'plan_out', 'plan_settled', 'plan_cancelled', 'plan_line',
   'note', 'note_thanked', 'reply', 'visit'
 ));
+
+-- ===========================================================================
+-- C, D. A muted friend's plan
+-- ===========================================================================
+-- Nothing a muted friend does is told, but that a plan one is on has another
+-- time or place, or is off. Otherwise one would go there alone.
+alter table private.push_outbox add column is_move boolean not null default false;
+
+-- As in part 13, and marks what is asked of somebody who was on the plan already.
+create or replace function private.tell_plan_person()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  maker uuid := (select p.owner_id from public.plans p where p.id = new.plan_id);
+  moves boolean := false;
+begin
+  if tg_op = 'INSERT' or new.asked_at is distinct from old.asked_at then
+    perform private.tell(new.user_id, maker, 'plan_asked', new.plan_id, again => true);
+    if tg_op = 'UPDATE' then
+      -- Who had left is asked afresh.
+      moves := old.left_at is null;
+    end if;
+    update private.push_outbox o set is_move = moves
+    where o.reader_id = new.user_id and o.actor_id = maker and o.kind = 'plan_asked' and o.subject = new.plan_id;
+  elsif new.answer is not null and new.answer is distinct from old.answer then
+    perform private.tell(maker, new.user_id, 'plan_' || new.answer, new.plan_id, again => true);
+  end if;
+  return null;
+end
+$$;
+
+-- As in part 13. A kind that is off stays off, also for these two.
+drop function private.is_wanted(uuid, text, uuid);
+create function private.is_wanted(reader uuid, what text, actor uuid, is_move boolean default false)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select not exists (
+    select 1 from public.notice_choices c
+    where c.user_id = reader and (
+      (actor = any (c.silent) and what <> 'plan_cancelled' and not is_move)
+      or (private.notice_group(what) = any (c.off) and not (what = 'visit' and actor = any (c.bells)))
+    )
+  )
+$$;
+
+-- As in part 13, with that.
+create or replace function public.claim_pushes(p_limit integer default 200)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  answer jsonb;
+begin
+  -- One at a time: two would each take half of ten paws.
+  if not pg_try_advisory_xact_lock(hashtextextended('claim_pushes', 13)) then
+    return '[]'::jsonb;
+  end if;
+  perform private.announce_visits();
+
+  delete from private.push_outbox o
+  where o.sent_at < now() - interval '30 days'
+    or (o.sent_at is null and (o.created_at < now() - interval '2 days' or o.tries >= 5));
+  -- What nobody wants to hear, or has no phone to hear it on.
+  delete from private.push_outbox o
+  where o.sent_at is null and o.due_at <= clock_timestamp()
+    and (
+      not exists (select 1 from public.push_tokens p where p.user_id = o.reader_id)
+      or not private.is_wanted(o.reader_id, o.kind, o.actor_id, o.is_move)
+      or not private.still_so(o)
+    );
+
+  with due as (
+    -- With one of a kind due, the others of that kind go along.
+    select o.reader_id, o.kind
+    from private.push_outbox o
+    where o.sent_at is null
+      and o.due_at <= clock_timestamp()
+      and (o.claimed_at is null or o.claimed_at < clock_timestamp() - interval '5 minutes')
+    group by o.reader_id, o.kind
+    having not private.is_quiet(o.reader_id, clock_timestamp())
+    order by min(o.due_at)
+    limit least(greatest(coalesce(p_limit, 200), 1), 500)
+  ),
+  taken as (
+    update private.push_outbox o
+    set claimed_at = clock_timestamp(), tries = o.tries + 1
+    from due d
+    where o.reader_id = d.reader_id and o.kind = d.kind and o.sent_at is null
+      and (o.claimed_at is null or o.claimed_at < clock_timestamp() - interval '5 minutes')
+      and (o.due_at <= clock_timestamp() or (
+        private.still_so(o)
+        and private.is_wanted(o.reader_id, o.kind, o.actor_id, o.is_move)
+      ))
+    returning o.*
+  ),
+  people as (
+    select t.reader_id, t.kind, t.actor_id, min(t.created_at) as first_at
+    from taken t group by t.reader_id, t.kind, t.actor_id
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'ids', g.ids,
+    'kind', g.kind,
+    'count', g.n,
+    'people', (select count(*) from people p where p.reader_id = g.reader_id and p.kind = g.kind),
+    'names', (
+      select jsonb_agg(x.display_name order by x.first_at, x.actor_id)
+      from (
+        select p.actor_id, p.first_at, pr.display_name
+        from people p join public.profiles pr on pr.id = p.actor_id
+        where p.reader_id = g.reader_id and p.kind = g.kind
+        order by p.first_at, p.actor_id
+        limit 3
+      ) x
+    ),
+    'about', case when g.n = 1 then g.about end,
+    'tokens', (
+      select jsonb_agg(jsonb_build_object('token', p.apns_token, 'environment', p.environment) order by p.device_id)
+      from public.push_tokens p where p.user_id = g.reader_id
+    )
+  )), '[]'::jsonb)
+  into answer
+  from (
+    select t.reader_id, t.kind, count(*) as n, jsonb_agg(t.id order by t.id) as ids,
+      min(case t.kind
+        when 'request' then 'ask.' || t.subject
+        when 'visit' then 'visit.' || t.subject
+        when 'friend' then 'friend.' || t.subject
+        when 'paw' then 'paw.' || t.subject || '.' || t.actor_id
+        when 'want' then 'want.' || t.subject || '.' || t.actor_id
+        when 'reply' then 'reply.' || t.line
+        when 'note' then 'note.' || t.subject
+        when 'note_thanked' then 'note.thanks.' || t.subject
+        when 'plan_in' then 'plan.answer.' || t.subject || '.' || t.actor_id || '.in'
+        when 'plan_out' then 'plan.answer.' || t.subject || '.' || t.actor_id || '.out'
+        else replace(t.kind, '_', '.') || '.' || t.subject
+      end) as about
+    from taken t
+    group by t.reader_id, t.kind
+  ) g;
+  return answer;
+end
+$$;
 
 -- ===========================================================================
 -- C, D. What is still so, when it is due
@@ -1426,7 +1589,7 @@ $$;
 -- What was replaced above keeps its rights.
 revoke all on function
   private.visits_revision(), private.my_visit_states(uuid[]), private.hold_own_visit(uuid), private.ask_again(uuid, uuid[]),
-  private.tell_plan_line(), private.keep_removed_plan_line(), private.is_evidence(text), private.export_person(uuid),
+  private.tell_plan_line(), private.is_wanted(uuid, text, uuid, boolean), private.keep_removed_plan_line(), private.is_evidence(text), private.export_person(uuid),
   private.export_place(uuid, text), private.export_more(), private.purge_more(),
   public.save_visit(jsonb, text, integer, boolean), public.save_plan(uuid, timestamptz, jsonb, uuid[], uuid[]),
   public.say_in_plan(uuid, uuid, text), public.remove_plan_line(uuid), public.agree(integer), public.export_me(),

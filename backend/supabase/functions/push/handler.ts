@@ -2,7 +2,7 @@
 // (tested in tests/functions/push.test.mjs).
 //
 // What is due, for whom, and whether it is still so is the database's to say
-// (claim_pushes in migration 13). Here it becomes one sentence and goes out.
+// (claim_pushes in migration 16). Here it becomes one sentence and goes out.
 // The sentences are those of FriendNotices.swift: who, and what kind of thing.
 // Never a place, nor a word of what somebody wrote: anyone near a locked
 // iPhone can read them.

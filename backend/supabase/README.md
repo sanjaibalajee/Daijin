@@ -346,7 +346,7 @@ What the privacy review changed, and why each rule is there:
   fails with that [without end](https://supabase.com/docs/guides/troubleshooting/high-cpu-and-infinite-transaction-retries-when-using-custom-error-codes-in-rpc-functions-77326b).
 - **Plans.** `save_plan(p_plan, p_starts_at, p_options, p_people, p_again)`: another time, a place that wasn't in it, or any change to a
   settled plan opens it and asks everybody but the maker again. Leaving a place out of an open plan doesn't. Who left stays away, unless the
-  maker names them in `p_again`; that works on a settled plan too, which stays settled. `say_in_plan(p_plan, p_id, p_text)` adds a line of up to 200
+  maker names them in `p_again`; that works on a settled plan too, which stays settled, and so does adding a friend who was never asked, or leaving somebody out of `p_people`, who is taken off and not told. `say_in_plan(p_plan, p_id, p_text)` adds a line of up to 200
   characters until a day after the plan's time. It is told to the others until six hours after that time, and not in a plan called off.
   `together()` has the newest hundred as `lines` of each plan, oldest first. The notice is about `plan.line.<plan>`.
 - **`agree(p_version)`** writes down the version of what is shared that somebody said yes to, never a lower one.
@@ -387,7 +387,7 @@ What the privacy review changed, and why each rule is there:
   taken off the list, or a visit narrowed to it, reaches the others as a tombstone. Nobody can read who is on a list
   but its owner, and nothing tells a friend that a visit was for close friends only.
 - **Notifications.** The phone upserts its row of `notice_choices`: the kinds that are off, friends whose visits are
-  told anyway (`bells`), muted friends (`silent`), the quiet hours and the time zone. It sends that before its first
+  told anyway (`bells`), muted friends (`silent`, of whom only a plan one is on that moves or is called off is told), the quiet hours and the time zone. It sends that before its first
   token. What is sent through Apple holds a name, a kind and an identifier: never what somebody wrote, and never where.
 - **Edge Functions:** `apple-token` with `{"authorization_code": "..."}` once after sign-in; `delete-account` with
   `{"confirm": "delete"}`. Both need the user's session, and both ask Apple a second time after a fault on the way or on
@@ -424,7 +424,7 @@ The first needs only a local Postgres 15 or newer (no Docker, no Supabase). It s
 every `tests/*_test.sql` and removes the server. `tests/rules_test.sql` prints TAP by itself and rolls back, so it is
 also meant to run under `supabase test db`; that has not been tried.
 
-**Proven locally** (Postgres 17, 921 checks): every migration applies to an empty database; the seed applies and the
+**Proven locally** (Postgres 17, 942 checks): every migration applies to an empty database; the seed applies and the
 loader puts in all 478 starter places, and none the second time; every rule in the table above, in both directions for
 blocks; a pending request gives nothing; only the person asked can accept; the two-hour wait by the server's clock,
 for rows, places and files, including a visit claimed to be hours old, and none for one more than a day old, another picture and a file put back under the
