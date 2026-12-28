@@ -1,0 +1,22 @@
+Starter places data: places-chennai.json and places-bengaluru.json
+
+These two files are a database derived from OpenStreetMap and Overture Maps.
+They are made available under the Open Database License (ODbL) 1.0:
+
+    https://opendatacommons.org/licenses/odbl/1-0/
+
+Any rights in individual contents of the database are licensed under the
+Database Contents License (DbCL) 1.0:
+
+    https://opendatacommons.org/licenses/dbcl/1-0/
+
+In short: you may copy, share and adapt this data as long as you credit the
+sources named in PLACES-NOTICE.txt, keep this licence on the data and on any database
+derived from it, and keep such a database open. The link above has the full
+terms, and they are what counts.
+
+The licence of Daijin's code does not cover these files, and this licence does
+not cover Daijin's code or the entries a person adds in the app.
+
+The files are rebuilt by tools/places/ in the Daijin repository, which records
+the Overture release and the day of the OpenStreetMap pull in each file.

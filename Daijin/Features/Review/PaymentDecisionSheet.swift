@@ -28,7 +28,7 @@ struct PaymentDecisionSheet: View {
                     } label: {
                         Text("Count as spending")
                             .fontWeight(.semibold)
-                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .frame(maxWidth: .infinity, minHeight: Row.target)
                     }
                     .prominentAction()
                     .buttonBorderShape(.capsule)
@@ -36,7 +36,7 @@ struct PaymentDecisionSheet: View {
                     Button {
                         decide("Marked as your own transfer") { try await $0.markAsOwnTransfer(row.id).undo }
                     } label: {
-                        Text("My own transfer").frame(maxWidth: .infinity, minHeight: 44)
+                        Text("My own transfer").frame(maxWidth: .infinity, minHeight: Row.target)
                     }
                     .accessibilityIdentifier("own-transfer")
                 }

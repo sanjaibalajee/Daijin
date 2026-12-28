@@ -7,6 +7,8 @@ struct CategoryDecisionSheet: View {
     /// Purchases from one merchant.
     var rows: [EntryRow]
     var suggestion: SpendingCategory.ID?
+    /// Asked by Review, where it stays until it is answered.
+    var isQuestion = false
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -24,25 +26,27 @@ struct CategoryDecisionSheet: View {
     var body: some View {
         NavigationStack {
             Page {
+                // What it is about comes before the answers.
+                if rows.count == 1 { EntryRowView(row: rows[0], showsDate: true) }
                 CategoryGrid(selection: $categoryID, suggestion: suggestion)
                     .padding(.vertical, Space.small)
                 if canRemember {
                     scopeOption(.justThisOne, "Just this one")
                     scopeOption(.rememberForMerchant, "Remember for this merchant")
                 }
-                Gap()
+                if rows.count > 1 || scope == .rememberForMerchant { Gap() }
                 affected
             }
             .navigationTitle(name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(isQuestion ? "Later" : "Cancel") { dismiss() } }
             }
             .bottomAction {
                 Button(action: save) {
                     Text(saveTitle)
                         .fontWeight(.semibold)
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .frame(maxWidth: .infinity, minHeight: Row.target)
                 }
                 .prominentAction()
                 .buttonBorderShape(.capsule)
@@ -59,7 +63,7 @@ struct CategoryDecisionSheet: View {
 
     private func scopeOption(_ option: CategoryScope, _ title: String) -> some View {
         Button {
-            withAnimation { scope = option }
+            withAnimation(Motion.gentle(Motion.quick)) { scope = option }
         } label: {
             HStack(spacing: Space.medium) {
                 Image(systemName: scope == option ? "checkmark.circle.fill" : "circle")
@@ -67,7 +71,7 @@ struct CategoryDecisionSheet: View {
                     .foregroundStyle(scope == option ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.secondaryInk))
                 Text(title).multilineTextAlignment(.leading)
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: Row.target)
         }
         .foregroundStyle(.primary)
         .accessibilityAddTraits(scope == option ? .isSelected : [])
@@ -91,8 +95,6 @@ struct CategoryDecisionSheet: View {
                         }
                         .foregroundStyle(.primary)
                         .accessibilityAddTraits(selectedID == row.id ? .isSelected : [])
-                    } else {
-                        EntryRowView(row: row, showsDate: true)
                     }
                 }
             }
@@ -102,8 +104,7 @@ struct CategoryDecisionSheet: View {
                     ForEach(preview.affected) { row in EntryRowView(row: row, showsDate: true) }
                 } header: {
                     Text(preview.affected.count == 1 ? "Changes 1 purchase" : "Changes \(preview.affected.count) purchases")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondaryInk)
+                        .type(.sub)
                         .textCase(nil)
                 }
             }

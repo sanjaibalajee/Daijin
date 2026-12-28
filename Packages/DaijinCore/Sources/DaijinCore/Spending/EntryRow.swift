@@ -11,6 +11,24 @@ public struct EntryRow: Identifiable, Hashable, Sendable {
     public var sources: [PaymentObservation.Source]
 
     public var id: LedgerEntry.ID { entry.id }
+
+    /// What the user may say this was instead. A transfer they entered stays one.
+    public func canBecome(_ kind: LedgerEntry.Kind) -> Bool {
+        (counterpart == nil || !sources.contains(.manual)) && entry.kind != kind && Self.canBecome(kind, entry, on: account)
+    }
+
+    static func canBecome(_ kind: LedgerEntry.Kind, _ entry: LedgerEntry, on account: Account) -> Bool {
+        let isLeaving = entry.amountMinor < 0
+        return switch kind {
+        case .purchase: isLeaving
+        // Money can also come in from the user's own account elsewhere.
+        case .ownTransfer: isLeaving || account.kind == .bank
+        case .income: !isLeaving && account.kind == .bank
+        case .cardRepayment: account.kind == (isLeaving ? .bank : .creditCard)
+        case .refund: !isLeaving && account.kind != .cash
+        case .fee, .unresolved: false
+        }
+    }
 }
 
 /// A day of Activity with its spending taken from the shared total.
@@ -71,9 +89,9 @@ extension LedgerStore {
     }
 
     /// The entries behind an amount awaiting confirmation.
-    public func awaitingRows(in interval: DateInterval) async throws -> [EntryRow] {
+    public func awaitingRows(matching filter: LedgerFilter) async throws -> [EntryRow] {
         try await writer.read { db in
-            let lines = try SpendingLedger.fetchLines(db, matching: LedgerFilter(interval: interval))
+            let lines = try SpendingLedger.fetchLines(db, matching: filter)
             return try Self.rows(db, ids: lines.filter { $0.awaitingMinor != 0 }.map(\.entryID))
         }
     }

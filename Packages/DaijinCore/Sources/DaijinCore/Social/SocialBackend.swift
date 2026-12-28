@@ -1,0 +1,271 @@
+import CryptoKit
+import Foundation
+
+/// What can go wrong with the server, split by what can be done about it.
+/// There is deliberately no text in here: nothing the server or the network
+/// said is carried around, shown or logged.
+public enum SocialError: Error, Hashable, Sendable {
+    /// No connection, or the server is briefly away. Trying later helps.
+    case offline
+    /// The session is gone. Signing in again fixes it.
+    case signedOut
+    /// The server won't take this: a word that isn't allowed, a time in the
+    /// future, a missing profile. Trying again unchanged won't help.
+    case refused
+    /// The person, request, visit or file isn't there, or isn't this user's to see.
+    case notFound
+    /// Already there: a handle someone has, a file under that path.
+    case conflict
+    /// As many visits as one day takes. The same one goes through tomorrow.
+    case tooMany
+}
+
+extension SocialError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .offline: "Daijin couldn’t reach the server. Your journal is unchanged."
+        case .signedOut: "Sign in again to see friends."
+        case .refused: "That wasn’t accepted. Change it and try again."
+        case .notFound: "That’s no longer there."
+        case .conflict: "That’s already taken."
+        case .tooMany: "That’s all for today. Try again tomorrow."
+        }
+    }
+}
+
+/// The server, as much of it as the app uses. The app talks to this and never
+/// to a network library, so everything about friends runs against
+/// `ScriptedSocial` in tests and in the sample ledger.
+///
+/// Every function throws `SocialError` and nothing else.
+public protocol SocialBackend: Sendable {
+    // MARK: Session
+
+    /// Who is signed in on this phone, if anyone.
+    func session() async throws -> SocialSession?
+    /// Signs in with what Sign in with Apple returned. The session has no
+    /// handle until `saveProfile` was called once.
+    func signIn(with credential: AppleCredential) async throws -> SocialSession
+    /// Ends the session. This phone forgets it even when the server can't be
+    /// reached.
+    func signOut() async throws
+    /// Makes the profile, or changes its handle and name. `.conflict` when the
+    /// handle is someone else's, `.refused` when a word isn't allowed.
+    func saveProfile(_ draft: ProfileDraft) async throws -> SocialProfile
+    /// Whether this user could take `handle` now.
+    func handleStatus(_ handle: String) async throws -> HandleStatus
+    /// Points the profile at a picture that is already uploaded, or at none.
+    func setAvatar(_ path: String?) async throws -> SocialProfile
+    /// Whether people who don't know this user find them by searching. Friends
+    /// and an invitation do either way.
+    func setFindable(_ isFindable: Bool) async throws
+    /// Removes the account and everything of it on the server, then signs out.
+    func deleteAccount() async throws
+
+    // MARK: Up
+
+    /// Sends one change. The same change again is harmless: a visit is
+    /// replaced by itself, a paw given twice is one paw, and a tombstone for a
+    /// visit the server never had does nothing. `.tooMany` is past a day's
+    /// worth of visits.
+    func push(_ change: SocialChange) async throws
+    /// Puts a JPEG under `path`. A file is never replaced: `.conflict` means
+    /// one is already there.
+    func uploadPhoto(from file: URL, to path: String) async throws
+    /// Removes this user's files. One that is already gone is not an error.
+    func removePhotos(at paths: [String]) async throws
+    func registerPushToken(_ registration: PushRegistration) async throws
+    /// This phone is told nothing more. One that was never registered is not an error.
+    func removePushToken(deviceID: String) async throws
+
+    // MARK: Down
+
+    /// One page of what changed after `cursor`; `nil` reads from the start.
+    func changes(after cursor: SocialCursor?, limit: Int) async throws -> SocialChanges
+    /// Writes the photo under `path` to `file`.
+    func fetchPhoto(at path: String, to file: URL) async throws
+
+    // MARK: People
+
+    /// Up to twenty people whose handle starts this way, an exact match first.
+    /// Fewer than two characters find no one. Whoever doesn't want to be found
+    /// is only there for those who are connected to them.
+    func findProfiles(handlePrefix: String) async throws -> [SocialProfile]
+    /// The one person with exactly this handle, as an invitation names them,
+    /// also when a search doesn't find them.
+    func invitedProfile(handle: String) async throws -> SocialProfile?
+    /// Asks someone to be a friend. If they had already asked, this accepts.
+    func requestFriend(_ id: SocialProfile.ID) async throws -> Friendship.Status
+    /// Accepts a request the other person sent.
+    func acceptFriend(_ id: SocialProfile.ID) async throws
+    /// Unfriends, declines, or takes a request back. `false` when there was nothing.
+    @discardableResult
+    func removeFriend(_ id: SocialProfile.ID) async throws -> Bool
+    /// Blocks someone, which also ends the friendship.
+    func block(_ id: SocialProfile.ID) async throws
+    func unblock(_ id: SocialProfile.ID) async throws
+    func blockedProfiles() async throws -> [BlockedProfile]
+    /// Puts a friend on the user's own list of close friends, or takes them
+    /// off. They are never told. Taking off someone who isn't on it does nothing.
+    func setCloseFriend(_ id: SocialProfile.ID, _ isClose: Bool) async throws
+    /// What this user wants to hear of, and when not.
+    ///
+    /// - Parameter silent: Friends nothing is told of. `nil` leaves the
+    ///   server's list alone: only a phone that gets pushes has reason to send it.
+    func savePushChoices(_ choices: PushChoices, silent: [SocialProfile.ID]?) async throws
+    /// Reporting the same thing twice counts once.
+    func report(_ report: SocialReport) async throws
+
+    // MARK: Together
+
+    /// Every plan, note, reply and favourite this user may see, whole each time.
+    func together() async throws -> Together
+    /// Sends one change to them. The same change again is harmless, and taking
+    /// away what is already gone is not an error. `.notFound` when the plan,
+    /// note, visit or friend isn't there any more, `.refused` for a word that
+    /// isn't allowed or a day's limit.
+    func send(_ change: TogetherChange) async throws
+    /// Says that the reader has been there, and returns the words. The writer
+    /// is not told.
+    func openNote(_ id: LeftNote.ID) async throws -> String
+}
+
+/// Hands over the two JPEGs of a kept photo when the outbox is ready for them.
+/// The app owns the pictures and the resizing; the core only moves files.
+public protocol SocialPhotoProviding: Sendable {
+    /// The photo and its thumbnail as JPEG files of at most 1 MB each.
+    /// - Parameters:
+    ///   - fileName: The journal's name for the photo file.
+    ///   - thumbName: The journal's name for the thumbnail.
+    func uploads(forPhoto fileName: String, thumb thumbName: String) async throws -> SocialPhotoFiles
+}
+
+public struct SocialPhotoFiles: Hashable, Sendable {
+    public var photo: URL
+    public var thumb: URL
+
+    public init(photo: URL, thumb: URL) {
+        self.photo = photo
+        self.thumb = thumb
+    }
+}
+
+/// Where the app keeps friends' pictures once fetched. The core never looks
+/// inside; it says what must go, so a picture doesn't outlive the reason this
+/// phone was allowed to have it.
+public protocol SocialPhotoCaching: Sendable {
+    /// The local file for the picture at this server path, there or not.
+    func file(for path: String) -> URL
+    /// Removes the local copies of these server paths. One that was never
+    /// fetched is not an error.
+    func removeCached(paths: [String]) async
+    /// Removes every picture kept for friends, and anything made ready for
+    /// upload: the session is over, or everything is being erased.
+    func removeAllCached() async
+}
+
+/// One folder of fetched pictures, each under a name made from its server path.
+public struct SocialPhotoFolder: SocialPhotoCaching, Hashable {
+    public let directory: URL
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    public func file(for path: String) -> URL {
+        directory.appending(path: path.replacing("/", with: "_"), directoryHint: .notDirectory)
+    }
+
+    public func removeCached(paths: [String]) async {
+        for path in paths where !path.isEmpty && !SocialPaths.isSample(path) {
+            try? FileManager.default.removeItem(at: file(for: path))
+        }
+    }
+
+    public func removeAllCached() async {
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
+/// Identifiers and file paths in the shape the server insists on: lowercase
+/// UUIDs, `{user}/{visit}-{random}.jpg` and the same with `-t` for the thumbnail.
+public enum SocialPaths {
+    /// The largest file the photo bucket takes.
+    public static let photoByteLimit = 1_048_576
+
+    /// The server's identifier for a journal visit. The journal's own
+    /// identifiers are UUIDs in capitals; anything else gets a UUID worked out
+    /// from it, the same one every time.
+    public static func remoteID(for visitID: Visit.ID) -> SharedVisit.ID {
+        if let uuid = UUID(uuidString: visitID.rawValue) { return .init(uuid.uuidString.lowercased()) }
+        return .init(uuid(named: "visit." + visitID.rawValue))
+    }
+
+    /// A lowercase UUID that is always the same for the same name.
+    public static func uuid(named name: String) -> String {
+        var bytes = Array(SHA256.hash(data: Data(name.utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        func part(_ from: Int, _ length: Int) -> Substring {
+            hex.dropFirst(from).prefix(length)
+        }
+        return "\(part(0, 8))-\(part(8, 4))-\(part(12, 4))-\(part(16, 4))-\(part(20, 12))"
+    }
+
+    /// A new identifier for something this phone makes, in the server's shape.
+    public static func newID() -> String { UUID().uuidString.lowercased() }
+
+    /// Twelve letters and digits, new for every photo, so a file is never
+    /// replaced and a path can't be guessed from the visit.
+    public static func randomToken() -> String {
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyz0123456789")
+        return String((0..<12).map { _ in alphabet.randomElement() ?? "a" })
+    }
+
+    public static func photo(user: SocialProfile.ID, visit: SharedVisit.ID, token: String) -> String {
+        "\(user.rawValue)/\(visit.rawValue)-\(token).jpg"
+    }
+
+    public static func thumb(user: SocialProfile.ID, visit: SharedVisit.ID, token: String) -> String {
+        "\(user.rawValue)/\(visit.rawValue)-\(token)-t.jpg"
+    }
+
+    /// The thumbnail that goes with a visit's photo. `nil` for a profile
+    /// picture, a sample, and a path that is a thumbnail already.
+    public static func thumb(ofPhoto path: String) -> String? {
+        guard path.contains("/"), path.hasSuffix(".jpg"), !path.hasSuffix("-t.jpg"), !path.contains("/avatar-") else { return nil }
+        return path.dropLast(4) + "-t.jpg"
+    }
+
+    /// A profile picture. A new one gets a new name, as photos do.
+    public static func avatar(user: SocialProfile.ID, token: String) -> String {
+        "\(user.rawValue)/avatar-\(token).jpg"
+    }
+
+    /// A picture that ships inside the app, as the pretend friends' are. It is
+    /// read from the app, not fetched.
+    public static func isSample(_ path: String) -> Bool {
+        path.hasPrefix(Moment.samplePrefix)
+    }
+
+    static func isLowercaseUUID(_ text: String) -> Bool {
+        text.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil
+    }
+
+    /// Whether `path` is a photo or thumbnail path of this user's visit.
+    static func isPhotoPath(_ path: String, user: SocialProfile.ID, visit: SharedVisit.ID, thumb: Bool) -> Bool {
+        let prefix = "\(user.rawValue)/\(visit.rawValue)-"
+        let suffix = thumb ? "-t.jpg" : ".jpg"
+        guard path.hasPrefix(prefix), path.hasSuffix(suffix) else { return false }
+        return path.dropFirst(prefix.count).dropLast(suffix.count).wholeMatch(of: /[A-Za-z0-9]{6,32}/) != nil
+    }
+
+    /// A place's name with capitals, accents and punctuation set aside, for
+    /// telling whether two people mean the same place.
+    static func nameKey(_ name: String) -> String {
+        name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .joined(separator: " ")
+    }
+}

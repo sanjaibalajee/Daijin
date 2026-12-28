@@ -21,6 +21,8 @@ extension LedgerStore {
                 guard try !Self.hasEntries(db, accountID: saved.id) else { throw LedgerError.unsupportedEdit }
             }
             try saved.save(db)
+            // Its digits may be the ones a bill was waiting for.
+            if saved.kind == .creditCard { try Self.assignBills(db) }
         }
     }
 
@@ -28,7 +30,14 @@ extension LedgerStore {
     public func deleteAccount(_ id: Account.ID) async throws {
         try await writer.write { db in
             guard try !Self.hasEntries(db, accountID: id) else { throw LedgerError.accountInUse }
+            let hasSource = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM sourceConnection WHERE accountID = ?)
+                    OR EXISTS (SELECT 1 FROM paymentDraft WHERE accountID = ?)
+                """, arguments: [id, id]) ?? false
+            guard !hasSource else { throw LedgerError.accountHasSource }
+            guard try StatementImport.filter(Column("accountID") == id).isEmpty(db) else { throw LedgerError.accountHasStatements }
             guard try Account.deleteOne(db, key: id) else { throw LedgerError.accountNotFound }
+            try Self.dropUnusedLimits(db)
         }
     }
 

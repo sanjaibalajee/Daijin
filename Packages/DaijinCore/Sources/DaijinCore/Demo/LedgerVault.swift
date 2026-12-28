@@ -8,17 +8,29 @@ import GRDB
 public final class LedgerVault: Sendable {
     public let personal: LedgerStore
     public let demo: LedgerStore
+    private let directory: URL?
 
     /// - Parameter directory: A folder reserved for Daijin's ledgers.
     public init(directory: URL, now: Date = .now) throws {
         try Self.prepare(directory)
+        self.directory = directory
         personal = try LedgerStore(url: directory.appending(path: "personal.sqlite"), kind: .personal, now: now)
         demo = try LedgerStore(url: directory.appending(path: "demo.sqlite"), kind: .demo, now: now)
     }
 
     private init(personal: LedgerStore, demo: LedgerStore) {
+        directory = nil
         self.personal = personal
         self.demo = demo
+    }
+
+    /// Keeps anything read from Gmail out of iCloud and computer backups. A
+    /// ledger without any is backed up as usual.
+    public func updateBackupPolicy() async throws {
+        guard var directory else { return }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = try await personal.holdsMail()
+        try directory.setResourceValues(values)
     }
 
     public static func inMemory(now: Date = .now) throws -> LedgerVault {
@@ -50,7 +62,9 @@ public final class LedgerVault: Sendable {
                 SELECT COUNT(*) FROM ledgerEntry e
                 WHERE e.isSample = 0 AND NOT EXISTS (
                     SELECT 1 FROM entryLink l WHERE l.kind = 'transferCounterpart' AND l.toEntryID = e.id
-                )
+                ) AND (e.kind <> 'cardRepayment' OR EXISTS (
+                    SELECT 1 FROM entryLink l WHERE l.kind = 'transferCounterpart' AND l.fromEntryID = e.id
+                ))
                 """) ?? 0
         }
     }
@@ -141,7 +155,10 @@ private extension LedgerExport {
     /// Only what the user typed, with the accounts it needs.
     func entriesAddedByUser() -> LedgerExport {
         var copy = self
-        copy.entries = entries.filter { !$0.isSample }
+        // A sample bill marked as paid says nothing about a real one. A repayment
+        // the user typed has an account on each side.
+        let linked = Set(links.filter { $0.kind == .transferCounterpart }.flatMap { [$0.fromEntryID, $0.toEntryID] })
+        copy.entries = entries.filter { !$0.isSample && ($0.kind != .cardRepayment || linked.contains($0.id)) }
         let ids = Set(copy.entries.map(\.id))
         let accountIDs = Set(copy.entries.map(\.accountID))
         copy.observations = observations.filter { ids.contains($0.entryID) }

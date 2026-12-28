@@ -26,6 +26,14 @@ struct SpendingLine: Decodable, FetchableRecord, Sendable {
     var awaitingMinor: Int64
     /// May turn out to be a transfer.
     var isUndecided: Bool
+    var kind: LedgerEntry.Kind
+    /// `SpendingLedger.shop`.
+    var merchantKey: String
+    var merchantName: String
+    var accountID: Account.ID
+    var way: PaymentWay
+
+    var isPurchase: Bool { kind == .purchase && confirmedMinor > 0 }
 
     var confirmed: Money { .inr(paise: confirmedMinor) }
     var awaiting: Money { .inr(paise: awaitingMinor) }
@@ -38,6 +46,15 @@ struct SpendingLine: Decodable, FetchableRecord, Sendable {
 /// scheduled entries add zero; an amount in another currency stays out until
 /// it has a rupee settlement.
 enum SpendingLedger {
+    /// The shop an entry belongs to: its own, or that of the purchase it refunds.
+    static let shop: SQL = """
+        COALESCE((
+            SELECT p.merchantKey FROM entryLink l JOIN ledgerEntry p ON p.id = l.toEntryID
+            WHERE l.kind = 'refundOf' AND l.state = 'accepted' AND l.fromEntryID = e.id AND p.merchantKey <> ''
+            ORDER BY l.createdAt LIMIT 1
+        ), e.merchantKey)
+        """
+
     static func lines(matching filter: LedgerFilter) -> SQL {
         """
         SELECT
@@ -49,7 +66,12 @@ enum SpendingLedger {
             CASE WHEN (e.kind IN ('purchase', 'fee') AND e.lifecycle = 'provisional')
                     OR (e.kind = 'unresolved' AND e.lifecycle IN ('provisional', 'confirmed', 'posted'))
                 THEN -e.amountMinor ELSE 0 END AS awaitingMinor,
-            e.kind = 'unresolved' AS isUndecided
+            e.kind = 'unresolved' AS isUndecided,
+            e.kind AS kind,
+            \(shop) AS merchantKey,
+            e.merchantName AS merchantName,
+            e.accountID AS accountID,
+            \(PaymentWay.sql) AS way
         FROM ledgerEntry e
         WHERE e.currencyCode = 'INR'
             AND e.kind IN ('purchase', 'fee', 'refund', 'unresolved')

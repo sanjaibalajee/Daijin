@@ -9,14 +9,14 @@ struct Page<Content: View>: View {
         List {
             Group { content }
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 0, leading: Space.large, bottom: 0, trailing: Space.large))
+                .listRowInsets(EdgeInsets(top: 0, leading: Space.page, bottom: 0, trailing: Space.page))
                 .listRowSeparator(.hidden)
                 .listSectionSeparator(.hidden)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.ground)
-        .environment(\.defaultMinListRowHeight, 52)
+        .environment(\.defaultMinListRowHeight, Row.height)
     }
 }
 
@@ -32,28 +32,36 @@ struct FigureRow: View {
     var name: String
     var figure: String
     var symbol: String?
+    /// Leads the row, like the icon of an entry.
+    var icon: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
+        let isLarge = typeSize.isAccessibilitySize
+        let outer = AnyLayout(HStackLayout(alignment: isLarge ? .firstTextBaseline : .center, spacing: Space.medium))
+        // The figure goes under the name when both are large, never under the icon.
+        let layout = isLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.half))
             : AnyLayout(HStackLayout(spacing: 0))
-        layout {
-            Text(name)
-            if !typeSize.isAccessibilitySize { Spacer(minLength: Space.medium) }
-            HStack(spacing: Space.half) {
-                if let symbol { Image(systemName: symbol).imageScale(.small).accessibilityHidden(true) }
-                Text(figure)
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+        outer {
+            if let icon { IconSlot(icon) }
+            layout {
+                Text(name)
+                if !isLarge { Spacer(minLength: Space.medium) }
+                HStack(spacing: Space.half) {
+                    if let symbol { Image(systemName: symbol).imageScale(.small).accessibilityHidden(true) }
+                    Text(figure)
+                        .monospacedDigit()
+                        .rollsDigits(figure)
+                        .multilineTextAlignment(isLarge ? .leading : .trailing)
+                }
+                .foregroundStyle(Color.secondaryInk)
             }
-            .foregroundStyle(Color.secondaryInk)
         }
         .multilineTextAlignment(.leading)
         // Stacked lines need air to read as one row.
-        .padding(.vertical, typeSize.isAccessibilitySize ? 12 : 0)
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
+        .frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
         .contentShape(.rect)
     }
 }

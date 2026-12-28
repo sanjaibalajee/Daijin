@@ -1,0 +1,23 @@
+// Friends need a server, and each person who builds Daijin brings their own.
+// Put the project's host and publishable key in Supabase.local.xcconfig, which
+// git ignores. Without one the app works fully and Friends says it isn't set up.
+SUPABASE_HOST =
+SUPABASE_PUBLISHABLE_KEY =
+// Empty means the app is signed without an entitlements file, which is what a
+// free developer team needs. See Supabase.local.example.xcconfig.
+DAIJIN_ENTITLEMENTS =
+// The same for the widget. It reads what the app hands it through an App Group,
+// and both have to be signed for that. Without it the widget shows the cat.
+DAIJIN_WIDGET_ENTITLEMENTS =
+DAIJIN_APP_GROUP = group.com.sanjaibalajee.daijin
+// The owner's own pages, shown in Settings once they are set.
+DAIJIN_POLICY_PAGE =
+DAIJIN_TERMS_PAGE =
+DAIJIN_SUPPORT_EMAIL =
+// Where the pages of web/ are, for the link in an invitation. Without it an
+// invitation carries the code alone.
+DAIJIN_INVITE_HOST =
+#include? "Supabase.local.xcconfig"
+CODE_SIGN_ENTITLEMENTS = $(DAIJIN_ENTITLEMENTS)
+// The simulator asks no team, so the widget always works there.
+CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*] = $(DAIJIN_ENTITLEMENTS:default=Config/DaijinWidget.entitlements)

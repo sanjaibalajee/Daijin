@@ -1,0 +1,6 @@
+// The widget extension's settings file: the same private files as the app, so
+// it has the same team, and its own entitlements.
+#include "Google.xcconfig"
+#include "Supabase.xcconfig"
+CODE_SIGN_ENTITLEMENTS = $(DAIJIN_WIDGET_ENTITLEMENTS)
+CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*] = $(DAIJIN_WIDGET_ENTITLEMENTS:default=Config/DaijinWidget.entitlements)

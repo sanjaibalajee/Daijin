@@ -1,8 +1,8 @@
 import Foundation
 import GRDB
 
-/// Decides a category when the user has not: confirmed rule, then a merchant
-/// Daijin knows, then nothing, which sends the entry to Review.
+/// Decides a category when the user has not: confirmed rule, then a shop or
+/// kind of shop Daijin knows, then nothing, which sends the entry to Review.
 enum CategoryResolver {
     struct Decision: Equatable {
         var categoryID: SpendingCategory.ID?

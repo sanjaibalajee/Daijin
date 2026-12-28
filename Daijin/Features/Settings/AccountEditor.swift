@@ -4,12 +4,13 @@ import SwiftUI
 struct AccountEditor: View {
     @State var account: Account
     var isNew: Bool
+    /// Called with the account once it is saved.
+    var onSave: (Account.ID) -> Void = { _ in }
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var lastFour = ""
     @State private var hasEntries = true
-    @State private var owedText = ""
 
     var body: some View {
         NavigationStack {
@@ -43,17 +44,6 @@ struct AccountEditor: View {
                     }
                 }
 
-                if account.kind == .creditCard {
-                    Section {
-                        LabeledContent("Already owed") {
-                            TextField("₹0", text: $owedText)
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                                .monospacedDigit()
-                        }
-                    }
-                }
-
                 if !isNew {
                     Section {
                         Button(account.isArchived ? "Use this account again" : "Archive") {
@@ -66,7 +56,7 @@ struct AccountEditor: View {
                         }
                     } footer: {
                         // Explains the disabled buttons, and nothing else.
-                        if isLastActiveAccount { Text("Daijin needs one account.").font(.subheadline) }
+                        if isLastActiveAccount { Text("Daijin needs one account.").font(TextRole.sub.font) }
                     }
                 }
             }
@@ -88,24 +78,14 @@ struct AccountEditor: View {
 
     private func prepare() {
         lastFour = account.lastFour ?? ""
-        if account.kind == .creditCard, account.openingBalanceMinor < 0 {
-            owedText = AmountInput.fieldText(for: Money.inr(paise: account.openingBalanceMinor).magnitude)
-        }
     }
 
     private var isLastActiveAccount: Bool {
         !account.isArchived && model.spendingAccounts.count <= 1
     }
 
-    /// `nil` when the text is unclear, which must not be saved as nothing owed.
-    private var owed: Money? {
-        let isZero = owedText.allSatisfy { $0.wholeNumberValue == 0 || $0 == "." || $0 == "," }
-        return isZero ? .zero : AmountInput.typed(owedText)
-    }
-
     private var canSave: Bool {
-        let isOwedClear = account.kind != .creditCard || owed != nil
-        return isOwedClear && !account.name.trimmingCharacters(in: .whitespaces).isEmpty && (account.kind == .cash || lastFour.isEmpty || lastFour.count == 4)
+        !account.name.trimmingCharacters(in: .whitespaces).isEmpty && (account.kind == .cash || lastFour.isEmpty || lastFour.count == 4)
     }
 
     private func save(_ edited: Account, message: String) {
@@ -116,12 +96,8 @@ struct AccountEditor: View {
         } else {
             edited.lastFour = lastFour.count == 4 ? lastFour : nil
         }
-        if edited.kind == .creditCard {
-            guard let owed else { return }
-            edited.openingBalanceMinor = -owed.minorUnits
-        }
         let saved = edited
-        finish(message) { try await $0.saveAccount(saved) }
+        finish(message, then: { onSave(saved.id) }) { try await $0.saveAccount(saved) }
     }
 
     /// Archives the account as it was saved, without unsaved edits on this form.
@@ -137,13 +113,20 @@ struct AccountEditor: View {
         finish("Account deleted") { try await $0.deleteAccount(id) }
     }
 
-    private func finish(_ message: String, _ change: @escaping @Sendable (LedgerStore) async throws -> Void) {
+    private func finish(
+        _ message: String,
+        then: @escaping () -> Void = {},
+        _ change: @escaping @Sendable (LedgerStore) async throws -> Void
+    ) {
         Task {
             let succeeded = await model.perform(message) { store in
                 try await change(store)
                 return nil
             }
-            if succeeded { dismiss() }
+            if succeeded {
+                then()
+                dismiss()
+            }
         }
     }
 }

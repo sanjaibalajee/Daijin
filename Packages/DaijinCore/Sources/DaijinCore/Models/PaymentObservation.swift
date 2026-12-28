@@ -11,6 +11,8 @@ public struct PaymentObservation: Identifiable, Hashable, Codable, Sendable {
         case wallet
         case sms
         case email
+        /// Shown on this iPhone by Wallet or a bank's app.
+        case notification
         case statement
         case manual
     }
@@ -52,8 +54,16 @@ public struct PaymentObservation: Identifiable, Hashable, Codable, Sendable {
     public var parserVersion: String
     /// Plain-language reason this evidence was attached to its entry.
     public var matchReason: String?
+    /// Daijin is not sure it read or matched this correctly. Until the user
+    /// agrees it can never confirm a payment, and its entry waits in Review.
+    public var needsCheck: Bool
 
     public var amount: Money { Money(minorUnits: amountMinor, currencyCode: currencyCode) }
+
+    /// What this evidence proves today, which is less than it claims while unchecked.
+    var effectiveStatus: LedgerEntry.Lifecycle {
+        needsCheck && status.certainty > LedgerEntry.Lifecycle.failed.certainty ? .provisional : status
+    }
 
     public init(
         id: ID = .make(),
@@ -69,7 +79,8 @@ public struct PaymentObservation: Identifiable, Hashable, Codable, Sendable {
         eventAt: Date,
         receivedAt: Date,
         parserVersion: String,
-        matchReason: String? = nil
+        matchReason: String? = nil,
+        needsCheck: Bool = false
     ) {
         self.id = id
         self.entryID = entryID
@@ -87,5 +98,6 @@ public struct PaymentObservation: Identifiable, Hashable, Codable, Sendable {
         self.receivedAt = receivedAt
         self.parserVersion = parserVersion
         self.matchReason = matchReason
+        self.needsCheck = needsCheck
     }
 }

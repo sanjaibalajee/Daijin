@@ -14,7 +14,7 @@ struct AccountsView: View {
                 Section {
                     ForEach(archived) { row($0) }
                 } header: {
-                    Text("Archived").font(.subheadline).textCase(nil)
+                    Text("Archived").font(TextRole.sub.font).textCase(nil)
                 }
             }
         }

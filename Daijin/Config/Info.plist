@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Takes the photo of a place you visit, and reads a friend’s code. A photo stays on your iPhone until you tap Keep.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Saves your photos and pictures from Daijin to Photos. Daijin can’t see the photos that are there.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Shows where you are on your map and finds the place you’re at when you take a photo. Daijin never shows other people where you are right now.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.sanjaibalajee.daijin.friends</string>
+	</array>
+	<key>GIDClientID</key>
+	<string>$(GOOGLE_CLIENT_ID)</string>
+	<key>DaijinSupabaseHost</key>
+	<string>$(SUPABASE_HOST)</string>
+	<key>DaijinSupabaseKey</key>
+	<string>$(SUPABASE_PUBLISHABLE_KEY)</string>
+	<key>DaijinAppGroup</key>
+	<string>$(DAIJIN_APP_GROUP)</string>
+	<key>DaijinPolicyPage</key>
+	<string>$(DAIJIN_POLICY_PAGE)</string>
+	<key>DaijinTermsPage</key>
+	<string>$(DAIJIN_TERMS_PAGE)</string>
+	<key>DaijinInviteHost</key>
+	<string>$(DAIJIN_INVITE_HOST)</string>
+	<key>DaijinSupportEmail</key>
+	<string>$(DAIJIN_SUPPORT_EMAIL)</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.sanjaibalajee.daijin.backup</string>
+			<key>UTTypeDescription</key>
+			<string>Daijin backup</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>daijinbackup</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Daijin backup</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.sanjaibalajee.daijin.backup</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(GOOGLE_URL_SCHEME)</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.sanjaibalajee.daijin.invite</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>daijin</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

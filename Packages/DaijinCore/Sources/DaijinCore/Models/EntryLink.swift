@@ -11,6 +11,8 @@ public struct EntryLink: Identifiable, Hashable, Codable, Sendable {
         case refundOf
         /// Two entries that may describe the same payment.
         case possibleDuplicate
+        /// `from` left the user's bank and may be what paid the card at `to`.
+        case possibleTransfer
     }
 
     public enum State: String, Codable, Sendable {

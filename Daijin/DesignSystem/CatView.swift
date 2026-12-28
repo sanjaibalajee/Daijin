@@ -3,9 +3,7 @@ import SwiftUI
 /// Daijin's cat. The poses are drawings; the breathing, blinking and hop are
 /// added here. It is decoration, so VoiceOver skips it.
 struct CatView: View {
-    enum Pose { case sit, peek, sleep }
-
-    var pose = Pose.sit
+    var pose = CatArt.sit
     @State private var pokes = 0
     @State private var hasArrived = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -26,26 +24,26 @@ struct CatView: View {
             KeyframeTrack(\.height) {
                 CubicKeyframe(0.84, duration: 0.10)
                 CubicKeyframe(1.08, duration: 0.14)
-                SpringKeyframe(1, duration: 0.45, spring: .bouncy)
+                SpringKeyframe(1, duration: 0.45, spring: Motion.landing)
             }
             KeyframeTrack(\.width) {
                 CubicKeyframe(1.10, duration: 0.10)
                 CubicKeyframe(0.95, duration: 0.14)
-                SpringKeyframe(1, duration: 0.45, spring: .bouncy)
+                SpringKeyframe(1, duration: 0.45, spring: Motion.landing)
             }
             KeyframeTrack(\.lift) {
                 CubicKeyframe(0, duration: 0.10)
                 // A peeking cat has its paws on a ledge, so it stays put.
                 CubicKeyframe(pose == .peek ? 0 : -10, duration: 0.14)
-                SpringKeyframe(0, duration: 0.45, spring: .bouncy)
+                SpringKeyframe(0, duration: 0.45, spring: Motion.landing)
             }
         }
         .scaleEffect(y: hasArrived || reduceMotion ? 1 : 0.1, anchor: .bottom)
         .onAppear {
-            withAnimation(.spring(duration: 0.55, bounce: 0.4).delay(0.15)) { hasArrived = true }
+            withAnimation(Motion.arrive.delay(0.15)) { hasArrived = true }
         }
         .onTapGesture { if !reduceMotion { pokes += 1 } }
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: pokes)
+        .sensoryFeedback(Haptic.cat, trigger: pokes)
         .accessibilityHidden(true)
     }
 
@@ -56,22 +54,13 @@ struct CatView: View {
     }
 
     private func drawing(isBlinking: Bool) -> some View {
-        Image(image(isBlinking: isBlinking))
+        pose.image(isBlinking: isBlinking)
             .resizable()
             .scaledToFit()
     }
 
-    private func image(isBlinking: Bool) -> ImageResource {
-        switch pose {
-        case .sit: isBlinking ? .Cat.sitBlink : .Cat.sit
-        case .peek: isBlinking ? .Cat.peekBlink : .Cat.peek
-        case .sleep: .Cat.sitBlink
-        }
-    }
-
     private func breath(at time: TimeInterval) -> CGFloat {
-        // Sleeping is slower and deeper.
-        pose == .sleep ? 1 + 0.022 * sin(time * 1.3) : 1 + 0.012 * sin(time * 2)
+        1 + 0.012 * sin(time * 2)
     }
 
     /// One blink every few seconds, with a quick double now and then.

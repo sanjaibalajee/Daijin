@@ -32,15 +32,18 @@ struct DuplicateDecisionSheet: View {
 
     private func record(_ row: EntryRow) -> some View {
         VStack(alignment: .leading, spacing: Space.half) {
-            EntryRowView(row: row)
-            Text("\(row.sources.map(\.title).formatted(.list(type: .and))), \(row.entry.occurredAt.stamp)")
-                .font(.subheadline)
-                .foregroundStyle(Color.secondaryInk)
-            Text(row.account.fullName)
-                .font(.subheadline)
-                .foregroundStyle(Color.secondaryInk)
+            EntryRowView(row: row, hasCaption: true)
+            HStack(alignment: .top, spacing: Space.medium) {
+                // Under the name, not under the icon.
+                IconSlot { Color.clear.frame(height: 1) }
+                VStack(alignment: .leading, spacing: Space.half) {
+                    Text("\(row.sources.map(\.title).formatted(.list(type: .and))), \(row.when)")
+                    Text(row.account.fullName)
+                }
+                .type(.sub)
+            }
         }
-        .padding(.vertical, Space.small)
+        .padding(.vertical, Space.row)
     }
 
     private func decide(_ message: String, _ change: @escaping @Sendable (LedgerStore) async throws -> LedgerUndo) {

@@ -11,10 +11,14 @@
       "Bash(swift build*)",
       "Bash(swift package *)",
       "Bash(xcodebuild -list*)",
-      "Bash(xcodebuild -showsdks*)"
+      "Bash(xcodebuild -showsdks*)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git push *)"
     ],
     "ask": [
-      "Bash(git push *)"
+      "Bash(git push --force*)",
+      "Bash(git push -f *)"
     ],
     "deny": [
       "Read(./.env)",

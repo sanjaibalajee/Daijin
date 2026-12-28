@@ -26,10 +26,10 @@ struct ActivityFilterMenu: View {
             }
             .pickerStyle(.menu)
 
-            Picker("Paid with", selection: $filter.paymentMethod) {
-                Text("Any way").tag(LedgerEntry.PaymentMethod?.none)
-                ForEach(LedgerEntry.PaymentMethod.allCases, id: \.self) { method in
-                    Text(method.title).tag(LedgerEntry.PaymentMethod?.some(method))
+            Picker("Paid with", selection: way) {
+                Text("Any way").tag(Way?.none)
+                ForEach(Way.all, id: \.self) { way in
+                    Text(way.method.title(on: way.kind ?? .bank)).tag(Way?.some(way))
                 }
             }
             .pickerStyle(.menu)
@@ -45,6 +45,26 @@ struct ActivityFilterMenu: View {
         }
         .accessibilityValue(isActive ? "On" : "Off")
         .accessibilityIdentifier("filter")
+    }
+
+    /// "Card" alone would mix credit and debit cards.
+    private struct Way: Hashable {
+        var method: LedgerEntry.PaymentMethod
+        var kind: Account.Kind?
+
+        static let all = [
+            Way(method: .card, kind: .creditCard), Way(method: .card, kind: .bank),
+            Way(method: .upi), Way(method: .applePay), Way(method: .cash), Way(method: .bankTransfer),
+        ]
+    }
+
+    private var way: Binding<Way?> {
+        Binding {
+            filter.paymentMethod.map { Way(method: $0, kind: filter.accountKind) }
+        } set: { way in
+            filter.paymentMethod = way?.method
+            filter.accountKind = way?.kind
+        }
     }
 
     private var isActive: Bool {

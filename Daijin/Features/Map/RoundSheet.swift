@@ -1,0 +1,302 @@
+import DaijinCore
+import SwiftUI
+
+/// Today's round over the map: one stop at a time, while the map flies to it.
+struct RoundSheet: View {
+    var map: MapModel
+    @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var height: CGFloat = 320
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.medium) {
+                if let stop = app.round.current {
+                    page(stop).id(stop.id).fades()
+                }
+                if !typeSize.isAccessibilitySize { next }
+            }
+            .padding(.horizontal, Space.page)
+            .padding(.top, Space.large)
+            .padding(.bottom, Space.small)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // Large words scroll, and the way on stays in reach.
+        .safeAreaInset(edge: .bottom) { if typeSize.isAccessibilitySize { next.padding(.horizontal, Space.page) } }
+        .motion(Motion.fade, value: app.round.index)
+        .groundedSheet()
+        .presentationDetents(typeSize.isAccessibilitySize ? [.medium, .large] : [.height(height)])
+        .presentationBackgroundInteraction(.enabled)
+        .presentationDragIndicator(.visible)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height + $0.safeAreaInsets.bottom } action: { map.canvas.cover($0) }
+        .sensoryFeedback(Haptic.selection, trigger: app.round.index)
+        .presentsProblems()
+    }
+
+    private var next: some View {
+        WideButton(app.round.isLast ? "Done" : "Next") { map.nextStop() }
+            .accessibilityIdentifier("round-next")
+    }
+
+    @ViewBuilder
+    private func page(_ stop: DailyRound.Stop) -> some View {
+        switch stop {
+        case .visit(let item): VisitStop(item: item)
+        case .memory(let visit, let place, let ago): MemoryStop(visit: visit, place: place, ago: ago)
+        case .pick(let place): PickStop(place: place)
+        }
+    }
+}
+
+/// A photo with its words beside it, or above them when the words are large.
+private struct StopLayout<Picture: View, Words: View>: View {
+    @ViewBuilder var picture: Picture
+    @ViewBuilder var words: Words
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.medium))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: Space.medium))
+        layout {
+            picture.frame(width: 138)
+            VStack(alignment: .leading, spacing: Space.half) { words }
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// The name of a stop's place, and where it is.
+private struct StopName: View {
+    var name: String
+    var detail: [String?]
+
+    var body: some View {
+        Text(name)
+            .type(.title)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("round-place")
+        Facts(detail).type(.sub)
+    }
+}
+
+private struct VisitStop: View {
+    var item: FeedItem
+    @Environment(AppModel.self) private var app
+    @State private var viewing: PhotoViewing?
+    @Namespace private var photos
+
+    var body: some View {
+        // The feed's own copy says whether a paw was just given.
+        let item = app.social.weeks.lazy.flatMap(\.items).first { $0.id == self.item.id } ?? self.item
+        let spot = SharedSpot(item), facts = app.social.facts(spot)
+        StopLayout {
+            if let moment = item.moment {
+                Button { viewing = PhotoViewing(photos: app.viewed([item]), first: item.photoID) } label: { MomentPhoto(moment: moment, place: facts.name) }
+                    .buttonStyle(.plain)
+                    .photoSource(item.photoID, in: photos)
+                    .accessibilityHint("Opens the photo")
+                    .accessibilityIdentifier("round-photo")
+            }
+        } words: {
+            Button { app.social.show(item.author) } label: {
+                HStack(spacing: Space.small) {
+                    PersonMark(item.author.displayName, picture: item.author.avatarPath, side: 28)
+                    Text(item.author.firstName).fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
+            }
+            .buttonStyle(PressableStyle())
+            // In line with the top of the photo.
+            .padding(.top, -Space.small)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens their page")
+            .accessibilityIdentifier("round-friend")
+            StopName(name: facts.name, detail: [item.visit.note, facts.area])
+            Text(app.friendlyTime(item.visit.visitedAt)).type(.sub)
+            VisitActions(item: item, place: facts.name).padding(.leading, -11)
+        }
+        .task(id: spot.appleID) { await app.social.lookUp(spot.appleID) }
+        .photoViewer($viewing, in: photos)
+    }
+}
+
+private struct MemoryStop: View {
+    var visit: Visit
+    var place: Place
+    var ago: String
+    @State private var viewing: PhotoViewing?
+    @State private var opened: VisitRef?
+    @Namespace private var photos
+
+    var body: some View {
+        StopLayout {
+            if let moment = visit.moment {
+                Button { open(moment) } label: { MomentPhoto(moment: moment, place: place.name) }
+                    .buttonStyle(.plain)
+                    .photoSource(visit.id, in: photos)
+                    .accessibilityHint("Opens the photo")
+                    .accessibilityIdentifier("round-photo")
+            }
+        } words: {
+            Button { opened = VisitRef(id: visit.id) } label: {
+                VStack(alignment: .leading, spacing: Space.half) {
+                    Text(ago).fontWeight(.semibold)
+                    StopName(name: place.name, detail: [visit.note, place.neighbourhood])
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityHint("Opens the visit")
+            .accessibilityIdentifier("round-memory")
+        }
+        .photoViewer($viewing, in: photos)
+        .visitSheet($opened)
+    }
+
+    private func open(_ moment: Moment) {
+        let photo = ViewedPhoto(id: visit.id, moment: moment, place: place.name, time: visit.startedAt, note: visit.note, area: place.neighbourhood)
+        viewing = PhotoViewing(photos: [photo], first: visit.id)
+    }
+}
+
+private struct PickStop: View {
+    var place: Place
+    @Environment(AppModel.self) private var app
+    @State private var isSaved = false
+    @State private var saves = 0
+    /// The reminder was off when the page came up. Turned on here, its switch stays to be seen.
+    @State private var offersReminder = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.medium) {
+            HStack(alignment: .top, spacing: Space.medium) {
+                VStack(alignment: .leading, spacing: Space.half) {
+                    Text("Today’s pick").fontWeight(.semibold)
+                    StopName(name: place.name, detail: [place.neighbourhood, place.category == .other ? nil : place.category.name])
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !typeSize.isAccessibilitySize { PickCat(place: place).frame(width: 96) }
+            }
+            VStack(spacing: Space.small) {
+                let row = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: Space.small)) : AnyLayout(HStackLayout(spacing: Space.small))
+                row {
+                    Button { Task { await save() } } label: {
+                        Label("Want to go", systemImage: isSaved ? "bookmark.fill" : "bookmark")
+                            .swapsSymbol(isSaved)
+                            .frame(maxWidth: .infinity, minHeight: Row.target - 14)
+                    }
+                    .accessibilityValue(isSaved ? "Saved" : "Not saved")
+                    .accessibilityIdentifier("round-save")
+                    Button { MapDirections.open(place.coordinate, name: place.name) } label: {
+                        Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond")
+                            .frame(maxWidth: .infinity, minHeight: Row.target - 14)
+                    }
+                }
+                .buttonStyle(.quietCapsule)
+                .fontWeight(.medium)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                BothBeenHere(place: place, isVisited: false)
+                // Asked for here, where it is plain what it would say.
+                if offersReminder {
+                    NoticeToggle("Tell me each day", isOn: app.round.reminder.setting.isOn) { await app.round.reminder.turn(on: $0) }
+                    .followsNoticePermission()
+                    .frame(minHeight: Row.target)
+                    .accessibilityIdentifier("round-remind")
+                    if app.permission.isDenied { NotificationsOff() }
+                }
+            }
+        }
+        .sensoryFeedback(Haptic.saved, trigger: saves)
+        .onAppear { offersReminder = !app.isDemo && !app.round.reminder.setting.isOn }
+        .task(id: app.journalRevision) { isSaved = (try? await app.journal?.savedPlaces().contains { $0.id == place.id }) ?? false }
+    }
+
+    private func save() async {
+        if isSaved { await app.noLongerWantToGo(place.id) } else if await app.wantToGo(place) { saves += 1 }
+    }
+}
+
+/// The cat already having what the place is for: another dish each day, and
+/// on a festival what the day is for.
+private struct PickCat: View {
+    var place: Place
+
+    var body: some View {
+        switch CatToday(at: place, on: .now) {
+        case .still(let art): CatView(pose: art)
+        case .moving(let clip): CatMotion(clip)
+        }
+    }
+}
+
+/// The way into today's round, above the week. Gone once it was looked at.
+struct RoundStrip: View {
+    var stops: [DailyRound.Stop]
+    var open: () -> Void
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Space.small) {
+                mark
+                Text(title).fontWeight(.semibold)
+                    + Text(detail.map { (visits.count > 1 ? " " : " · ") + $0 } ?? "").foregroundStyle(Color.secondaryInk)
+            }
+            .font(TextRole.sub.font)
+            .lineLimit(1)
+            .padding(.leading, Space.small)
+            .padding(.trailing, Space.medium)
+            .frame(minHeight: Row.target)
+            .contentShape(.capsule)
+            .floatingSurface(isInteractive: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityShowsLargeContentViewer { Text(spoken) }
+        .accessibilityLabel(spoken)
+        .accessibilityHint("Shows it on the map")
+        .accessibilityIdentifier("round-strip")
+    }
+
+    private var visits: [FeedItem] { stops.compactMap { if case .visit(let item) = $0 { item } else { nil } } }
+
+    @ViewBuilder
+    private var mark: some View {
+        if !visits.isEmpty {
+            PersonMarks(visits.map(\.author), side: 28)
+        } else if case .memory = stops.first {
+            Image(systemName: "clock.arrow.circlepath").frame(width: 28, height: 28)
+        } else {
+            Image(.Cat.sit).resizable().scaledToFit().frame(width: 28, height: 28)
+        }
+    }
+
+    private var title: String {
+        if visits.count == 1 { return visits[0].author.firstName }
+        if visits.count > 1 { return "\(visits.count) new" }
+        return switch stops.first {
+        case .memory(_, _, let ago): ago
+        default: "Today’s pick"
+        }
+    }
+
+    private var detail: String? {
+        if visits.count == 1 { return app.social.facts(SharedSpot(visits[0])).name }
+        if visits.count > 1 { return "from friends" }
+        return switch stops.first {
+        case .memory(_, let place, _), .pick(let place): place.name
+        default: nil
+        }
+    }
+
+    private var spoken: String { [title, detail].compactMap(\.self).joined(separator: visits.count > 1 ? " " : ", ") }
+}

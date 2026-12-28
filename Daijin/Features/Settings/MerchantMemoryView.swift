@@ -11,7 +11,7 @@ struct MerchantMemoryView: View {
                 FigureRow(name: rule.merchantName, figure: categoryName(rule))
                     .accessibilityElement(children: .combine)
                     .swipeActions {
-                        Button("Forget", role: .destructive) { forget(rule) }
+                        Button("Forget", role: .destructive) { forget(rule) }.tint(.red)
                     }
                     .contextMenu {
                         Button("Forget", systemImage: "trash", role: .destructive) { forget(rule) }
@@ -20,12 +20,12 @@ struct MerchantMemoryView: View {
         }
         .overlay {
             if rules?.isEmpty == true {
-                Text("Nothing remembered yet").foregroundStyle(Color.secondaryInk)
+                CatNote("Nothing remembered yet", .magnifier)
             }
         }
         .navigationTitle("Remembered merchants")
         .navigationBarTitleDisplayMode(.inline)
-        .ledgerBottomBar(showsAdd: false)
+        .ledgerBottomBar()
         .task(id: model.revision) { await load() }
     }
 

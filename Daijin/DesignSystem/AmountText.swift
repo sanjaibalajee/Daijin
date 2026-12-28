@@ -1,7 +1,8 @@
 import DaijinCore
 import SwiftUI
 
-/// A rupee amount with steady digit widths.
+/// A rupee amount with steady digit widths. Its digits roll when it changes,
+/// never when it first shows.
 struct AmountText: View {
     var money: Money
     var showsPlusSign = false
@@ -9,18 +10,18 @@ struct AmountText: View {
     var body: some View {
         Text(money.formatted(showsPlusSign: showsPlusSign))
             .monospacedDigit()
-            .contentTransition(.numericText())
+            // Only says which way the digits roll. No sum is made from it.
+            .rollsDigits(money, towards: Double(money.minorUnits))
     }
 }
 
 /// The large figure at the top of a screen.
 struct HeroAmount: View {
     var money: Money
-    @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 52
 
     var body: some View {
         AmountText(money: money)
-            .font(.system(size: min(size, 84), weight: .semibold))
+            .type(.hero)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
     }

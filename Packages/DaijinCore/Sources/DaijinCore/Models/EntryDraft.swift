@@ -53,6 +53,8 @@ public struct EntryDraft: Hashable, Sendable {
         case .refund: "Refund"
         case .income: "Money in"
         case .fee: "Fee"
+        case .cardRepayment: "Card payment"
+        case .ownTransfer: "Own transfer"
         default: paymentMethod == .cash ? "Cash purchase" : "Purchase"
         }
     }

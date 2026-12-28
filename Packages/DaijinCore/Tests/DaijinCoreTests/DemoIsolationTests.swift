@@ -76,6 +76,25 @@ struct DemoIsolationTests {
         #expect(try await first.demo.reviewItems().map(\.atStake) == [
             .inr(paise: 5_000_00), .inr(paise: 1_250_00), .inr(paise: 965_00), .inr(paise: 480_00),
         ])
+
+        // Every way to pay, both directions and half a year to look back on.
+        let month = SpendingPeriod(.month, containing: now, calendar: calendar)
+        let history = try await first.demo.history(through: month, calendar: calendar)
+        #expect(history.count == 6 && history.allSatisfy { $0.flow.arrived == .inr(paise: 85_000_00) && !$0.flow.spent.confirmed.isZero })
+        #expect(history.dropLast().allSatisfy { !$0.flow.cardBills.isZero })
+        let before = try await first.demo.spendingReport(for: month.previous(calendar), now: now, calendar: calendar)
+        #expect(Set(before.ways.map(\.way)).isSuperset(of: [.creditCard, .debitCard, .upi]))
+        #expect(before.budget?.amount == DemoLedger.monthlyBudget)
+
+        // One bill is paid, the other isn't, and every older one was.
+        let cards = try await first.demo.cardStandings()
+        #expect(cards.map(\.bill?.isPaid) == [true, false])
+        #expect(cards.map(\.used) == [.inr(paise: 18_460_00), .inr(paise: 7_420_00)])
+        for card in cards {
+            let page = try await first.demo.cardReport(for: card.id, now: now, calendar: calendar)
+            #expect(page.isStatementCycle && page.earlierBills.count == 2 && page.earlierBills.allSatisfy(\.isPaid))
+            #expect(try Money.sum(page.categories.map(\.total.confirmed)) == page.total.confirmed)
+        }
     }
 
     @Test("The demo week is full whichever day it is opened or the week begins", arguments: 14...20, [1, 2, 7])
@@ -99,6 +118,12 @@ struct DemoIsolationTests {
             _ = try await vault.demo.add(EntryDraft(
                 amount: .inr(paise: 60_00), merchantName: "Real lunch", accountID: Account.defaultCashID,
                 paymentMethod: .cash, occurredAt: yesterday
+            ), now: Fixture.now)
+
+            // A sample bill marked as paid is about the sample.
+            let bill = try #require(try await vault.demo.cardStandings().last?.bill)
+            _ = try await vault.demo.add(EntryDraft(
+                kind: .cardRepayment, amount: bill.remaining, accountID: try #require(bill.bill.accountID), paymentMethod: .bankTransfer, occurredAt: demoNow
             ), now: Fixture.now)
 
             #expect(try await vault.entriesAddedInDemo() == 1)

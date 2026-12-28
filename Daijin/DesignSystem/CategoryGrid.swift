@@ -28,10 +28,9 @@ struct CategoryGrid: View {
                                 }
                             }
                         Text(category.name)
-                            .font(.subheadline)
+                            .font(TextRole.sub.font)
                             .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.8)
+                            .shrinksToFit(.sub, lines: 2)
                     }
                     .frame(maxWidth: .infinity)
                     .contentShape(.rect)
@@ -42,6 +41,6 @@ struct CategoryGrid: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .sensoryFeedback(.selection, trigger: selection)
+        .sensoryFeedback(Haptic.selection, trigger: selection)
     }
 }
