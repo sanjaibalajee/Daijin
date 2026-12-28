@@ -5,8 +5,10 @@
 # one (migration part 7), so the catalogue has to be here before the first
 # visit is shared, and again whenever a places file changes.
 #
-#   SUPABASE_DB_URL='postgresql://postgres:...' bash backend/supabase/load_seed_places.sh
-#   bash backend/supabase/load_seed_places.sh --print | psql "$SUPABASE_DB_URL"
+# From the folder backend/, like everything in README.md:
+#
+#   SUPABASE_DB_URL='postgresql://postgres:...' bash supabase/load_seed_places.sh
+#   bash supabase/load_seed_places.sh --print | psql "$SUPABASE_DB_URL"
 #
 # The connection string is the project's direct one (Dashboard > Connect), which
 # signs in as the database owner. Keep it out of the repository and out of any

@@ -44,6 +44,7 @@ const WORDS: Record<string, [one: string, more: string]> = {
   plan_out: ['can’t make it', 'can’t make it'],
   plan_settled: ['settled the plan', 'settled your plans'],
   plan_cancelled: ['called off the plan', 'called off plans'],
+  plan_line: ['wrote in the plan', 'wrote in the plan'],
   note: ['left you a note', 'left you notes'],
   note_thanked: ['read your note', 'read your notes'],
   reply: ['replied', 'replied'],

@@ -2,7 +2,7 @@
 --
 -- Stand-ins for the parts of Supabase the migrations lean on, so that they can
 -- be applied to a plain throwaway Postgres (see run.sh in this folder):
--- the anon / authenticated / service_role roles, auth.users, auth.uid(),
+-- the anon / authenticated / service_role roles, auth.users, auth.identities, auth.uid(),
 -- auth.role(), auth.jwt(), storage.buckets, storage.objects, storage.foldername
 -- and, when PostGIS is not installed, just enough of it for the places table.
 --
@@ -52,6 +52,16 @@ create table auth.users (
   id uuid primary key,
   email text,
   created_at timestamptz not null default now()
+);
+
+-- Who somebody is at Apple. Gone with the user, before anything of ours is.
+create table auth.identities (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  provider text not null,
+  provider_id text not null,
+  created_at timestamptz default now(),
+  unique (provider_id, provider)
 );
 
 create function auth.jwt() returns jsonb

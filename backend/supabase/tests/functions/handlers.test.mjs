@@ -20,6 +20,7 @@ import {
 import { sendMail } from '../../functions/_shared/mail.ts'
 import { BadRequest, storeAppleToken } from '../../functions/apple-token/handler.ts'
 import { deleteAccount } from '../../functions/delete-account/handler.ts'
+import { sweep } from '../../functions/sweep/handler.ts'
 import { isDaily, notifyReport, remindOfReports } from '../../functions/report-notify/handler.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -139,6 +140,94 @@ test('a refused revocation does not put the token in the error', async () => {
     assert.ok(!error.message.includes('made-up-refresh'))
     return true
   })
+})
+
+// What Apple answers, one after the other. A thrown one is a fault on the way.
+function answersInTurn(...answers) {
+  const waiting = [...answers]
+  return fakeFetch(() => {
+    const next = waiting.shift()
+    if (next instanceof Error) throw next
+    return next
+  })
+}
+
+test('Apple is asked once more after a fault on the way or on its side', async () => {
+  const { config } = await madeUpApple()
+  for (const first of [new TypeError('connection reset'), new Response('busy', { status: 503 })]) {
+    const { calls, fetchImpl } = answersInTurn(first, Response.json({ refresh_token: 'made-up-refresh' }))
+    assert.equal(await exchangeCode(config, 'made-up-code', fetchImpl), 'made-up-refresh')
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1].form.get('code'), 'made-up-code')
+  }
+  const { calls, fetchImpl } = answersInTurn(new Response(null, { status: 500 }), new Response(null, { status: 200 }))
+  await revokeRefreshToken(config, 'made-up-refresh', fetchImpl)
+  assert.equal(calls.length, 2)
+})
+
+test('Apple is asked twice and no more, and not again after a refusal', async () => {
+  const { config } = await madeUpApple()
+  const down = answersInTurn(new Response('busy', { status: 502 }), new Response('busy', { status: 502 }))
+  await assert.rejects(revokeRefreshToken(config, 'made-up-refresh', down.fetchImpl), (error) => error instanceof AppleError && error.status === 502)
+  assert.equal(down.calls.length, 2)
+
+  const away = answersInTurn(new TypeError('made-up-refresh'), new TypeError('made-up-refresh'))
+  await assert.rejects(revokeRefreshToken(config, 'made-up-refresh', away.fetchImpl), (error) => {
+    assert.ok(error instanceof AppleError)
+    assert.equal(error.message, 'apple_revoke_failed: 0 unreachable')
+    return true
+  })
+  assert.equal(away.calls.length, 2)
+
+  const no = answersInTurn(Response.json({ error: 'invalid_grant' }, { status: 400 }))
+  await assert.rejects(exchangeCode(config, 'made-up-code', no.fetchImpl), AppleError)
+  assert.equal(no.calls.length, 1)
+})
+
+// --- sweep -------------------------------------------------------------------
+
+function fakeBucket(count, { isStuck = false } = {}) {
+  let files = Array.from({ length: count }, (_, i) => `user-1/file-${i}.jpg`)
+  const removed = []
+  return {
+    removed,
+    left: () => files.length,
+    backend: {
+      unusedFiles: async (limit) => files.slice(0, limit),
+      removeFiles: async (paths) => {
+        removed.push(paths.length)
+        if (!isStuck) files = files.filter((file) => !paths.includes(file))
+      },
+    },
+  }
+}
+
+test('sweep removes unused files, a part at a time', async () => {
+  const none = fakeBucket(0)
+  assert.deepEqual(await sweep(none.backend), { removed: 0 })
+  assert.deepEqual(none.removed, [])
+
+  const many = fakeBucket(1200)
+  assert.deepEqual(await sweep(many.backend), { removed: 1200 })
+  assert.deepEqual(many.removed, [500, 500, 200])
+
+  const exact = fakeBucket(500)
+  assert.deepEqual(await sweep(exact.backend), { removed: 500 })
+
+  const more = fakeBucket(10_001)
+  assert.deepEqual(await sweep(more.backend), { removed: 10_000 })
+  assert.equal(more.left(), 1)
+})
+
+test('sweep stops when files stay although they were removed', async () => {
+  const stuck = fakeBucket(700, { isStuck: true })
+  await assert.rejects(sweep(stuck.backend), /files_not_removed/)
+  assert.deepEqual(stuck.removed, [500])
+
+  await assert.rejects(
+    sweep({ unusedFiles: async () => ['a'], removeFiles: async () => { throw new Error('file_remove_failed') } }),
+    /file_remove_failed/,
+  )
 })
 
 // --- apple-token -------------------------------------------------------------
@@ -358,6 +447,14 @@ test('report-notify says where to find a private line, and never calls it hidden
     assert.ok(mails[0].text.includes('private.suspend('))
     assert.ok(!mails[0].text.includes('visits.hidden_at'))
   }
+})
+
+test('report-notify names a line on a plan in words', async () => {
+  const { backend } = fakeReports({ target_type: 'plan_line' })
+  const mails = []
+  assert.equal(await notifyReport(insertEvent, backend, async (subject, text) => void mails.push({ subject, text })), 'sent')
+  assert.equal(mails[0].subject, 'Daijin report: line on a plan')
+  assert.ok(mails[0].text.includes('A line on a plan was reported') && mails[0].text.includes('"plan_lines"'))
 })
 
 test('report-notify says nothing of evidence for a report that has none', async () => {

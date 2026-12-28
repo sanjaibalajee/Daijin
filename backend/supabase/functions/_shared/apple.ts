@@ -95,17 +95,42 @@ export function clientSecret(
   })
 }
 
+/** How long Apple gets before it is asked the second time. */
+const PAUSE_MS = 400
+
+/**
+ * Once more after a fault on the way or on Apple's side. A refusal (4xx) is an
+ * answer and isn't asked again.
+ */
+async function askTwice(ask: () => Promise<Response>, step: string): Promise<Response> {
+  for (let isLast = false; ; isLast = true) {
+    let response: Response | null = null
+    try {
+      response = await ask()
+    } catch {
+      // The fault's own words may hold anything. The step and 0 say enough.
+      if (isLast) throw new AppleError(step, 0, 'unreachable')
+    }
+    if (response !== null) {
+      if (response.status < 500 || isLast) return response
+      await response.body?.cancel()
+    }
+    await new Promise((resolve) => setTimeout(resolve, PAUSE_MS))
+  }
+}
+
 async function post(
   step: string,
   path: string,
   form: Record<string, string>,
   fetchImpl: Fetch,
 ): Promise<Response> {
-  const response = await fetchImpl(`${APPLE}${path}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(form).toString(),
-  })
+  const response = await askTwice(() =>
+    fetchImpl(`${APPLE}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(form).toString(),
+    }), step)
   if (!response.ok) {
     let code = 'unknown'
     try {

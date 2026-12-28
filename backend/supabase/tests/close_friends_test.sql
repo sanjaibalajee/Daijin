@@ -32,12 +32,12 @@ insert into t.ids select 'p_secret', t.value('ana', $$select public.upsert_place
 -- What the phone sends for a visit.
 create function t.visit(who text, visit text, place text, tail text default 'Photo001') returns text language sql stable as $$
   select format('select public.save_visit(%L::jsonb, ', jsonb_build_object(
-    'id', t.id(visit), 'place_id', t.id(place), 'visited_at', now() - interval '3 days', 'note', 'Dosa',
+    'id', t.id(visit), 'place_id', t.id(place), 'visited_at', now() - interval '20 hours', 'note', 'Dosa',
     'photo_path', t.path(who, visit, tail || '.jpg'), 'thumb_path', t.path(who, visit, tail || '-t.jpg')
   ));
 $$;
-create function t.save(who text, visit text, place text, audience text, tail text default 'Photo001') returns text language sql as $$
-  select t.err(who, t.visit(who, visit, place, tail) || quote_literal(audience) || ')');
+create function t.save(who text, visit text, place text, audience text, tail text default 'Photo001', again boolean default false) returns text language sql as $$
+  select t.err(who, t.visit(who, visit, place, tail) || quote_literal(audience) || ', null, ' || again || ')');
 $$;
 create function t.sync(who text, label text, since text default null) returns text language sql as $$
   select t.keep(label, t.value(who, format('select public.changes_since(%L::jsonb)', case when since is null then null else (t.kept(since) -> 'next_cursor')::text end)));
@@ -195,7 +195,7 @@ select t.sync('chitra', 'chitra_6', 'chitra_5');
 select t.is(t.names(t.kept('chitra_6'), 'tombstones'), 'v_close,v_turn', 'and told once');
 select t.is(t.changed('ana', $$update public.visits set deleted_at = now() where id = t.id('v_close')$$), 1::bigint, 'ana deletes the visit');
 select t.is((select audience from public.visits where id = t.id('v_close')), 'close', 'which still knows who it was for');
-select t.is(t.save('ana', 'v_turn', 'p_open', 'friends'), null, 'and gives the other back to all friends');
+select t.is(t.save('ana', 'v_turn', 'p_open', 'friends', again => true), null, 'and gives the other back to all friends');
 select t.settle();
 select t.sync('bala', 'bala_7', 'bala_5');
 select t.sync('chitra', 'chitra_7', 'chitra_6');

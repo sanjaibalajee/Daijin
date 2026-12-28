@@ -11,7 +11,7 @@ export interface ReportRow {
   id: string
   /** Null once the reporter's account is gone. */
   reporter: string | null
-  target_type: 'visit' | 'profile' | 'note' | 'reply'
+  target_type: 'visit' | 'profile' | 'note' | 'reply' | 'plan_line'
   target_id: string
   reason: string
   /** What was reported, as it was then. Null for one made before that was kept. */
@@ -64,6 +64,19 @@ const NEXT: Record<ReportRow['target_type'], string[]> = {
     'One person wrote it to one other, who no longer sees it. Look at it in the Supabase dashboard',
     '(tables "reports" and "replies"). To suspend the writer: select private.suspend(\'<user id>\', \'<why>\');',
   ],
+  plan_line: [
+    'Everybody on the plan can read it, except the one who reported it. Look at it in the Supabase dashboard',
+    '(tables "reports" and "plan_lines"). To remove it, delete its row in "plan_lines".',
+    'To suspend the writer: select private.suspend(\'<user id>\', \'<why>\');',
+  ],
+}
+
+const NAME: Record<ReportRow['target_type'], string> = {
+  visit: 'visit',
+  profile: 'profile',
+  note: 'note',
+  reply: 'reply',
+  plan_line: 'line on a plan',
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -104,10 +117,10 @@ export async function notifyReport(
 
   // Who reported is left out on purpose; it is in the reports table.
   const text = [
-    `A ${report.target_type} was reported in Daijin.`,
+    `A ${NAME[report.target_type]} was reported in Daijin.`,
     '',
     `Report:    ${report.id}`,
-    `Target:    ${report.target_type} ${report.target_id}`,
+    `Target:    ${NAME[report.target_type]} ${report.target_id}`,
     `Reporters: ${reporters}`,
     `Hidden:    ${hidden ? 'yes, automatically (three reporters)' : 'no'}`,
     `When:      ${report.created_at}`,
@@ -120,7 +133,7 @@ export async function notifyReport(
     ...NEXT[report.target_type],
   ].join('\n')
 
-  await send(`Daijin report: ${report.target_type}${hidden ? ' (hidden)' : ''}`, text)
+  await send(`Daijin report: ${NAME[report.target_type]}${hidden ? ' (hidden)' : ''}`, text)
   await backend.markNotified(report.id)
   return 'sent'
 }
@@ -141,7 +154,7 @@ export async function remindOfReports(
   const text = [
     `${count} open ${count === 1 ? 'report has' : 'reports have'} not been mailed.`,
     '',
-    ...reports.map((report) => `${report.created_at}  ${report.target_type}  ${report.id}`),
+    ...reports.map((report) => `${report.created_at}  ${NAME[report.target_type]}  ${report.id}`),
     ...(count > reports.length ? [`and ${count - reports.length} more`] : []),
     '',
     'Look at them in the Supabase dashboard (table "reports"). One leaves this list',

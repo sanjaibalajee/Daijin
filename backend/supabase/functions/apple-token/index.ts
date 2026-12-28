@@ -44,7 +44,8 @@ export default {
     } catch (error) {
       if (error instanceof BadRequest) return json(400, { error: error.message })
       if (error instanceof AppleError) {
-        // Apple's own short error word (e.g. invalid_grant) and nothing else.
+        // Apple's own short error word (e.g. invalid_grant), or 0 and
+        // `unreachable`, and nothing else.
         console.error(`apple-token: apple said ${error.status} ${error.code}`)
         return json(502, { error: 'apple_refused', code: error.code })
       }

@@ -1,6 +1,6 @@
 # Daijin places server
 
-Supabase in Mumbai: Postgres with row rules and PostGIS, Sign in with Apple, one private photo bucket, four
+Supabase in Mumbai: Postgres with row rules and PostGIS, Sign in with Apple, one private photo bucket, five
 functions. No Realtime. The phone is local-first and pulls with `changes_since`.
 
 **What never reaches this server:** an amount, an account, a card number, a bank's merchant text, an email body, a live
@@ -12,33 +12,58 @@ Nothing here has run against a real Supabase project yet. What was proven locall
 
 | Path | What |
 | --- | --- |
-| `migrations/` | Fifteen SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too. The ninth adds "want to go" beside the paw, honest answers about handles, and lets a request you cancelled be asked again. The tenth is Together: plans, notes left at a place, private replies, favourites, and suspending someone. The eleventh changes no answer: reading starts from the caller's friends, so it doesn't slow down as more people join. The twelfth is close friends and the line about oneself. The thirteenth is notifications: what each person wants to hear, and an outbox that `push` empties. The fourteenth lets people stay out of the search and has the longer word list. The fifteenth is the review of safety: two hours for notes and thanks, reports that can't be escaped, held handles of deleted accounts, and limits that were missing |
+| `migrations/` | Seventeen SQL files, applied in order by `supabase db push`. The seventh is the privacy review, layered on the six before it. The eighth remembers that friends could once read a visit, so taking it back a second time reaches them too. The ninth adds "want to go" beside the paw, honest answers about handles, and lets a request you cancelled be asked again. The tenth is Together: plans, notes left at a place, private replies, favourites, and suspending someone. The eleventh changes no answer: reading starts from the caller's friends, so it doesn't slow down as more people join. The twelfth is close friends and the line about oneself. The thirteenth is notifications: what each person wants to hear, and an outbox that `push` empties. The fourteenth lets people stay out of the search and has the longer word list. The fifteenth is the review of safety: two hours for notes and thanks, reports that can't be escaped, held handles of deleted accounts, and limits that were missing. The sixteenth is for the first test: a phone that is behind can't share a visit with more people, old visits don't wait, plans can be moved and talked about, reported pictures stay, the version of the agreement, and a copy of one's own data. The seventeenth keeps blocks and suspensions when an account is deleted, and can be left out |
+| `setup-check.sh` | Says what of the checklist below is still missing on the server |
 | `load_seed_places.sh` | Loads the starter places the app ships (`Daijin/Resources/Places/places-*.json`) as the owner |
-| `functions/` | `delete-account`, `apple-token`, `report-notify`, `push`; `.env.example` lists the secret names |
+| `functions/` | `delete-account`, `apple-token`, `report-notify`, `push`, `sweep`; `.env.example` lists the secret names |
 | `config.toml` | CLI settings: no Realtime, Apple provider, the bucket, which functions check a user's JWT |
 | `seed.sql` | Four made-up people for local trials |
-| `tests/*_test.sql` | The access rules, close friends, notifications and the safety review, tried as each kind of user |
+| `tests/*_test.sql` | The access rules, close friends, notifications, the safety review, the first test and blocks that stay, tried as each kind of user |
 | `tests/functions/` | The functions' logic with Apple and mail faked |
 | `tests/local/` | Test only: a stand-in for Supabase (`shim.sql`) and the runner (`run.sh`) |
 
 ## First test on real iPhones
 
 Two iPhones, each signed in to its own Apple Account, are enough for all of Friends. Needed: steps 1 to 7, 9 and 10 with
-the three Apple secrets, 13 and 14 below, and a paid Apple Developer Program membership. Can wait until strangers use it: daily
-housekeeping (8), notifications (12), Resend and report mail (the rest of 9, and 11), and the terms and privacy pages.
+the three Apple secrets, 14 and 15 below, and a paid Apple Developer Program membership. The others are for the launch.
 
 Then, on the phones: sign in on both; add each other; share a visit from one; paw, reply, plan and note from the
 other; block and unblock; delete one account. **A shared visit reaches a friend two hours after it was sent, and so does
 a note, and thanks for it.** That is the rule, not a fault, so share one and leave one early, and test plans and
-favourites while waiting.
+favourites while waiting. A visit from more than a day ago is there at once.
+
+## Before anybody you don't know joins
+
+Steps 8, 11, 12 and 13 are part of the launch, not something for later: without them nothing that was deleted is ever
+removed, no report reaches you, and no phone is told anything. The privacy page promises the first and the community rules
+the second. Fill in the pages in `web/` and publish them, and read "Blocks and suspensions that stay" below. Then
+
+```sh
+SUPABASE_DB_URL='postgresql://postgres:...' bash supabase/setup-check.sh
+```
+
+says what is still missing. It reads the database only and prints no secret. What it can't see it lists at the end.
 
 ## Owner checklist
+
+Every command here runs from the folder `backend/`:
+
+```sh
+cd backend
+```
+
+**`config.toml` isn't the hosted project's.** `supabase db push` brings the migrations, not these settings. Of `config.toml` the
+lines about functions are read when functions are deployed. The rest is set by hand in the dashboard, in the steps
+named: sign-in (3) and the exposed schemas (14). The bucket comes with a migration. The project's own defaults are not what
+Daijin needs: email sign-up is on.
 
 1. **Project.** Create it at supabase.com in **South Asia (Mumbai), `ap-south-1`**. The region cannot be changed later.
 2. **Apple Developer.** On the App ID `com.sanjaibalajee.daijin` turn on Sign in with Apple. Under Keys, make a key
    with Sign in with Apple and download the `.p8` once. Note the Key ID and the Team ID.
 3. **Apple provider.** Authentication > Sign In / Providers > Apple: enable, and put `com.sanjaibalajee.daijin` in
    *Client IDs*. Leave the secret key and the OAuth fields empty: the app sends Apple's ID token itself.
+   In the same list switch **Email** off, and leave phone and anonymous sign-ins off. Otherwise anybody can make accounts by
+   the dozen with addresses that don't exist, and a block or suspension means nothing.
    Turn on **Allow users without an email** (`email_optional = true` in `config.toml`). Daijin asks Apple for no name
    and no email, so the token has no address in it, and without this switch every sign-in is refused with
    `provider_email_needs_verification`. Nothing in Supabase drops an address from a token that has one, so the app
@@ -51,7 +76,6 @@ favourites while waiting.
    this if it is missing.)
 6. **Schema.** With the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started):
    ```sh
-   cd backend
    supabase login
    supabase link --project-ref <the project's ref>
    supabase db push
@@ -61,56 +85,76 @@ favourites while waiting.
    catalogue has to be on the server before the first visit is shared. With the project's direct connection string
    (Dashboard > Connect; it signs in as the database owner, so keep it out of the repository and out of any log):
    ```sh
-   SUPABASE_DB_URL='postgresql://postgres:...' bash backend/supabase/load_seed_places.sh
+   SUPABASE_DB_URL='postgresql://postgres:...' bash supabase/load_seed_places.sh
    ```
    It prints how many rows each file added. Run it again whenever a `places-*.json` file changes; a second run
    changes nothing. Until it has run, every visit at a starter place is refused with `place_not_found`.
-8. **Daily housekeeping.** Database > Extensions > enable `pg_cron`, then once in the SQL editor:
+8. **Extensions and the key for scheduled calls.** In the SQL editor:
    ```sql
-   select cron.schedule('daijin-purge', '15 21 * * *', $$select public.purge_expired()$$);
+   create extension if not exists pg_cron with schema pg_catalog;
+   create extension if not exists pg_net with schema extensions;
    ```
-   (02:45 in India.) It removes for good the visits deleted more than 30 days ago, closed reports about what is gone,
-   notes and replies taken back more than 30 days ago, handles of deleted accounts after 90, yesterday's counters, and
-   places nothing points at. The privacy page promises those 30 and 90 days, so it has to run before strangers use Daijin. `select * from cron.job_run_details order by start_time desc limit 5;` shows
-   whether it ran.
-9. **Secrets.** Copy `functions/.env.example` to `functions/.env` (git-ignored), fill it in, then:
+   (Or Database > Extensions.) The jobs below call functions, and prove who they are with the project's secret key. Put it
+   in Vault once, from Settings > API Keys (`sb_secret_...`), under Integrations > Vault with the name `daijin_secret_key`. In SQL
+   it is `select vault.create_secret('<the secret key>', 'daijin_secret_key');`; don't save that query. The key opens
+   everything: it goes nowhere else, and never into the repository. When you replace it in the project, replace it here too.
+9. **Secrets of the functions.** Copy `supabase/functions/.env.example` to `supabase/functions/.env` (git-ignored), fill it in, then:
    ```sh
    supabase secrets set --env-file supabase/functions/.env
    ```
-   The mail goes through [Resend](https://resend.com): an API key, and a sender on a domain verified there.
+   For a first test the three from Apple are enough. The mail goes through [Resend](https://resend.com): an API key, and a sender
+   on a domain verified there. Notifications need a key of their own (step 13).
 10. **Functions.**
-   ```sh
-   supabase functions deploy
-   ```
-11. **Report mail.** Database > Webhooks > create: table `reports`, event *Insert*, type *Supabase Edge Functions*,
-   function `report-notify`, method POST, and under HTTP headers *Add secret key*.
-   Then one mail a day about open reports that were never mailed (needs `pg_net` and the Vault secret of step 12):
-   ```sql
-   select cron.schedule('daijin-reports', '0 4 * * *', $$
-     select net.http_post(
-       url := 'https://<ref>.supabase.co/functions/v1/report-notify',
-       headers := jsonb_build_object('Content-Type', 'application/json',
-         'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'daijin_secret_key')),
-       body := '{"type": "DAILY"}'::jsonb
-     )
-   $$);
-   ```
-12. **Notifications.** Needs an APNs key (Apple Developer > Keys > a key with "Apple Push Notifications service") as
-   `APNS_KEY_ID` and `APNS_PRIVATE_KEY` beside `APPLE_TEAM_ID` in step 9, the function `push` deployed, and `pg_cron`
-   calling it once a minute (`pg_net`, with the secret key read from Vault and sent in the `apikey` header):
-   ```sql
-   select cron.schedule('daijin-push', '* * * * *', $$
-     select net.http_post(
-       url := 'https://<ref>.supabase.co/functions/v1/push',
-       headers := jsonb_build_object('apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'daijin_secret_key'))
-     )
-   $$);
-   ```
-   And a build signed with `aps-environment`. Do all of it or none: a phone whose token the server has leaves the
-   telling to the server, so a token without a running `push` means that friends are never told of. A build that isn't
-   signed for it gets no token, and goes on looking for itself now and then.
-13. **Data API.** Settings > Data API > exposed schemas: `public` only. Never add `private`.
-14. **The app.** Copy `Daijin/Config/Supabase.local.example.xcconfig` to `Supabase.local.xcconfig` beside it
+    ```sh
+    supabase functions deploy
+    ```
+11. **Daily housekeeping.** Once in the SQL editor, with your project's ref for `<ref>`:
+    ```sql
+    select cron.schedule('daijin-purge', '15 21 * * *', $$select public.purge_expired()$$);
+    select cron.schedule('daijin-sweep', '45 21 * * *', $$
+      select net.http_post(
+        url := 'https://<ref>.supabase.co/functions/v1/sweep',
+        headers := jsonb_build_object('Content-Type', 'application/json',
+          'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'daijin_secret_key'))
+      )
+    $$);
+    ```
+    The first (02:45 in India) removes for good the visits deleted more than 30 days ago, plans a day after their time, closed
+    reports about what is gone, notes, replies and lines on plans taken back more than 30 days ago, handles of deleted accounts after 90,
+    blocks kept for a year, yesterday's counters, and places nothing points at. The privacy page promises those times. The second
+    (03:15) removes files in the bucket that no visit, profile or open report has named for two days: an upload whose visit
+    never came, or a reported picture once the report is closed. `select * from cron.job_run_details order by start_time desc limit 5;` shows
+    whether they ran, and `select status_code, content from net._http_response order by created desc limit 5;` what a function answered.
+12. **Report mail.** Database > Webhooks > create: table `reports`, event *Insert*, type *Supabase Edge Functions*,
+    function `report-notify`, method POST, and under HTTP headers *Add secret key*.
+    Then one mail a day about open reports that were never mailed:
+    ```sql
+    select cron.schedule('daijin-reports', '0 4 * * *', $$
+      select net.http_post(
+        url := 'https://<ref>.supabase.co/functions/v1/report-notify',
+        headers := jsonb_build_object('Content-Type', 'application/json',
+          'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'daijin_secret_key')),
+        body := '{"type": "DAILY"}'::jsonb
+      )
+    $$);
+    ```
+    Report something from a second phone and wait for the mail.
+13. **Notifications.** Needs an APNs key (Apple Developer > Keys > a key with "Apple Push Notifications service") as
+    `APNS_KEY_ID` and `APNS_PRIVATE_KEY` beside `APPLE_TEAM_ID` in step 9, and `pg_cron` calling `push` once a minute:
+    ```sql
+    select cron.schedule('daijin-push', '* * * * *', $$
+      select net.http_post(
+        url := 'https://<ref>.supabase.co/functions/v1/push',
+        headers := jsonb_build_object('Content-Type', 'application/json',
+          'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'daijin_secret_key'))
+      )
+    $$);
+    ```
+    And a build signed with `aps-environment`. Do all of it or none: a phone whose token the server has leaves the
+    telling to the server, so a token without a running `push` means that friends are never told of. A build that isn't
+    signed for it gets no token, and goes on looking for itself now and then.
+14. **Data API.** Settings > Data API > exposed schemas: `public` only. Never add `private`.
+15. **The app.** Copy `Daijin/Config/Supabase.local.example.xcconfig` (from the repository's root) to `Supabase.local.xcconfig` beside it
     (git-ignored by `*.local.xcconfig`) and fill it in:
     ```
     SUPABASE_HOST = <ref>.supabase.co
@@ -122,23 +166,43 @@ favourites while waiting.
     Apple entitlement. It needs a paid Apple Developer Program team and step 2; leave it out on a free team, where
     the app still installs and everything but signing in works.
 
-### What you have to decide
+### Blocks and suspensions that stay
 
-**Whether a suspension and a block should outlive a deleted account.** They don't now. Someone suspended or blocked can
-delete the account, sign in with the same Apple Account a minute later, and is a new person to the server.
+Someone suspended or blocked could delete the account, sign in with the same Apple Account a minute later, and be a new
+person to the server. `20261229100000_stay_blocked.sql` stops that. It is built, and yours to leave out.
 
-- *What is lost.* The suspension, every block against them, the day's limits they had used, and who may not be asked
-  again yet. Reports about them go with the account, with the evidence, so nothing shows that it was the same person.
-  Whoever blocked them can be found and asked again and has to block again. Only their handles are held for 90 days,
-  for everybody, so they come back under another one.
-- *What would be kept to stop it.* One fingerprint: the SHA-256 of the identifier Apple gives this person for your apps
-  (`auth.identities.provider_id`). In one table for each suspended person, with the reason and the date, until you lift
-  the suspension. In another for each block, with who blocked and the date, until they unblock, delete their own account,
-  or a year has passed. No name, handle, picture or words, and nothing for anybody who was neither suspended nor blocked.
-- *What to weigh.* It is personal data kept after somebody asked for deletion, because it recognises them. So
-  `web/privacy` and `web/delete-account` would have to say that it is kept, why and for how long, before it ships, and it
-  is worth asking somebody who knows the law in India. That Apple gives the same identifier again after an account was
-  deleted and signed in anew has not been tried here.
+- *What is kept.* One mark: the SHA-256 of the identifier Apple gives this person for your apps
+  (`auth.identities.provider_id`). For somebody suspended with the reason and the date, until you lift the suspension. For
+  somebody blocked with who blocked and the date, until that person deletes their own account or a year has passed. No name, handle,
+  picture or words, and nothing of anybody who was neither suspended nor blocked.
+- *What happens.* When the same person makes a profile again, the suspension and the blocks are there again, and the mark
+  goes. Whoever blocked them sees them among the blocked, under the new name, and can unblock them there. The day's limits
+  they had used and who may not be asked again yet are still forgotten, and so are reports about them.
+- *Lifting a kept suspension.* While the person is away there is no user to name:
+  `select reason, kept_at, mark from private.kept_suspensions;`, then `delete from private.kept_suspensions where mark = '...';`. Once they are
+  back, `private.unsuspend` works as always.
+- *What to weigh.* It is personal data kept after somebody asked for deletion, because it recognises them. `web/privacy` and
+  `web/delete-account` say that it is kept, why and for how long. They must be public, with that in them, before the first
+  stranger joins, and it is worth asking somebody who knows the law in India. That Apple gives the same identifier again after an
+  account was deleted and signed in anew has not been tried here: try it with a second iPhone.
+
+**To leave it out**, delete that file before step 6; nothing else needs it, and its test skips itself. If it is applied already, run
+this in the SQL editor and delete the file:
+
+```sql
+drop trigger keep_marks on auth.users;
+drop trigger keep_marks on public.profiles;
+drop trigger restore_marks on public.profiles;
+create or replace function private.export_more() returns jsonb language sql stable security definer set search_path = '' as $$ select '{}'::jsonb $$;
+create or replace function private.purge_more() returns void language sql security definer set search_path = '' as $$ select $$;
+drop table private.kept_blocks, private.kept_suspensions;
+drop function private.keep_marks(), private.restore_marks(), private.apple_mark(uuid);
+```
+
+Then `supabase migration repair --status reverted 20261229100000`, or the next `db push` stops at a migration it no longer finds.
+
+Either way take what stands between `<!-- stay_blocked -->` and `<!-- /stay_blocked -->` out of `web/privacy/index.html` and
+`web/delete-account/index.html`.
 
 ### The link in an invitation
 
@@ -146,7 +210,7 @@ Without a page of your own an invitation carries a code only Daijin reads (`daij
 carries `https://<host>/add/<handle>`, which opens Daijin where it is installed and says how to get it where it isn't.
 What it takes, none of it needed for the rest:
 
-1. Fill in what stands in brackets in `web/` (`grep -rn '\[[A-Z]' web` lists it) and put the folder on a host with
+1. Fill in what stands in brackets in `web/` (`grep -rn '\[[A-Z]' ../web` lists it) and put the folder on a host with
    https, as the root of that host. Every path under `/add/` must answer with `add/index.html`; `web/_redirects`
    says so to the hosts that read such a file.
 2. In `web/.well-known/apple-app-site-association` write the Team ID and `com.sanjaibalajee.daijin`. It must be served
@@ -165,7 +229,7 @@ What it takes, none of it needed for the rest:
 Moderating: a report arrives by mail, at most five a day for each person who reports. The ones after that, and any whose
 mail failed, are listed in one mail a day until you close them. `reports.evidence` holds what was reported as it was then,
 so it can still be judged when its writer has taken it back or blocked the reporter; for a person it holds what they last
-wrote to the one who reports. Close a report by setting its `status` to `reviewed` or `dismissed`: an open one is never
+wrote to the one who reports. A picture it names stays in the bucket while the report is open, also when its owner deletes it. Close a report by setting its `status` to `reviewed` or `dismissed`: an open one is never
 cleaned up. Three different people hide a visit by themselves. To put it back, in the SQL editor set `visits.hidden_at` to
 null and the reports' `status` to `dismissed`.
 
@@ -196,7 +260,8 @@ The limits are rows of `private.limits`, changed with an `update` and in force a
 | `plans_per_day` | 20 | New plans per person per day |
 | `notes_per_day` | 20 | Notes left for friends per person per day |
 | `replies_per_day` | 200 | Private replies per person per day |
-| `plan_notices_per_day` | 60 | What tells others of a plan once more: friends asked, another time, another answer |
+| `plan_notices_per_day` | 60 | What tells others of a plan once more: friends asked, also again, another time, another place, another answer |
+| `plan_lines_per_day` | 200 | Lines said in plans |
 | `visits_per_day` | 3000 | New visits per person per day. High, because a whole journal is sent on the first day |
 | `reactions_per_day` | 500 | Paws and wants given, also again after taking one back |
 | `blocks_per_day` | 200 | New blocks |
@@ -204,7 +269,7 @@ The limits are rows of `private.limits`, changed with an `update` and in force a
 | `handle_checks_per_day` | 500 | Calls of `handle_status()` |
 | `handle_change_wait_days` | 30 | Before a handle can be changed again |
 | `handle_hold_days` | 90 | How long nobody can take a handle that was changed or whose account was deleted |
-| `removed_line_days` | 30 | How long a note or reply that was taken back can still be reported |
+| `removed_line_days` | 30 | How long a note, a reply or a line on a plan that was taken back can still be reported |
 | `stored_objects` | 4000 | Files one person may hold in the bucket |
 | `tombstone_days` | 30 | How long a deleted visit stays as a blank row |
 
@@ -228,7 +293,7 @@ Both would otherwise say where somebody is now.
 | `blocks` | The blocker | The blocker. A trigger ends the friendship |
 | `reports` | Nobody from the app | Only `report()` |
 | `apple_tokens` | Service role | Service role |
-| `moments` bucket | Your folder; a profile picture, unless one of you blocked the other; a visit's file once a readable visit points at it and the file itself is two hours old | Upload in your own folder while your profile exists and you hold fewer than `stored_objects` files; remove in your own folder; never replace |
+| `moments` bucket | Your folder; a profile picture, unless one of you blocked the other; a visit's file once a readable visit points at it and the file itself is two hours old, or came with a visit that didn't have to wait | Upload in your own folder while your profile exists and you hold fewer than `stored_objects` files; remove in your own folder, except what an open report about you names; never replace |
 
 Someone who is not signed in can read nothing and call nothing.
 
@@ -240,11 +305,13 @@ What the privacy review changed, and why each rule is there:
   cannot be used to ask whether somebody has been somewhere. A name, a coordinate or a kind sent with a seed or Apple
   id is refused (`provider_place_takes_only_its_id`), so nobody renames or moves a place for everyone else.
 - **Two hours, by the server's clock.** `visible_at = greatest(visited_at, when the row was first inserted, when its
-  photo paths last changed) + 2 hours`, set in a trigger. A phone that says the visit was yesterday still waits two
-  hours, and so does a new picture on an old visit and a file put back under an old name.
+  photo paths last changed) + 2 hours`, set in a trigger. The two hours hide where somebody is now, so a visit that was
+  already more than 24 hours old when the server first had it is there at once. Everything younger waits, and so does a new
+  picture on an old visit, one that comes back after a delete, a file put back under an old name, and a visit whose date is
+  only later said to be older.
 - **A deleted visit is blanked at once**: place, note, both paths, coordinate, label and its paws go, and `visited_at`
   becomes the time of deletion. What is left is whose it was and that it is gone, until `purge_expired()` removes it.
-- **A deleted account leaves its handle and nothing else.** Handles go to `private.retired_handles`, with a date and
+- **A deleted account leaves its handle, and for somebody blocked or suspended a mark** ("Blocks and suspensions that stay"). Handles go to `private.retired_handles`, with a date and
   nothing that says whose they were, so for 90 days nobody can take one and be found by an old invitation, not even the
   person who had it. `delete-account` removes the profile first (so no upload can follow), then the
   files, then the user. Rows go by cascade, reports about the person and their visits are deleted, reports they made
@@ -269,8 +336,23 @@ What the privacy review changed, and why each rule is there:
   `pending` or `accepted`; `accept_friend(other)`; `remove_friend(other)`; `block_user(target)`;
   `unblock_user(target)`; `blocked_profiles()`; `report(target_type, target_id, reason)`;
   `changes_since(p_cursor, p_limit)`; and for Together `save_plan`, `answer_plan`, `settle_plan`, `cancel_plan`,
-  `leave_plan`, `leave_note`, `open_note`, `thank_note`, `remove_note`, `send_reply`, `remove_reply`, `set_favourites`
+  `leave_plan`, `say_in_plan`, `remove_plan_line`, `leave_note`, `open_note`, `thank_note`, `remove_note`, `send_reply`, `remove_reply`, `set_favourites`
   and `together()`. Their arguments and rules are in `research/places/together.md`.
+- **`save_visit(p_visit, p_audience, p_revision, p_again)`** answers with the visit's `revision`, which goes up whenever its
+  audience changes or it is deleted or comes back. `changes_since` gives it with the caller's own visits and their tombstones, never
+  with a friend's. Bringing back a deleted visit, or opening one for close friends to all, takes the newest revision, or
+  `p_again: true` when the user just chose that on this phone. Otherwise the answer is `visit_changed` (`P0001`) and nothing was changed: pull,
+  take the newer choice over, and don't send it again by itself. It isn't `40001`, because PostgREST repeats a call that
+  fails with that [without end](https://supabase.com/docs/guides/troubleshooting/high-cpu-and-infinite-transaction-retries-when-using-custom-error-codes-in-rpc-functions-77326b).
+- **Plans.** `save_plan(p_plan, p_starts_at, p_options, p_people, p_again)`: another time, a place that wasn't in it, or any change to a
+  settled plan opens it and asks everybody but the maker again. Leaving a place out of an open plan doesn't. Who left stays away, unless the
+  maker names them in `p_again`; that works on a settled plan too, which stays settled. `say_in_plan(p_plan, p_id, p_text)` adds a line of up to 200
+  characters until a day after the plan's time. It is told to the others until six hours after that time, and not in a plan called off.
+  `together()` has the newest hundred as `lines` of each plan, oldest first. The notice is about `plan.line.<plan>`.
+- **`agree(p_version)`** writes down the version of what is shared that somebody said yes to, never a lower one.
+  `profiles.consent_version` is 1 for a new profile, so once the app holds a higher one it calls this right after making the profile.
+- **`export_me()`** is everything the server holds about the caller, under plain names, and in `left_out` what it holds and doesn't
+  give, and why. Of others only what the caller can see now.
 - **`changes_since`** answers `{visits, tombstones, places, profiles, friendships, next_cursor, has_more,
   server_time}`. Pass null first, then each answer's `next_cursor`, until `has_more` is false. `friendships` and
   `profiles` are whole lists each time: when a friend is no longer in the list, drop what the phone holds of theirs.
@@ -278,7 +360,7 @@ What the privacy review changed, and why each rule is there:
 - **`together()`** answers `{plans, plans_with_blocked, notes, replies, favourites, server_time}`, whole each time.
   `plans_with_blocked` are identifiers of plans somebody is in whom the caller blocked. The blocked person gets nothing.
   A note comes to its reader, and `thanked_at` to its writer, after two hours.
-- **`report`** takes a profile also after a block, and a note or reply also after it was taken back. For a profile that
+- **`report`** takes a profile also after a block, and a note, a reply or a line on a plan (`plan_line`) also after it was taken back. For a profile that
   isn't there it answers as if it were, so it can't be used to learn who blocked whom.
 - **A visit from a clock that runs ahead**, by up to a day, is stored as now. `visited_at_in_future` is for more than that.
 - **`upsert_place` for an own place found again** takes the kind, spot and city it is sent with, and brings the caller's
@@ -288,7 +370,8 @@ What the privacy review changed, and why each rule is there:
 - **Errors** carry a fixed word as the message: `not_signed_in`, `profile_required`, `profile_not_found`,
   `request_not_found`, `target_not_found`, `handle_not_allowed`, `display_name_not_allowed`, `note_not_allowed`,
   `name_not_allowed`, `visited_at_in_future`, `reason_required`, `cannot_report_self`, `cannot_friend_self`,
-  `place_not_found`, `provider_place_takes_only_its_id`, `too_many_today`, `asked_recently`.
+  `place_not_found`, `provider_place_takes_only_its_id`, `too_many_today`, `asked_recently`, `visit_changed`,
+  `plan_not_found`, `plan_closed`, `text_length`, `version_not_valid`.
 - **Places.** For a starter place call `upsert_place` with the provider `seed` and its id, everything else null. For
   an Apple place send the provider `apple`, Apple's place identifier and the city, everything else null: Apple's
   name, address, coordinate and category are never uploaded. With the *visit* send what is the user's own: `lat` and
@@ -300,19 +383,20 @@ What the privacy review changed, and why each rule is there:
   visit's `reactions` and nothing more.
 - **The server forgets a deleted visit after 30 days.** A phone that has not read to the end for longer than that
   must call `changes_since` from null and drop whatever the answer does not hold (`SocialSync` does after 25 days).
-- **Who sees a visit** is `audience` on it, `friends` or `close`, sent with `save_visit(p_visit, p_audience)`. Someone
+- **Who sees a visit** is `audience` on it, `friends` or `close`, sent with `save_visit`. Someone
   taken off the list, or a visit narrowed to it, reaches the others as a tombstone. Nobody can read who is on a list
   but its owner, and nothing tells a friend that a visit was for close friends only.
 - **Notifications.** The phone upserts its row of `notice_choices`: the kinds that are off, friends whose visits are
   told anyway (`bells`), muted friends (`silent`), the quiet hours and the time zone. It sends that before its first
   token. What is sent through Apple holds a name, a kind and an identifier: never what somebody wrote, and never where.
 - **Edge Functions:** `apple-token` with `{"authorization_code": "..."}` once after sign-in; `delete-account` with
-  `{"confirm": "delete"}`. Both need the user's session.
+  `{"confirm": "delete"}`. Both need the user's session, and both ask Apple a second time after a fault on the way or on
+  Apple's side. `delete-account` answers `{"deleted": true, "apple": "revoked", "files": 3}`. With any other word than `revoked`
+  (`failed`, `no_token`, `not_configured`) Apple wasn't told, and the user can remove Daijin under Settings > Apple Account > Sign in with Apple.
 - **How the phone does it** (`Daijin/App/Social/SupabaseSocial.swift`; every key it sends and reads is in
   `DaijinCore/Social/SupabaseRows.swift`, and a test holds them against these migrations). Sign-in is
   `POST /auth/v1/token?grant_type=id_token` with Apple's token and the unhashed nonce. The publishable key goes in
-  the `apikey` header only; the user's token is the bearer. A visit is `upsert_place` and then an upsert of `visits`
-  on `id` with `deleted_at: null`. A tombstone is a `PATCH` of `deleted_at` filtered by `id` and `user_id`, so one
+  the `apikey` header only; the user's token is the bearer. A visit is `upsert_place` and then `save_visit`. A tombstone is a `PATCH` of `deleted_at` filtered by `id` and `user_id`, so one
   for a visit the server never had changes no row. A paw is an insert into `reactions` with
   `Prefer: resolution=ignore-duplicates` on `visit_id,user_id,kind`; the rule's `42501` is read as "that visit is not
   there". Taking it back is a `DELETE` by the same three. Photos go up with `x-upsert: false` and
@@ -331,19 +415,19 @@ limits count by UTC day.
 ## Tests
 
 ```sh
-bash backend/supabase/tests/local/run.sh
-node --experimental-strip-types --test backend/supabase/tests/functions/*.test.mjs
+bash supabase/tests/local/run.sh
+node --experimental-strip-types --test supabase/tests/functions/*.test.mjs
 ```
 
 The first needs only a local Postgres 15 or newer (no Docker, no Supabase). It starts a throwaway server on
-`127.0.0.1:54329`, applies `tests/local/shim.sql` and every migration, applies `seed.sql` to a second database, runs
+`127.0.0.1:54329`, applies `tests/local/shim.sql` and every migration, applies `seed.sql` to a second database, tries `setup-check.sh` on it, runs
 every `tests/*_test.sql` and removes the server. `tests/rules_test.sql` prints TAP by itself and rolls back, so it is
 also meant to run under `supabase test db`; that has not been tried.
 
-**Proven locally** (Postgres 17, 786 checks): every migration applies to an empty database; the seed applies and the
+**Proven locally** (Postgres 17, 921 checks): every migration applies to an empty database; the seed applies and the
 loader puts in all 478 starter places, and none the second time; every rule in the table above, in both directions for
 blocks; a pending request gives nothing; only the person asked can accept; the two-hour wait by the server's clock,
-for rows, places and files, including a visit claimed to be hours old, another picture and a file put back under the
+for rows, places and files, including a visit claimed to be hours old, and none for one more than a day old, another picture and a file put back under the
 same name; `created_by` and `created_at` of a place cannot be selected and an Apple row cannot be read without a
 visit there; a seed or Apple place cannot be made, renamed or moved by a user; `profiles` cannot be listed; nothing
 can be uploaded or written without a profile, and nothing is left of a deleted one; a deleted visit is blank and is
@@ -362,8 +446,10 @@ missing or somebody else's visit changes nothing.
   `geography` column, its GiST index and `st_dwithin` have not run on the real extension.
 - Supabase's own `auth` and `storage` schemas, the Storage API (the 1 MB and JPEG limits are the bucket's, enforced
   there), signed-in requests through the Data API, and `supabase db push`, `config.toml` and `supabase test db`.
-- The three `index.ts` files (Deno, `npm:@supabase/server@1`), Apple's token and revoke endpoints, Resend, and the
-  Database Webhook. Their logic is tested with fakes; the wiring is not.
+- The five `index.ts` files (Deno, `npm:@supabase/server@1`), Apple's token and revoke endpoints, Resend, the
+  Database Webhook, `pg_cron`, `pg_net` and Vault. Their logic is tested with fakes; the wiring is not.
+- That Storage leaves a file alone when the rule on deleting refuses its row, and that a trigger on `auth.users` runs when the
+  Auth server deletes somebody. Reported pictures and kept blocks depend on it: try both in the first test.
 - Sign in with Apple end to end, including that a token without an email is taken once *Allow users without an
   email* is on.
 - The phone's adapter. `SupabaseSocial` compiles against supabase-swift 2.56.0 and its requests were read against

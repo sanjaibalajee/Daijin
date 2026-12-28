@@ -48,10 +48,12 @@ test('one person is named, several are counted', () => {
 })
 
 test('every kind the database can hand over has words', async () => {
-  const { readFileSync } = await import('node:fs')
-  const sql = readFileSync(new URL('../../migrations/20261227180000_push.sql', import.meta.url), 'utf8')
-  const kinds = sql.match(/kind text not null check \(kind in \(([^)]*)\)/)[1].match(/[a-z_]+/g)
-  assert.equal(kinds.length, 13)
+  const { readdirSync, readFileSync } = await import('node:fs')
+  const folder = new URL('../../migrations/', import.meta.url)
+  const sql = readdirSync(folder).sort().map((name) => readFileSync(new URL(name, folder), 'utf8')).join('\n')
+  // The newest list is the one in force.
+  const kinds = [...sql.matchAll(/push_outbox_kind_check check \(kind in \(([^)]*)\)/g)].at(-1)[1].match(/[a-z_]+/g)
+  assert.equal(kinds.length, 14)
   for (const kind of kinds) assert.ok(sentence(due(kind, ['Asha'])), kind)
 })
 

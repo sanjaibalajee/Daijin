@@ -59,6 +59,10 @@ verify_jwt = true
 [functions.report-notify]
 verify_jwt = false
 
+# Called once a day by pg_cron with the project's secret key.
+[functions.sweep]
+verify_jwt = false
+
 # Called once a minute by pg_cron with the project's secret key.
 [functions.push]
 verify_jwt = false

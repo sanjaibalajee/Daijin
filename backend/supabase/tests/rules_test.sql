@@ -91,10 +91,10 @@ select t.is(
   (select string_agg(p.proname, ', ' order by p.proname)
    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')),
-  'accept_friend, answer_plan, block_user, blocked_profiles, cancel_plan, changes_since, find_profiles, handle_status, invited_profile, '
-    || 'leave_note, leave_plan, open_note, remove_friend, remove_note, remove_reply, report, request_friend, '
-    || 'save_plan, save_visit, send_reply, set_close_friend, set_favourites, settle_plan, thank_note, together, unblock_user, upsert_place',
-  'a signed-in user can call exactly the twenty-seven app functions'
+  'accept_friend, agree, answer_plan, block_user, blocked_profiles, cancel_plan, changes_since, export_me, find_profiles, handle_status, invited_profile, '
+    || 'leave_note, leave_plan, open_note, remove_friend, remove_note, remove_plan_line, remove_reply, report, request_friend, '
+    || 'save_plan, save_visit, say_in_plan, send_reply, set_close_friend, set_favourites, settle_plan, thank_note, together, unblock_user, upsert_place',
+  'a signed-in user can call exactly the thirty-one app functions'
 );
 
 select t.is(
@@ -401,12 +401,12 @@ select t.is(
                          t.path('ana', 'v_old', 'k3Jx9QpL.jpg'), t.path('ana', 'v_old', 'k3Jx9QpL-t.jpg'))$$),
   null, 'a user uploads their own visit');
 
--- D. The phone says "three days ago". The server has had the row for a moment.
+-- D. The phone says "three days ago". Where somebody was then is no secret now.
 select t.ok(
-  (select visible_at = created_at + interval '2 hours' and visible_at > now() + interval '119 minutes'
+  (select visible_at = created_at and visible_at <= now()
      and note = 'Filter coffee and a bun'
    from public.visits where id = t.id('v_old')),
-  'the server counts the two hours from when it first had the visit, not from the time the phone gave, and trims the note');
+  'one that was days old when it was first sent doesn''t wait, and the note is trimmed');
 select t.is(
   (select concat_ws('|', lat::text, lng::text, place_label) from public.visits where id = t.id('v_old')), '',
   'a visit at a starter place carries no coordinate and no label');
@@ -1606,8 +1606,8 @@ select t.is(t.err('maya', $$select public.settle_plan(t.id('plan'), t.id('opt3')
 select t.is(concat_ws('/', coalesce(t.err('maya', $$select public.settle_plan(t.id('plan'), t.id('opt3'))$$), 'fine'), t.err('maya', $$select public.settle_plan(t.id('plan'), t.id('opt1'))$$)),
   'fine/22023', 'once: again is fine, another place is not');
 select t.is(concat_ws('/', coalesce(t.err('maya', $$select public.save_plan(t.id('plan'), now() + interval '3 days', t.options('opt1', 'opt3'), array[t.id('omar')])$$), 'fine'),
-  t.err('maya', $$select public.save_plan(t.id('plan'), now() + interval '4 days', t.options('opt1', 'opt3'), array[t.id('omar')])$$)),
-  'fine/22023', 'a settled plan sent again is fine, changed it is not');
+  (select status from public.plans where id = t.id('plan'))),
+  'fine/settled', 'a settled plan sent again stays as it is');
 select t.is(t.together('omar', 'plans') -> 0 ->> 'settled_option_id', t.id('opt3')::text, 'omar sees where');
 select t.is(t.err('omar', $$select public.cancel_plan(t.id('plan'))$$), null, 'omar calling it off');
 select t.is(t.together('omar', 'plans') -> 0 ->> 'status', 'settled', 'does nothing');

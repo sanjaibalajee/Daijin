@@ -35,9 +35,9 @@ insert into public.push_tokens (user_id, device_id, apns_token, environment)
 select id, 'PHONE-' || upper(name), repeat(left(md5(name), 2), 32), 'production' from t.ids where name in ('ana', 'bala');
 insert into public.notice_choices (user_id, quiet_from, quiet_to) select id, 0, 0 from t.ids where name in ('ana', 'bala');
 
-create function t.save(who text, visit text, photo text, at timestamptz default now() - interval '1 day', audience text default 'friends') returns text language sql as $$
-  select t.err(who, format('select public.save_visit(%L::jsonb, %L)', jsonb_build_object(
-    'id', t.id(visit), 'place_id', t.id('p'), 'visited_at', at, 'note', 'Bun butter jam', 'photo_path', t.path(who, visit, photo || '.jpg')), audience));
+create function t.save(who text, visit text, photo text, at timestamptz default now() - interval '1 day', audience text default 'friends', again boolean default false) returns text language sql as $$
+  select t.err(who, format('select public.save_visit(%L::jsonb, %L, null, %L)', jsonb_build_object(
+    'id', t.id(visit), 'place_id', t.id('p'), 'visited_at', at, 'note', 'Bun butter jam', 'photo_path', t.path(who, visit, photo || '.jpg')), audience, again));
 $$;
 create function t.note(note text, words text, reader text default 'bala') returns text language sql as $$
   select t.err('ana', format('select public.leave_note(%L, %L, %L, %L)', t.id(note), t.id(reader), t.id('p'), words));
@@ -172,7 +172,7 @@ select t.is(concat_ws('/', t.err('ana', $$select public.block_user(t.id('bala'))
 select t.is(t.err('ana', $$update public.visits set deleted_at = now() where id = t.id('v_ana')$$), null, 'but a visit can always be taken back');
 update private.limits set value = 3000 where name = 'visits_per_day';
 update private.limits set value = 200 where name = 'blocks_per_day';
-select t.is(t.save('ana', 'v_ana', 'First002'), null, 'and shared again');
+select t.is(t.save('ana', 'v_ana', 'First002', again => true), null, 'and shared again');
 select t.age('v_ana', interval '3 hours');
 select t.is(t.err('bala', $$insert into public.reactions (visit_id, user_id) values (t.id('v_ana'), auth.uid())$$) is null and t.used('bala', 'reactions') = 1, true, 'a paw counts');
 update private.limits set value = 1 where name = 'reactions_per_day';
@@ -285,7 +285,7 @@ select t.is(
 select t.is(
   (select string_agg(p.proname, ', ' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'private' and has_function_privilege('authenticated', p.oid, 'execute')),
-  'blocked_between, can_read_object, can_see, cap, cards_for, feed_page, forget_ask, friend_tombstones, is_suspended, my_close_friends, my_close_visits, my_friends, '
+  'blocked_between, can_read_object, can_see, cap, cards_for, feed_page, forget_ask, friend_tombstones, hold_own_visit, is_evidence, is_suspended, my_close_friends, my_friends, my_visit_states, '
     || 'place_has_readable_visit, place_usable, stored_objects, valid_moment_path, visit_readable', 'and of the inner ones a phone reaches only these');
 
 select t.finish();
