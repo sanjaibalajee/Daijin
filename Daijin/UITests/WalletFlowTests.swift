@@ -111,7 +111,7 @@ final class WalletFlowTests: XCTestCase {
     private func openApplePay() {
         app.launch()
         app.startOwn()
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("sources")
         tap(app.buttons["apple-pay"])
     }

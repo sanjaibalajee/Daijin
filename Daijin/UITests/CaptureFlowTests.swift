@@ -71,7 +71,7 @@ final class CaptureFlowTests: XCTestCase {
 
         let stamp = app.descendants(matching: .any)["stamp-earned"]
         XCTAssertTrue(stamp.waitForExistence(timeout: 90))
-        XCTAssertEqual(stamp.label, "Pumpkin Tales, first visit stamp")
+        XCTAssertEqual(stamp.label, "Pumpkin Tales, first visit stamp, First time in Alwarpet")
         // The first photo is the moment to offer the next one.
         XCTAssertTrue(app.buttons["offer-reminder"].exists)
         capture("stamp")
@@ -187,7 +187,8 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["place-choice"].firstMatch.exists)
         capture("kept-where")
         tap(app.buttons["place-later"])
-        XCTAssertTrue(app.hasInFront("Journal"))
+        // Its page, from where the place can be said.
+        XCTAssertTrue(app.staticTexts["Place not known"].waitForExistence(timeout: 90) || app.buttons["Choose the place"].exists)
     }
 
     /// Where the fix can't say which of three places it is, they are offered,
@@ -458,7 +459,7 @@ final class CaptureFlowTests: XCTestCase {
     func testTheReminderAsksOnlyWhenTurnedOnAndOpensTheCamera() {
         app.opensOnMoney()
         start(at: Self.atThirdWave)
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("photo-reminder")
         let toggle = app.switches["photo-reminder-toggle"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 90))
@@ -485,6 +486,8 @@ final class CaptureFlowTests: XCTestCase {
         tap(app.buttons["save-account"])
         tap(app.buttons["Turn on"])
         XCTAssertTrue(app.staticTexts["wallet-status"].waitForExistence(timeout: 90))
+        // With Daijin in front the strip asks. The notification is for when it isn't.
+        XCUIDevice.shared.press(.home)
         send("full")
 
         let notice = home.descendants(matching: .any).matching(
@@ -514,7 +517,7 @@ final class CaptureFlowTests: XCTestCase {
     }
 
     private func turnOnApplePay() {
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("sources")
         tap(app.buttons["apple-pay"])
         tap(app.buttons["new-account"])

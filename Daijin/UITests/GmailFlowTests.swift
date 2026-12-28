@@ -165,7 +165,7 @@ final class GmailFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_FAKE_GMAIL"] = scenario
         app.launch()
         app.startOwn()
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("sources")
         tap(app.buttons["gmail"])
     }

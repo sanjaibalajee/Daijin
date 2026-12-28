@@ -66,7 +66,11 @@ final class TravelFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["trip-send"].exists)
         capture("trip-picture")
         // The switch itself is at the end of its row.
-        app.switches["trip-names"].coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        let names = app.switches["trip-names"]
+        for _ in 0..<3 where names.value as? String != "1" {
+            names.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: names)], timeout: 5)
+        }
         expect(picture) { $0.label.contains("With Divya") || $0.label.contains("With Karthik") }
         XCTAssertFalse(picture.label.contains("₹"), picture.label)
         capture("trip-picture-names")

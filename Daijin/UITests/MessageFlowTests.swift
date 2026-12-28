@@ -132,7 +132,7 @@ final class MessageFlowTests: XCTestCase {
         expectOnePurchase()
 
         app.openMoney()
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("sources")
         app.openSource("wallet-notifications")
         scroll(to: app.buttons["turn-off-messages"])
@@ -244,7 +244,7 @@ final class MessageFlowTests: XCTestCase {
     private func openSource(_ id: String) {
         app.launch()
         app.startOwn()
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("sources")
         app.openSource(id)
     }

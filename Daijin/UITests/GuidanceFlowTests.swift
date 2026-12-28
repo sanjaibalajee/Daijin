@@ -131,7 +131,7 @@ final class GuidanceFlowTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: isBack, object: total)], timeout: 90), .completed)
 
         XCTAssertTrue(app.buttons["Week"].isSelected)
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("weekly-reminder")
         XCTAssertTrue(toggle.waitForExistence(timeout: 90))
         setToggle(to: "0")
@@ -156,7 +156,7 @@ final class GuidanceFlowTests: XCTestCase {
         XCTAssertTrue(reminder.waitForExistence(timeout: 90), "A launch scheduled nothing")
         XCTAssertTrue(reminder.waitForNonExistence(timeout: 90))
 
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("open-demo")
         XCTAssertTrue(app.staticTexts["sample-mark"].waitForExistence(timeout: 90))
         tap(app.buttons["Week"])
@@ -203,7 +203,7 @@ final class GuidanceFlowTests: XCTestCase {
         app.textFields["amount"].typeText("123")
         tap(app.buttons["save-entry"])
         XCTAssertTrue(app.buttons["save-entry"].waitForNonExistence(timeout: 90))
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("weekly-reminder")
         XCTAssertTrue(toggle.waitForExistence(timeout: 90))
         XCTAssertEqual(toggle.value as? String, "0")

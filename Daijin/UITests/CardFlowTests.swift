@@ -142,7 +142,7 @@ final class CardFlowTests: XCTestCase {
         capture("mail-card")
 
         app.navigationBars.buttons.firstMatch.tap()
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("bill-reminder")
         let toggle = app.switches["due-toggle"].firstMatch
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -186,6 +186,7 @@ final class CardFlowTests: XCTestCase {
         scroll(to: app.buttons["people-spending"])
         tap(app.buttons["people-spending"])
         scroll(to: app.buttons["Count 1 as spending"])
+        capture("people-left")
         scroll(to: app.buttons["people-transfers"])
         tap(app.buttons["people-transfers"])
         XCTAssertTrue(app.buttons["people-transfers"].waitForNonExistence(timeout: 90))
@@ -203,7 +204,7 @@ final class CardFlowTests: XCTestCase {
         app.launchEnvironment["DAIJIN_FAKE_GMAIL"] = name
         app.launch()
         app.startOwn()
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("sources")
         tap(app.buttons["gmail"])
         tap(app.buttons["connect-gmail"])

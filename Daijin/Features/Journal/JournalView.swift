@@ -343,10 +343,10 @@ struct JournalView: View {
             }
             if month.hasYear {
                 Section {
-                    if let sheet = month.week { Button("Last week") { week = WeekRequest(sheet: sheet) } }
-                    if !month.rows.isEmpty { Button("\(month.period.title) recap") { openRecap() } }
+                    if let sheet = month.week { Button("Last week", systemImage: "calendar") { week = WeekRequest(sheet: sheet) } }
+                    if !month.rows.isEmpty { Button("\(month.period.title) recap", systemImage: "sparkles") { openRecap() } }
                     let start = month.period.interval.start
-                    Button("\(start.formatted(.dateTime.year())) recap") { openYear(start) }
+                    Button("\(start.formatted(.dateTime.year())) recap", systemImage: "sparkles.rectangle.stack") { openYear(start) }
                         .accessibilityIdentifier("journal-year-recap")
                 }
             }

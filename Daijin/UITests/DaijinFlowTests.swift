@@ -209,7 +209,7 @@ final class DaijinFlowTests: XCTestCase {
     }
 
     private func openSettings() {
-        tap(app.buttons["settings"])
+        app.openSettings()
     }
 
     private func expectTotal(_ text: String, line: UInt = #line) {

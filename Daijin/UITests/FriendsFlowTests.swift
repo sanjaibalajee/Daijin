@@ -841,7 +841,7 @@ final class FriendsFlowTests: XCTestCase {
         tap(any("activity").matching(NSPredicate(format: "label BEGINSWITH 'Kabir wants to go to'")).firstMatch)
         XCTAssertTrue(app.buttons["visit-done"].waitForExistence(timeout: 90))
         tap(app.buttons["visit-more"])
-        tap(app.buttons["visit-delete"])
+        tap(app.menuItem("Delete visit"))
         let undo = app.buttons["undo"].firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 90))
         XCTAssertTrue(app.hasInFront("Friends"))

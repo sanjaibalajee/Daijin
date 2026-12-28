@@ -54,7 +54,7 @@ final class JournalPagesFlowTests: XCTestCase {
     func testTheYearEndsInAPictureWithoutAnAmount() {
         opensSample(tab: "journal")
         tap(app.buttons["journal-more"])
-        tap(app.buttons["journal-year-recap"])
+        tap(app.menuItem("\\d{4} recap"))
         let title = app.staticTexts["recap-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 90))
         XCTAssertNotNil(title.label.range(of: #"^\d{4}$"#, options: .regularExpression), title.label)
@@ -98,7 +98,7 @@ final class JournalPagesFlowTests: XCTestCase {
         opensSample(tab: "journal")
         open("Chai")
         tap(app.buttons["visit-more"])
-        tap(app.buttons["visit-edit-place"])
+        tap(app.menuItem("Edit .+"))
         let name = app.textFields["add-name"]
         tap(name)
         name.typeText(" Too\n")
@@ -106,7 +106,7 @@ final class JournalPagesFlowTests: XCTestCase {
         expect(element("visit-place")) { $0.label.hasPrefix("Kaapi Kadai Too") }
 
         tap(app.buttons["visit-more"])
-        tap(app.buttons["visit-edit-place"])
+        tap(app.menuItem("Edit .+"))
         let remove = app.buttons["place-remove"]
         XCTAssertTrue(remove.waitForExistence(timeout: 90))
         reach(remove)

@@ -41,6 +41,8 @@ struct LedgerCapture: Equatable, Sendable {
     var statementRows: [StatementRowRecord]
     /// The evidence its source still remembers. Removing a source forgets it.
     var knownItems: Set<PaymentObservation.ID>
+    /// The statements this came from that are still there. The sample has none.
+    var statements: Set<String>
     var cards: CardCapture?
 
     init(_ db: Database, scope: UndoScope) throws {
@@ -70,6 +72,7 @@ struct LedgerCapture: Equatable, Sendable {
             .order(Column("importID"), Column("ordinal"))
             .fetchAll(db)
         knownItems = try Self.knownItems(observations, db)
+        statements = try Self.statements(of: observations, db)
         cards = scope.includesCards ? try CardCapture(db) : nil
     }
 
@@ -77,6 +80,10 @@ struct LedgerCapture: Equatable, Sendable {
         Set(try observations.filter {
             try SourceItem.exists(db, key: ["source": $0.source.rawValue, "sourceScope": $0.sourceScope, "sourceItemID": $0.sourceItemID])
         }.map(\.id))
+    }
+
+    static func statements(of observations: [PaymentObservation], _ db: Database) throws -> Set<String> {
+        try Set(observations.filter { $0.source == .statement }.map(\.sourceScope)).filter { try StatementImport.exists(db, key: $0) }
     }
 
     /// Replaces whatever the scope holds now with this capture.
@@ -114,8 +121,8 @@ extension LedgerStore {
                 throw LedgerError.changedSinceUndo
             }
             // The statement it came from was undone meanwhile.
-            for scope in Set(undo.before.observations.filter { $0.source == .statement }.map(\.sourceScope)) {
-                guard try StatementImport.exists(db, key: scope) else { throw LedgerError.changedSinceUndo }
+            guard try undo.before.statements.isSubset(of: LedgerCapture.statements(of: undo.before.observations, db)) else {
+                throw LedgerError.changedSinceUndo
             }
             // Or its source was turned off, and what it added removed for good.
             guard try undo.before.knownItems.isSubset(of: LedgerCapture.knownItems(undo.before.observations, db)) else {

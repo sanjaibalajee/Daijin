@@ -190,7 +190,8 @@ struct CompanyPicker: View {
             // As it was written before, where it was.
             let name = everyone.first { Companion.isSame($0, name) } ?? name
             if !names.contains(where: { Companion.isSame($0, name) }) { names.append(name) }
-            everyone = union(everyone, [name])
+            // Somebody new comes first, where they were just typed: the list may be long.
+            if !everyone.contains(where: { Companion.isSame($0, name) }) { everyone.insert(name, at: 0) }
         }
         typed = ""
     }

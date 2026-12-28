@@ -442,7 +442,7 @@ final class MapFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["capture"].waitForExistence(timeout: 90))
 
         app.openMoney()
-        tap(app.buttons["settings"])
+        app.openSettings()
         XCTAssertTrue(app.buttons["clear-demo"].waitForExistence(timeout: 90))
         XCTAssertFalse(header.exists)
     }
@@ -478,7 +478,9 @@ final class MapFlowTests: XCTestCase {
     /// Among the places the user wants to go, in search and on the map.
     private func expectSaved(line: UInt = #line) {
         XCTAssertTrue(pin("Pumpkin Tales").waitForExistence(timeout: 90), "No pin for the saved place", line: line)
-        XCTAssertEqual(pin("Pumpkin Tales").label, "Pumpkin Tales, Want to go, Alwarpet", line: line)
+        // The pin of a place nobody saved is still there for a moment.
+        let isSaved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Pumpkin Tales, Want to go, Alwarpet'"), object: pin("Pumpkin Tales"))
+        XCTAssertEqual(XCTWaiter.wait(for: [isSaved], timeout: 90), .completed, pin("Pumpkin Tales").label, line: line)
         tap(app.buttons["map-search"], line: line)
         XCTAssertTrue(app.staticTexts["Want to go"].waitForExistence(timeout: 90), line: line)
         XCTAssertTrue(result("Pumpkin Tales").exists, "The saved place isn't listed", line: line)

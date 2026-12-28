@@ -103,6 +103,20 @@ struct LedgerAnswersTests {
         #expect(try await waiting(store) == [first, second])
     }
 
+    @Test("Every payment of the sample can be put aside and brought back")
+    func notVisitInTheSample() async throws {
+        let store = try LedgerStore.inMemory(kind: .demo, now: .now)
+        try await DemoLedger.seedIfEmpty(store, now: .now, calendar: Fixture.calendar)
+        let before = try await waiting(store)
+        #expect(!before.isEmpty)
+        for id in before {
+            let undo = try await store.setNotVisit(id)
+            #expect(try await !waiting(store).contains(id))
+            try await store.undo(undo)
+            #expect(try await waiting(store) == before)
+        }
+    }
+
     @Test("A shop can be never a visit, but a visit that is there stays")
     func neverVisit() async throws {
         let store = try await LedgerStore.fixture()

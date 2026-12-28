@@ -149,7 +149,7 @@ final class ShellFlowTests: XCTestCase {
         capture("journal-own")
 
         app.openMoney()
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("open-demo")
         XCTAssertTrue(app.staticTexts["sample-mark"].waitForExistence(timeout: 90))
         tap(app.journalTab)
@@ -158,7 +158,7 @@ final class ShellFlowTests: XCTestCase {
         XCTAssertFalse(ownVisit.exists, "The user's visit shows in the sample")
 
         app.openMoney()
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("clear-demo")
         tap(app.buttons.matching(NSPredicate(format: "label == 'Clear sample data'")).allElementsBoundByIndex.last!)
         XCTAssertTrue(app.staticTexts["sample-mark"].waitForNonExistence(timeout: 90))
@@ -167,7 +167,7 @@ final class ShellFlowTests: XCTestCase {
 
         // The sample comes back whole when it is opened again, and still apart.
         app.openMoney()
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("open-demo")
         XCTAssertTrue(app.staticTexts["sample-mark"].waitForExistence(timeout: 90))
         tap(app.journalTab)

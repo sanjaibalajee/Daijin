@@ -182,7 +182,7 @@ struct VisitPage: View {
                     if loaded.visit.canStillBeRetaken(on: app.clock, calendar: app.calendar) {
                         Button("Retake photo", systemImage: "camera") { takePhoto() }.accessibilityIdentifier("visit-retake")
                     }
-                    Button("Remove photo", systemImage: "photo.badge.minus") { isRemovingPhoto = true }.accessibilityIdentifier("visit-remove-photo")
+                    Button("Remove photo", systemImage: "minus.circle") { isRemovingPhoto = true }.accessibilityIdentifier("visit-remove-photo")
                 }
             }
             Section {

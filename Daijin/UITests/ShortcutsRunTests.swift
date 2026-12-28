@@ -16,7 +16,7 @@ final class ShortcutsRunTests: XCTestCase {
         app.launchEnvironment["DAIJIN_TEST_NEXT_LAUNCH"] = "1"
         app.launch()
         app.startOwn()
-        find(app.buttons["settings"]).tap()
+        app.openSettings()
         app.openSetting("sources")
         for button in ["apple-pay", "new-account"] { find(app.buttons[button]).tap() }
         let name = find(app.textFields["account-name"])

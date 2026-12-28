@@ -45,7 +45,7 @@ final class SettingsFlowTests: XCTestCase {
         turn(toggle, to: "0")
         app.terminate()
         app.launch()
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("quiet-hours")
         XCTAssertTrue(toggle.waitForExistence(timeout: 90))
         XCTAssertEqual(toggle.value as? String, "0")
@@ -137,7 +137,7 @@ final class SettingsFlowTests: XCTestCase {
         app.launch()
         XCTAssertTrue(any("money-locked").waitForExistence(timeout: 90))
         tap(app.buttons["unlock-money"])
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("money")
         let shows = app.switches["show-money-toggle"].firstMatch
         for _ in 0..<6 where !(shows.exists && shows.isHittable) { app.swipeUp(velocity: .slow) }
@@ -154,7 +154,7 @@ final class SettingsFlowTests: XCTestCase {
         if !sample {
             app.startOwn(line: line)
         }
-        tap(app.buttons["settings"], line: line)
+        app.openSettings(line: line)
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 90), line: line)
     }
 

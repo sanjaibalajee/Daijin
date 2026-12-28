@@ -100,14 +100,29 @@ extension XCUIApplication {
         XCTAssertTrue(navigationBars["Activity"].waitForExistence(timeout: 90), "Activity didn't open", file: file, line: line)
     }
 
+    /// Settings at its first page. From Money it opens at Money's own settings, one step in.
+    func openSettings(file: StaticString = #filePath, line: UInt = #line) {
+        let gear = buttons["settings"]
+        XCTAssertTrue(gear.waitForExistence(timeout: 90), "No way to Settings", file: file, line: line)
+        gear.tap()
+        toFirstSettings(file: file, line: line)
+    }
+
+    private func toFirstSettings(file: StaticString, line: UInt) {
+        let search = searchFields.firstMatch
+        if search.exists { return }
+        // Not by its title: the page behind it has the same one.
+        if buttons["accounts"].waitForExistence(timeout: 10), !search.exists { navigationBars.buttons.firstMatch.tap() }
+        XCTAssertTrue(search.waitForExistence(timeout: 90), "Settings isn't open", file: file, line: line)
+    }
+
+    /// Something in an open menu. iOS keeps the identifiers of a menu's sections to itself, so it goes by its words.
+    func menuItem(_ words: String) -> XCUIElement { buttons.matching(NSPredicate(format: "label MATCHES %@", words)).firstMatch }
+
     /// One setting, with Settings open at its first page: through the page it is on,
     /// where it isn't on the first. A switch on that page is then in sight.
     func openSetting(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
-        // From Money it opens at Money's own settings, with the first page one step back.
-        if !searchFields.firstMatch.waitForExistence(timeout: 10), navigationBars.buttons["Settings"].firstMatch.exists {
-            navigationBars.buttons["Settings"].firstMatch.tap()
-        }
-        XCTAssertTrue(searchFields.firstMatch.waitForExistence(timeout: 90), "Settings isn't open", file: file, line: line)
+        toFirstSettings(file: file, line: line)
         // Only a switch, no page of its own.
         let switches = ["photo-reminder", "pick-reminder", "weekly-reminder", "bill-reminder", "quiet-hours"]
         let pages = [

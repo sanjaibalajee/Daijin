@@ -208,7 +208,7 @@ final class StatementFlowTests: XCTestCase {
 
     private func openSources() {
         app.openMoney()
-        tap(app.buttons["settings"])
+        app.openSettings()
         app.openSetting("sources")
     }
 

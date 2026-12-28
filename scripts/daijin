@@ -144,8 +144,9 @@ sql)
 space)
   df -h "$HOME" | tail -1
   du -sh "$HOME"/Library/Developer/Xcode/DerivedData/Daijin-* 2>/dev/null | sort -rh | head -8
-  echo "Merged into this branch and clean, so safe to remove:"
-  git -C "$root" worktree list --porcelain | sed -n 's/^worktree //p' | while read -r tree; do
+  # The first one is the main checkout, which stays.
+  echo "Merged into this branch and clean. Look whether somebody still works in one before removing it:"
+  git -C "$root" worktree list --porcelain | sed -n 's/^worktree //p' | tail -n +2 | while read -r tree; do
     [ "$tree" != "$root" ] && [ -d "$tree" ] || continue
     [ -z "$(git -C "$tree" status --porcelain)" ] || continue
     git -C "$root" merge-base --is-ancestor "$(git -C "$tree" rev-parse HEAD)" HEAD || continue

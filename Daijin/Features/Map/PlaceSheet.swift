@@ -111,6 +111,7 @@ private struct PlaceCard: View {
     /// The cat picked this place just now.
     private var pick: CatPick? { map.catPick.flatMap { $0.place == place.id ? $0 : nil } }
     private var isFull: Bool { detent == .large }
+    @State private var scroll = ScrollPosition(edge: .top)
 
     var body: some View {
         ScrollView {
@@ -166,6 +167,10 @@ private struct PlaceCard: View {
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .scrollPosition($scroll)
+        // Down at its lowest the header is all there is room for, however far the rest was scrolled.
+        .onChange(of: detent == low) { _, isLow in if isLow { scroll.scrollTo(edge: .top) } }
+        .onChange(of: isVisited) { scroll.scrollTo(edge: .top) }
         .followsPhotoViewer(viewing)
         // At full height there is no map left to see through the glass: the page's own light instead.
         .background { Glow(place.category.tint).ignoresSafeArea().opacity(isFull ? 1 : 0).motion(Motion.fade, value: isFull) }
