@@ -200,7 +200,23 @@ Stop after each step with tests passing.
 - [x] The server reads from the caller's friends and no longer from everyone's rows (migration eleven)
 - [ ] `together()` still sends every reply and note each time. Give it a cursor before anyone has thousands
   - [x] The rest of its drawings: it waves, searches, eats and wakes up, and has a dosa, a cake, a map and an umbrella
-- [ ] Left from the audit: a visit hidden after reports says "Not shared" to its owner and should say why
+- [x] Before the first test with real friends (28 December 2026). How sharing works between two phones is in
+      `backend/supabase/README.md`:
+  - [x] A photo taken again, a visit made "Only me" and one deleted win on every phone the user has, whichever was
+        offline, signed out or restored. The server counts a visit's changes, and a phone that is behind must ask first
+  - [x] "Friends still see this until it's sent", "Taken back on your other iPhone" and "Hidden after reports" say why
+  - [x] Lines under a plan, people added to a settled plan, and word of a cancelled one also after quiet hours
+  - [x] An invitation has its own page, also before signing in; the bell, muting and hiding decide what is told
+  - [x] The agreement is asked again when it grows; what the server holds can be saved; Apple's answer when an account goes
+  - [x] Somebody who was blocked or stopped can't come back with a new account. A migration of its own that can be left out
+  - [x] A visit's city comes from where it was, not from a namesake elsewhere; guides for any town
+  - [x] "Remind me" asks what should set it off; a photo closes when it is drawn down
+- [ ] Known and left for later:
+  - Neighbourhoods, the day's pick and ideas for a plan know Chennai and Bengaluru only
+  - An event put into the calendar doesn't follow a plan that moves: that needs full access to the calendar
+  - Who left a plan is remembered on this iPhone only
+  - Friends and mail share the one moment iOS gives in the background
+  - After a read that failed, a "share again" chosen here can still beat a narrower choice made on another phone
 - [ ] Later: printed year book,
       front-and-back photo, Google sign-in, a Live Activity for the window
 
@@ -217,7 +233,8 @@ Only the owner can do these:
 - [ ] Apple Developer Program membership, then Sign in with Apple, Push and Time Sensitive on the app ID
 - [ ] A Supabase project in Mumbai, with the Apple provider, PostGIS and the photo bucket
 - [ ] `Daijin/Config/Supabase.local.xcconfig` with the project host and publishable key
-- [ ] A public page with the privacy policy, terms and a support address, which an invite link can then open
+- [ ] Fill in the blanks in `web/` (name, address, support mail), put it online, and turn on associated domains, so that
+      an invite is one tap
 - [ ] On the iPhone: add the new Apple Pay shortcut again, and allow camera, notifications and location
 - [ ] Check on real taps: does Shortcuts hand over a location while locked, and does the notice arrive
 
