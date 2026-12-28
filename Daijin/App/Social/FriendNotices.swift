@@ -43,6 +43,13 @@ final class FriendNotices: ReminderDelivery {
         bells = Set((defaults.stringArray(forKey: Self.bellsKey) ?? []).map { SocialProfile.ID($0) })
     }
 
+    /// See `AppModel.readSettingsAgain`.
+    func readAgain() {
+        let on = defaults.bool(forKey: Self.onKey), kept = Set((defaults.stringArray(forKey: Self.bellsKey) ?? []).map { SocialProfile.ID($0) })
+        if on != isOn { isOn = on }
+        if kept != bells { bells = kept }
+    }
+
     /// There is something to look for in the background.
     var isListening: Bool { isOn || !bells.isEmpty }
 

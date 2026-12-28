@@ -23,6 +23,8 @@ public enum SocialError: Error, Hashable, Sendable {
     /// The visit was taken back, or is for close friends now, and this phone
     /// hadn't heard of it. Nothing was changed: it has to read first.
     case visitChanged
+    /// The server began to delete the account and couldn't finish. Asking again goes on where it stopped.
+    case halfDeleted
 }
 
 extension SocialError: LocalizedError {
@@ -36,6 +38,7 @@ extension SocialError: LocalizedError {
         case .tooMany: "That’s all for today. Try again tomorrow."
         case .askedRecently: "You asked them this week. You can ask again in a few days."
         case .visitChanged: "You changed this visit on another iPhone."
+        case .halfDeleted: "The server couldn’t finish deleting your account. Try again."
         }
     }
 }

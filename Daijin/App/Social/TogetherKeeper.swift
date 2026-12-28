@@ -47,6 +47,11 @@ final class TogetherKeeper {
         own = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Memory.self, from: $0) } ?? Memory()
     }
 
+    /// See `AppModel.readSettingsAgain`.
+    func readAgain() {
+        if let kept = defaults.data(forKey: Self.key).flatMap({ try? JSONDecoder().decode(Memory.self, from: $0) }) { own = kept }
+    }
+
     // MARK: - Notes
 
     func read(inSample: Bool) -> Set<LeftNote.ID> { (inSample ? sample : own).read }

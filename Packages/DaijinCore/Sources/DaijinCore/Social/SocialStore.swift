@@ -31,6 +31,15 @@ public enum SharePolicy {
         audience(of: visit, at: place) == .friends ? .friends : .close
     }
 
+    /// Further from the place than this, a photo was taken somewhere else.
+    static let atThePlace: Double = 300
+
+    /// Where a photo was taken, if that is at the place. Food that was brought
+    /// home and photographed there would tell friends where home is.
+    public static func spot(of moment: Moment, at place: Place) -> Coordinate? {
+        moment.coordinate.flatMap { $0.distance(to: place.coordinate) <= atThePlace ? $0 : nil }
+    }
+
     /// Whether a visit is sent to the server, for all friends or for the close ones.
     ///
     /// - Parameters:
@@ -455,7 +464,7 @@ public final class SocialStore: Sendable {
             // from Apple's, so no label goes: Apple's name must not.
             VisitUpload(
                 id: remoteID, place: PlaceReference(place), visitedAt: visit.startedAt,
-                note: note, photoPath: photoPath, thumbPath: thumbPath, coordinate: moment.coordinate, placeLabel: nil,
+                note: note, photoPath: photoPath, thumbPath: thumbPath, coordinate: SharePolicy.spot(of: moment, at: place), placeLabel: nil,
                 audience: taken ?? SharePolicy.circle(of: visit, at: place)
             )
         }

@@ -24,22 +24,32 @@ Nothing here has run against a real Supabase project yet. What was proven locall
 
 ## First test on real iPhones
 
-Two iPhones, each signed in to its own Apple Account, are enough for all of Friends. Needed: steps 1 to 7, 9 and 10 with
-the three Apple secrets, 14 and 15 below, and a paid Apple Developer Program membership. The others are for the launch.
+Two iPhones, each signed in to its own Apple Account, are enough for all of Friends. Needed: a paid Apple Developer Program
+membership and steps 1 to 10, 13, 14 and 15 below, in this order: **1 to 10, 13, 14, `setup-check.sh`, 15**. Only
+housekeeping (11) and report mail (12) are for the launch, and `setup-check.sh` may still miss those. Steps 8 and 13 can't wait: a build that can sign in with Apple also
+asks for notices from the server, and without them running nobody is told of anything, and nothing says so.
+
+**Before the new build goes on an iPhone that has Daijin with real data, make a backup there**: Settings > Backup, with payments, saved
+outside the iPhone. Then look which team signed the build that is on it (`DEVELOPMENT_TEAM` when it was built). iOS only updates an app in place
+from the same team. If the paid team is another one, iOS refuses the update; **don't delete the old app before the backup
+file is somewhere safe and opens**, because everything goes with it. An iPhone backup is no substitute: once Gmail was read,
+payments are left out of it. After a restore each source of payments is switched on again, and Gmail connected again.
 
 Then, on the phones: sign in on both; add each other; share a visit from one; paw, reply, plan and note from the
-other; block and unblock; delete one account. **A shared visit reaches a friend two hours after it was sent, and so does
+other; turn on notices on both, and look for one between 8:00 and 22:00, as the night is quiet; block and unblock; delete one account,
+and see in the dashboard that the user and the folder in `moments` are gone. After unblocking, whoever sent the first request can't
+ask again for a week: let the other one ask. **A shared visit reaches a friend two hours after it was sent, and so does
 a note, and thanks for it.** That is the rule, not a fault, so share one and leave one early, and test plans and
 favourites while waiting. A visit from more than a day ago is there at once.
 
 ## Before anybody you don't know joins
 
-Steps 8, 11, 12 and 13 are part of the launch, not something for later: without them nothing that was deleted is ever
-removed, no report reaches you, and no phone is told anything. The privacy page promises the first and the community rules
+Steps 11 and 12 are part of the launch, not something for later: without them nothing that was deleted is ever
+removed and no report reaches you. The privacy page promises the first and the community rules
 the second. Fill in the pages in `web/` and publish them, and read "Blocks and suspensions that stay" below. Then
 
 ```sh
-SUPABASE_DB_URL='postgresql://postgres:...' bash supabase/setup-check.sh
+SUPABASE_DB_URL='postgresql://postgres.<ref>:...' bash supabase/setup-check.sh
 ```
 
 says what is still missing. It reads the database only and prints no secret. What it can't see it lists at the end.
@@ -58,8 +68,9 @@ named: sign-in (3) and the exposed schemas (14). The bucket comes with a migrati
 Daijin needs: email sign-up is on.
 
 1. **Project.** Create it at supabase.com in **South Asia (Mumbai), `ap-south-1`**. The region cannot be changed later.
-2. **Apple Developer.** On the App ID `com.sanjaibalajee.daijin` turn on Sign in with Apple. Under Keys, make a key
-   with Sign in with Apple and download the `.p8` once. Note the Key ID and the Team ID.
+2. **Apple Developer.** On the App ID `com.sanjaibalajee.daijin` turn on Sign in with Apple and Push Notifications. Under Keys, make a key
+   with Sign in with Apple and one for notices (step 13), and download each `.p8` once. Note the Key IDs and the Team ID.
+   Xcode adds the App Group for the widget by itself when it signs.
 3. **Apple provider.** Authentication > Sign In / Providers > Apple: enable, and put `com.sanjaibalajee.daijin` in
    *Client IDs*. Leave the secret key and the OAuth fields empty: the app sends Apple's ID token itself.
    In the same list switch **Email** off, and leave phone and anonymous sign-ins off. Otherwise anybody can make accounts by
@@ -82,10 +93,11 @@ Daijin needs: email sign-up is on.
    ```
    Then check Storage shows a **private** bucket `moments`, 1 MB, `image/jpeg`.
 7. **Starter places.** A phone can point at a starter place by its id and can never make or rename one, so the
-   catalogue has to be on the server before the first visit is shared. With the project's direct connection string
-   (Dashboard > Connect; it signs in as the database owner, so keep it out of the repository and out of any log):
+   catalogue has to be on the server before the first visit is shared. With the connection string of the
+   **Session pooler** (Dashboard > Connect, port 5432, user `postgres.<ref>`; the direct one needs IPv6, which many networks
+   don't have). It signs in as the database owner, so keep it out of the repository and out of any log:
    ```sh
-   SUPABASE_DB_URL='postgresql://postgres:...' bash supabase/load_seed_places.sh
+   SUPABASE_DB_URL='postgresql://postgres.<ref>:...' bash supabase/load_seed_places.sh
    ```
    It prints how many rows each file added. Run it again whenever a `places-*.json` file changes; a second run
    changes nothing. Until it has run, every visit at a starter place is refused with `place_not_found`.
@@ -102,8 +114,8 @@ Daijin needs: email sign-up is on.
    ```sh
    supabase secrets set --env-file supabase/functions/.env
    ```
-   For a first test the three from Apple are enough. The mail goes through [Resend](https://resend.com): an API key, and a sender
-   on a domain verified there. Notifications need a key of their own (step 13).
+   For a first test `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APNS_KEY_ID` and `APNS_PRIVATE_KEY` are enough. The mail goes through [Resend](https://resend.com): an API key, and a sender
+   on a domain verified there. Notifications have a key of their own (step 13).
 10. **Functions.**
     ```sh
     supabase functions deploy
@@ -139,7 +151,10 @@ Daijin needs: email sign-up is on.
     $$);
     ```
     Report something from a second phone and wait for the mail.
-13. **Notifications.** Needs an APNs key (Apple Developer > Keys > a key with "Apple Push Notifications service") as
+13. **Notifications.** Needs an APNs key (Apple Developer > Keys > a key with "Apple Push Notifications service"). If Apple asks
+    for its environment, take *Sandbox & Production*. Where only one can be chosen: *Sandbox* for a build run from Xcode, *Production* for
+    TestFlight and the App Store, and the same kind of build on every phone. With the wrong one Apple refuses each notice, and only the
+    log of `push` says so. It goes in as
     `APNS_KEY_ID` and `APNS_PRIVATE_KEY` beside `APPLE_TEAM_ID` in step 9, and `pg_cron` calling `push` once a minute:
     ```sql
     select cron.schedule('daijin-push', '* * * * *', $$
@@ -160,11 +175,13 @@ Daijin needs: email sign-up is on.
     SUPABASE_HOST = <ref>.supabase.co
     SUPABASE_PUBLISHABLE_KEY = <the publishable key from Settings > API Keys>
     DAIJIN_ENTITLEMENTS = Config/Daijin.entitlements
+    DAIJIN_WIDGET_ENTITLEMENTS = Config/DaijinWidget.entitlements
     ```
     The host only, without `https://`: in an xcconfig `//` starts a comment. Never put a secret key in the app; a
-    build that is given one treats the server as not set up. The third line signs the app with the Sign in with
-    Apple entitlement. It needs a paid Apple Developer Program team and step 2; leave it out on a free team, where
-    the app still installs and everything but signing in works.
+    build that is given one treats the server as not set up. The third line signs the app for Sign in with
+    Apple and notices, and the fourth lets the widget see the journal: without it the widget shows only the cat. Both need a paid
+    Apple Developer Program team and step 2; leave them out on a free team, where
+    the app still installs and everything but signing in and the widget works. Then run the scheme on the iPhone, after the backup above.
 
 ### Blocks and suspensions that stay
 

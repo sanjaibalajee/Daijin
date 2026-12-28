@@ -7,11 +7,11 @@
 #
 # From the folder backend/, like everything in README.md:
 #
-#   SUPABASE_DB_URL='postgresql://postgres:...' bash supabase/load_seed_places.sh
+#   SUPABASE_DB_URL='postgresql://postgres.<ref>:...' bash supabase/load_seed_places.sh
 #   bash supabase/load_seed_places.sh --print | psql "$SUPABASE_DB_URL"
 #
-# The connection string is the project's direct one (Dashboard > Connect), which
-# signs in as the database owner. Keep it out of the repository and out of any
+# The connection string is the one of the Session pooler (Dashboard > Connect), as
+# the direct one needs IPv6. It signs in as the database owner. Keep it out of the repository and out of any
 # log. Each file is sent whole to public.load_seed_places(), which only the
 # owner and the service role may call. Running it twice changes nothing.
 set -euo pipefail

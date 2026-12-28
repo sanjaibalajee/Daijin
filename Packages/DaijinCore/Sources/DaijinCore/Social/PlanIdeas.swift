@@ -32,7 +32,7 @@ public struct OwnPlace: Hashable, Sendable {
     public var visitCount: Int
     public var isWanted: Bool
     public var lastVisitAt: Date?
-    /// Where the user's newest photo there was taken.
+    /// Where the user's newest photo there was taken, of those friends may see.
     public var photoSpot: Coordinate?
 
     public init(place: Place, visitCount: Int = 0, isWanted: Bool = false, lastVisitAt: Date? = nil, photoSpot: Coordinate? = nil) {
@@ -54,7 +54,9 @@ public struct OwnPlace: Hashable, Sendable {
             let visits = (here[place.id] ?? []).sorted { $0.startedAt > $1.startedAt }
             return OwnPlace(
                 place: place, visitCount: visits.count, isWanted: wanted.contains(place.id), lastVisitAt: visits.first?.startedAt,
-                photoSpot: visits.lazy.compactMap(\.moment?.coordinate).first
+                photoSpot: visits.lazy.compactMap { visit in
+                    SharePolicy.audience(of: visit, at: place) == .onlyMe ? nil : visit.moment.flatMap { SharePolicy.spot(of: $0, at: place) }
+                }.first
             )
         }
     }

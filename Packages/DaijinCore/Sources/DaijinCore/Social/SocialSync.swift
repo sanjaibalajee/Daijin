@@ -831,7 +831,7 @@ public actor SocialSync {
         return switch error {
         case .refused: true
         case .notFound, .conflict: row.attempts + 1 >= triesBeforeRefused
-        case .offline, .signedOut, .tooMany, .askedRecently, .visitChanged: false
+        case .offline, .signedOut, .tooMany, .askedRecently, .visitChanged, .halfDeleted: false
         }
     }
 

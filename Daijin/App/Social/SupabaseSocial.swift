@@ -248,10 +248,14 @@ actor SupabaseSocial: SocialBackend {
     func deleteAccount() async throws -> AppleOutcome {
         _ = try userID()
         let outcome = try await attempt {
-            try await self.functions.invoke(
-                SupabaseRows.EdgeFunction.deleteAccount.rawValue, options: FunctionInvokeOptions(body: SupabaseRows.DeleteAccountBody()),
-                decode: { data, _ in SupabaseRows.appleOutcome(from: data) }
-            )
+            do {
+                return try await self.functions.invoke(
+                    SupabaseRows.EdgeFunction.deleteAccount.rawValue, options: FunctionInvokeOptions(body: SupabaseRows.DeleteAccountBody()),
+                    decode: { data, _ in SupabaseRows.appleOutcome(from: data) }
+                )
+            } catch FunctionsError.httpError(let code, let data) {
+                throw SupabaseRows.deletionFailure(status: code, data: data)
+            }
         }
         try? await auth.signOut(scope: .local)
         return outcome

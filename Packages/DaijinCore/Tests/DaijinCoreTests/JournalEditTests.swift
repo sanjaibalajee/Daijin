@@ -69,6 +69,22 @@ struct JournalEditTests {
         #expect(try await journal.visit(chosen.id)?.audience == .friends)
     }
 
+    @Test("Photos taken while a place was of a private kind stay private when it becomes a café, and the next one doesn't")
+    func widerKind() async throws {
+        let journal = try await JournalStore.fixture()
+        var place = Spots.kiosk
+        place.category = .other
+        try await journal.changePlace(place)
+        let before = try await journal.addVisit(at: place.id, startedAt: Fixture.date(3), origin: .photo, moment: Spots.photo())
+        #expect(before.audience == .onlyMe)
+        place.category = .cafe
+        let cafe = try await journal.changePlace(place)
+        let kept = try #require(try await journal.visit(before.id))
+        #expect(SharePolicy.audience(of: kept, at: cafe) == .onlyMe)
+        let next = try await journal.addVisit(at: place.id, startedAt: Fixture.date(4), origin: .photo, moment: Spots.photo("p2"))
+        #expect(next.audience == .friends)
+    }
+
     @Test("A starter place isn't the user's to change or remove, nor is one that isn't there")
     func starters() async throws {
         let journal = try await JournalStore.fixture()

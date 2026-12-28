@@ -266,6 +266,7 @@ final class AppModel {
             async let places: Void = loadCatalogue(), leftovers: Void = LeftoverFiles.clear()
             let vault = try await ledgers
             _ = try await journals
+            readSettingsAgain()
             await places
             await leftovers
             capture.forgetOldQuestions()
@@ -277,8 +278,8 @@ final class AppModel {
                 try await enter(.personal, of: vault)
             case nil:
                 await takeInWaiting()
-                // A ledger with entries is never hidden behind onboarding.
-                guard try await vault.personal.entryCount() > 0 else { return phase = .getStarted }
+                // What the user has is never hidden behind onboarding.
+                guard try await hasSomethingOfTheirOwn(vault) else { return phase = .getStarted }
                 try await enter(.personal, of: vault)
             }
             try await reload()
@@ -287,6 +288,21 @@ final class AppModel {
             // failure: `unlocked` opens the ledger as soon as it can be read.
             phase = UIApplication.shared.isProtectedDataAvailable ? .failed : .opening
         }
+    }
+
+    /// After a restart of the iPhone, iOS may start Daijin before it was unlocked
+    /// for the first time. No setting can be read then, and each looks as if it
+    /// had never been set: Money open, photos for all friends. The ledger is as
+    /// closed as they are, so once it opens they are read again.
+    private func readSettingsAgain() {
+        preferences.readAgain()
+        moneyLock.readAgain()
+        capture.readAgain()
+        round.reminder.readAgain()
+        spotlight.readAgain()
+        social.readAgain()
+        let homes = HomeTowns.remembered
+        if homes != homeTowns { homeTowns = homes }
     }
 
     /// Puts a ledger on screen before its figures were read: the map doesn't
@@ -635,6 +651,15 @@ final class AppModel {
             return
         }
         await attemptAlone { try await show(.personal) }
+    }
+
+    /// A payment, a visit or a place on the list, or the first launch behind them. Photos alone are enough.
+    private func hasSomethingOfTheirOwn(_ vault: LedgerVault) async throws -> Bool {
+        if configuration.defaults.bool(forKey: Self.startedKey) { return true }
+        if try await vault.personal.entryCount() > 0 { return true }
+        let journal = try await openJournal().personal
+        if try await !journal.visits().isEmpty { return true }
+        return try await !journal.savedPlaces().isEmpty
     }
 
     private func hasNothingOfTheirOwn() async -> Bool {
@@ -1009,7 +1034,7 @@ final class AppModel {
             if keepingMyEntries { kept = try await vault.keepEntriesAddedInDemo(calendar: calendar) }
             try await vault.clearDemo()
             try await clearDemoJournal()
-            if try await vault.personal.entryCount() > 0 {
+            if try await hasSomethingOfTheirOwn(vault) {
                 try await show(.personal)
                 toast = Toast(
                     message: kept > 0 ? "Sample data cleared. Your entries were kept." : "Sample data cleared",

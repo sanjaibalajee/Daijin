@@ -55,7 +55,8 @@ export default {
       },
       async deleteUser(id) {
         const { error } = await admin.auth.admin.deleteUser(id)
-        if (error) throw new Error('user_delete_failed')
+        // Gone already: an earlier call did it, and its answer was lost.
+        if (error && error.status !== 404) throw new Error('user_delete_failed')
       },
       async purgeOrphanPlaces() {
         // Places only. The daily purge_expired() does the rest (README.md).

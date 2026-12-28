@@ -425,7 +425,7 @@ struct SocialTakeBackTests {
         let spot = Spots.mylapore.moved(north: 40)
         func found(_ id: String, _ name: String) -> Place {
             Place(
-                id: .init(id), name: name, coordinate: Spots.mylapore.moved(north: 2_000), category: .cafe, origin: .apple, appleID: "I1A2B3C4D5",
+                id: .init(id), name: name, coordinate: Spots.mylapore.moved(north: 200), category: .cafe, origin: .apple, appleID: "I1A2B3C4D5",
                 createdAt: Fixture.date(1)
             )
         }

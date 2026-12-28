@@ -142,8 +142,9 @@ extension JournalStore {
         }
     }
 
-    /// Another name, kind or spot for a place the user added. Who sees its
-    /// visits follows the kind, except where the user chose that.
+    /// Another name, kind or spot for a place the user added. Who sees the photos
+    /// taken there follows the kind only where that is fewer people: the others
+    /// were taken as "Only me", and nobody was asked.
     @discardableResult
     public func changePlace(_ place: Place, now: Date = .now) async throws -> Place {
         let defaults = audienceDefaults
@@ -181,7 +182,12 @@ extension JournalStore {
         _ defaults: AudienceDefaults, at id: Place.ID, from old: PlaceCategory, to new: PlaceCategory?, now: Date, _ db: Database
     ) throws {
         for var visit in try liveVisits(db, where: Column("placeID") == id) {
+            let before = visit.isAudienceChosen ? visit.audience : Visit.defaultAudience(at: old)
             defaults.settle(&visit, at: new, before: .some(old))
+            if visit.moment != nil, visit.audience.reach > before.reach {
+                visit.audience = before
+                visit.isAudienceChosen = true
+            }
             visit.updatedAt = now
             try visit.update(db)
         }

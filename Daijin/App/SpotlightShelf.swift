@@ -40,6 +40,12 @@ final class SpotlightShelf {
 
     func attach(to app: AppModel) { self.app = app }
 
+    /// See `AppModel.readSettingsAgain`.
+    func readAgain() {
+        let kept = defaults.object(forKey: Self.key) as? Bool ?? true
+        if kept != isOn { isOn = kept }
+    }
+
     // MARK: - Keeping up
 
     private var mayWrite: Bool { isKept && isOn && app?.isErasing == false }

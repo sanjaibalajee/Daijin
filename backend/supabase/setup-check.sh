@@ -2,10 +2,10 @@
 # Says what of the owner's checklist (README.md) is still missing on the server,
 # as far as the database can tell. Reads only, changes nothing, prints no secret.
 #
-#   SUPABASE_DB_URL='postgresql://postgres:...' bash supabase/setup-check.sh
+#   SUPABASE_DB_URL='postgresql://postgres.<ref>:...' bash supabase/setup-check.sh
 #
 # (from backend/, as every command in README.md). The connection string is the
-# project's direct one, as for load_seed_places.sh. Ends with 1 when something is
+# one of the Session pooler, as for load_seed_places.sh. Ends with 1 when something is
 # missing and 2 when it couldn't look.
 set -uo pipefail
 
@@ -13,7 +13,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 places="${DAIJIN_PLACES_DIR:-$here/../../Daijin/Resources/Places}"
 
 if [ -z "${SUPABASE_DB_URL:-}" ]; then
-  echo "Set SUPABASE_DB_URL to the project's direct connection string." >&2
+  echo "Set SUPABASE_DB_URL to the project's connection string (Connect > Session pooler)." >&2
   exit 2
 fi
 command -v psql >/dev/null || { echo "psql is not installed (brew install libpq, and put its bin folder on PATH)." >&2; exit 2; }
@@ -23,7 +23,7 @@ command -v psql >/dev/null || { echo "psql is not installed (brew install libpq,
 ask() { PGCONNECT_TIMEOUT=15 psql -X -q -A -t -v ON_ERROR_STOP=1 "$SUPABASE_DB_URL" -c "$1" 2>/dev/null; }
 
 if [ "$(ask 'select 1')" != 1 ]; then
-  echo "The database doesn't answer. Check SUPABASE_DB_URL and that the project isn't paused." >&2
+  echo "The database doesn't answer. Check SUPABASE_DB_URL and that the project isn't paused. The direct string needs IPv6: take the one of the Session pooler." >&2
   exit 2
 fi
 
@@ -33,6 +33,19 @@ miss() { echo "MISSING  $1"; missing=$((missing + 1)); }
 # is "<a question that answers t>" "<what is there>" "<what to do otherwise>"
 is() { if [ "$(ask "$1")" = t ]; then ok "$2"; else miss "$3"; fi; }
 there() { [ "$(ask "select to_regclass('$1') is not null")" = t ]; }
+
+# "<name of the job>" "<step>"
+job() {
+  local name="$1" step="$2" state=""
+  if there cron.job; then
+    state="$(ask "select case when not active then 'is switched off' when command like '%<ref>%' then 'still says <ref>' else 'on' end from cron.job where jobname = '$name'")"
+  fi
+  case "$state" in
+  on) ok "the job $name is scheduled" ;;
+  "") miss "the job $name (step $step)" ;;
+  *) miss "the job $name $state (step $step)" ;;
+  esac
+}
 
 echo "== For a first test"
 
@@ -71,9 +84,6 @@ else
   miss "starter places: ${loaded:-0} of $wanted (step 7)"
 fi
 
-echo
-echo "== Before anybody you don't know joins"
-
 is "select exists (select 1 from pg_extension where extname = 'pg_cron')" "pg_cron is on" "the extension pg_cron (step 8)"
 is "select exists (select 1 from pg_extension where extname = 'pg_net')" "pg_net is on" "the extension pg_net (step 8)"
 if there vault.secrets; then
@@ -83,18 +93,14 @@ if there vault.secrets; then
 else
   miss "the Vault secret daijin_secret_key (step 8)"
 fi
+job daijin-push 13
 
-for job in daijin-purge:11 daijin-sweep:11 daijin-reports:12 daijin-push:13; do
-  name="${job%%:*}" step="${job##*:}" state=""
-  if there cron.job; then
-    state="$(ask "select case when not active then 'is switched off' when command like '%<ref>%' then 'still says <ref>' else 'on' end from cron.job where jobname = '$name'")"
-  fi
-  case "$state" in
-  on) ok "the job $name is scheduled" ;;
-  "") miss "the job $name (step $step)" ;;
-  *) miss "the job $name $state (step $step)" ;;
-  esac
-done
+echo
+echo "== Before anybody you don't know joins"
+
+job daijin-purge 11
+job daijin-sweep 11
+job daijin-reports 12
 if there cron.job_run_details; then
   failed="$(ask "select string_agg(j.jobname, ' ') from cron.job j join lateral (select d.status from cron.job_run_details d where d.jobid = j.jobid order by d.start_time desc limit 1) l on true where j.jobname like 'daijin-%' and l.status = 'failed'")"
   [ -z "$failed" ] || miss "a last run that worked, of: $failed (select * from cron.job_run_details order by start_time desc limit 20)"

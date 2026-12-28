@@ -193,6 +193,13 @@ final class SocialModel {
         #endif
     }
 
+    /// See `AppModel.readSettingsAgain`.
+    func readAgain() {
+        notices.readAgain()
+        keeper.readAgain()
+        if invited == nil { invited = defaults.string(forKey: Self.invitedKey) }
+    }
+
     func attach(to app: AppModel) {
         self.app = app
         pushes.social = self
@@ -1034,7 +1041,13 @@ final class SocialModel {
         // Until the server says otherwise.
         var apple = AppleOutcome.unknown
         do {
-            apple = try await line.sync.deleteAccount()
+            do {
+                apple = try await line.sync.deleteAccount()
+            } catch SocialError.halfDeleted {
+                // It goes on where it stopped, and most of what stops it is over a moment later.
+                try? await Task.sleep(for: .seconds(2))
+                apple = try await line.sync.deleteAccount()
+            }
         } catch SocialError.offline {
             // The server may have done it, and only its answer got lost.
             switch await isAccountThere(on: line) {

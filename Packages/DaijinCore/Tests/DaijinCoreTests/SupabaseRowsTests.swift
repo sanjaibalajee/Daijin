@@ -266,6 +266,10 @@ struct SupabaseRowsTests {
         // Whether Apple heard. Silence and a new word are both "tell the user".
         #expect(SupabaseRows.appleOutcome(from: Data(#"{"deleted": true, "apple": "revoked", "files": 2}"#.utf8)) == .revoked)
         #expect(SupabaseRows.appleOutcome(from: Data(#"{"deleted": true, "apple": "no_token", "files": 0}"#.utf8)) == .noToken)
+        // Stopped half way isn't gone, and is no lost answer either.
+        #expect(SupabaseRows.deletionFailure(status: 500, data: Data(#"{"error": "delete_failed", "step": "file_list_failed"}"#.utf8)) == .halfDeleted)
+        #expect(SupabaseRows.deletionFailure(status: 503, data: Data("<html>".utf8)) == .offline)
+        #expect(SupabaseRows.deletionFailure(status: 401, data: Data()) == .signedOut)
         for text in [#"{"deleted": true, "apple": "asleep"}"#, #"{"deleted": true}"#, ""] {
             #expect(SupabaseRows.appleOutcome(from: Data(text.utf8)) == .unknown)
         }

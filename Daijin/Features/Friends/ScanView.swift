@@ -207,6 +207,7 @@ private struct CodeScanner: UIViewControllerRepresentable {
         // Once it is on screen: it doesn't start before that.
         let coordinator = context.coordinator
         Task {
+            for _ in 0..<30 where scanner.viewIfLoaded?.window == nil { try? await Task.sleep(for: .milliseconds(100)) }
             do { try scanner.startScanning() } catch { coordinator.scanner.onLost() }
         }
         return scanner

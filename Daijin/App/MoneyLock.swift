@@ -65,6 +65,14 @@ final class MoneyLock {
         return true
     }
 
+    /// See `AppModel.readSettingsAgain`.
+    func readAgain() {
+        let kept = defaults.bool(forKey: Self.key)
+        guard kept != isOn else { return }
+        isOn = kept
+        isLocked = kept
+    }
+
     /// The app left the screen.
     func left(at date: Date) { leftAt = leftAt ?? date }
 

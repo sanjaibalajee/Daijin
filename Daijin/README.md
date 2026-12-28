@@ -77,7 +77,9 @@ the first reminder after 8 seconds. A test ledger named `X` keeps its journal an
    For Gmail, set `GOOGLE_CLIENT` too (see below).
 2. Make the ready shortcuts: `python3 Daijin/Shortcuts/make-shortcuts.py`. Shortcuts only opens files that Apple has signed, so
    this sends them to Apple. They hold the names of Daijin's actions and nothing about you. Git ignores the result.
-3. Run the `Daijin` scheme on the iPhone.
+3. Over a Daijin with real data, first make a backup in it, with payments, and save it outside the iPhone. A build from another team
+   can't replace the old one, and deleting that deletes everything in it.
+4. Run the `Daijin` scheme on the iPhone.
 
 ## Friends and the places server
 
@@ -87,7 +89,7 @@ Friends need a server, and it is the builder's own: a Supabase project set up fr
 1. Copy `Config/Supabase.local.example.xcconfig` to `Config/Supabase.local.xcconfig`, which git ignores. Set `SUPABASE_HOST`
    (the host only, no `https://`) and `SUPABASE_PUBLISHABLE_KEY`. Never the secret key.
 2. For Sign in with Apple and notices from the server, uncomment `DAIJIN_ENTITLEMENTS = Config/Daijin.entitlements` in that
-   file. This needs a paid Apple Developer Program team with Sign in with Apple and Push Notifications switched on for the App
+   file, and `DAIJIN_WIDGET_ENTITLEMENTS = Config/DaijinWidget.entitlements` for the widget to show more than the cat. This needs a paid Apple Developer Program team with Sign in with Apple and Push Notifications switched on for the App
    ID. A free team can't sign an app that asks for them, so the line is off by default and the app still installs. A Debug
    build then uses Apple's development server for notices and a Release build the production one (`DAIJIN_APS`).
 3. In the Supabase dashboard, under the Apple provider, turn on "Allow users without an email". Daijin asks Apple for neither

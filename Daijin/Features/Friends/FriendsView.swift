@@ -181,6 +181,8 @@ struct FriendsView: View {
     }
 
     private func show(_ ask: FriendsAsk) async {
+        // A tapped notice closes what was open first. Nothing new comes up while that still leaves.
+        for _ in 0..<30 where FrontScreen.isMoving { try? await Task.sleep(for: .milliseconds(100)) }
         switch ask {
         case .person(let person):
             // Back from their photo, their page is already there.

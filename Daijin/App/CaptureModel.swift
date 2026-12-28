@@ -399,6 +399,12 @@ final class CaptureModel {
 
     // MARK: - The reminder
 
+    /// See `AppModel.readSettingsAgain`.
+    func readAgain() {
+        let kept = defaults.bool(forKey: Self.reminderKey)
+        if kept != reminderIsOn { reminderIsOn = kept }
+    }
+
     /// Turning it on is when iOS asks about notifications, and not before.
     func setReminder(_ isOn: Bool) async {
         guard !isChangingReminder else { return }

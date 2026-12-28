@@ -906,6 +906,14 @@ extension SupabaseRows {
         return AppleOutcome(word: (try? JSONDecoder().decode(Answer.self, from: data))?.apple)
     }
 
+    /// A failure of `delete-account`. Its own word says that it stopped half way;
+    /// without that the answer may have been lost on the way back.
+    public static func deletionFailure(status: Int, data: Data) -> SocialError {
+        struct Answer: Decodable { var error: String? }
+        let word = (try? JSONDecoder().decode(Answer.self, from: data))?.error
+        return word == "delete_failed" ? .halfDeleted : SupabaseFailure.status(status)
+    }
+
     /// The answer of `request_friend`.
     public static func friendStatus(from data: Data) throws -> Friendship.Status {
         try JSONDecoder().decode(Friendship.Status.self, from: data)

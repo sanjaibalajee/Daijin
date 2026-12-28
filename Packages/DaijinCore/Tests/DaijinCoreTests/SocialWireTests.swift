@@ -328,7 +328,7 @@ struct SocialWireTests {
         let journal = try await JournalStore.fixture()
         let spot = Spots.mylapore.moved(north: 40)
         let found = Place(
-            id: .init("found"), name: "Apple's Name For It", coordinate: Spots.mylapore.moved(north: 2_000), category: .cafe, origin: .apple,
+            id: .init("found"), name: "Apple's Name For It", coordinate: Spots.mylapore.moved(north: 200), category: .cafe, origin: .apple,
             appleID: "I1A2B3C", createdAt: Fixture.now
         )
         let lost = Place(id: .init("lost"), name: "Apple's Other Name", coordinate: Spots.mylapore.moved(east: 900), category: .cafe, origin: .apple, createdAt: Fixture.now)
@@ -353,6 +353,33 @@ struct SocialWireTests {
         // Without the identifier there is only Apple's name and spot to tell the place by. Those stay.
         #expect(try await store.queue(other, at: lost, now: Fixture.now) == .notShared)
         #expect(try await store.outbox().count == 1)
+    }
+
+    @Test("Food photographed at home doesn't tell friends where home is, nor does a photo that is only for the user")
+    func spotAwayFromThePlace() async throws {
+        let journal = try await JournalStore.fixture()
+        let home = Spots.mylapore.moved(north: 2_000)
+        let place = Place(
+            id: .init("found"), name: "Apple's Name For It", coordinate: Spots.mylapore, category: .cafe, origin: .apple, appleID: "I1A2B3C", createdAt: Fixture.now
+        )
+        try await journal.upsertPlace(place)
+        let visit = try await journal.addVisit(
+            at: place.id, startedAt: Fixture.date(15, 13), note: "Biryani, delivered", origin: .photo, moment: Spots.photo(where: home), now: Fixture.now
+        )
+        let store = try SocialStore.inMemory(now: Fixture.now)
+        try await store.begin(SocialSession(userID: asha.id, handle: "asha_t", displayName: "Asha"), sharingSince: nil, now: Fixture.now)
+        try await store.setJoined(Fixture.now)
+        #expect(try await store.queue(visit, at: place, now: Fixture.now) == .queued)
+        #expect(try #require(try await store.outboxRow(visit.id)).wanted.coordinate == nil)
+        func spot(_ visits: [Visit]) -> Coordinate? { OwnPlace.all(places: [place], visits: visits, saved: []).first?.photoSpot }
+        #expect(spot([visit]) == nil)
+
+        let there = Spots.mylapore.moved(north: 40)
+        var own = try await journal.addVisit(at: place.id, startedAt: Fixture.date(16, 13), origin: .photo, moment: Spots.photo("p2", where: there), now: Fixture.now)
+        #expect(spot([visit, own]) == there)
+        own.audience = .onlyMe
+        own.isAudienceChosen = true
+        #expect(spot([visit, own]) == nil)
     }
 
     // MARK: - Who sees a visit

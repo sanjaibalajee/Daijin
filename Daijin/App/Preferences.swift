@@ -105,6 +105,22 @@ final class Preferences {
         network.start(queue: DispatchQueue(label: "Daijin.Network", qos: .utility))
     }
 
+    /// See `AppModel.readSettingsAgain`. Only what differs, as setting one also keeps it.
+    func readAgain() {
+        func take<Value: Equatable>(_ path: ReferenceWritableKeyPath<Preferences, Value>, _ kept: Value) {
+            if self[keyPath: path] != kept { self[keyPath: path] = kept }
+        }
+        take(\.look, defaults.string(forKey: Self.lookKey).flatMap(Look.init) ?? .system)
+        take(\.bank, defaults.string(forKey: Self.bankKey).flatMap(Bank.init))
+        take(\.lastBackupAt, defaults.object(forKey: Self.backupKey) as? Date)
+        take(\.lastMoneyBackupAt, defaults.object(forKey: Self.moneyBackupKey) as? Date)
+        take(\.hasDeclinedMoneyBackup, defaults.bool(forKey: Self.declinedKey))
+        take(\.money, defaults.string(forKey: Self.moneyKey).flatMap(MoneyPart.init) ?? .undecided)
+        take(\.showsAmounts, defaults.bool(forKey: Self.amountsKey))
+        take(\.notices, NoticeChoices.kept(in: defaults))
+        take(\.audience, AudienceDefaults.load(from: defaults))
+    }
+
     func setAudience(_ audience: AudienceDefaults) { self.audience = audience }
 
     /// Whether a friend's photo should come small right now: while the iPhone's

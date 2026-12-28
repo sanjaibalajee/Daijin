@@ -32,6 +32,13 @@ final class PickReminder: ReminderDelivery {
         isBlocked = defaults.bool(forKey: Self.wishKey)
     }
 
+    /// See `AppModel.readSettingsAgain`.
+    func readAgain() {
+        guard let kept = defaults.data(forKey: Self.key).flatMap({ try? JSONDecoder().decode(Setting.self, from: $0) }) else { return }
+        setting = kept
+        isBlocked = defaults.bool(forKey: Self.wishKey)
+    }
+
     func turn(on isOn: Bool) async {
         if isOn {
             isBlocked = await !requestPermission()
