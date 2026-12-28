@@ -178,7 +178,7 @@ private struct PlaceCard: View {
         .background { Glow(place.category.tint).ignoresSafeArea().opacity(isFull ? 1 : 0).motion(Motion.fade, value: isFull) }
         .groundedSheet()
         .presentationDetents(detents, selection: $detent)
-        .holdsSheet(at: detent, own: lowHeight, of: detents)
+        .holdsSheet(at: $detent, own: low, height: lowHeight, of: detents)
         .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.height, height: $0.safeAreaInsets.bottom) } action: { size in
             sheetHeight = size.width
             map.canvas.cover(size.width + size.height)

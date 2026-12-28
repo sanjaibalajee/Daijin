@@ -636,9 +636,7 @@ final class FriendsFlowTests: XCTestCase {
         reach(photo)
         capture("same-table")
         photo.tap()
-        let lines = any("photo-lines").firstMatch
-        XCTAssertTrue(lines.waitForExistence(timeout: 90))
-        XCTAssertTrue(lines.label.contains("Asha"), lines.label)
+        XCTAssertTrue(any("photo-lines").matching(NSPredicate(format: "label CONTAINS 'Asha'")).firstMatch.waitForExistence(timeout: 90))
     }
 
     /// Where both go back to, and what is new, one tap from the user's own list.
@@ -678,7 +676,9 @@ final class FriendsFlowTests: XCTestCase {
         expectNoAmount("cities")
         app.staticTexts["person-name"].swipeLeft()
         expect(together, "isSelected == true")
-        app.staticTexts["person-name"].swipeRight()
+        // From the middle: from the edge a swipe is the way out of the page.
+        let name = app.staticTexts["person-name"].coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        name.withOffset(CGVector(dx: 110, dy: 0)).press(forDuration: 0.05, thenDragTo: name.withOffset(CGVector(dx: 320, dy: 0)))
         expect(cities, "isSelected == true")
 
         reach(town)

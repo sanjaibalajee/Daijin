@@ -377,6 +377,10 @@ private struct PhotoPage: View {
         .buttonStyle(PressableStyle())
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+        // Of two buttons only the first would be read.
+        .accessibilityLabel((
+            [photo.place, app.photoTime(photo.time), photo.person, photo.note, photo.area, app.showsAmountsOutsideMoney ? photo.amount : nil] as [String?]
+        ).compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityIdentifier("photo-lines")
     }
 

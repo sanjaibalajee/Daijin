@@ -215,7 +215,6 @@ struct PersonMapView: View {
         // From here the user went to their own map, or to a page in Friends.
         .onChange(of: app.placeToShow) { _, place in if place != nil { dismiss() } }
         .onChange(of: app.social.asked) { _, ask in if ask != nil { dismiss() } }
-        .accessibilityIdentifier("person-map-full")
     }
 
     // MARK: - Over the map

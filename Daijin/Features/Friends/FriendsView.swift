@@ -175,7 +175,6 @@ struct FriendsView: View {
         switch social.phase {
         case _ where social.isLeaving:
             CatPage(line: "Signing you out", pose: .goodbye) { ProgressView().frame(height: AppleButton.height) }
-                .accessibilityIdentifier("signing-out")
         case .opening, .unavailable:
             // Without a server there is no tab to see this on.
             Color.ground.ignoresSafeArea()

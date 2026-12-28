@@ -124,7 +124,6 @@ struct PeopleView: View {
                 CatNote("Nobody with that handle", .confused, width: 120)
             }
         }
-        .accessibilityIdentifier("people-empty")
     }
 
     private func search() async {
