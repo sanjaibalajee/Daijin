@@ -99,7 +99,41 @@ private struct PageGround: ViewModifier {
     @Environment(\.pageTint) private var pageTint
 
     func body(content: Content) -> some View {
-        content.background { Glow(tint ?? pageTint).ignoresSafeArea() }.softBar()
+        content.background { Glow(tint ?? pageTint).ignoresSafeArea() }.softBar().overlay { BarFade() }
+    }
+}
+
+/// Rows and photos that scroll under the tab bar fade into the page there. The
+/// glass would bend them, and words can't be read through that. It is as tall as
+/// whatever stands at the bottom, so it shrinks with the bar, and it is not there
+/// at all above the home indicator alone, where a button may stand.
+private struct BarFade: View {
+    /// Taller than the home indicator's strip on any iPhone.
+    private static let least: CGFloat = 50
+    /// How far above the bar it begins.
+    private static let lead: CGFloat = 22
+
+    var body: some View {
+        GeometryReader { space in
+            let bar = space.safeAreaInsets.bottom, height = bar + Self.lead
+            // Half gone where the bar begins: its edge bends what is behind it most.
+            let edge = Self.lead / height
+            LinearGradient(
+                stops: [
+                    .init(color: Color.ground.opacity(0), location: 0),
+                    .init(color: Color.ground.opacity(0.55), location: edge),
+                    .init(color: Color.ground.opacity(0.93), location: edge + (1 - edge) * 0.22),
+                    .init(color: Color.ground.opacity(0.97), location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: height)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .ignoresSafeArea(edges: .bottom)
+            .opacity(bar < Self.least ? 0 : 1)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

@@ -27,34 +27,38 @@ struct PaymentLine: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small))
+        let isLarge = typeSize.isAccessibilitySize
+        // In large text the amount goes under the name, never under the icon.
+        let words = isLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.half))
             : AnyLayout(HStackLayout(spacing: Space.medium))
         // The day goes under the name in large text, so neither is cut.
-        let title = typeSize.isAccessibilitySize
+        let title = isLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.small))
-        layout {
+        HStack(alignment: isLarge ? .top : .center, spacing: Space.medium) {
             if let symbol {
                 if let tint { IconSlot(symbol, tint: tint) } else { IconSlot(symbol) }
             }
-            title {
-                Text(name).lineLimit(2)
-                if let day {
-                    Text(showsTime ? day.formatted(date: .omitted, time: .shortened) : day.formatted(.dateTime.day().month(.abbreviated))).type(.sub).fixedSize()
+            words {
+                title {
+                    Text(name).lineLimit(2)
+                    if let day {
+                        Text(showsTime ? day.formatted(date: .omitted, time: .shortened) : day.formatted(.dateTime.day().month(.abbreviated))).type(.sub).fixedSize()
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: Space.half) {
-                if let statusSymbol {
-                    Image(systemName: statusSymbol)
-                        .imageScale(.small)
-                        .foregroundStyle(Color.secondaryInk)
-                        .accessibilityHidden(true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: Space.half) {
+                    if let statusSymbol {
+                        Image(systemName: statusSymbol)
+                            .imageScale(.small)
+                            .foregroundStyle(Color.secondaryInk)
+                            .accessibilityHidden(true)
+                    }
+                    AmountText(money: amount, showsPlusSign: showsPlusSign)
+                        .foregroundStyle(isCounted ? Color.primary : Color.secondaryInk)
+                        .strikethrough(isFailed)
                 }
-                AmountText(money: amount, showsPlusSign: showsPlusSign)
-                    .foregroundStyle(isCounted ? Color.primary : Color.secondaryInk)
-                    .strikethrough(isFailed)
             }
         }
         .multilineTextAlignment(.leading)

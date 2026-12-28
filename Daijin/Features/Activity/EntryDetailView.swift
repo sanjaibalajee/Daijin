@@ -6,6 +6,7 @@ struct EntryDetailView: View {
     var entryID: LedgerEntry.ID
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var detail: EntryDetail?
     @State private var isEditing = false
     @State private var isCategorizing = false
@@ -13,6 +14,8 @@ struct EntryDetailView: View {
     /// The visit this paid for, when there is one.
     @State private var visit: PaidVisit?
     @State private var opened: VisitRef?
+    /// What else was paid at this shop.
+    @State private var shop: ShopHistory?
 
     private struct PaidVisit: Equatable {
         var visit: Visit
@@ -25,6 +28,7 @@ struct EntryDetailView: View {
                 header(detail)
                 if let visit { visitRow(visit) }
                 facts(detail)
+                if let shop { ShopHistoryRow(shop: shop, entryID: entryID, tint: CategoryIcon(row: detail.row).tint) }
                 Gap()
                 evidence(detail)
                 related(detail)
@@ -56,12 +60,21 @@ struct EntryDetailView: View {
 
     // MARK: - Sections
 
+    /// The amount and when, with the sticker of what it was.
     private func header(_ detail: EntryDetail) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HeroAmount(money: detail.row.entry.amount.magnitude)
-            // Only worth a sentence when the amount isn't simply spending.
-            if !detail.row.isCounted || detail.row.entry.kind == .refund {
-                Text(detail.row.explanation).foregroundStyle(Color.secondaryInk)
+        let icon = CategoryIcon(row: detail.row)
+        return HStack(alignment: .center, spacing: Space.medium) {
+            VStack(alignment: .leading, spacing: 0) {
+                HeroAmount(money: detail.row.entry.amount.magnitude)
+                Text(detail.row.when).type(.sub)
+                // Only worth a sentence when the amount isn't simply spending.
+                if !detail.row.isCounted || detail.row.entry.kind == .refund {
+                    Text(detail.row.explanation).foregroundStyle(Color.secondaryInk)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !typeSize.isAccessibilitySize {
+                TintedSymbol(symbol: icon.symbol, tint: icon.tint, isLarge: true).accessibilityHidden(true)
             }
         }
         .padding(.vertical, Space.medium)
@@ -101,9 +114,12 @@ struct EntryDetailView: View {
             Button {
                 isCategorizing = true
             } label: {
+                // Its sticker stands beside the amount, or here where large text has no room for that.
                 HStack(spacing: Space.medium) {
-                    FigureRow(name: "Category", figure: detail.row.category?.name ?? "Choose")
-                    if let category = detail.row.category { TintedSymbol(symbol: category.outline, tint: category.tint).accessibilityHidden(true) }
+                    FigureRow(name: "Category", figure: detail.row.category?.name ?? "Choose", symbol: "chevron.up.chevron.down")
+                    if typeSize.isAccessibilitySize, let category = detail.row.category {
+                        TintedSymbol(symbol: category.outline, tint: category.tint).accessibilityHidden(true)
+                    }
                 }
             }
             .foregroundStyle(.primary)
@@ -115,7 +131,6 @@ struct EntryDetailView: View {
             fact(entry.amountMinor < 0 ? "To" : "From", counterpart.fullName)
         }
         fact("Paid with", entry.paymentMethod.title(on: detail.row.account.kind))
-        fact("Date", detail.row.when)
         if !entry.note.isEmpty { fact("Note", entry.note) }
     }
 
@@ -284,7 +299,9 @@ struct EntryDetailView: View {
     private func load() async {
         guard let store = model.store else { return }
         do {
-            detail = try await store.detail(for: entryID)
+            let found = try await store.detail(for: entryID)
+            detail = found
+            shop = await ShopHistory(of: found.row, in: store)
         } catch LedgerError.entryNotFound {
             // Merged, deleted or undone elsewhere.
             dismiss()
@@ -309,6 +326,79 @@ struct EntryDetailView: View {
                 try await store.delete(row.id).undo
             }
         }
+    }
+}
+
+/// Every payment counted at one shop, oldest first.
+private struct ShopHistory: Equatable {
+    var name: String
+    var filter: LedgerFilter
+    var total: Money
+    var payments: [EntryRow]
+
+    /// `nil` for the only payment there, and for what isn't spending at a shop.
+    init?(of row: EntryRow, in store: LedgerStore) async {
+        let key = row.entry.merchantKey
+        guard row.entry.kind.isCategorizable, !key.isEmpty else { return nil }
+        let filter = LedgerFilter(merchantKey: key)
+        // The sum comes from the query every other total uses, so the page behind it agrees.
+        guard let total = try? await store.spending(matching: filter).confirmed,
+              let rows = try? await store.confirmedRows(matching: filter) else { return nil }
+        let payments = rows.filter { $0.entry.amount.isNegative }.sorted { $0.entry.occurredAt < $1.entry.occurredAt }
+        guard payments.count > 1 else { return nil }
+        self.name = row.entry.merchantName
+        self.filter = filter
+        self.total = total
+        self.payments = payments
+    }
+}
+
+/// How often and how much at this shop, and where this payment stands among the
+/// others. It opens all of them.
+private struct ShopHistoryRow: View {
+    var shop: ShopHistory
+    var entryID: LedgerEntry.ID
+    var tint: Tint
+
+    private static let most = 14
+    private static let height: CGFloat = 44
+
+    var body: some View {
+        let shown = Array(shop.payments.suffix(Self.most))
+        let largest = shown.map(\.entry.amount.magnitude.minorUnits).max() ?? 1
+        NavigationLink(value: LedgerRoute.evidence(.spent(shop.name, shop.filter))) {
+            VStack(alignment: .leading, spacing: Space.small) {
+                FigureRow(name: "\(shop.payments.count) times here", figure: shop.total.wholeRupees)
+                HStack(alignment: .bottom, spacing: Space.half) {
+                    ForEach(shown) { row in
+                        let share = CGFloat(row.entry.amount.magnitude.minorUnits) / CGFloat(max(largest, 1))
+                        RoundedRectangle(cornerRadius: Radius.bar)
+                            .fill(tint.color.opacity(row.id == entryID ? 1 : 0.3))
+                            .frame(maxWidth: 22)
+                            .frame(height: max(Radius.bar * 2, Self.height * share))
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .bottomLeading)
+                .padding(.bottom, Space.small)
+                .accessibilityHidden(true)
+            }
+            .contentShape(.rect)
+        }
+        .navigationLinkIndicatorVisibility(.hidden)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        .accessibilityHint("Shows every payment at \(shop.name)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("shop-history")
+    }
+
+    /// The bars, in words and real figures.
+    private var spoken: String {
+        let amounts = shop.payments.map(\.entry.amount.magnitude)
+        let least = amounts.min { $0.minorUnits < $1.minorUnits }, most = amounts.max { $0.minorUnits < $1.minorUnits }
+        var text = "\(shop.payments.count) times at \(shop.name), \(shop.total.formatted()) in all"
+        if let least, let most, least != most { text += ", between \(least.formatted()) and \(most.formatted())" }
+        return text
     }
 }
 

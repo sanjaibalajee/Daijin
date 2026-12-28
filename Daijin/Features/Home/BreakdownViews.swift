@@ -120,7 +120,7 @@ struct UndecidedRow: View {
     var body: some View {
         let filter = LedgerFilter(interval: report.period.interval, isDecided: false)
         NavigationLink(value: LedgerRoute.evidence(.awaiting(filter, title: "Spending or transfer?"))) {
-            FigureRow(name: "Spending or transfer?", figure: "\(report.undecided.formatted()) not counted yet", icon: "person")
+            FigureRow(name: "Spending or transfer?", figure: "\(report.undecided.wholeRupees) not counted yet", icon: "person")
         }
         .accessibilityIdentifier("undecided")
     }
@@ -207,19 +207,6 @@ struct MerchantLink: View {
             MerchantRow(name: name, merchant: merchant)
         }
         .accessibilityIdentifier("merchant-row")
-    }
-}
-
-extension SpendingTotal {
-    /// What isn't counted yet is said on a line of its own, and never added in.
-    var figure: String {
-        if awaiting.isZero { return confirmed.formatted() }
-        return confirmed.isZero ? "\(awaiting.formatted()) not counted yet" : "\(confirmed.formatted())\n\(awaiting.formatted()) not counted yet"
-    }
-
-    /// The same against a target or a limit.
-    func figure(of most: Money) -> String {
-        "\(confirmed.formatted()) of \(most.formatted())" + (awaiting.isZero ? "" : "\n\(awaiting.formatted()) not counted yet")
     }
 }
 

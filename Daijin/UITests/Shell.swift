@@ -10,6 +10,21 @@ extension XCUIApplication {
         launchArguments += ["-startTab", "money"]
     }
 
+    /// A sum on Money is in whole rupees, and the page behind it has it to the
+    /// paisa: this is that page's sum, which rounds to the one that was tapped.
+    func sum(roundingTo figure: String) -> XCUIElement {
+        let wanted = figure.replacingOccurrences(of: ",", with: "")
+        return staticTexts.matching(NSPredicate { text, _ in
+            guard let label = (text as? XCUIElementAttributes)?.label, label.hasPrefix("₹") else { return false }
+            let plain = label.replacingOccurrences(of: ",", with: "")
+            guard plain != wanted else { return true }
+            guard var exact = Decimal(string: String(plain.dropFirst())) else { return false }
+            var rounded = Decimal()
+            NSDecimalRound(&rounded, &exact, 0, .plain)
+            return "₹\(rounded)" == wanted
+        }).firstMatch
+    }
+
     // The glass tab bar draws a button twice while its selection moves, so each
     // of these is the first one with that name.
     var mapTab: XCUIElement { tabBars.buttons["Map"].firstMatch }

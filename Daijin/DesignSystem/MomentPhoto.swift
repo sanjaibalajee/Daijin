@@ -50,11 +50,6 @@ struct MomentPhoto: View {
     }
 }
 
-extension Money {
-    /// "₹240", rounded to the rupee. For beside a photo; never add these up.
-    var wholeRupees: String { Money.inr(paise: (minorUnits + 50) / 100 * 100).formatted() }
-}
-
 extension SpendingTotal {
     /// What to print beside a photo: whole rupees, and only what the ledger
     /// counts, or will once it is confirmed. `nil` for what adds nothing.

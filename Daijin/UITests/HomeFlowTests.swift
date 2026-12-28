@@ -95,7 +95,7 @@ final class HomeFlowTests: XCTestCase {
             scroll(to: row)
             let figure = row.label.components(separatedBy: ", ").first { $0.hasPrefix("₹") }!
             row.tap()
-            XCTAssertTrue(app.staticTexts[figure].waitForExistence(timeout: 90), "\(id): expected \(figure)")
+            XCTAssertTrue(app.sum(roundingTo: figure).waitForExistence(timeout: 90), "\(id): expected \(figure)")
             app.navigationBars.buttons.firstMatch.tap()
         }
         scroll(to: app.buttons["history"])

@@ -38,8 +38,8 @@ struct ReviewView: View {
         }
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
-        .asks(steps.count > 1) {
-            WideButton("Go through them") { start() }.accessibilityIdentifier("review-start")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if steps.count > 1 { GoThrough { start() } }
         }
         .ledgerBottomBar()
         .sheet(item: $run) { ReviewRun(steps: $0.steps) }
@@ -112,6 +112,33 @@ extension [ReviewItem] {
     }
 }
 
+/// The way through all of them, with the cat looking over it. What scrolls shows
+/// beside the cat and never behind the button.
+private struct GoThrough: View {
+    var start: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private static let catWidth: CGFloat = 64
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            if !typeSize.isAccessibilitySize {
+                CatView(pose: .peek)
+                    .frame(width: Self.catWidth)
+                    .padding(.trailing, Space.page + Space.large)
+                    .padding(.bottom, -Self.catWidth * CatView.pawShare - Space.small)
+                    .zIndex(1)
+            }
+            WideButton("Go through them", action: start)
+                .accessibilityIdentifier("review-start")
+                .padding(.horizontal, Space.page)
+                .padding(.vertical, Space.small)
+                .frame(maxWidth: .infinity)
+                .background(Color.ground)
+        }
+    }
+}
+
 private struct ReviewLine: View {
     var symbol: String
     var tint: Tint
@@ -123,20 +150,24 @@ private struct ReviewLine: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small))
+        let isLarge = typeSize.isAccessibilitySize
+        // In large text the amount goes under the words, never under the icon.
+        let words = isLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.half))
             : AnyLayout(HStackLayout(spacing: Space.medium))
-        layout {
+        HStack(alignment: isLarge ? .top : .center, spacing: Space.medium) {
             IconSlot(symbol, tint: tint)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                Text(question).type(.sub)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let figure {
-                AmountText(money: figure).foregroundStyle(Color.secondaryInk)
-            } else {
-                Text("No amount").foregroundStyle(Color.secondaryInk)
+            words {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                    Text(question).type(.sub)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let figure {
+                    AmountText(money: figure).foregroundStyle(Color.secondaryInk)
+                } else {
+                    Text("No amount").foregroundStyle(Color.secondaryInk)
+                }
             }
         }
         .multilineTextAlignment(.leading)

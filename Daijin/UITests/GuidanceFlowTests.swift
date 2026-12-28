@@ -32,7 +32,7 @@ final class GuidanceFlowTests: XCTestCase {
         scroll(to: category)
         let figure = amounts(in: category.label).last!
         category.tap()
-        XCTAssertTrue(app.staticTexts[figure].waitForExistence(timeout: 90), "Expected \(figure)")
+        XCTAssertTrue(app.sum(roundingTo: figure).waitForExistence(timeout: 90), "Expected \(figure)")
         back()
 
         app.openMore()

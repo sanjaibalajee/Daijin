@@ -82,7 +82,7 @@ struct MoneyAnswerView: View {
                     left(budget)
                 } else {
                     budgetLine
-                    if !report.total.awaiting.isZero { awaiting("\(report.total.awaiting.formatted()) not counted yet") }
+                    if !report.total.awaiting.isZero { awaiting("\(report.total.awaiting.wholeRupees) not counted yet") }
                 }
                 if let budget, isCurrent, let over = budget.overPace { pace(over) }
                 GapNotes(gaps: report.gaps, period: period.interval)
@@ -95,7 +95,7 @@ struct MoneyAnswerView: View {
 
     private func headline(_ answer: MoneyAnswer) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HeroAmount(money: answer.figure).foregroundStyle(answer.isOver ? Color.persimmon : .primary)
+            HeroAmount(money: answer.figure, isWhole: true).foregroundStyle(answer.isOver ? Color.persimmon : .primary)
             Text(answer.words).multilineTextAlignment(.leading).contentTransition(.opacity)
         }
         .padding(.bottom, Space.small)
@@ -118,13 +118,13 @@ struct MoneyAnswerView: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Space.medium))
         return layout {
             spentLink {
-                Text("\(report.total.confirmed.formatted()) spent")
+                Text("\(report.total.confirmed.wholeRupees) spent")
                     .monospacedDigit()
                     .rollsDigits(report.total.confirmed)
                     .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
                     .contentShape(.rect)
             }
-            budgetButton("of \(budget.amount.formatted())")
+            budgetButton("of \(budget.amount.wholeRupees)")
         }
     }
 
@@ -133,7 +133,7 @@ struct MoneyAnswerView: View {
     private var budgetLine: some View {
         if let budget {
             let left = budget.remaining
-            line("of \(budget.amount.formatted()), \(left.isZero ? "to the rupee" : "\(left.magnitude.formatted()) \(left.isNegative ? "over" : "under")")")
+            line("of \(budget.amount.wholeRupees), \(left.isZero ? "to the rupee" : "\(left.magnitude.wholeRupees) \(left.isNegative ? "over" : "under")")")
                 .accessibilityIdentifier("budget")
         } else if isCurrent {
             Button("Set a budget", systemImage: "target", action: editBudget)
@@ -156,13 +156,14 @@ struct MoneyAnswerView: View {
     private func left(_ budget: BudgetStatus) -> some View {
         let waiting = budget.spent.awaiting, safe = budget.remainingAfterAwaiting
         if budget.remaining.isNegative {
-            if !waiting.isZero { awaiting("\(waiting.formatted()) not counted yet") }
+            if !waiting.isZero { awaiting("\(waiting.wholeRupees) not counted yet") }
         } else if waiting.isZero {
-            line("\(budget.remaining.formatted()) left")
+            line("\(budget.remaining.rupeesLeft) left")
         } else if safe.isNegative {
-            awaiting("\(budget.remaining.formatted()) left, but \(waiting.formatted()) isn’t counted yet")
+            awaiting("\(budget.remaining.rupeesLeft) left, but \(waiting.wholeRupees) isn’t counted yet")
         } else {
-            awaiting("\(safe.formatted()) left if \(waiting.formatted()) is yours")
+            // The paler end of the bar is the same sum.
+            awaiting("\(safe.rupeesLeft) left if \(waiting.wholeRupees) counts")
         }
     }
 
@@ -177,7 +178,8 @@ struct MoneyAnswerView: View {
 
     private func pace(_ over: Money) -> some View {
         let isAhead = !over.isNegative && !over.isZero
-        let text = over.isZero ? "Right on plan" : "\(over.magnitude.formatted()) \(isAhead ? "more" : "less") than planned by today"
+        // The notch on the bar is today's plan.
+        let text = over.isZero ? "Right on plan" : "\(over.magnitude.wholeRupees) \(isAhead ? "over" : "under") today’s plan"
         return HStack(spacing: Space.half) {
             Image(systemName: isAhead ? "arrow.up.right" : "checkmark").imageScale(.small).accessibilityHidden(true)
             Text(text).monospacedDigit().rollsDigits(text)

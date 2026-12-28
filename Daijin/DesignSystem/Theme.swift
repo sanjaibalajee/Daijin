@@ -67,11 +67,14 @@ extension IconSlot where Content == TintedSymbol {
 struct TintedSymbol: View {
     var symbol: String
     var tint: Tint
+    /// At the head of a page about one thing, where it is the only picture.
+    var isLarge = false
     @ScaledMetric(relativeTo: .body) private var side: CGFloat = Row.iconWidth
 
     var body: some View {
+        let side = isLarge ? min(side * 1.7, 76) : side
         Image(systemName: symbol)
-            .font(TextRole.sub.font)
+            .font(isLarge ? TextRole.title.font : TextRole.sub.font)
             .foregroundStyle(tint.color)
             .frame(width: side, height: side)
             .background(tint.soft, in: .circle)
