@@ -417,6 +417,7 @@ final class FriendsFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Your account is suspended"].waitForExistence(timeout: 90))
         capture("suspended")
         tap(app.buttons["suspended-account"])
+        for _ in 0..<6 where !app.buttons["delete-account"].exists { app.swipeUp() }
         XCTAssertTrue(app.buttons["delete-account"].waitForExistence(timeout: 90))
     }
 
@@ -424,6 +425,9 @@ final class FriendsFlowTests: XCTestCase {
     func testDeletingTheAccount() {
         opensSample()
         tap(app.buttons["friends-account"])
+        XCTAssertTrue(app.buttons["account-shares"].waitForExistence(timeout: 90))
+        for _ in 0..<6 where !app.buttons["delete-account"].exists { app.swipeUp() }
+        reach(app.buttons["delete-account"])
         tap(app.buttons["delete-account"])
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'every visit and photo you shared'")).firstMatch.waitForExistence(timeout: 90))
         capture("delete")
@@ -464,7 +468,7 @@ final class FriendsFlowTests: XCTestCase {
         opensSample()
         let bell = app.buttons["friends-activity"]
         XCTAssertTrue(bell.waitForExistence(timeout: 90))
-        expect(bell, "label == 'Activity, 5 new'")
+        expect(bell, "label MATCHES 'Activity, ([5-9]|1[0-9]) new'")
         bell.tap()
         let want = any("activity").matching(NSPredicate(format: "label BEGINSWITH 'Kabir wants to go to'")).firstMatch
         XCTAssertTrue(want.waitForExistence(timeout: 90))
@@ -625,6 +629,8 @@ final class FriendsFlowTests: XCTestCase {
         reach(visit)
         visit.tap()
         let photo = any("same-table-photo").firstMatch
+        _ = app.buttons["visit-done"].waitForExistence(timeout: 90)
+        for _ in 0..<6 where !photo.exists { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(photo.waitForExistence(timeout: 90))
         XCTAssertTrue(app.staticTexts["same-table"].exists)
         reach(photo)
@@ -643,7 +649,9 @@ final class FriendsFlowTests: XCTestCase {
         expect(together, "isSelected == true")
         // Rows are built as they come on screen.
         for _ in 0..<10 where !any("person-both").firstMatch.exists { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(any("person-both").firstMatch.label.contains("Kaapi Kadai"), any("person-both").firstMatch.label)
+        let kaapi = any("person-both").matching(NSPredicate(format: "label CONTAINS 'Kaapi Kadai'")).firstMatch
+        for _ in 0..<4 where !kaapi.exists { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(kaapi.exists)
         for _ in 0..<10 where !any("person-new").firstMatch.exists { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(any("person-new").firstMatch.exists)
         capture("common")

@@ -51,6 +51,8 @@ extension SampleFriends {
 
         // The three know each other too, so one of them can ask the others.
         await server.introduce([id(of: "asha"), id(of: "kabir"), id(of: "meera_eats")])
+        // Now that she sees Meera's visits, Asha would go to the cake studio on the sample person's own list.
+        try? await asha.push(.reaction(ReactionChange(visitID: visit(12), kind: .want)))
         let dinner = PlanDraft(
             id: .init(SocialPaths.uuid(named: "sample.plan.dinner")), startsAt: hour(20, inDays: 3), options: options("dinner", ["neithal", "biryani", "pizzeria"]),
             people: [me, id(of: "kabir"), id(of: "meera_eats")]

@@ -84,6 +84,8 @@ final class GuidanceFlowTests: XCTestCase {
         tap(app.buttons["Cancel"])
         back()
         let row = app.buttons["category-cafes"]
+        // Money stands where it was left, at its end.
+        for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeDown(velocity: .slow) }
         scroll(to: row)
         XCTAssertTrue(row.label.contains("of ₹1,000"), row.label)
         capture("spending-target")

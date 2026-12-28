@@ -162,6 +162,8 @@ struct FavouritesEditor: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("favourite-remove")
         }
+        // Of its own, or the name would take the place of the one on the cross.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("favourite-chosen")
     }
 

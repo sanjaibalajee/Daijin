@@ -93,6 +93,14 @@ struct PageSwipe: UIGestureRecognizerRepresentable {
             return speed.x > 0 ? canGoBack : canGoOn
         }
 
+        /// A swipe anywhere on the page leads out of it, on iOS 26. Not from the second
+        /// page on: there it is the way to the one before.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            guard #available(iOS 26, *), let view = recognizer.view else { return false }
+            let navigation = sequence(first: view as UIResponder, next: \.next).lazy.compactMap { $0 as? UINavigationController }.first
+            return navigation.map { $0.interactiveContentPopGestureRecognizer === other } ?? false
+        }
+
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
             if other is UIScreenEdgePanGestureRecognizer { return true }
             guard let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer else { return false }

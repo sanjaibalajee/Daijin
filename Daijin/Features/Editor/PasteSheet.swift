@@ -36,7 +36,9 @@ struct PasteSheet: View {
                     } else {
                         DatePicker("When", selection: date, in: ...max(Date.now, payment.eventAt)).tint(.gray)
                     }
-                    if let account = needsAccount ? payment.accountHint?.title : (newAccount ?? model.accounts.first { $0.id == accountID })?.fullName {
+                    // One that is new here goes by its number, to compare with the message.
+                    if let account = needsAccount || newAccount != nil
+                        ? payment.accountHint?.title ?? newAccount?.fullName : model.accounts.first(where: { $0.id == accountID })?.fullName {
                         FigureRow(name: "Paid from", figure: newAccount == nil ? account : "\(account), new").accessibilityElement(children: .combine)
                     }
                     if needsAccount {

@@ -36,7 +36,7 @@ final class RememberFlowTests: XCTestCase {
         XCTAssertTrue(chip.isSelected)
 
         app.navigationBars.buttons.firstMatch.tap()
-        tap(app.mapTab)
+        app.openMap()
         tap(app.buttons["map-profile"])
         tap(element("profile-with"))
         let person = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'companion' AND label == 'Meenakshi, 1 visit'")).firstMatch

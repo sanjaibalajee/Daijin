@@ -100,9 +100,10 @@ struct SourcesView: View {
                     ForEach(rest) { row($0) }
                 } label: {
                     Text("More ways").frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
+                        // On the label: on the group it would take the place of every name inside.
+                        .accessibilityIdentifier("more-ways")
                 }
                 .tint(Color.secondaryInk)
-                .accessibilityIdentifier("more-ways")
             }
             Text(model.preferences.bank == .other && asksForBank
                 ? "Daijin can’t read messages from other banks yet. Apple Pay works with any card, and you can add a payment yourself in Money."

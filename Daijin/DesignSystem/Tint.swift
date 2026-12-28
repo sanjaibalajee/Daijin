@@ -99,7 +99,16 @@ private struct PageGround: ViewModifier {
     @Environment(\.pageTint) private var pageTint
 
     func body(content: Content) -> some View {
-        content.background { Glow(tint ?? pageTint).ignoresSafeArea() }
+        content.background { Glow(tint ?? pageTint).ignoresSafeArea() }.softBar()
+    }
+}
+
+private extension View {
+    /// What scrolls under the bar fades away. By itself iOS may draw a band there
+    /// with an edge, right across a photo or a card.
+    @ViewBuilder
+    func softBar() -> some View {
+        if #available(iOS 26, *) { scrollEdgeEffectStyle(.soft, for: .top) } else { self }
     }
 }
 

@@ -36,9 +36,10 @@ struct AudienceView: View {
                 ForEach(PlaceCategory.allCases, id: \.self, content: kind)
             } label: {
                 Text("Different for some places").frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
+                    // On the label: on the group it would take the place of every name inside.
+                    .accessibilityIdentifier("audience-kinds")
             }
             .tint(Color.secondaryInk)
-            .accessibilityIdentifier("audience-kinds")
         }
         .sensoryFeedback(Haptic.selection, trigger: model.audienceDefaults)
         .navigationTitle(Setting.audience.name)

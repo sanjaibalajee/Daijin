@@ -13,6 +13,14 @@ extension XCUIApplication {
     // The glass tab bar draws a button twice while its selection moves, so each
     // of these is the first one with that name.
     var mapTab: XCUIElement { tabBars.buttons["Map"].firstMatch }
+    /// The Map tab, also from a page that was scrolled, where the tabs are drawn together.
+    func openMap(file: StaticString = #filePath, line: UInt = #line) {
+        _ = mapTab.waitForExistence(timeout: 5)
+        for _ in 0..<4 where !mapTab.exists { swipeDown() }
+        XCTAssertTrue(mapTab.waitForExistence(timeout: 90), "No Map tab", file: file, line: line)
+        mapTab.tap()
+    }
+
     var journalTab: XCUIElement { tabBars.buttons["Journal"].firstMatch }
     /// The month's name, which is a menu once there is another month.
     var journalMonth: XCUIElement { descendants(matching: .any).matching(identifier: "journal-month").firstMatch }
@@ -33,7 +41,9 @@ extension XCUIApplication {
 
     /// Whether the tab with that name is the one in front.
     func hasInFront(_ tab: String) -> Bool {
-        tabBars.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", tab)).firstMatch.waitForExistence(timeout: 30)
+        // A place's sheet lies over the tabs.
+        if tab == "Map" { return buttons["map-search"].waitForExistence(timeout: 30) }
+        return tabBars.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", tab)).firstMatch.waitForExistence(timeout: 30)
     }
 
     /// Money's first page, at its top, from wherever the app is.

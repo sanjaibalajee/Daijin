@@ -21,19 +21,22 @@ struct MomentPhoto: View {
         var attempt: Int
     }
 
+    /// What is in memory already is there from the first frame.
+    private var shown: UIImage? { image ?? model.moments.remembered(moment.fileName, side: side) }
+
     var body: some View {
         Color.surfaceRaised
             .aspectRatio(3 / 4, contentMode: .fit)
             .overlay {
-                if let image = image ?? model.moments.remembered(moment.fileName, side: side) {
-                    Image(uiImage: image).resizable().scaledToFill().fades()
+                if let shown {
+                    Image(uiImage: shown).resizable().scaledToFill().fades()
                 }
             }
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { side = $0 }
             .task(id: LoadKey(name: moment.fileName, side: side, attempt: isMissing ? model.social.revision : 0)) {
                 guard side > 0 else { return }
-                let isKnown = image != nil || model.moments.remembered(moment.fileName, side: side) != nil
+                let isKnown = shown != nil
                 let loaded = await model.moments.photo(of: moment, side: side)
                 guard !Task.isCancelled else { return }
                 // Read from the file, it comes in softly. Known already, it was there from the first frame.
@@ -43,7 +46,7 @@ struct MomentPhoto: View {
             .accessibilityElement()
             .accessibilityLabel("Photo, \(place)")
             .accessibilityAddTraits(.isImage)
-            .accessibilityIdentifier(image == nil ? "visit-photo-loading" : "visit-photo")
+            .accessibilityIdentifier(shown == nil ? "visit-photo-loading" : "visit-photo")
     }
 }
 

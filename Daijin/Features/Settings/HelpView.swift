@@ -35,9 +35,10 @@ struct HelpView: View {
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
+                        // On the label: on the group it would take the place of every name inside.
+                        .accessibilityIdentifier("help-question")
                 }
                 .tint(Color.secondaryInk)
-                .accessibilityIdentifier("help-question")
             }
         }
         .overlay { if found.isEmpty { CatNote("No answer to that yet", .confused, width: 120).accessibilityIdentifier("help-none") } }

@@ -168,7 +168,9 @@ private struct PlaceCard: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollPosition($scroll)
-        // Down at its lowest the header is all there is room for, however far the rest was scrolled.
+        // Down at its lowest the header is all there is room for, however far the
+        // rest was scrolled. A drag there moves the sheet, and never the words in it.
+        .scrollDisabled(detent == low)
         .onChange(of: detent == low) { _, isLow in if isLow { scroll.scrollTo(edge: .top) } }
         .onChange(of: isVisited) { scroll.scrollTo(edge: .top) }
         .followsPhotoViewer(viewing)
@@ -176,7 +178,7 @@ private struct PlaceCard: View {
         .background { Glow(place.category.tint).ignoresSafeArea().opacity(isFull ? 1 : 0).motion(Motion.fade, value: isFull) }
         .groundedSheet()
         .presentationDetents(detents, selection: $detent)
-        .holdsSheet(at: detent, own: lowHeight)
+        .holdsSheet(at: detent, own: lowHeight, of: detents)
         .onGeometryChange(for: CGSize.self) { CGSize(width: $0.size.height, height: $0.safeAreaInsets.bottom) } action: { size in
             sheetHeight = size.width
             map.canvas.cover(size.width + size.height)

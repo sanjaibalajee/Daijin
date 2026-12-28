@@ -1,5 +1,6 @@
 import DaijinCore
 import Foundation
+import UIKit
 @preconcurrency import UserNotifications
 
 extension ReminderDelivery {
@@ -255,8 +256,10 @@ final class NudgeTap: NSObject, UNUserNotificationCenterDelegate {
             Task { @MainActor in await app?.social.refresh(force: false) }
             return completionHandler([])
         }
-        // The strip asks already, or the camera is open.
-        guard !NotificationCapturePrompts.isCapture(notification.request.identifier) else { return completionHandler([]) }
-        completionHandler([.banner, .list])
+        guard NotificationCapturePrompts.isCapture(notification.request.identifier) else { return completionHandler([.banner, .list]) }
+        // The strip asks already, or the camera is open. On the way out of the
+        // app, or under Wallet, nobody sees either.
+        nonisolated(unsafe) let answer = completionHandler
+        Task { @MainActor in answer(UIApplication.shared.applicationState == .active ? [] : [.banner, .list]) }
     }
 }

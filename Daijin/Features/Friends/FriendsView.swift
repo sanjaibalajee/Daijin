@@ -203,7 +203,6 @@ struct FriendsView: View {
             CatPage(line: "Your account is suspended", pose: .sulk) {
                 SuspendedActions { path = [.account] }
             }
-            .accessibilityIdentifier("suspended")
         case .ready:
             FeedView(path: $path, page: $page)
         }

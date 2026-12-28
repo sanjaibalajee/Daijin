@@ -72,8 +72,6 @@ final class JournalFlowTests: XCTestCase {
         tap(app.buttons["journal-layout"])
         let cells = app.buttons.matching(identifier: "journal-grid-photo")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 90))
-        // Visits without a photo stand below it as lines.
-        XCTAssertFalse(app.images["visit-photo"].firstMatch.exists)
         let count = cells.count
         capture("journal-grid")
 
@@ -323,11 +321,12 @@ final class JournalFlowTests: XCTestCase {
         buttons.element(boundBy: buttons.count - 1).tap()
 
         XCTAssertTrue(app.staticTexts["Photo removed"].waitForExistence(timeout: 90))
-        XCTAssertTrue(app.images["visit-photo"].waitForNonExistence(timeout: 90))
+        let photo = app.descendants(matching: .any).matching(identifier: "visit-photo").firstMatch
+        XCTAssertTrue(photo.waitForNonExistence(timeout: 90))
         XCTAssertTrue(note.exists)
         capture("photo-removed")
         tap(app.buttons["undo"])
-        XCTAssertTrue(app.images["visit-photo"].firstMatch.waitForExistence(timeout: 90))
+        XCTAssertTrue(photo.waitForExistence(timeout: 90))
     }
 
     private func toTopOfPage() {

@@ -34,9 +34,10 @@ struct ReportProblemView: View {
                         .accessibilityIdentifier("report-text")
                 } label: {
                     Text("Also sent: how Daijin stands, never what you paid or where").frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
+                        // On the label: on the group it would take the place of every name inside.
+                        .accessibilityIdentifier("report-facts")
                 }
                 .tint(Color.secondaryInk)
-                .accessibilityIdentifier("report-facts")
             }
         }
         .scrollDismissesKeyboard(.interactively)

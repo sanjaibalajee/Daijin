@@ -306,10 +306,11 @@ final class SocialModel {
         try await sync.signIn(with: SampleFriends.credential, sharingEarlierVisits: true, now: now)
         let me = try await sync.saveProfile(SampleFriends.draft(now: now))
         await SampleFriends.settleIn(on: server, as: me.id, journal: journal, now: now)
-        try await sync.pull(now: now)
-        // The sample person hasn’t looked for a few days.
-        try await vault.demo.markFeedSeen(now: now - 4 * 86_400)
+        // The sample person hasn’t looked for a few days. Said before anything is
+        // there, as looking at Activity means having seen all that is in it.
         try await vault.demo.markActivitySeen(now: now - 36 * 3600)
+        try await sync.pull(now: now)
+        try await vault.demo.markFeedSeen(now: now - 4 * 86_400)
         guard self.turn == turn else { return }
         line = Line(kind: .demo, store: vault.demo, backend: server, sync: sync)
         phase = .ready

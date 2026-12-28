@@ -58,8 +58,24 @@ struct AddEntryButton: View {
     }
 }
 
-/// Says what just happened and offers to reverse it.
+/// The undo message as a small floating bar.
 private struct UndoToast: View {
+    var toast: AppModel.Toast
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        UndoMessage(toast: toast)
+            .padding(.leading, Space.large)
+            .padding(.trailing, Space.medium)
+            .padding(.vertical, Space.half)
+            .frame(minHeight: Row.height)
+            .floatingSurface()
+            .accessibilityAction(.escape) { model.dismissToast(toast.id) }
+    }
+}
+
+/// Says what just happened and offers to reverse it.
+struct UndoMessage: View {
     var toast: AppModel.Toast
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
@@ -83,11 +99,5 @@ private struct UndoToast: View {
                 }
             }
         }
-        .padding(.leading, Space.large)
-        .padding(.trailing, Space.medium)
-        .padding(.vertical, Space.half)
-        .frame(minHeight: Row.height)
-        .floatingSurface()
-        .accessibilityAction(.escape) { model.dismissToast(toast.id) }
     }
 }

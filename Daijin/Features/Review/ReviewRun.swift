@@ -63,7 +63,6 @@ struct ReviewRun: View {
         }
         .motion(Motion.move, value: index)
         .pageGround()
-        .ledgerBottomBar()
         .environment(\.reviewFlow, ReviewFlow(answered: { move(isAnswer: true) }, later: { move(isAnswer: false) }))
         .lockedByMoney()
         .onChange(of: model.reviewItems) {
@@ -93,9 +92,14 @@ struct ReviewRun: View {
                 .contentShape(.rect)
                 .foregroundStyle(.primary)
                 .accessibilityIdentifier("review-close")
-            ProgressView(value: Double(min(index, steps.count)), total: Double(max(steps.count, 1)))
-                .tint(Tint.leaf.color)
-                .accessibilityHidden(true)
+            // Up here: at the bottom it moved the answers about, just as the next one is tapped.
+            if let toast = model.toast {
+                UndoMessage(toast: toast).id(toast.id).transition(.opacity)
+            } else {
+                ProgressView(value: Double(min(index, steps.count)), total: Double(max(steps.count, 1)))
+                    .tint(Tint.leaf.color)
+                    .accessibilityHidden(true)
+            }
             Text(isFinished ? "Done" : "\(index + 1) of \(steps.count)")
                 .type(.sub)
                 .monospacedDigit()
@@ -106,6 +110,7 @@ struct ReviewRun: View {
         .padding(.leading, Space.small)
         .padding(.trailing, Space.page)
         .padding(.top, Space.small)
+        .motion(Motion.quick, value: model.toast?.id)
     }
 
     private var finished: some View {

@@ -235,8 +235,12 @@ final class ProfileForm {
     }
 
     /// Small letters, digits and underscores are all a handle can be.
+    static func tidyHandle(_ text: String) -> String {
+        String(text.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }.prefix(handleLength.upperBound))
+    }
+
     func tidy() {
-        let typed = String(handle.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }.prefix(Self.handleLength.upperBound))
+        let typed = Self.tidyHandle(handle)
         if typed != handle { handle = typed }
         if name.count > Self.nameLimit { name = String(name.prefix(Self.nameLimit)) }
         // One line, also when several are pasted.
@@ -339,7 +343,7 @@ struct ProfileFields: View {
                 .accessibilityIdentifier("profile-name")
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text("@").type(.title).foregroundStyle(form.handle.isEmpty ? Color.secondaryInk : .primary).accessibilityHidden(true)
-                TextField("handle", text: $form.handle)
+                TextField("handle", text: handle)
                     .type(.title)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -380,6 +384,15 @@ struct ProfileFields: View {
             form.nameChanged()
         }
         .task(id: form.handle) { await form.ask(app.social) }
+    }
+
+    /// Tidied on its way in. Tidied afterwards, letters typed meanwhile were lost.
+    private var handle: Binding<String> {
+        Binding { form.handle } set: { typed in
+            let tidy = ProfileForm.tidyHandle(typed)
+            // With nothing new in it the field wouldn't be told, and keep what it can't have.
+            form.handle = tidy == form.handle ? typed : tidy
+        }
     }
 
     private var symbol: String? {

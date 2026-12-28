@@ -207,7 +207,7 @@ final class MessageFlowTests: XCTestCase {
 
         let text = "INR 750.00 spent on Axis Bank Debit Card XX5544 at BIG MARKET on 01-12-26 18:20:11 IST."
         paste(text)
-        XCTAssertTrue(app.staticTexts["Axis debit card ·· 5544"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts.matching(label("Axis debit card ·· 5544, new")).firstMatch.waitForExistence(timeout: 90))
         capture("paste-read")
         // Nothing says otherwise, so it goes to a new account at that bank.
         tap(app.buttons["add-pasted"])
