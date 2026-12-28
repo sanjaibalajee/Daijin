@@ -35,6 +35,8 @@ struct TogetherRow: View {
                     .foregroundStyle(Color.secondaryInk)
                     .accessibilityHidden(true)
             }
+            // Rows of several lines need air between them.
+            .padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
             .frame(minHeight: Row.target)
         }
         .buttonStyle(PressableStyle())

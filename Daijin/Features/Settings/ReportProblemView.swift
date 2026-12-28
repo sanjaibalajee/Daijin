@@ -33,7 +33,7 @@ struct ReportProblemView: View {
                         .padding(.vertical, Space.small)
                         .accessibilityIdentifier("report-text")
                 } label: {
-                    Text("Also sent: how Daijin stands, never what you paid or where").frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
+                    Text("Also sent: version, counts and crashes, never what you paid or where").frame(maxWidth: .infinity, minHeight: Row.height, alignment: .leading)
                         // On the label: on the group it would take the place of every name inside.
                         .accessibilityIdentifier("report-facts")
                 }

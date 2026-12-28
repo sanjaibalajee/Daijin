@@ -183,14 +183,15 @@ struct HomeView: View {
     }
 }
 
-/// Before the first payment: the cat, one line and the one way on.
+/// Before the first payment: the cat, one line and the one way on. The cat is
+/// small, so the button stands above the tab bar on the smallest iPhone.
 private struct FirstSource: View {
     var connect: () -> Void
 
     var body: some View {
         VStack(spacing: Space.large) {
-            CatNote("Your bank’s emails, Apple Pay or a statement can fill this page for you.", .wallet)
-            Button(action: connect) { WideLabel("Add payments by themselves") }
+            CatNote("Your bank’s emails, Apple Pay or a statement can fill this page for you.", .wallet, width: 104)
+            Button(action: connect) { WideLabel("Add payments automatically") }
                 .prominentAction()
                 .buttonBorderShape(.capsule)
                 .accessibilityHint("Shows where payments can come from")

@@ -37,6 +37,7 @@ struct SettingsPage: View {
     /// Closes the sheet the page is in, before a change of ledger or a jump to another tab.
     var dismiss: () -> Void
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var typed = ""
     @State private var figures = SettingsFigures()
     @State private var isClearingDemo = false
@@ -86,17 +87,26 @@ struct SettingsPage: View {
 
     // MARK: - Rows
 
+    private func looks(_ setting: Setting) -> some View {
+        Picker(selection: Bindable(model.preferences).look) {
+            ForEach(Preferences.Look.allCases) { Text($0.name).tag($0) }
+        } label: {
+            SettingName(setting)
+        }
+    }
+
     @ViewBuilder
     private func row(_ setting: Setting) -> some View {
         switch setting {
         case .look:
-            Picker(selection: Bindable(model.preferences).look) {
-                ForEach(Preferences.Look.allCases) { Text($0.name).tag($0) }
-            } label: {
-                SettingName(setting)
+            if typeSize.isAccessibilitySize {
+                // Stacked by the system, the choice would stand under the icon.
+                Menu { looks(setting).pickerStyle(.inline) } label: { SettingLabel(setting: setting, state: model.preferences.look.name) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(setting.identifier)
+            } else {
+                looks(setting).tint(Color.secondaryInk).accessibilityIdentifier(setting.identifier)
             }
-            .tint(Color.secondaryInk)
-            .accessibilityIdentifier(setting.identifier)
         case .account:
             button(setting) {
                 dismiss()

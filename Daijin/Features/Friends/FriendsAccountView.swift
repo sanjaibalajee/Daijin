@@ -142,6 +142,7 @@ struct FriendsAccountView: View {
                 Text(app.social.displayName).type(.title)
                 Text("@\(app.social.handle)").type(.sub)
                 if let about = app.social.me?.about, !about.isEmpty { Text(about).padding(.top, Space.half) }
+                if typeSize.isAccessibilitySize { Text("Edit").foregroundStyle(Color.secondaryInk).padding(.top, Space.half) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !typeSize.isAccessibilitySize { Text("Edit").foregroundStyle(Color.secondaryInk) }

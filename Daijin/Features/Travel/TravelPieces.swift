@@ -28,7 +28,8 @@ struct CityStrip<Destination: View>: View {
                 HStack(spacing: Space.medium) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: Space.small) {
-                            Text(city.name).type(.display).shrinksToFit(.display, lines: 2)
+                            Text(city.name).type(.display)// One word is never broken in two.
+                                .shrinksToFit(.display, lines: city.name.contains(" ") ? 2 : 1)
                             Image(systemName: "chevron.right").font(TextRole.stamp.font).foregroundStyle(Color.secondaryInk).accessibilityHidden(true)
                         }
                         Facts(city.facts).type(.sub)
