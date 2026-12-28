@@ -44,18 +44,18 @@ struct SettingsPage: View {
     @State private var addedInDemo = 0
 
     var body: some View {
-        Page {
+        Page(rowsSetHeight: true) {
             if isSearching {
-                ForEach(found) { row($0) }
+                ForEach(found) { row($0).frame(minHeight: Row.height) }
             } else {
                 if model.isDemo {
-                    row(.switchPersonal)
-                    clearing
+                    row(.switchPersonal).frame(minHeight: Row.height)
+                    clearing.frame(minHeight: Row.height)
                     Gap()
                 }
-                ForEach(offered(Setting.own)) { row($0) }
+                ForEach(offered(Setting.own)) { row($0).frame(minHeight: Row.height) }
                 Gap()
-                ForEach(offered(Setting.doors)) { row($0) }
+                ForEach(offered(Setting.doors)) { row($0).frame(minHeight: Row.height) }
                 CatMotion(.chaseTail)
                     .frame(width: 104)
                     .frame(maxWidth: .infinity)

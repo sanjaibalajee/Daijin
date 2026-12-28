@@ -180,7 +180,7 @@ final class CardFlowTests: XCTestCase {
         }
         scroll(to: app.buttons["people-category"])
         tap(app.buttons["people-category"])
-        tap(app.buttons["Groceries"])
+        tap(app.category("Groceries"))
         scroll(to: app.buttons["Count 3 as spending"])
         capture("people-chosen")
         scroll(to: app.buttons["people-spending"])

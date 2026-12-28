@@ -3,6 +3,9 @@ import SwiftUI
 /// A scrolling page whose rows sit straight on the background: no cards, no
 /// dividers, only space.
 struct Page<Content: View>: View {
+    /// Every row here is `Row.height` tall by itself, so a `Gap` may be as small as
+    /// it asks to be. Otherwise the list makes it as tall as a row.
+    var rowsSetHeight = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -16,14 +19,14 @@ struct Page<Content: View>: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .pageGround()
-        .environment(\.defaultMinListRowHeight, Row.height)
+        .environment(\.defaultMinListRowHeight, rowsSetHeight ? Space.large : Row.height)
     }
 }
 
 /// Separates two groups on a `Page`.
 struct Gap: View {
     var body: some View {
-        Color.clear.frame(height: Space.small).accessibilityHidden(true)
+        Color.clear.frame(height: Space.large).accessibilityHidden(true)
     }
 }
 

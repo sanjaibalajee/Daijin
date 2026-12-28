@@ -1,10 +1,11 @@
 import DaijinCore
 import SwiftUI
 
-/// What needs a look. Opens from the first row of Money, and goes through all of it
-/// one question at a time.
+/// What needs a look. Opens from the first row of Money. The first question that one
+/// tap can settle has its answers under it; the button goes through all of them.
 struct ReviewView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var run: Run?
 
     private struct Run: Identifiable {
@@ -28,6 +29,7 @@ struct ReviewView: View {
                 Button { start(with: item.id) } label: { ReviewRow(item: item) }
                     .foregroundStyle(.primary)
                     .accessibilityIdentifier("review-item")
+                if item.id == openID { QuickAnswer(item: item).id("answer:\(item.id)") }
             }
         }
         .motion(Motion.quick, value: model.reviewItems)
@@ -43,6 +45,12 @@ struct ReviewView: View {
         }
         .ledgerBottomBar()
         .sheet(item: $run) { ReviewRun(steps: $0.steps) }
+    }
+
+    /// The question that stands open. In large text its answers would push the
+    /// others off the page.
+    private var openID: String? {
+        typeSize.isAccessibilitySize ? nil : items.first(where: QuickAnswer.canSettle)?.id
     }
 
     /// All questions, beginning with the one that was tapped.
@@ -109,6 +117,114 @@ extension [ReviewItem] {
     var unidentifiedPayments: [EntryRow] {
         compactMap { if case .unidentifiedPayment(let row) = $0, row.entry.amount.currencyCode == Money.zero.currencyCode { row } else { nil } }
             .sorted { $0.entry.occurredAt > $1.entry.occurredAt }
+    }
+}
+
+/// The answers to one question, right under it. They do what the first tap in its
+/// sheet does, and Undo takes them back.
+private struct QuickAnswer: View {
+    var item: ReviewItem
+    @Environment(AppModel.self) private var model
+    @State private var chosen: SpendingCategory.ID?
+    @State private var isSaving = false
+
+    /// Whether one tap is a whole answer. Several payments of a shop that can't be
+    /// remembered need one each.
+    static func canSettle(_ item: ReviewItem) -> Bool {
+        switch item {
+        case .unknownMerchant(let group): group.canBeRemembered || group.rows.count == 1
+        case .unidentifiedPayment, .possibleDuplicate: true
+        default: false
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.medium) {
+            switch item {
+            case .unknownMerchant(let group):
+                stickers(suggestion: group.suggestedCategoryID) { file(group, as: $0) }
+            case .unidentifiedPayment(let row):
+                stickers(suggestion: nil) { spend(row, on: $0) }
+                Button("Moved between my accounts", systemImage: "arrow.left.arrow.right") {
+                    let id = row.id
+                    settle("\(row.entry.merchantName) is between your accounts") { try await $0.markAsOwnTransfer(id).undo }
+                }
+                .buttonStyle(.quietCapsule(.sea))
+                .accessibilityIdentifier("quick-own-transfer")
+            case .possibleDuplicate(let pair):
+                let id = pair.link.id
+                HStack(spacing: Space.small) {
+                    Button("Same purchase") { settle("Merged into one purchase") { try await $0.mergeDuplicate(id).undo } }
+                        .accessibilityIdentifier("quick-merge")
+                    Button("Two purchases") { settle("Kept as two purchases") { try await $0.keepBoth(id).undo } }
+                        .accessibilityIdentifier("quick-keep-both")
+                }
+                .buttonStyle(.quietCapsule(.iris))
+            default: EmptyView()
+            }
+        }
+        .padding(.top, Space.small)
+        .padding(.bottom, Space.large)
+        .allowsHitTesting(!isSaving)
+        .sensoryFeedback(Haptic.selection, trigger: chosen)
+    }
+
+    /// Every category on one line: the guess, then what is used most, then the rest.
+    private func stickers(suggestion: SpendingCategory.ID?, choose: @escaping (SpendingCategory) -> Void) -> some View {
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: Space.small) {
+                ForEach(ordered(suggestion)) { category in
+                    Button {
+                        chosen = category.id
+                        choose(category)
+                    } label: {
+                        CategorySticker(category: category, isSelected: chosen == category.id, isSuggested: suggestion == category.id)
+                            .frame(width: 80)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(category.name)
+                    .accessibilityHint(suggestion == category.id ? "Suggested" : "")
+                    .accessibilityIdentifier("quick-category")
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .contentMargins(.horizontal, Space.page, for: .scrollContent)
+        .padding(.horizontal, -Space.page)
+    }
+
+    private func ordered(_ suggestion: SpendingCategory.ID?) -> [SpendingCategory] {
+        let used = [suggestion].compactMap(\.self) + (model.report?.categories.compactMap { $0.category?.id } ?? [])
+        let first = used.reduce(into: [SpendingCategory]()) { found, id in
+            guard !found.contains(where: { $0.id == id }), let category = model.categories.first(where: { $0.id == id }) else { return }
+            found.append(category)
+        }
+        return first + model.categories.filter { category in !first.contains { $0.id == category.id } }
+    }
+
+    private func file(_ group: ReviewItem.UnknownMerchant, as category: SpendingCategory) {
+        guard let id = group.rows.first?.id else { return }
+        let categoryID = category.id
+        let scope = group.canBeRemembered ? CategoryScope.rememberForMerchant : .justThisOne
+        settle(group.canBeRemembered ? "Always \(category.name) for \(group.name) now" : "\(group.name) is \(category.name)") {
+            try await $0.categorize(id, as: categoryID, scope: scope).undo
+        }
+    }
+
+    /// Only this payment: "always" is offered in the sheet, where it can be read first.
+    private func spend(_ row: EntryRow, on category: SpendingCategory) {
+        let id = row.id, categoryID = category.id
+        settle("\(row.entry.merchantName) is \(category.name)") { try await $0.markAsSpending(id, categoryID: categoryID).undo }
+    }
+
+    private func settle(_ message: String, _ change: @escaping @Sendable (LedgerStore) async throws -> LedgerUndo) {
+        guard !isSaving else { return }
+        isSaving = true
+        Task {
+            if await !model.perform(message, { try await change($0) }) { chosen = nil }
+            isSaving = false
+        }
     }
 }
 

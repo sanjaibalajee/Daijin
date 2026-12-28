@@ -79,6 +79,25 @@ final class DaijinFlowTests: XCTestCase {
         XCTAssertEqual(items.count, 4)
     }
 
+    /// The first question is answered on the page itself. The next one then stands
+    /// open, and Undo brings the first one back.
+    func testTheFirstQuestionIsAnsweredOnThePage() {
+        startDemo()
+        app.openReview()
+        let items = app.buttons.matching(identifier: "review-item")
+        XCTAssertTrue(items.firstMatch.waitForExistence(timeout: 90))
+        XCTAssertEqual(items.count, 4)
+        let first = items.firstMatch.label
+        tap(app.buttons["quick-own-transfer"])
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 3"), object: items)], timeout: 90), .completed)
+        XCTAssertFalse(app.buttons["quick-own-transfer"].exists)
+        XCTAssertTrue(app.buttons["quick-category"].firstMatch.exists)
+        capture("review-next-open")
+        tapUndo()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 4"), object: items)], timeout: 90), .completed)
+        XCTAssertEqual(items.firstMatch.label, first)
+    }
+
     /// One question after the other, until the cat says that was all.
     func testClearingReviewHidesTheBadge() {
         startDemo()
@@ -93,7 +112,7 @@ final class DaijinFlowTests: XCTestCase {
             capture("review-\(number)")
             // A person's payment, one that is there twice, a shop with a guess, and one without.
             let known = ["own-transfer", "merge", "apply-category"].map { app.buttons[$0] }.first(where: \.exists)
-            tap(known ?? app.buttons["Shopping"])
+            tap(known ?? app.category("Shopping"))
         }
         tap(app.buttons["review-done"])
         XCTAssertTrue(app.staticTexts["All sorted"].waitForExistence(timeout: 90))

@@ -23,15 +23,17 @@ struct EntryDetailView: View {
     }
 
     var body: some View {
-        Page {
+        Page(rowsSetHeight: true) {
             if let detail {
                 header(detail)
                 if let visit { visitRow(visit) }
                 facts(detail)
                 if let shop { ShopHistoryRow(shop: shop, entryID: entryID, tint: CategoryIcon(row: detail.row).tint) }
-                Gap()
-                evidence(detail)
-                related(detail)
+                if !detail.observations.isEmpty || !detail.related.isEmpty {
+                    Gap()
+                    evidence(detail)
+                    related(detail)
+                }
                 Gap()
                 actions(detail)
             }
@@ -155,6 +157,7 @@ struct EntryDetailView: View {
         }
         if canSplit(detail) {
             Button("These are two payments", systemImage: "arrow.triangle.branch") { isSplitting = true }
+                .frame(minHeight: Row.height)
                 .accessibilityIdentifier("split-entry")
                 .confirmationDialog("Which one is a payment of its own?", isPresented: $isSplitting, titleVisibility: .visible) {
                     ForEach(detail.observations) { observation in
@@ -184,6 +187,8 @@ struct EntryDetailView: View {
                         .type(.sub)
                     EntryRowView(row: related.row, showsDate: true, hasCaption: true)
                 }
+                .padding(.vertical, Space.small)
+                .frame(minHeight: Row.height)
             }
             .navigationLinkIndicatorVisibility(.hidden)
         }
@@ -215,6 +220,7 @@ struct EntryDetailView: View {
         }
         Button("Delete", systemImage: "trash", role: .destructive, action: delete)
             .foregroundStyle(.red)
+            .frame(minHeight: Row.height)
             .accessibilityIdentifier("delete-entry")
     }
 

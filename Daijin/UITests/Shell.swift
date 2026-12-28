@@ -10,6 +10,11 @@ extension XCUIApplication {
         launchArguments += ["-startTab", "money"]
     }
 
+    /// A category in the question in front. Review's page has the same names behind it.
+    func category(_ name: String) -> XCUIElement {
+        buttons.matching(NSPredicate(format: "label == %@ AND identifier != 'quick-category'", name)).firstMatch
+    }
+
     /// A sum on Money is in whole rupees, and the page behind it has it to the
     /// paisa: this is that page's sum, which rounds to the one that was tapped.
     func sum(roundingTo figure: String) -> XCUIElement {
