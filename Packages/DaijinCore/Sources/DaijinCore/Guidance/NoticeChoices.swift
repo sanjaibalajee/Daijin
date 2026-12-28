@@ -130,7 +130,7 @@ extension SocialActivity.Kind {
         case .paw: .paws
         case .want, .went: .wants
         case .friend: .requests
-        case .planAsked, .planSettled, .planCancelled, .planAnswered: .plans
+        case .planAsked, .planSettled, .planCancelled, .planAnswered, .planLine: .plans
         case .noteLeft, .noteThanked: .notes
         case .reply: .replies
         }

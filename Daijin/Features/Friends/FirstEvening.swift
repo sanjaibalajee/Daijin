@@ -10,6 +10,7 @@ struct NewFriendPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isTogether = false
 
     private static let side: CGFloat = 96
@@ -17,7 +18,8 @@ struct NewFriendPage: View {
     var body: some View {
         CenteredPage {
             VStack(spacing: Space.large) {
-                CatView(pose: .friendsTwo).frame(maxWidth: 260)
+                // At the largest text the words need the room.
+                if !typeSize.isAccessibilitySize { CatView(pose: .friendsTwo).frame(maxWidth: 260) }
                 ZStack {
                     face(app.social.displayName, app.social.picture).offset(x: isTogether ? -Self.side * 0.4 : -140)
                     face(friend.displayName, friend.avatarPath).offset(x: isTogether ? Self.side * 0.4 : 140)
@@ -136,11 +138,18 @@ struct EarlierVisitsPage: View {
     @State private var picked: Set<Visit.ID> = []
     @State private var isSharing = false
     @State private var isDone = false
+    /// Friends see all of the shared ones without the two hours.
+    @State private var areSeenAtOnce = false
+
+    private var sharedLine: String {
+        if app.social.isOffline { return "Friends see them once you’re online" }
+        return areSeenAtOnce ? "Friends see them now" : "Friends see them within two hours"
+    }
 
     var body: some View {
         ZStack {
             if isDone {
-                CatPage(line: "Friends see them in two hours", pose: .proud) {
+                CatPage(line: sharedLine, pose: .proud) {
                     WideButton("Done") { dismiss() }.accessibilityIdentifier("earlier-done")
                 }
                 .fades()
@@ -234,8 +243,10 @@ struct EarlierVisitsPage: View {
 
     private func share(_ visits: [SocialModel.EarlierVisit]) {
         isSharing = true
+        let shared = visits.filter { picked.contains($0.id) }
+        areSeenAtOnce = shared.allSatisfy { app.social.isSeenAtOnce($0.visit.startedAt) }
         Task {
-            isDone = await app.social.shareEarlier(visits.filter { picked.contains($0.id) })
+            isDone = await app.social.shareEarlier(shared)
             isSharing = false
         }
     }

@@ -7,13 +7,17 @@ public enum PlaceSearch {
     /// The user's own places that match, the best first: by how well they
     /// match, then the nearest, then by name.
     ///
-    /// - Parameter catalogue: Knows the other names of the starter places among them.
-    public static func places(_ places: [Place], matching typed: String, near: Coordinate? = nil, catalogue: SeedCatalogue = .empty) -> [Place] {
+    /// - Parameters:
+    ///   - catalogue: Knows the other names of the starter places among them.
+    ///   - atlas: Knows the town of a place outside the launch cities.
+    public static func places(
+        _ places: [Place], matching typed: String, near: Coordinate? = nil, catalogue: SeedCatalogue = .empty, atlas: TownAtlas? = nil
+    ) -> [Place] {
         guard let asked = Asked(typed) else { return [] }
         return places.compactMap { place -> Hit<Place>? in
             let seed = catalogue.place(for: place.id)
             let names = [place.name] + (seed?.altNames ?? []) + [seed?.brand].compactMap(\.self)
-            return asked.match(names: names, area: place.neighbourhood, city: place.city, kind: place.category).map {
+            return asked.match(names: names, area: place.neighbourhood, town: place.city?.name ?? atlas?.town(at: place.coordinate)?.name, kind: place.category).map {
                 Hit(found: place, match: $0, distance: near?.distance(to: place.coordinate) ?? 0, score: 0, name: place.name, id: place.id.rawValue)
             }
         }
@@ -65,14 +69,15 @@ public enum PlaceSearch {
             joined = all.joined()
         }
 
-        func match(names: [String], area: String?, city: City?, kind: PlaceCategory) -> Match? {
+        /// - Parameter town: Only looked up for a place that isn't found by its name.
+        func match(names: [String], area: String?, town: @autoclosure () -> String?, kind: PlaceCategory) -> Match? {
             let names = names.map(PlainText.words)
             if names.contains(where: { $0.joined().hasPrefix(joined) }) { return .begins }
             if names.contains(where: { name in words.allSatisfy { asked in name.contains { Self.fits(asked, $0) } } }) { return .words }
             if joined.count >= 3, names.contains(where: { $0.joined().contains(joined) }) { return .inside }
             var around: [String] = names.flatMap(\.self)
             if let area { around += PlainText.words(area) }
-            if let city { around += PlainText.words(city.name) + (TownAtlas.foldedNames[city.name] ?? []) }
+            if let town = town() { around += PlainText.words(town) + (TownAtlas.foldedNames[town] ?? []) }
             let kinds = PlaceSearch.kindWords(kind)
             let isAbout = words.allSatisfy { asked in
                 // Two letters begin too many kinds of place.
@@ -108,7 +113,7 @@ extension SeedCatalogue {
     public func search(_ typed: String, near: Coordinate? = nil, limit: Int = 30) -> [SeedPlace] {
         guard let asked = PlaceSearch.Asked(typed) else { return [] }
         return places.compactMap { seed -> PlaceSearch.Hit<SeedPlace>? in
-            asked.match(names: [seed.name] + seed.altNames + [seed.brand].compactMap(\.self), area: seed.neighbourhood, city: seed.city, kind: seed.category)
+            asked.match(names: [seed.name] + seed.altNames + [seed.brand].compactMap(\.self), area: seed.neighbourhood, town: seed.city.name, kind: seed.category)
                 .map {
                     PlaceSearch.Hit(
                         found: seed, match: $0, distance: near?.distance(to: seed.coordinate) ?? 0, score: seed.score, name: seed.name, id: seed.id

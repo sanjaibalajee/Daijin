@@ -78,6 +78,101 @@ final class TogetherFlowTests: XCTestCase {
         capture("plan-cannot")
     }
 
+    /// On its own day a plan takes a line with one tap, or in one's own words. A
+    /// friend answers, and one's own can be taken back.
+    func testALineOnAPlanIsAnsweredAndTakenBack() {
+        opensSample(screen: "planToday")
+        expect(any("plan-in-people").firstMatch, "label CONTAINS 'Asha'")
+        let onMyWay = app.buttons.matching(NSPredicate(format: "identifier == 'plan-quick' AND label == 'On my way'")).firstMatch
+        tap(onMyWay)
+        XCTAssertTrue(any("plan-line-mine").matching(NSPredicate(format: "label CONTAINS 'On my way'")).firstMatch.waitForExistence(timeout: 90))
+        XCTAssertTrue(onMyWay.waitForNonExistence(timeout: 90))
+        XCTAssertTrue(any("plan-line-theirs").firstMatch.waitForExistence(timeout: 90), "Nobody wrote back")
+
+        let field = any("plan-line-text").firstMatch
+        field.tap()
+        field.typeText("Save me a seat")
+        tap(app.buttons["plan-line-send"])
+        let mine = any("plan-line-mine").matching(NSPredicate(format: "label CONTAINS 'Save me a seat'")).firstMatch
+        XCTAssertTrue(mine.waitForExistence(timeout: 90))
+        expectNoAmount("plan with lines")
+        capture("plan-lines")
+        mine.press(forDuration: 1)
+        tap(app.buttons["plan-line-delete"])
+        XCTAssertTrue(mine.waitForNonExistence(timeout: 90))
+    }
+
+    /// A line the server won't take stays with the user, who can do away with it.
+    func testALineThatWasNotAccepted() {
+        opensSample(screen: "planRefused")
+        let delete = app.buttons["plan-line-not-sent-delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["plan-line-retry"].exists)
+        reach(delete)
+        capture("plan-line-refused")
+        delete.tap()
+        XCTAssertTrue(delete.waitForNonExistence(timeout: 90))
+    }
+
+    /// Whoever made the plan sees who left, and asks them once more.
+    func testWhoLeftIsAskedAgain() {
+        opensSample(screen: "planLeft")
+        let left = any("plan-left").firstMatch
+        XCTAssertTrue(left.waitForExistence(timeout: 90))
+        XCTAssertEqual(left.label, "Asha left")
+        capture("plan-left")
+        tap(app.buttons["plan-ask-again"])
+        XCTAssertTrue(left.waitForNonExistence(timeout: 90))
+        expect(any("plan-in-people").firstMatch, "label CONTAINS 'Asha'")
+    }
+
+    /// A settled plan moves to another time, and the page says before the tap that everybody is asked again.
+    func testASettledPlanCanBeMoved() {
+        opensSample(screen: "planSettled")
+        tap(app.buttons["plan-menu"])
+        tap(app.buttons["plan-change"])
+        let ask = app.buttons["plan-ask"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 90))
+        XCTAssertEqual(ask.label, "Save")
+        XCTAssertFalse(ask.isEnabled)
+        XCTAssertFalse(any("plan-asks-again").firstMatch.exists)
+        tap(app.buttons["plan-when"])
+        tap(app.buttons.matching(NSPredicate(format: "identifier == 'plan-meal' AND label == 'Breakfast'")).firstMatch)
+        XCTAssertTrue(any("plan-asks-again").firstMatch.waitForExistence(timeout: 90))
+        expect(ask, "label == 'Ask again'")
+        capture("plan-move")
+        ask.tap()
+        XCTAssertTrue(ask.waitForNonExistence(timeout: 90))
+        expect(app.staticTexts["plan-title"], "label BEGINSWITH 'Breakfast'")
+    }
+
+    /// A friend moved the plan after the user's In, so it asks once more.
+    func testAMovedPlanAsksItsGuestsAgain() {
+        opensSample(screen: "planMoved")
+        let moved = any("plan-moved").firstMatch
+        XCTAssertTrue(moved.waitForExistence(timeout: 90))
+        capture("plan-moved")
+        tap(app.buttons["plan-in"])
+        XCTAssertTrue(moved.waitForNonExistence(timeout: 90))
+    }
+
+    /// Nothing new for days: the round begins with somewhere a friend has been, and a plan is a tap away.
+    func testAQuietDayLooksBack() {
+        app.launchArguments += ["-quietFriends", "1"]
+        opensSample(tab: "map")
+        tap(app.buttons["note-strip"])
+        XCTAssertTrue(any("note-words").firstMatch.waitForExistence(timeout: 90))
+        tap(app.buttons["together-close"])
+        tap(app.buttons["round-strip"])
+        let earlier = app.buttons["round-earlier"]
+        XCTAssertTrue(earlier.waitForExistence(timeout: 90))
+        XCTAssertTrue(earlier.label.contains(" here "), earlier.label)
+        expectNoAmount("quiet day")
+        capture("round-quiet")
+        tap(app.buttons["round-plan"])
+        XCTAssertTrue(app.buttons["plan-ask"].waitForExistence(timeout: 90))
+    }
+
     /// The rows above the feed are two at most, and "Plans and notes" has the rest.
     func testTheFeedStaysAFeed() {
         opensSample()
@@ -87,6 +182,8 @@ final class TogetherFlowTests: XCTestCase {
         capture("feed")
         tap(app.buttons["feed-together"])
         XCTAssertTrue(app.buttons.matching(identifier: "plan-row").firstMatch.waitForExistence(timeout: 90))
+        // Kabir wrote on the one the user is going to.
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'plan-row' AND label CONTAINS 'Kabir wrote'")).firstMatch.exists)
         XCTAssertTrue(app.buttons.matching(identifier: "note-row").firstMatch.exists)
         expectNoAmount("plans and notes")
         capture("plans-and-notes")

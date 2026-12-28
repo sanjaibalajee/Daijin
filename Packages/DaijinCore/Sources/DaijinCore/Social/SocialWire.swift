@@ -17,8 +17,10 @@ public struct SocialProfile: Identifiable, Hashable, Codable, Sendable {
     /// One line about themselves, or nothing.
     public var about: String
 
-    /// The server takes a line up to this long.
+    /// The server takes a line up to this long, by `ServerText.length` as all of these.
     public static let aboutLimit = 80
+    /// And a name up to this long.
+    public static let nameLimit = 40
 
     public init(id: ID, handle: String, displayName: String, avatarPath: String? = nil, about: String = "") {
         self.id = id
@@ -91,15 +93,24 @@ public struct SocialSession: Hashable, Codable, Sendable {
     /// Whether people who search find this one. `nil` when the server wasn't
     /// asked; `MyProfile` has it as last heard.
     public var isFindable: Bool?
+    /// Which `Agreement.version` the user said yes to. `nil` when the server
+    /// has never said.
+    public var consentVersion: Int?
 
     public var hasProfile: Bool { handle != nil }
+    /// More is uploaded than the user once agreed to: they are asked again.
+    public var needsAgreement: Bool { hasProfile && consentVersion.map { $0 < Agreement.version } == true }
 
-    public init(userID: SocialProfile.ID, handle: String? = nil, displayName: String? = nil, joinedAt: Date? = nil, isFindable: Bool? = nil) {
+    public init(
+        userID: SocialProfile.ID, handle: String? = nil, displayName: String? = nil, joinedAt: Date? = nil, isFindable: Bool? = nil,
+        consentVersion: Int? = nil
+    ) {
         self.userID = userID
         self.handle = handle
         self.displayName = displayName
         self.joinedAt = joinedAt
         self.isFindable = isFindable
+        self.consentVersion = consentVersion
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -108,6 +119,7 @@ public struct SocialSession: Hashable, Codable, Sendable {
         case displayName = "display_name"
         case joinedAt = "created_at"
         case isFindable = "findable"
+        case consentVersion = "consent_version"
     }
 }
 
@@ -255,7 +267,8 @@ public struct PlaceReference: Hashable, Codable, Sendable {
             // The journal's name and coordinate for this place may be Apple's.
             self.init(provider: .apple, providerPlaceID: place.appleID, city: place.city?.rawValue)
         } else {
-            let name = String(place.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.nameLimit))
+            // The editor keeps to the limit. One from before it did is still a place.
+            let name = ServerText.shortened(place.name.trimmingCharacters(in: .whitespacesAndNewlines), to: Self.nameLimit)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             self.init(
                 provider: .manual, providerPlaceID: nil, name: name.isEmpty ? place.category.name : name, coordinate: place.coordinate,
@@ -491,6 +504,8 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
     /// Said to its owner alone. Of a friend's visit the server never tells
     /// who else may see it, and there is nothing here.
     public var audience: Audience?
+    /// Counts how often it was decided who sees it. To its owner alone, as `audience`.
+    public var revision: Int?
     public var reactions: [Reaction]
 
     public var coordinate: Coordinate? {
@@ -501,7 +516,7 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
     public init(
         id: ID, userID: SocialProfile.ID, placeID: SharedPlace.ID, visitedAt: Date, visibleAt: Date, note: String? = nil,
         photoPath: String? = nil, thumbPath: String? = nil, coordinate: Coordinate? = nil, placeLabel: String? = nil, updatedAt: Date,
-        isHidden: Bool = false, audience: Audience? = nil, reactions: [Reaction] = []
+        isHidden: Bool = false, audience: Audience? = nil, revision: Int? = nil, reactions: [Reaction] = []
     ) {
         self.id = id
         self.userID = userID
@@ -517,6 +532,7 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
         self.updatedAt = updatedAt
         self.isHidden = isHidden
         self.audience = audience
+        self.revision = revision
         self.reactions = reactions
     }
 
@@ -534,7 +550,7 @@ public struct SharedVisit: Identifiable, Hashable, Codable, Sendable {
         case placeLabel = "place_label"
         case updatedAt = "updated_at"
         case isHidden = "hidden"
-        case audience, reactions
+        case audience, revision, reactions
     }
 }
 
@@ -546,6 +562,7 @@ public struct SocialReport: Hashable, Codable, Sendable {
         case profile
         case note
         case reply
+        case planLine = "plan_line"
     }
 
     /// The server takes reasons from one character up to this many.
@@ -569,6 +586,10 @@ public struct SocialReport: Hashable, Codable, Sendable {
 
     public static func reply(_ id: VisitReply.ID, reason: String) -> SocialReport {
         SocialReport(targetType: .reply, targetID: id.rawValue, reason: reason)
+    }
+
+    public static func planLine(_ id: PlanLine.ID, reason: String) -> SocialReport {
+        SocialReport(targetType: .planLine, targetID: id.rawValue, reason: reason)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -657,9 +678,12 @@ public struct SocialCursor: Hashable, Codable, Sendable {
 public struct SocialChanges: Hashable, Codable, Sendable {
     public struct Tombstone: Hashable, Codable, Sendable {
         public var id: SharedVisit.ID
+        /// As `SharedVisit.revision`, for the user's own.
+        public var revision: Int?
 
-        public init(id: SharedVisit.ID) {
+        public init(id: SharedVisit.ID, revision: Int? = nil) {
             self.id = id
+            self.revision = revision
         }
     }
 

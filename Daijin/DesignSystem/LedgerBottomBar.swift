@@ -28,25 +28,25 @@ private struct LedgerBottomBar: ViewModifier {
 }
 
 /// Adds spending, from the bar at the top. Floating over the rows it stood on
-/// their amounts, which all end where it was.
+/// their amounts, which all end where it was. Money opens the page itself, so
+/// that nothing hangs on a button the lock takes away.
 struct AddEntryButton: View {
-    @State private var isAdding = false
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         button
             .accessibilityLabel("Add spending")
             .accessibilityIdentifier("add-entry")
-            .sheet(isPresented: $isAdding) { EntryEditor(mode: .add) }
     }
 
     @ViewBuilder
     private var button: some View {
         if #available(iOS 26, *) {
-            Button { isAdding = true } label: { Image(systemName: "plus") }
+            Button { model.wantsEntry = true } label: { Image(systemName: "plus") }
                 .prominentAction(.persimmon, ink: .onAccent)
         } else {
             // A bar without glass has no round button of its own.
-            Button { isAdding = true } label: {
+            Button { model.wantsEntry = true } label: {
                 Image(systemName: "plus.circle.fill")
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(Color.onAccent, Color.persimmon)

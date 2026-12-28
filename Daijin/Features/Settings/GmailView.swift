@@ -29,7 +29,7 @@ struct GmailView: View {
     // MARK: - Before connecting
 
     private var consent: some View {
-        Page {
+        Page(rowsSetHeight: true) {
             Gap()
             promise("envelope", "Opens only Axis and HSBC alerts, sent or forwarded to you")
             promise("iphone", "Reads them on this iPhone, nowhere else")
@@ -43,6 +43,7 @@ struct GmailView: View {
                 : "Google’s permission covers all your mail. Daijin only searches for bank alerts.")
                 .font(TextRole.sub.font)
                 .foregroundStyle(gmail.wasReadingRefused ? Color.primary : Color.secondaryInk)
+                .frame(minHeight: Row.height)
                 .accessibilityIdentifier("gmail-permission")
         }
         .bottomAction {
@@ -61,13 +62,14 @@ struct GmailView: View {
             Text(text)
         }
         .padding(.vertical, Space.row)
+        .frame(minHeight: Row.height)
         .accessibilityElement(children: .combine)
     }
 
     // MARK: - Connected
 
     private func connected(_ summary: SourceSummary) -> some View {
-        Page {
+        Page(rowsSetHeight: true) {
             VStack(alignment: .leading, spacing: Space.small) {
                 Text(title).fontWeight(.semibold).accessibilityIdentifier("gmail-status")
                 if let remedy {
@@ -89,11 +91,13 @@ struct GmailView: View {
             if summary.connection.hasImported, summary.connection.coveredFrom != nil, summary.connection.checkpoint == nil {
                 Button("Read 90 days further back") { gmail.readEarlier() }
                     .disabled(gmail.activity != nil)
+                    .frame(minHeight: Row.height)
                     .accessibilityIdentifier("read-earlier")
             }
             Button("Disconnect", role: .destructive) { isDisconnecting = true }
                 .foregroundStyle(.red)
                 .disabled(gmail.activity == .disconnecting || gmail.activity == .connecting)
+                .frame(minHeight: Row.height)
                 .accessibilityIdentifier("disconnect-gmail")
                 .confirmationDialog("Disconnect Gmail?", isPresented: $isDisconnecting, titleVisibility: .visible) {
                     Button("Keep purchases") { gmail.disconnect(removingEvidence: false) }
@@ -218,7 +222,7 @@ private struct GmailPreviewList: View {
     }
 
     var body: some View {
-        Page {
+        Page(rowsSetHeight: true) {
             ForEach(preview.accounts, id: \.self) { AccountHintRow(hint: $0) }
             if preview.unreadable > 0 {
                 FigureRow(name: "Couldn’t read", figure: preview.unreadable.formatted())

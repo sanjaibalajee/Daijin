@@ -7,7 +7,7 @@ struct ReportSheet: View {
     var profile: SocialProfile
     /// `nil`, like `line`, when it is about the person.
     var visit: SharedVisit?
-    /// A note or a reply, which is hidden as soon as it is reported.
+    /// A note, a reply or a line in a plan, which is hidden as soon as it is reported.
     var line: Line?
     /// Told once the sheet is gone, if a report was sent.
     var onSent: () -> Void = {}
@@ -20,7 +20,7 @@ struct ReportSheet: View {
     @FocusState private var isWriting: Bool
 
     enum Line: Hashable {
-        case note(LeftNote.ID), reply(VisitReply.ID)
+        case note(LeftNote.ID), reply(VisitReply.ID), planLine(PlanLine.ID)
     }
 
     private enum Reason: String, CaseIterable, Identifiable {
@@ -62,6 +62,7 @@ struct ReportSheet: View {
         switch line {
         case .note: "Report this note"
         case .reply: "Report this reply"
+        case .planLine: "Report this line"
         case nil: visit == nil ? "Report \(profile.firstName)" : "Report this visit"
         }
     }
@@ -84,7 +85,7 @@ struct ReportSheet: View {
                     .lineLimit(1...6)
                     .focused($isWriting)
                     .padding(.vertical, Space.row)
-                    .onChange(of: words) { if words.count > SocialReport.reasonLimit { words = String(words.prefix(SocialReport.reasonLimit)) } }
+                    .onChange(of: words) { if !ServerText.fits(words, SocialReport.reasonLimit) { words = ServerText.shortened(words, to: SocialReport.reasonLimit) } }
                     .accessibilityIdentifier("report-words")
             }
         }
@@ -134,6 +135,7 @@ struct ReportSheet: View {
         let report: SocialReport = switch line {
         case .note(let id): .note(id, reason: text)
         case .reply(let id): .reply(id, reason: text)
+        case .planLine(let id): .planLine(id, reason: text)
         case nil: if let visit { .visit(visit.id, reason: text) } else { .profile(profile.id, reason: text) }
         }
         Task {

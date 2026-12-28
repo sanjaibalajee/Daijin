@@ -146,7 +146,61 @@ final class SettingsFlowTests: XCTestCase {
         XCTAssertTrue(app.moneyTab.waitForNonExistence(timeout: 90))
     }
 
+    /// Whoever may not see Money may not erase it.
+    func testErasingAsksWhereMoneyIsLocked() {
+        lockMoney()
+        app.terminate()
+        app.launchEnvironment["DAIJIN_FAKE_LOCK"] = "no"
+        app.launch()
+        XCTAssertTrue(any("money-locked").waitForExistence(timeout: 90))
+        eraseEverything()
+        XCTAssertTrue(any("erase-lock-message").waitForExistence(timeout: 90))
+        capture("erase-locked")
+        app.terminate()
+        app.launchEnvironment["DAIJIN_FAKE_LOCK"] = "yes"
+        app.launch()
+        // Refused, nothing is gone.
+        XCTAssertTrue(any("money-locked").waitForExistence(timeout: 90))
+        eraseEverything()
+        XCTAssertTrue(app.buttons["start-personal"].waitForExistence(timeout: 90))
+    }
+
+    /// Money locks after a minute away, and a page half filled in doesn't stay over the lock.
+    func testNoSheetStaysOpenOverTheLock() {
+        lockMoney()
+        tap(app.navigationBars.buttons["Done"].firstMatch)
+        tap(app.buttons["add-entry"])
+        let amount = app.textFields["amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 90))
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 63)
+        app.activate()
+        XCTAssertTrue(any("money-locked").waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["save-entry"].waitForNonExistence(timeout: 90))
+        capture("locked-without-a-sheet")
+        // The page under the sheet, not the sheet itself.
+        XCTAssertTrue(app.buttons["settings"].isHittable)
+        tap(app.buttons["unlock-money"])
+        XCTAssertTrue(app.buttons["add-entry"].waitForExistence(timeout: 90))
+        XCTAssertFalse(amount.exists)
+    }
+
     // MARK: - Helpers
+
+    /// Leaves Settings open at the page about Money.
+    private func lockMoney() {
+        app.launchEnvironment["DAIJIN_FAKE_LOCK"] = "yes"
+        openSettings()
+        app.openSetting("money")
+        turn(app.switches["money-lock-toggle"].firstMatch, to: "1")
+    }
+
+    private func eraseEverything() {
+        app.openSettings()
+        app.openSetting("erase")
+        // The row has the same words.
+        tap(app.buttons.matching(NSPredicate(format: "label == 'Erase everything' AND identifier != 'erase'")).firstMatch)
+    }
 
     private func openSettings(sample: Bool = false, line: UInt = #line) {
         if sample { app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1" }

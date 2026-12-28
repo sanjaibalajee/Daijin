@@ -96,6 +96,30 @@ final class JournalFlowTests: XCTestCase {
         XCTAssertFalse(cells.firstMatch.exists)
     }
 
+    /// A photo drawn down closes, from the feed too. A little way is not enough,
+    /// and sideways still brings the next one.
+    func testAPhotoDrawnDownCloses() {
+        opensSampleJournal()
+        let photo = app.images["visit-photo"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 90))
+        photo.tap()
+        let lines = app.descendants(matching: .any).matching(identifier: "photo-lines").firstMatch
+        XCTAssertTrue(lines.waitForExistence(timeout: 90))
+        let window = app.windows.firstMatch, middle = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 60)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        XCTAssertFalse(lines.waitForNonExistence(timeout: 2), "A little way down closed the photo")
+        capture("photo-back")
+
+        let opened = lines.label
+        app.swipeLeft()
+        let next = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'photo-lines' AND label != %@", opened)).firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 90))
+
+        middle.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        XCTAssertTrue(app.buttons["photo-close"].waitForNonExistence(timeout: 30), "The photo stayed open")
+        XCTAssertTrue(app.journalMonth.waitForExistence(timeout: 90))
+    }
+
     /// A journal nobody has written in: the cat and one line, here and in the profile.
     func testAFreshJournalShowsTheCatAndOneLine() {
         app.launch()

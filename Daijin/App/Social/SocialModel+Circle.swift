@@ -30,7 +30,8 @@ extension SocialModel {
     /// Whether anything is with close friends alone: taking somebody off the
     /// list then takes it back from them.
     func sharesWithCloseFriends() async -> Bool {
-        await ownShares().contains(where: \.isClose)
+        // Also what was chosen for them and is still on its way.
+        await ownShares().contains { $0.isClose || $0.visit?.audience == .closeFriends }
     }
 
     /// Whether a visit can be for close friends, and who sees it is worth asking.

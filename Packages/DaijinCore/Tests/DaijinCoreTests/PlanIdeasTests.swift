@@ -61,6 +61,55 @@ struct PlanIdeasTests {
         #expect(PlanIdeas.best(for: [asha.id], told: [], own: [away, home]).count == 2)
     }
 
+    private static let pune = Town(name: "Pune", country: "IN", centre: Coordinate(latitude: 18.520, longitude: 73.855), reach: 25_000)
+    private static let atlas = TownAtlas(towns: City.allCases.map(\.town) + [pune])
+
+    private func inPune(_ index: Int) -> Place {
+        Place(
+            id: .init("pune\(index)"), name: "Pune \(index)", coordinate: Self.pune.centre.moved(north: Double(index) * 300), category: .cafe,
+            origin: .manual, createdAt: t
+        )
+    }
+
+    @Test("In a town without a list the ideas are the places there, the user's and friends', and never Chennai's")
+    func anotherTown() {
+        let all = [told(inPune(1), by: asha, wants: true), told(place(1), by: asha, wants: true)]
+        let own = [OwnPlace(place: place(2), visitCount: 5), OwnPlace(place: inPune(2), visitCount: 5)]
+        func names(_ told: [ToldPlace], _ own: [OwnPlace], _ here: Surroundings) -> [String?] {
+            PlanIdeas.best(for: [asha.id], told: told, own: own, around: here, atlas: Self.atlas).map(\.spot.name)
+        }
+        #expect(names(all, own, .town(Self.pune)) == ["Pune 1", "Pune 2"])
+        #expect(names(all, own, .city(.chennai)) == ["Place 1", "Place 2"])
+        // Nothing there is an empty answer, and not another city's.
+        #expect(names([all[1]], [own[0]], .town(Self.pune)).isEmpty)
+        // A friend's place that only Apple can name, without a photo's spot, is nowhere anybody knows.
+        let nameless = ToldPlace(
+            spot: TogetherPlace(place: SharedPlace(id: .init("x"), reference: PlaceReference(provider: .apple, providerPlaceID: "I9"))), friend: asha, isWant: true, at: t
+        )
+        #expect(names([nameless], [], .town(Self.pune)).isEmpty)
+    }
+
+    @Test("Where the user is: the iPhone, then a visit of the last three days, then home, then what they picked")
+    func surroundings() {
+        func last(_ place: Place, daysAgo: Double) -> LastVisit {
+            let date = t - daysAgo * 86_400
+            return LastVisit(place: place, visit: Visit(placeID: place.id, startedAt: date, origin: .photo, audience: .friends, createdAt: date))
+        }
+        func now(_ position: Coordinate? = nil, _ last: LastVisit? = nil, homes: [Town] = [], chosen: Town? = nil) -> Surroundings? {
+            Surroundings.now(position: position, last: last, homes: homes, chosen: chosen, at: t, atlas: Self.atlas)
+        }
+        let chennai = City.chennai.town, bengaluru = City.bengaluru.town
+        #expect(now(Self.pune.centre, last(place(1), daysAgo: 1), homes: [chennai]) == .town(Self.pune))
+        // In no town at all it isn't Chennai either.
+        #expect(now(Coordinate(latitude: 34.1, longitude: 77.5), last(place(1), daysAgo: 1), homes: [chennai]) == nil)
+        #expect(now(nil, last(inPune(1), daysAgo: 1), homes: [chennai]) == .town(Self.pune))
+        #expect(now(nil, last(inPune(1), daysAgo: 9), homes: [chennai]) == .city(.chennai))
+        #expect(now(nil, last(Spots.garage, daysAgo: 9), homes: [chennai, bengaluru]) == .city(.bengaluru))
+        #expect(now(nil, last(inPune(1), daysAgo: 9), chosen: chennai) == .town(Self.pune))
+        #expect(now(chosen: Self.pune) == .town(Self.pune))
+        #expect(now() == nil)
+    }
+
     @Test("A friend's own name and photo spot at an Apple place stay with the friend")
     func told() {
         let reference = PlaceReference(provider: .apple, providerPlaceID: "I1A2B3C", city: "chennai")

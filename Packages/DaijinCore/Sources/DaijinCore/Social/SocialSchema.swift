@@ -344,13 +344,70 @@ enum SocialSchema {
                 ALTER TABLE togetherOutbox ADD COLUMN refusedAt TEXT;
                 """)
         }
+        migrator.registerMigration("first-test.social") { db in
+            try db.execute(sql: """
+                -- How often it was decided who sees one of the user's own
+                -- visits, as last read. Not to be mixed up with `revision`,
+                -- which counts this phone's own edits.
+                ALTER TABLE outbox ADD COLUMN serverRevision INTEGER;
+                -- The user chose on this phone to share it again, or with more people.
+                ALTER TABLE outbox ADD COLUMN again INTEGER NOT NULL DEFAULT 0;
+                -- Chosen on another phone, until the journal has it too.
+                ALTER TABLE outbox ADD COLUMN takenAudience TEXT CHECK (takenAudience IN ('friends', 'close'));
+                -- The server said that it was changed elsewhere. It waits until a read says how.
+                ALTER TABLE outbox ADD COLUMN changedAt TEXT;
+                ALTER TABLE sharedVisit ADD COLUMN revision INTEGER;
+                -- Which list of what is uploaded the user said yes to, as the server has it.
+                ALTER TABLE signedIn ADD COLUMN consentVersion INTEGER;
+
+                -- What this phone knew of the user's own visits on the server
+                -- when their session ended, and which of them it has since read
+                -- to be gone without having them in its outbox. So a phone
+                -- signed in again, or with a backup in it, brings nothing back
+                -- that another took away. Identifiers only.
+                CREATE TABLE ownVisitMark (
+                    userID TEXT NOT NULL,
+                    remoteID TEXT NOT NULL,
+                    revision INTEGER,
+                    -- This phone took it back itself.
+                    isGone INTEGER NOT NULL DEFAULT 0,
+                    -- Which photo the server has (`SocialPaths.mark`).
+                    photoMark TEXT,
+                    -- When a read said that it is gone.
+                    seenGoneAt TEXT,
+                    PRIMARY KEY (userID, remoteID)
+                ) STRICT;
+
+                -- Plans the user was on when they were asked again: another
+                -- time or place. That is told also when its maker is muted.
+                CREATE TABLE movedPlan (
+                    planID TEXT PRIMARY KEY NOT NULL
+                ) STRICT;
+
+                -- Chosen before there was a column to say so.
+                UPDATE outbox SET again = 1
+                WHERE pendingSince IS NOT NULL AND removal = 0 AND sent IS NOT NULL
+                  AND (json_extract(sent, '$.deleted') OR (json_extract(sent, '$.audience') = 'close' AND json_extract(wanted, '$.audience') = 'friends'));
+                -- Everything is read once more, for the revisions.
+                UPDATE signedIn SET cursorAt = NULL, cursorID = NULL;
+                """)
+        }
+        migrator.registerMigration("shared-again.social") { db in
+            // When a read said that another phone shares it again after it was
+            // taken back here. Until the journal has it too.
+            try db.execute(sql: "ALTER TABLE outbox ADD COLUMN revivedAt TEXT")
+        }
+        migrator.registerMigration("first-read.social") { db in
+            // The profile was made in this session: the server had nothing to read before.
+            try db.execute(sql: "ALTER TABLE signedIn ADD COLUMN isNew INTEGER NOT NULL DEFAULT 0")
+        }
         return migrator
     }
 
     /// The tables a session fills. Not the row that says which file this is,
     /// and not what is still owed to the server.
     private static let sessionTables = [
-        "closeFriend", "noticeChoice", "replySeen", "togetherOutbox", "togetherAnswer",
+        "closeFriend", "noticeChoice", "replySeen", "movedPlan", "togetherOutbox", "togetherAnswer",
         "pawOutbox", "outbox", "reaction", "sharedVisit", "sharedPlace", "blockedProfile", "friendship", "profile", "signedIn",
     ]
 
@@ -369,6 +426,7 @@ enum SocialSchema {
         try db.execute(sql: "DELETE FROM hiddenPerson")
         try db.execute(sql: "DELETE FROM owedRemoval")
         try db.execute(sql: "DELETE FROM owedChange")
+        try db.execute(sql: "DELETE FROM ownVisitMark")
     }
 }
 
@@ -407,11 +465,18 @@ struct SignedIn: Codable, FetchableRecord, PersistableRecord {
     var isSuspended = false
     var pushDeviceID: String?
     var isFindable = true
+    var consentVersion: Int?
+    /// The profile was made in this session, so nothing was decided on another phone before it.
+    var isNew = false
+
+    /// Whether this phone has heard what the server has of the user's own
+    /// visits. Until then nothing is shared: another phone may have taken it back.
+    var knowsOwnVisits: Bool { pulledAt != nil || isNew }
 
     var profile: SocialProfile {
         SocialProfile(id: userID, handle: handle ?? "", displayName: displayName ?? "", avatarPath: avatarPath, about: about)
     }
-    var session: SocialSession { SocialSession(userID: userID, handle: handle, displayName: displayName, joinedAt: joinedAt) }
+    var session: SocialSession { SocialSession(userID: userID, handle: handle, displayName: displayName, joinedAt: joinedAt, consentVersion: consentVersion) }
     var cursor: SocialCursor? {
         cursorAt.flatMap { at in cursorID.map { SocialCursor(at: at, id: $0) } }
     }
@@ -440,8 +505,30 @@ struct OutboxRow: Codable, Hashable, FetchableRecord, PersistableRecord {
     var nextAttemptAt: Date?
     /// The server won't take it as it is. It stays pending, and isn't sent.
     var refusedAt: Date?
+    /// `SharedVisit.revision` as last read or confirmed.
+    var serverRevision: Int?
+    /// The user chose here to share it again, or with more people. Until the
+    /// server has it, or the user chooses otherwise.
+    var again = false
+    /// Another phone chose who sees it, and the journal still has to be told.
+    var takenAudience: SharedVisit.Audience?
+    /// The server had a newer word on who sees it. It isn't sent until that was read.
+    var changedAt: Date?
+    /// Taken back here, and shared again on another phone since. Until the journal has that too.
+    var revivedAt: Date?
 
     var isPending: Bool { pendingSince != nil }
+
+    /// Whether a file that went up at `sentAt` can still be counted on. The
+    /// server sweeps those that no visit names after two days.
+    func isThere(_ path: String, sentAt: Date?, now: Date) -> Bool {
+        guard let sentAt else { return false }
+        if let sent, !sent.isDeleted, sent.photoPath == path || sent.thumbPath == path { return true }
+        return now.timeIntervalSince(sentAt) < 86_400
+    }
+
+    /// The journal still says that nobody sees it, and that is the older word.
+    var isRevivalUntold: Bool { revivedAt != nil && takenAudience != nil }
     var turn: OutboxTurn { OutboxTurn(visitID: visitID, revision: revision) }
 }
 
@@ -462,6 +549,27 @@ struct OwedRemoval: Codable, Hashable, FetchableRecord, PersistableRecord {
     var tombstone: Bool
     var paths: [String]
     var queuedAt: Date
+}
+
+extension OwedRemoval {
+    /// Instead of a visit's identifier: the row holds profile pictures.
+    static let avatars = SharedVisit.ID("avatar")
+}
+
+/// What this phone knew of one of the user's own visits on the server.
+struct OwnVisitMark: Codable, Hashable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "ownVisitMark"
+
+    var userID: SocialProfile.ID
+    var remoteID: SharedVisit.ID
+    var revision: Int?
+    var isGone = false
+    var photoMark: String?
+    var seenGoneAt: Date?
+
+    static func fetch(_ id: SharedVisit.ID, of user: SocialProfile.ID, _ db: Database) throws -> OwnVisitMark? {
+        try fetchOne(db, key: ["userID": user.rawValue, "remoteID": id.rawValue])
+    }
 }
 
 struct PawRow: Codable, Hashable, FetchableRecord, PersistableRecord {
@@ -625,7 +733,7 @@ extension SharedVisit: FetchableRecord, PersistableRecord {
             id: row["id"], userID: row["userID"], placeID: row["placeID"], visitedAt: row["visitedAt"], visibleAt: row["visibleAt"],
             note: row["note"], photoPath: row["photoPath"], thumbPath: row["thumbPath"], coordinate: SharedPlace.coordinate(row),
             placeLabel: row["placeLabel"], updatedAt: row["updatedAt"], isHidden: row["hidden"],
-            audience: (row["audience"] as String?).flatMap(Audience.init(rawValue:))
+            audience: (row["audience"] as String?).flatMap(Audience.init(rawValue:)), revision: row["revision"]
         )
     }
 
@@ -644,5 +752,6 @@ extension SharedVisit: FetchableRecord, PersistableRecord {
         container["updatedAt"] = updatedAt
         container["hidden"] = isHidden
         container["audience"] = audience?.rawValue
+        container["revision"] = revision
     }
 }

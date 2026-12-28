@@ -151,19 +151,8 @@ struct CardView: View {
             .accessibilityIdentifier("mark-paid")
     }
 
-    /// Records the rest of the bill as paid. The bank account's own email pairs
-    /// with it, and the card's is a question in Review.
     private func markPaid(_ status: BillStatus) {
-        let now = model.now, card = accountID
-        Task {
-            let isSaved = await model.perform("Marked as paid") { store in
-                try await store.add(EntryDraft(
-                    kind: .cardRepayment, amount: status.remaining, accountID: card, paymentMethod: .bankTransfer,
-                    occurredAt: status.paymentDate(now: now)
-                ), now: now).undo
-            }
-            if isSaved { justPaid = status.id }
-        }
+        Task { if await model.markPaid(status) { justPaid = status.id } }
     }
 
     // MARK: - Spending

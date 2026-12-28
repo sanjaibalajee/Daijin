@@ -44,7 +44,7 @@ struct MessagesView: View {
 
     private func on(_ summary: SourceSummary) -> some View {
         let isWaiting = summary.sinceConnecting == 0
-        return Page {
+        return Page(rowsSetHeight: true) {
             Text(title(summary))
                 .fontWeight(.semibold)
                 .padding(.vertical, Space.medium)
@@ -52,17 +52,21 @@ struct MessagesView: View {
             FigureRow(name: "Last \(words.one)", figure: summary.connection.lastSuccessAt?.stamp ?? "None yet")
                 .accessibilityElement(children: .combine)
             Gap()
-            if isWaiting || showsSteps {
-                ShortcutSteps(channel: messages.channel)
-            } else {
-                Button("Setup steps") { showsSteps = true }
+            Group {
+                if isWaiting || showsSteps {
+                    ShortcutSteps(channel: messages.channel)
+                } else {
+                    Button("Setup steps") { showsSteps = true }
+                }
+                sampleRow
+                if canPaste { pasteRow }
             }
-            sampleRow
-            if canPaste { pasteRow }
+            .frame(minHeight: Row.height)
             Gap()
             Button("Turn off", role: .destructive) { isTurningOff = true }
                 .foregroundStyle(.red)
                 .disabled(messages.isWorking)
+                .frame(minHeight: Row.height)
                 .accessibilityIdentifier("turn-off-messages")
                 .confirmationDialog("Turn off \(messages.channel.name)?", isPresented: $isTurningOff, titleVisibility: .visible) {
                     Button("Keep purchases") { Task { await messages.turnOff(removing: false) } }

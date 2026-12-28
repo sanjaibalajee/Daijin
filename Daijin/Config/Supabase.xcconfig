@@ -6,6 +6,11 @@ SUPABASE_PUBLISHABLE_KEY =
 // Empty means the app is signed without an entitlements file, which is what a
 // free developer team needs. See Supabase.local.example.xcconfig.
 DAIJIN_ENTITLEMENTS =
+// Which of Apple's two servers brings friends' news. Only used by that file, so
+// a free team, which may not have notices from a server, never asks for them.
+DAIJIN_APS_Debug = development
+DAIJIN_APS_Release = production
+DAIJIN_APS = $(DAIJIN_APS_$(CONFIGURATION))
 // The same for the widget. It reads what the app hands it through an App Group,
 // and both have to be signed for that. Without it the widget shows the cat.
 DAIJIN_WIDGET_ENTITLEMENTS =

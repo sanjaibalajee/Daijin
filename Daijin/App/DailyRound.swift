@@ -4,7 +4,8 @@ import Observation
 
 /// What the map has to show today, one stop after another: friends' new
 /// visits, a photo from this day in an earlier month, and one place the user
-/// hasn't been to, picked by the cat.
+/// hasn't been to, picked by the cat. After three days without anything new
+/// from friends, one of their visits from before stands first.
 ///
 /// It is over in half a minute and then leaves the map alone until tomorrow.
 /// A day nobody looked at is never mentioned.
@@ -42,6 +43,9 @@ final class DailyRound {
 
     /// What is left of today.
     private(set) var stops: [Stop] = []
+    /// What a day without news looks back at. Its stop is a `.visit`, which the
+    /// map flies to like any other, and `isEarlier` tells them apart.
+    private(set) var quiet: QuietDay?
     /// The round on screen, which news arriving meanwhile doesn't change.
     private(set) var running: [Stop] = []
     private(set) var index = 0
@@ -92,6 +96,9 @@ final class DailyRound {
     var current: Stop? { running.indices.contains(index) ? running[index] : nil }
     var isLast: Bool { index >= running.count - 1 }
 
+    /// A friend's visit from before, and not one the user hasn't seen.
+    func isEarlier(_ item: FeedItem) -> Bool { quiet?.item.id == item.id }
+
     // MARK: - What there is
 
     func load() async {
@@ -103,17 +110,13 @@ final class DailyRound {
         do {
             let pins = try await journal.mapPins(), visits = try await journal.visits()
             let last = try await journal.lastVisit(asOf: now), closed = Set(try await journal.closedPlaces().map(\.id))
+            let lookingBack = await app.lookBack(on: now)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             // A town has no starter places: there the cat picks from what was saved and what friends shared.
-            // Whoever eats out in another town by now is picked something there, and not at home.
-            let isAway = last.map { $0.place.city == nil && City.containing($0.place.coordinate) == nil } ?? false
-            let town: Town? = isAway ? last.flatMap { app.atlas.town(at: $0.place.coordinate) }
-                : last?.place.city == nil ? app.chosenTown.map(app.atlas.around) : nil
-            var city: City?
-            if town == nil { city = last?.place.city ?? app.chosenCity ?? app.locator.lastKnown.flatMap { City.nearest(to: $0) } ?? City.chennai }
-            func isHome(_ spot: Coordinate) -> Bool {
-                if let town { app.atlas.town(at: spot)?.id == town.id } else { City.containing(spot) == city }
-            }
+            // Whoever eats out in another town by now is picked something there, and not at home. Where
+            // nobody knows the town there is no pick.
+            let here = app.surroundings(last: last), city = here?.city, town = here?.town
+            func isHome(_ spot: Coordinate) -> Bool { here?.holds(spot, atlas: app.atlas) ?? false }
 
             // Where the user hasn't been, in the city they are at home in.
             var known: [Place.ID: Place] = [:]
@@ -134,7 +137,7 @@ final class DailyRound {
                 if friends[place.id] == nil, !app.social.isMine(item) { friends[place.id] = item.author.firstName }
             }
             for pin in pins { add(pin.place, .saved) }
-            for seed in app.catalogue.places where seed.city == city && !seed.isChain && seed.score >= 40 { add(seed.place(now: now), .starter) }
+            for seed in app.catalogue.places where city != nil && seed.city == city && !seed.isChain && seed.score >= 40 { add(seed.place(now: now), .starter) }
 
             var saved = saved(app)
             if saved.city != city || saved.town != town?.id {
@@ -149,7 +152,11 @@ final class DailyRound {
 
             let isDone = saved.doneOn.map { calendar.isDate($0, inSameDayAs: now) } ?? false
             let doneUpTo = isDone ? saved.doneUpTo ?? .distantPast : .distantPast
-            var stops = app.social.newVisits.filter { $0.visit.visibleAt > doneUpTo }.prefix(Self.mostVisits).map(Stop.visit)
+            var stops = newVisits(app).filter { $0.visit.visibleAt > doneUpTo }.prefix(Self.mostVisits).map(Stop.visit)
+            let earlier = stops.isEmpty && !isDone ? lookingBack : nil
+            // The round on screen goes on knowing what its first stop is.
+            if running.isEmpty { quiet = earlier }
+            if let earlier { stops.append(.visit(earlier.item)) }
             if !isDone {
                 let places = Dictionary(pins.map { ($0.id, $0.place) }, uniquingKeysWith: { first, _ in first })
                 if let memory = Self.memory(in: visits, places: places, now: now, calendar: calendar) { stops.append(memory) }
@@ -170,6 +177,14 @@ final class DailyRound {
         } catch {
             // The map says what is wrong with the journal. The round waits.
         }
+    }
+
+    /// Friends' visits the user hasn't seen, oldest first.
+    private func newVisits(_ app: AppModel) -> [FeedItem] {
+        #if DEBUG
+        if QuietDebug.isOn { return [] }
+        #endif
+        return app.social.newVisits
     }
 
     private static func why(_ reason: PickCandidate.Reason?, friend: String?) -> Pick.Why? {
@@ -206,7 +221,7 @@ final class DailyRound {
     func begin() {
         running = stops
         index = 0
-        newestWaiting = app?.social.newVisits.last?.visit.visibleAt
+        newestWaiting = app.flatMap { newVisits($0).last?.visit.visibleAt }
     }
 
     /// Goes on to the next stop. `false` when that was the last one.
@@ -231,7 +246,7 @@ final class DailyRound {
         }
         stops = reachedEnd ? [] : left
         // Oldest first, so what was seen is everything up to the last one shown.
-        let last = seen.compactMap { if case .visit(let item) = $0 { item.visit.visibleAt } else { nil } }.max()
+        let last = seen.compactMap { if case .visit(let item) = $0, !isEarlier(item) { item.visit.visibleAt } else { nil } }.max()
         if let last { await app.social.markSeen(upTo: last) }
         await load()
     }
@@ -241,6 +256,7 @@ final class DailyRound {
         stops = []
         running = []
         coming = []
+        quiet = nil
         today = nil
         candidates = []
         loaded = nil
@@ -258,3 +274,41 @@ final class DailyRound {
         if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: Self.key) }
     }
 }
+
+extension AppModel {
+    /// What a day without news from friends looks back at, the same in the feed,
+    /// in today's round and on the widget.
+    func lookBack(on day: Date) async -> QuietDay? {
+        #if DEBUG
+        if QuietDebug.isOn { return await social.quietDay(on: day + QuietDebug.ahead) }
+        #endif
+        return await social.quietDay(on: day)
+    }
+
+    /// The town to propose places in: where the iPhone is, else where the user
+    /// was last or lives. `nil` when nobody knows, and then nothing is proposed.
+    func surroundings() async -> Surroundings? {
+        await loadAtlas()
+        let last = try? await journal?.lastVisit(asOf: clock)
+        return surroundings(last: last)
+    }
+
+    /// The same with the newest visit at hand and the towns read.
+    fileprivate func surroundings(last: LastVisit?) -> Surroundings? {
+        // The sample person is where the sample says.
+        guard !isDemo else { return Surroundings.now(position: nil, last: last, chosen: chosenCity?.town, at: clock, atlas: atlas) }
+        return Surroundings.now(
+            position: locator.access == .allowed ? locator.lastKnown : nil, last: last, homes: homeTowns.compactMap(atlas.town),
+            chosen: chosenTown ?? chosenCity?.town, at: clock, atlas: atlas
+        )
+    }
+}
+
+#if DEBUG
+/// `-quietFriends 1`: friends as they look after five days without anything new
+/// from them, in today's round and in the widget.
+enum QuietDebug {
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: "quietFriends") }
+    static let ahead: TimeInterval = 5 * 86_400
+}
+#endif

@@ -43,6 +43,7 @@ A richer dashboard would be a richer view of ₹0.
 2. Hero total, "of ₹40,000", awaiting. Under it one chart: running total for the month against a dashed pace line, seven bars for a week.
    Without a budget, the line compares with the same days last month. Say the gap in words too ("₹2,100 over pace").
 3. Next bill: "HSBC · ₹12,400 · due 5 Jan". Moves above the hero from five days before, and when overdue. Hidden once paid.
+   An overdue one also goes when the user puts it away or the next statement comes.
 4. The cards, in a sideways snapping row.
 5. Top five categories: icon, name, amount and a thin bar on one shared scale. "All categories" opens the rest.
 6. How it was paid: one segmented bar with labelled amounts for credit, debit, UPI and the rest.

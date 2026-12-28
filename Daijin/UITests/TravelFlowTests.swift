@@ -110,7 +110,39 @@ final class TravelFlowTests: XCTestCase {
         capture("map-goa")
     }
 
+    /// The town of the first launch is home without a visit, and one the user names takes its place for good.
+    func testTheFirstTownIsHomeUntilAnotherIsNamed() {
+        app.launchArguments += ["-startTab", "map"]
+        app.launch()
+        app.startOwn(in: "Bengaluru")
+        tap(app.buttons["map-profile"])
+        expect(element("profile-header")) { $0.label.contains("Bengaluru") }
+        tap(element("profile-settings"))
+        app.openSetting("home-towns")
+        expect(home("Bengaluru")) { $0.isSelected }
+        capture("home-first")
+
+        let search = app.searchFields.firstMatch
+        tap(search)
+        search.typeText("Pune")
+        tap(home("Pune"))
+        expect(home("Pune")) { $0.isSelected }
+        // Typing is over, and both are homes until one is let go.
+        tap(home("Bengaluru"))
+        expect(home("Pune")) { $0.isSelected && !$0.isEnabled }
+        capture("home-named")
+
+        app.terminate()
+        app.launch()
+        tap(app.buttons["map-profile"])
+        expect(element("profile-header")) { $0.label.contains("Pune") }
+    }
+
     // MARK: - Helpers
+
+    private func home(_ name: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == 'home-town' AND label BEGINSWITH %@", name)).firstMatch
+    }
 
     private func element(_ identifier: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: identifier).firstMatch }
 

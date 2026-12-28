@@ -10,20 +10,23 @@ struct StatementRowSheet: View {
 
     var body: some View {
         NavigationStack {
-            Page {
+            Page(rowsSetHeight: true) {
                 if let match = question.match {
                     record(match.sources.map(\.title).formatted(.list(type: .and)), match.when) { EntryRowView(row: match, hasCaption: true) }
                 }
                 record("Statement", question.candidate.eventAt.bankDay) { PaymentRow(payment: question.candidate, hasCaption: true) }
                 Gap()
-                if question.match != nil {
-                    Button("Same purchase", systemImage: "arrow.triangle.merge") { answer(isSame: true, "Matched to your statement") }
-                        .accessibilityIdentifier("same-purchase")
+                Group {
+                    if question.match != nil {
+                        Button("Same purchase", systemImage: "arrow.triangle.merge") { answer(isSame: true, "Matched to your statement") }
+                            .accessibilityIdentifier("same-purchase")
+                    }
+                    Button(question.match == nil ? "Add it" : "Two separate purchases", systemImage: "square.on.square") {
+                        answer(isSame: false, "Added from your statement")
+                    }
+                    .accessibilityIdentifier("separate-purchase")
                 }
-                Button(question.match == nil ? "Add it" : "Two separate purchases", systemImage: "square.on.square") {
-                    answer(isSame: false, "Added from your statement")
-                }
-                .accessibilityIdentifier("separate-purchase")
+                .frame(minHeight: Row.height)
             }
             .navigationTitle(question.match == nil ? "Add this?" : question.isOtherAmount ? "Same purchase, new amount?" : "Same purchase?")
             .navigationBarTitleDisplayMode(.inline)

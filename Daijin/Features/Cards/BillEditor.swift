@@ -30,19 +30,22 @@ struct BillEditor: View {
 
     var body: some View {
         NavigationStack {
-            Page {
-                AmountField(text: $amountText, isFocused: $isFocused)
-                if minimum == nil {
-                    Text("Check the smaller amount. It can’t be above the bill.").type(.sub)
+            Page(rowsSetHeight: true) {
+                Group {
+                    AmountField(text: $amountText, isFocused: $isFocused)
+                    if minimum == nil {
+                        Text("Check the smaller amount. It can’t be above the bill.").type(.sub)
+                    }
+                    LabeledContent("Pay at least") {
+                        if !minimumText.isEmpty { Text("₹").foregroundStyle(.primary).accessibilityHidden(true) }
+                        TextField("Optional", text: $minimumText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .accessibilityIdentifier("minimum")
+                    }
                 }
-                LabeledContent("Pay at least") {
-                    if !minimumText.isEmpty { Text("₹").foregroundStyle(.primary).accessibilityHidden(true) }
-                    TextField("Optional", text: $minimumText)
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                        .monospacedDigit()
-                        .accessibilityIdentifier("minimum")
-                }
+                .frame(minHeight: Row.height)
                 Group {
                     DatePicker("Due", selection: $due, displayedComponents: .date)
                         .accessibilityIdentifier("due")
@@ -58,6 +61,7 @@ struct BillEditor: View {
                 // A bank's day, wherever the iPhone is.
                 .environment(\.timeZone, .india)
                 .environment(\.calendar, Self.calendar)
+                .frame(minHeight: Row.height)
                 card
                 if !earlier.isEmpty {
                     Gap()
@@ -70,6 +74,7 @@ struct BillEditor: View {
                 if case .saved(let status) = subject {
                     Button("Remove bill", role: .destructive) { drop([status.id], "Bill removed") }
                         .foregroundStyle(.red)
+                        .frame(minHeight: Row.height)
                         .accessibilityIdentifier("remove-bill")
                 }
             }
@@ -121,14 +126,18 @@ struct BillEditor: View {
     private var card: some View {
         if needsCard {
             Gap()
-            AccountChoices(accounts: cards, selection: $accountID)
-            Button { adding = hint.map(Account.named(by:)) ?? Account(name: "", kind: .creditCard, createdAt: .now) } label: { NewAccountLabel() }
-                .foregroundStyle(.primary)
-                .accessibilityIdentifier("new-account")
+            Group {
+                AccountChoices(accounts: cards, selection: $accountID)
+                Button { adding = hint.map(Account.named(by:)) ?? Account(name: "", kind: .creditCard, createdAt: .now) } label: { NewAccountLabel() }
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("new-account")
+            }
+            .frame(minHeight: Row.height)
         } else if cards.count > 1 {
             Picker("Card", selection: $accountID) {
                 ForEach(cards) { Text($0.fullName).tag(Account.ID?.some($0.id)) }
             }
+            .frame(minHeight: Row.height)
         }
     }
 

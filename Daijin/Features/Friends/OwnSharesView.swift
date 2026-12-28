@@ -72,14 +72,7 @@ private struct OwnShareView: View {
                 VisitLines(name: facts.name, time: app.friendlyTime(share.visitedAt), detail: [share.note, facts.area])
                     .accessibilityIdentifier("own-share")
                 Menu {
-                    if let visit = share.visit {
-                        if case .refused = share.sharing { RefusedActions(visit: visit, isEditing: $isEditing) }
-                        let other: Visit.Audience = share.isClose ? .friends : .closeFriends
-                        Button(other.name, systemImage: other.symbol) { Task { await app.setAudience(other, for: visit.id) } }
-                            .accessibilityIdentifier("share-other-friends")
-                    }
-                    Button("Only me", systemImage: "lock") { Task { await app.social.stopSharing(share) } }
-                        .accessibilityIdentifier("share-only-me")
+                    if let stillSeen { Section(stillSeen) { choices } } else { choices }
                 } label: {
                     Image(systemName: "ellipsis")
                         .foregroundStyle(Color.secondaryInk)
@@ -89,6 +82,7 @@ private struct OwnShareView: View {
                 }
                 .padding(.top, -Space.row)
                 .accessibilityLabel("Who sees \(facts.name)")
+                .accessibilityValue(stillSeen ?? "")
                 .accessibilityIdentifier("share-menu")
                 .sheet(isPresented: $isEditing) { if let visit = share.visit { RefusedNoteSheet(visit: visit) } }
             }
@@ -96,5 +90,26 @@ private struct OwnShareView: View {
             SharingWords(sharing: share.sharing, visit: share.visit, isClose: share.isClose, saysShared: share.isClose)
         }
         .task(id: share.spot.appleID) { await app.social.lookUp(share.spot.appleID) }
+    }
+
+    /// Fewer people were chosen, and the server hasn't heard yet.
+    private var stillSeen: String? {
+        share.sharing == .stillSeen ? SharingWords.stillSeen(isClose: share.isClose) : nil
+    }
+
+    /// Everybody but whom it is for already, by the user's own choice and not by what was sent.
+    @ViewBuilder
+    private var choices: some View {
+        if let visit = share.visit {
+            if case .refused = share.sharing { RefusedActions(visit: visit, isEditing: $isEditing) }
+            ForEach([Visit.Audience.friends, .closeFriends].filter { $0 != visit.audience }, id: \.self) { other in
+                Button(other.name, systemImage: other.symbol) { Task { await app.setAudience(other, for: visit.id) } }
+                    .accessibilityIdentifier("share-other-friends")
+            }
+        }
+        if share.sharing != .stillSeen || share.visit.map({ $0.audience != .onlyMe }) == true {
+            Button("Only me", systemImage: "lock") { Task { await app.social.stopSharing(share) } }
+                .accessibilityIdentifier("share-only-me")
+        }
     }
 }

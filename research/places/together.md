@@ -20,7 +20,7 @@ Four things, all between friends. The phone reads them whole with one call, `tog
 | | Plan | Left note | Reply | Favourites |
 | --- | --- | --- | --- | --- |
 | What | One to three places, one time, up to eleven friends. Everyone says In or Can't and votes for a place. The maker settles it | A line left at a place for one friend. It is sealed until they have been there | A private line about one visit, between its author and one friend | Up to four places on a profile |
-| Free text | None | 1 to 140 characters | 1 to 200 characters | None |
+| Free text | Short lines to everybody on it, 1 to 200 characters | 1 to 140 characters | 1 to 200 characters | None |
 | Seen by | The people in it | Writer: all of it. Reader: who and where, and the words once opened | The two of them | Friends |
 | Gone | A day after its time, or when called off | Taken back by the writer, or removed by either | Deleted by whoever wrote it, or with the visit | When changed |
 
@@ -33,7 +33,9 @@ Rules that hold for all four:
 - **People in a plan see each other's name, handle and picture**, also when they are not friends. The agreement says so.
 - **Text goes through the word list** and can be reported, like a visit's note. Three different reporters can't exist for a
   private line, so one report hides it from the reporter at once and mails the moderator.
-- **Daily limits:** 20 plans, 20 notes, 200 replies. Since part 15 also 100 searches for people, 500 paws and "Want to go",
+- **A plan can be moved**, settled or not: another time or another place opens it again and asks everybody again. A place taken off
+  an open plan only loses its votes. Somebody who left stays away until the maker puts them back by hand, and is then asked again.
+- **Daily limits:** 20 plans, 20 notes, 200 replies, 200 lines on plans. Since part 15 also 100 searches for people, 500 paws and "Want to go",
   1,000 saves, 200 blocks and 60 notices about plans. The numbers are in `private.limits`.
 - **Two hours.** A note reaches its reader, and thanks reach its writer, two hours later. Sooner, either would say where
   somebody is now.
@@ -61,7 +63,11 @@ No server, no upload, and all of it works in the sample.
 - **In common.** A friend's page says which places both go back to and which are new to the user. Words, never a match score.
 - **Both want to go.** When a friend said "want to go" on a visit the user can see and the user wants the same place, Friends says
   so, and one tap starts a plan.
-- **Mute.** A friend stays a friend, and their visits leave the feed, the round, the map and the notices. They aren't told.
+- **Mute.** A friend stays a friend, and their visits leave the feed, the round, the map and the notices. They aren't told. Nothing
+  they do is told to the user either, but for a plan the user is on: that it has another time or place, or was called off
+  (`SocialActivity.isTold`).
+- **When friends are quiet.** After three days without anything new, each day has one thing from earlier: a table the user shared, or
+  a friend's place they haven't been to. The same all day, never the same two days running, nobody muted or hidden (`QuietDay`).
 - **Neighbourhoods.** Indiranagar, 4 of 14: the areas of a city, filled by real visits.
 - **The year.** The monthly recap for a whole year, with a poster.
 - **A visit or place to share.** A picture for WhatsApp or a story, made on the phone after a look, without any amount.
@@ -72,14 +78,15 @@ No server, no upload, and all of it works in the sample.
 `together()` answers `{plans, notes, replies, favourites, server_time}`, whole lists each time.
 
 - plan: `id, owner_id, starts_at, status (open|settled|cancelled), settled_option_id, updated_at, options[{id, place, place_label, lat, lng}],
-  people[{profile, answer (null|in|out), votes[option_id], asked_at, answered_at}]`. `place` is a `SharedPlace` as `changes_since` sends it, with `place_label`, `lat`, `lng` for an
+  people[{profile, answer (null|in|out), votes[option_id], asked_at, answered_at}], lines[{id, author_id, text, at}]` (the newest hundred, oldest first). `place` is a `SharedPlace` as `changes_since` sends it, with `place_label`, `lat`, `lng` for an
   Apple place when the maker had them.
 - note: `id, author, reader (profiles), place, place_label, lat, lng, text (null for the reader while sealed), created_at, opened_at (reader only),
   thanked_at`
 - reply: `id, visit_id, guest_id (the one of the two who isn't the visit's author), sender_id, text, created_at`
 - favourites: `user_id, position (0 to 3), place, place_label, lat, lng`
 
-Up: `save_plan`, `answer_plan(plan, answer, votes)`, `settle_plan(plan, option)`, `cancel_plan`, `leave_plan`, `leave_note`, `open_note`,
+Up: `save_plan` (with `p_again`, those asked again), `answer_plan(plan, answer, votes)`, `settle_plan(plan, option)`, `cancel_plan`, `leave_plan`,
+`say_in_plan(plan, id, text)`, `remove_plan_line`, `leave_note`, `open_note`,
 `thank_note`, `remove_note`, `send_reply`, `remove_reply`, `set_favourites`. Identifiers are made on the phone, so sending twice is
 sending once.
 
@@ -97,7 +104,7 @@ only an app that knows real visits can do. Nothing here is uploaded. All of it i
 | Season stamps | Monsoon, Margazhi, Pongal, mango season. Given quietly, by date and city, never announced as missable | Stamps |
 | Closed, remembered | A place that shut stays on the map as a hollow dot with its years | Place |
 | The cat picks | One tap picks from "Want to go", and the map flies there | Map, Want to go |
-| Guide | Three to six places the user has been to as one picture for WhatsApp, and "Want to go" as plain text | Profile, Want to go |
+| Guide | Three to six places the user has been to, in any town, as one picture for WhatsApp, and "Want to go" as plain text | Profile, Want to go |
 | Sunday sheet | The week's photos on one sheet. A week without any says nothing | Journal |
 | Find it | A dish or place in Spotlight, and Siri. No amounts in the index | System |
 | Photos with weight | A photo swings a little when dragged, and settles | Photo viewer |

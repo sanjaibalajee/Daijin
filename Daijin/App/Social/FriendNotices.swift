@@ -33,6 +33,9 @@ final class FriendNotices: ReminderDelivery {
     /// Everything from friends was asked for while iOS said no. One friend's bell doesn't count.
     @ObservationIgnored private var waitsForPermission = false
     @ObservationIgnored private let defaults: UserDefaults
+    /// Mail is read in the same background moment, of which iOS keeps one
+    /// request. Called when friends no longer need it.
+    @ObservationIgnored var askForMail: () -> Void = {}
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -116,6 +119,9 @@ final class FriendNotices: ReminderDelivery {
 
     private func forgetScheduled() {
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.task)
+        // What the user shared may still have to go, and mail to be read.
+        schedule()
+        askForMail()
     }
 
     /// Asks iOS for a moment later on. It decides when, and whether.
@@ -137,7 +143,7 @@ final class FriendNotices: ReminderDelivery {
         var news: [(kind: NoticeChoices.Kind, item: FriendNews.Item)] = requests.map {
             (.requests, .init(id: "ask.\($0.id.rawValue)", words: "\($0.profile.firstName) wants to be friends"))
         }
-        news += activity.filter(\.isNew).map { ($0.kind.notice, .init(id: $0.id, words: $0.sentence)) }
+        news += activity.filter(\.isTold).map { ($0.kind.notice, .init(id: $0.id, words: $0.sentence)) }
         news += visits.map { visit in
             let name = visit.author.firstName
             let bell = bells.contains(visit.author.id) ? name : nil
@@ -200,6 +206,7 @@ extension SocialActivity {
         case .planAnswered(.in): "\(profile.firstName) is in"
         case .planAnswered(.out): "\(profile.firstName) can’t make it"
         // Never what it says.
+        case .planLine: "\(profile.firstName) wrote in the plan"
         case .noteLeft: "\(profile.firstName) left you a note"
         case .noteThanked: "\(profile.firstName) read your note"
         case .reply: "\(profile.firstName) replied"

@@ -44,7 +44,7 @@ struct RoundSheet: View {
     @ViewBuilder
     private func page(_ stop: DailyRound.Stop) -> some View {
         switch stop {
-        case .visit(let item): VisitStop(item: item)
+        case .visit(let item): if let quiet = app.round.quiet, app.round.isEarlier(item) { EarlierStop(quiet: quiet) } else { VisitStop(item: item) }
         case .memory(let visit, let place, let ago): MemoryStop(visit: visit, place: place, ago: ago)
         case .pick(let pick): PickStop(pick: pick) { await map.anotherToday() }
         }
@@ -123,6 +123,90 @@ private struct VisitStop: View {
         }
         .task(id: spot.appleID) { await app.social.lookUp(spot.appleID) }
         .photoViewer($viewing, in: photos)
+    }
+}
+
+/// Nothing new came for days: somewhere a friend has been, or a table the user
+/// shared with them, and one thing to do about it.
+private struct EarlierStop: View {
+    var quiet: QuietDay
+    @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var viewing: PhotoViewing?
+    @State private var page: TogetherRoute?
+    /// Tapped here, before the visit itself says so.
+    @State private var wants: Bool?
+    @State private var saves = 0
+    @Namespace private var photos
+
+    private var item: FeedItem { quiet.item }
+
+    var body: some View {
+        let spot = SharedSpot(item), facts = app.social.facts(spot)
+        VStack(alignment: .leading, spacing: Space.medium) {
+            StopLayout {
+                if let moment = item.moment {
+                    Button { viewing = PhotoViewing(photos: app.viewed([item]), first: item.photoID) } label: { MomentPhoto(moment: moment, place: facts.name) }
+                        .buttonStyle(.plain)
+                        .photoSource(item.photoID, in: photos)
+                        .accessibilityHint("Opens the photo")
+                        .accessibilityIdentifier("round-photo")
+                }
+            } words: {
+                Button { app.social.show(item.author) } label: {
+                    VStack(alignment: .leading, spacing: Space.small) {
+                        PersonMark(item.author.displayName, picture: item.author.avatarPath, side: 28)
+                        Text(EarlierWords.here(item.author.firstName, isTogether: quiet.kind == .table, item.visit.visitedAt, now: app.social.clock, calendar: app.calendar))
+                            .fontWeight(.semibold)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: Row.target, alignment: .leading)
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Opens their page")
+                .accessibilityIdentifier("round-earlier")
+                StopName(name: facts.name, detail: [item.visit.note, facts.area])
+            }
+            let row = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: Space.small)) : AnyLayout(HStackLayout(spacing: Space.small))
+            row {
+                // The user has been to a table they shared.
+                if quiet.kind == .place {
+                    Button { want() } label: {
+                        Label("Want to go", systemImage: isWanted ? "bookmark.fill" : "bookmark")
+                            .swapsSymbol(isWanted)
+                            .frame(maxWidth: .infinity, minHeight: Row.target - 14)
+                    }
+                    .accessibilityValue(isWanted ? "Saved" : "Not saved")
+                    .accessibilityHint("Your friend sees that you want to go")
+                    .accessibilityIdentifier("round-want")
+                }
+                Button { page = .newPlan(PlanStart(friends: [item.author.id], spots: [TogetherPlace(item)])) } label: {
+                    Label("Plan it", systemImage: "calendar.badge.plus").frame(maxWidth: .infinity, minHeight: Row.target - 14)
+                }
+                .accessibilityIdentifier("round-plan")
+            }
+            .buttonStyle(.quietCapsule)
+            .fontWeight(.medium)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        }
+        .sensoryFeedback(Haptic.saved, trigger: saves)
+        .task(id: spot.appleID) { await app.social.lookUp(spot.appleID) }
+        .photoViewer($viewing, in: photos)
+        .togetherSheet($page)
+    }
+
+    private var isWanted: Bool { wants ?? item.isWantedByMe }
+
+    private func want() {
+        let isOn = !isWanted
+        wants = isOn
+        Task {
+            if await app.social.setWant(isOn, on: item) { if isOn { saves += 1 } } else { wants = !isOn }
+        }
     }
 }
 
@@ -329,6 +413,8 @@ struct RoundStrip: View {
     }
 
     private var title: String {
+        // With the place first: its photo and who took it are behind the tap.
+        if let earlier { return app.social.facts(SharedSpot(earlier.item)).name }
         if visits.count == 1 { return visits[0].author.firstName }
         if visits.count > 1 { return "\(visits.count) new" }
         return switch stops.first {
@@ -337,7 +423,14 @@ struct RoundStrip: View {
         }
     }
 
+    /// A day nothing new came for.
+    private var earlier: QuietDay? { visits.first.map(app.round.isEarlier) == true ? app.round.quiet : nil }
+
     private var detail: String? {
+        if let earlier {
+            let who = earlier.kind == .table ? "You and \(earlier.item.author.firstName)" : earlier.item.author.firstName
+            return "\(who), \(EarlierWords.when(earlier.item.visit.visitedAt, now: app.social.clock, calendar: app.calendar))"
+        }
         if visits.count == 1 { return app.social.facts(SharedSpot(visits[0])).name }
         if visits.count > 1 { return "from friends" }
         return switch stops.first {

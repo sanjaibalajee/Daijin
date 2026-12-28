@@ -16,6 +16,10 @@ struct WidgetSnapshotTests {
         .init(id: .init("own"), monthsAgo: 12, place: "Kaapi Kiosk", photo: "m.jpg", day: day)
     }
 
+    private func earlier(_ day: Date) -> WidgetSnapshot.Earlier {
+        .init(id: .init("v0"), firstName: "Asha", place: "Kaapi Kiosk", photo: "e.jpg", visitedAt: now - 60 * 86_400, isTogether: false, day: day)
+    }
+
     private func pick(_ id: String, _ day: Date) -> WidgetSnapshot.Pick {
         .init(id: .init(id), name: "Mango Tree Tiffin Room", area: "Mylapore", day: day)
     }
@@ -30,6 +34,32 @@ struct WidgetSnapshotTests {
         #expect(snapshot.content(at: now, calendar: calendar) == .pick(pick("p", today)))
         snapshot.picks = []
         #expect(snapshot.content(at: now, calendar: calendar) == .cat)
+    }
+
+    @Test("A day with nothing else looks back at a friend's visit instead of the bare cat, and only that day")
+    func quietDay() {
+        var snapshot = WidgetSnapshot(picks: [pick("p", today)], earlier: [earlier(today), earlier(today + 86_400)])
+        #expect(snapshot.content(at: now, calendar: calendar) == .pick(pick("p", today)))
+        #expect(snapshot.content(at: now + 86_400, calendar: calendar) == .earlier(earlier(today + 86_400)))
+        #expect(snapshot.content(at: now + 2 * 86_400, calendar: calendar) == .cat)
+        snapshot.friend = friend(visibleAt: now - 60)
+        #expect(snapshot.content(at: now, calendar: calendar) == .friend(friend(visibleAt: now - 60)))
+        #expect(WidgetSnapshot.Content.earlier(earlier(today)).link == .friendVisit(.init("v0")))
+        // Their own widgets stay as they were chosen.
+        #expect(WidgetSnapshot(earlier: [earlier(today)]).content(.memories, at: now, calendar: calendar) == .cat)
+        #expect(WidgetSnapshot(earlier: [earlier(today)]).hasFriends && snapshot.withoutFriends.earlier.isEmpty)
+    }
+
+    @Test("When a friend was there, by its month alone, and with the year once that is another")
+    func earlierWords() throws {
+        let locale = Locale(identifier: "en_IN")
+        func date(_ year: Int, _ month: Int, _ day: Int) throws -> Date { try #require(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))) }
+        let now = try date(2026, 12, 28)
+        #expect(EarlierWords.when(try date(2026, 12, 2), now: now, calendar: calendar, locale: locale) == "this month")
+        #expect(EarlierWords.when(try date(2026, 10, 9), now: now, calendar: calendar, locale: locale) == "in October")
+        #expect(EarlierWords.when(try date(2025, 12, 28), now: now, calendar: calendar, locale: locale) == "in December 2025")
+        #expect(EarlierWords.here("Asha", isTogether: false, try date(2026, 10, 9), now: now, calendar: calendar, locale: locale) == "Asha was here in October")
+        #expect(EarlierWords.here("Asha", isTogether: true, try date(2026, 10, 9), now: now, calendar: calendar, locale: locale) == "You and Asha were here in October")
     }
 
     @Test("A friend's visit shows from the moment friends may see it, for two days")
@@ -89,15 +119,16 @@ struct WidgetSnapshotTests {
         near.photo = "n.jpg"
         let snapshot = WidgetSnapshot(
             friend: friend(visibleAt: now), memories: [memory(today)], picks: [pick("p", today)], around: [near],
-            own: own, friends: [.init(id: .init("asha"), firstName: "Asha", visit: friend(visibleAt: now)), .init(id: .init("kabir"), firstName: "Kabir")]
+            own: own, friends: [.init(id: .init("asha"), firstName: "Asha", visit: friend(visibleAt: now)), .init(id: .init("kabir"), firstName: "Kabir")],
+            earlier: [earlier(today)]
         )
         let keys = try AmountWords.keys(of: snapshot)
         #expect(keys == [
-            "friend", "memories", "picks", "around", "own", "friends", "visit",
+            "friend", "memories", "picks", "around", "own", "friends", "visit", "earlier", "visitedAt", "isTogether",
             "id", "firstName", "place", "photo", "visibleAt", "monthsAgo", "day", "name", "area", "startedAt",
         ])
         #expect(try JSONDecoder().decode(WidgetSnapshot.self, from: JSONEncoder().encode(snapshot)) == snapshot)
-        #expect(snapshot.photos == ["a.jpg", "m.jpg", "n.jpg", "o.jpg"] && snapshot.hasFriends)
+        #expect(snapshot.photos == ["a.jpg", "e.jpg", "m.jpg", "n.jpg", "o.jpg"] && snapshot.hasFriends)
         let left = snapshot.withoutFriends
         #expect(left.photos == ["m.jpg", "n.jpg", "o.jpg"] && !left.hasFriends)
         #expect(!String(decoding: try JSONEncoder().encode(left), as: UTF8.self).contains("Asha"))
@@ -111,7 +142,7 @@ struct WidgetSnapshotTests {
     func olderFile() throws {
         let old = Data(#"{"memories":[],"picks":[{"id":"p","name":"Mango Tree Tiffin Room","day":0}]}"#.utf8)
         let snapshot = try JSONDecoder().decode(WidgetSnapshot.self, from: old)
-        #expect(snapshot.picks.count == 1 && snapshot.around.isEmpty && snapshot.own == nil && snapshot.friends.isEmpty)
+        #expect(snapshot.picks.count == 1 && snapshot.around.isEmpty && snapshot.own == nil && snapshot.friends.isEmpty && snapshot.earlier.isEmpty)
         #expect(snapshot.content(.memories, at: now, calendar: calendar) == .cat)
     }
 

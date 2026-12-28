@@ -105,7 +105,7 @@ private struct FriendActivityRow: View {
         case .want: "bookmark"
         case .went: "bookmark.fill"
         case .friend: "person.2"
-        case .planAsked, .planSettled, .planCancelled, .planAnswered: "calendar"
+        case .planAsked, .planSettled, .planCancelled, .planAnswered, .planLine: "calendar"
         case .noteLeft, .noteThanked: "envelope"
         case .reply: "bubble.left"
         }

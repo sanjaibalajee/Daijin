@@ -118,6 +118,9 @@ public struct MyProfile: Hashable, Sendable {
     /// A read has run to its end since signing in. Before that an empty list
     /// of friends says nothing.
     public var hasRead = false
+
+    /// What is uploaded has grown since the user agreed to it: ask, then `SocialSync.agree`.
+    public var needsAgreement: Bool { session.needsAgreement }
 }
 
 /// Something a friend did that is about the user.
@@ -142,6 +145,8 @@ public struct SocialActivity: Identifiable, Hashable, Sendable {
         case noteThanked
         /// They wrote about a visit, theirs or the user's.
         case reply
+        /// They wrote to everybody on a plan. The newest line of each plan, in `plan.lines`.
+        case planLine
     }
 
     public var id: String
@@ -155,6 +160,20 @@ public struct SocialActivity: Identifiable, Hashable, Sendable {
     public var at: Date
     /// Since the list was last looked at.
     public var isNew: Bool
+    /// The user muted them. The list may still show it.
+    public var isMuted = false
+
+    /// Whether to tell the user of it, as a notice and in the number on the
+    /// tab. Nothing a muted friend does, but for a plan the user is on: that it
+    /// has another time or place, or was called off. Otherwise the user would go there alone.
+    public var isTold: Bool {
+        guard isNew, isMuted else { return isNew }
+        return switch kind {
+        case .planCancelled: true
+        case .planAsked: plan?.wasMoved == true
+        default: false
+        }
+    }
 }
 
 public struct SocialBadge: Hashable, Sendable {
@@ -188,6 +207,30 @@ public enum ShareStatus: Hashable, Sendable {
     case hidden
     /// The account is stopped: nothing of it shows, and nothing is sent.
     case suspended
+}
+
+/// Who sees one of the user's own visits now, by the server's last word, and
+/// what is still on its way there. A choice made offline has changed nothing yet.
+public struct ShareState: Hashable, Sendable {
+    public var status: ShareStatus
+    /// Whom the server shows it to. `.onlyMe` where it never had the visit, was
+    /// told to forget it, or shows it to nobody.
+    public var confirmed: Visit.Audience
+    /// When they first can. `nil` until a read has said so.
+    public var visibleAt: Date?
+    /// What the user chose, while that is on its way and makes a difference.
+    public var pending: Visit.Audience?
+
+    /// Fewer people are to see it than still do: "Friends still see this until it is sent".
+    public var stillSeenByMore: Bool {
+        pending.map { $0.reach < confirmed.reach } ?? false
+    }
+
+    static let none = ShareState(status: .notShared, confirmed: .onlyMe)
+}
+
+private extension SharedVisit.Audience {
+    var inJournal: Visit.Audience { self == .close ? .closeFriends : .friends }
 }
 
 extension SocialStore {
@@ -253,7 +296,7 @@ extension SocialStore {
     static func activity(limit: Int, _ db: Database) throws -> [SocialActivity] {
         guard let account = try SignedIn.fetchOne(db) else { return [] }
         let me = account.userID, seen = account.activitySeenAt ?? account.signedInAt
-        let hiddenPeople = try hiddenIDs(db)
+        let hiddenPeople = try hiddenIDs(db), muted = try mutedIDs(db)
         let profiles = Dictionary(uniqueKeysWithValues: try SocialProfile.fetchAll(db).filter { !hiddenPeople.contains($0.id) }.map { ($0.id, $0) })
         let mine = Dictionary(
             uniqueKeysWithValues: try items(try SharedVisit.filter(Column("userID") == me).fetchAll(db), me: me, db).map { ($0.id, $0) }
@@ -262,7 +305,7 @@ extension SocialStore {
             guard let item = mine[given.visitID], let who = profiles[given.userID] else { return nil }
             return SocialActivity(
                 id: "\(given.kind.rawValue).\(given.visitID.rawValue).\(given.userID.rawValue)", kind: given.kind == .paw ? .paw : .want, profile: who,
-                visit: item, at: given.createdAt, isNew: given.createdAt > seen
+                visit: item, at: given.createdAt, isNew: given.createdAt > seen, isMuted: muted.contains(who.id)
             )
         }
         all += went(afterWanting: all, friendItems: try friendItems(db), seen: seen)
@@ -270,7 +313,8 @@ extension SocialStore {
             guard let who = profiles[friendship.userID], let at = friendship.acceptedAt else { continue }
             // News only to the one who asked. The other said yes themselves.
             all.append(SocialActivity(
-                id: "friend.\(who.id.rawValue)", kind: .friend, profile: who, visit: nil, at: at, isNew: friendship.isRequestedByMe && at > seen
+                id: "friend.\(who.id.rawValue)", kind: .friend, profile: who, visit: nil, at: at, isNew: friendship.isRequestedByMe && at > seen,
+                isMuted: muted.contains(who.id)
             ))
         }
         if let scene = try TogetherScene(db) {
@@ -393,7 +437,7 @@ extension SocialStore {
                     """, arguments: [account.userID]) ?? 0,
                 waitingCount: try OutboxRow.filter(Column("pendingSince") != nil && Column("refusedAt") == nil).fetchCount(db)
                     + PawRow.fetchCount(db) + TogetherRow.filter(Column("refusedAt") == nil).fetchCount(db)
-                    + OwedRemoval.filter(Column("userID") == account.userID).fetchCount(db)
+                    + OwedRemoval.filter(Column("userID") == account.userID && Column("remoteID") != OwedRemoval.avatars).fetchCount(db)
                     + OwedChange.filter(Column("userID") == account.userID).fetchCount(db),
                 sharingSince: account.sharingSince,
                 about: account.about,
@@ -421,13 +465,24 @@ extension SocialStore {
                 .filter(Column("status") == Friendship.Status.pending.rawValue && Column("requestedByMe") == false)
                 .filter(sql: "userID NOT IN (SELECT personID FROM hiddenPerson WHERE hiddenPerson.userID = (SELECT signedIn.userID FROM signedIn))")
                 .fetchCount(db),
-            newVisitCount: try SharedVisit
-                .filter(Column("userID") != account.userID && Column("hidden") == false)
-                .filter(sql: isNotMuted)
+            newVisitCount: try newVisits(account, db).count,
+            newActivityCount: activity.count(where: \.isTold)
+        )
+    }
+
+    /// Friends' visits that turned visible since the feed was last looked at,
+    /// the last one first: the very ones `SocialBadge.newVisitCount` counts.
+    /// One that was sent late may be from long ago, and stand far down in the feed.
+    public func newVisits() async throws -> [FeedItem] {
+        try await writer.read { db in try SignedIn.fetchOne(db).map { try Self.newVisits($0, db) } ?? [] }
+    }
+
+    private static func newVisits(_ account: SignedIn, _ db: Database) throws -> [FeedItem] {
+        try items(
+            try SharedVisit.filter(Column("userID") != account.userID && Column("hidden") == false).filter(sql: isNotMuted)
                 .filter(Column("visibleAt") > (account.feedSeenAt ?? account.signedInAt))
-                .filter(sql: "id NOT IN (SELECT visitID FROM reportedVisit WHERE userID = (SELECT userID FROM signedIn))")
-                .fetchCount(db),
-            newActivityCount: activity.count(where: \.isNew)
+                .order(Column("visibleAt").desc, Column("id")).fetchAll(db),
+            me: account.userID, db
         )
     }
 
@@ -439,6 +494,45 @@ extension SocialStore {
     /// The same for all of them at once. One that isn't in here is `.notShared`.
     public func shareStatuses() async throws -> [Visit.ID: ShareStatus] {
         try await writer.read { db in try Self.shareStatuses(db) }
+    }
+
+    /// Who sees one of the journal's visits now, and what is on its way. Also
+    /// for one the server has from before and this phone hasn't looked at yet.
+    public func shareState(of visitID: Visit.ID) async throws -> ShareState {
+        try await writer.read { db in
+            if let state = try Self.shareStates(db, of: visitID)[visitID] { return state }
+            guard let account = try SignedIn.fetchOne(db), let copy = try Self.ownCopy(SocialPaths.remoteID(for: visitID), of: account.userID, db) else { return .none }
+            let isSeen = !copy.isHidden && !account.isSuspended
+            return ShareState(
+                status: account.isSuspended ? .suspended : copy.isHidden ? .hidden : .shared,
+                confirmed: isSeen ? (copy.audience ?? .friends).inJournal : .onlyMe, visibleAt: copy.visibleAt
+            )
+        }
+    }
+
+    /// The same for all of them at once. One that isn't in here nobody sees.
+    public func shareStates() async throws -> [Visit.ID: ShareState] {
+        try await writer.read { db in try Self.shareStates(db) }
+    }
+
+    private static func shareStates(_ db: Database, of only: Visit.ID? = nil) throws -> [Visit.ID: ShareState] {
+        guard let account = try SignedIn.fetchOne(db) else { return [:] }
+        let statuses = try shareStatuses(db, of: only)
+        let copies = Dictionary(uniqueKeysWithValues: try SharedVisit.filter(Column("userID") == account.userID).fetchAll(db).map { ($0.id, $0) })
+        let rows = try only.map { try OutboxRow.filter(key: $0).fetchAll(db) } ?? OutboxRow.fetchAll(db)
+        return Dictionary(rows.map { row in
+            let copy = copies[row.remoteID]
+            // Confirmed, and not read back yet.
+            let sent = row.sent.flatMap { $0.isDeleted ? nil : $0.audience }
+            let isSeen = copy?.isHidden != true && !account.isSuspended
+            let confirmed = isSeen ? (copy.map { $0.audience ?? .friends } ?? sent)?.inJournal ?? .onlyMe : .onlyMe
+            let isOnItsWay = row.isPending && row.refusedAt == nil && row.changedAt == nil
+            let wanted: Visit.Audience = row.removal ? .onlyMe : row.wanted.audience.inJournal
+            return (row.visitID, ShareState(
+                status: statuses[row.visitID] ?? .notShared, confirmed: confirmed, visibleAt: copy?.visibleAt,
+                pending: isOnItsWay && wanted != confirmed ? wanted : nil
+            ))
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     /// - Parameter only: Just this one, or every visit there is anything to say about.

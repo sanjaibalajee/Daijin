@@ -6,26 +6,34 @@ import Foundation
 enum HomeTowns {
     private static let key = "homeTowns"
 
+    private static var defaults: UserDefaults {
+        #if DEBUG
+        // A test's homes stay beside its ledger.
+        if let name = ProcessInfo.processInfo.environment["DAIJIN_TEST_LEDGER"] { return UserDefaults(suiteName: "uitests.\(name)") ?? .standard }
+        #endif
+        return .standard
+    }
+
     static var remembered: [Town.ID] {
-        get {
-            #if DEBUG
-            if JournalDebug.isTesting { return [] }
-            #endif
-            return (UserDefaults.standard.stringArray(forKey: key) ?? []).map { Town.ID($0) }
-        }
-        set {
-            #if DEBUG
-            if JournalDebug.isTesting { return }
-            #endif
-            UserDefaults.standard.set(newValue.map(\.rawValue), forKey: key)
-        }
+        get { (defaults.stringArray(forKey: key) ?? []).map { Town.ID($0) } }
+        set { defaults.set(newValue.map(\.rawValue), forKey: key) }
     }
 
     /// Everything was erased.
-    static func forget() { UserDefaults.standard.removeObject(forKey: key) }
+    static func forget() { defaults.removeObject(forKey: key) }
 }
 
 extension AppModel {
+    /// The homes the user named or picked at the first launch, and never a guess. For what has to be
+    /// sure of the town, such as whether a shop's name can mean a place Daijin knows.
+    ///
+    /// - Parameter ledger: Whose homes. The sample person named none, and the user's own say nothing about them.
+    func namedHomes(in ledger: LedgerKind = .personal) async -> [Town] {
+        guard ledger == .personal, !homeTowns.isEmpty else { return [] }
+        await loadAtlas()
+        return homeTowns.compactMap(atlas.town)
+    }
+
     /// The user's towns and trips, from their own journal.
     func travels() async throws -> Travels {
         guard let journal else { return .none }

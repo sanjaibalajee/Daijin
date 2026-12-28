@@ -103,7 +103,7 @@ struct SocialTakeBackTests {
         #expect(try await me.store.contents().owed.count == 1)
         #expect(await server.rows(of: me.me).count == 1)
 
-        // The first person again. What was owed goes before anything else.
+        // The first person again. What was owed goes before anything else, unless the user shares it by now.
         if sharedAgain { try await me.journal.setAudience(.friends, for: visit.id, now: t + 60) }
         try await me.sync.signIn(with: .scripted("me"), sharingEarlierVisits: true, now: t + 60)
         #expect(try await me.store.myProfile()?.waitingCount == 1)
@@ -112,15 +112,11 @@ struct SocialTakeBackTests {
         #expect(try await me.store.contents().owed.isEmpty)
         #expect(await server.deletedVisitIDs() == (sharedAgain ? [] : [row.remoteID]))
         if sharedAgain {
-            // Taken back, then sent whole again under new names: the old files are gone and the two hours start over.
-            let again = try #require(try await me.store.outboxRow(visit.id))
-            #expect(round.push == SocialSync.PushOutcome(confirmed: 2))
-            let calls = await server.calls
-            #expect(calls.prefix(4) == [.changes, .together, .push(row.remoteID), .removePhotos] && calls.count == 7)
-            #expect(Set(calls.dropFirst(4).prefix(2)) == [.upload(again.wanted.photoPath), .upload(again.wanted.thumbPath)] && calls.last == .push(row.remoteID))
-            #expect(await server.storedPaths() == [again.wanted.photoPath, again.wanted.thumbPath].sorted())
-            #expect(again.wanted.photoPath != row.wanted.photoPath)
-            #expect(await server.rows(of: me.me).first.map { $0.visibleAt > t + 7_200 } == true)
+            // The server never heard that it was taken back, and has it as the user wants it: nothing is sent.
+            #expect(round.push == SocialSync.PushOutcome())
+            #expect(await server.calls == [.changes, .together])
+            #expect(await server.storedPaths() == [row.wanted.photoPath, row.wanted.thumbPath].sorted())
+            #expect(try await me.store.shareStatus(of: visit.id) == .shared)
         } else {
             #expect(round.push == SocialSync.PushOutcome(confirmed: 1))
             #expect(await server.calls == [.changes, .together, .push(row.remoteID), .removePhotos])
@@ -157,10 +153,10 @@ struct SocialTakeBackTests {
         #expect(left.hasNoSession && left.owed.map(\.remoteID) == [SocialPaths.remoteID(for: idli.id)] && left.owed.first?.tombstone == true)
         #expect(Set(old).isSubset(of: left.owed.first?.paths ?? []))
 
-        // Next time, the old picture comes down before the visit goes up again with the new one.
+        // Next time the visit gets the new picture, and the old one goes.
         try await me.sync.signIn(with: .scripted("me"), sharingEarlierVisits: true, now: t)
         let round = try await me.sync.refresh(journal: me.journal, now: t)
-        #expect(round.push.confirmed == 3 && round.push.waiting == 0)
+        #expect(round.push.confirmed == 2 && round.push.waiting == 0)
         let now = try await me.paths(of: idli.id)
         let others = try await me.paths(of: vada.id) + me.paths(of: dosa.id)
         #expect(now.count == 2 && Set(now).isDisjoint(with: old))
@@ -169,7 +165,7 @@ struct SocialTakeBackTests {
         #expect(try await me.store.contents().owed.isEmpty)
     }
 
-    @Test("What an earlier session owed is taken back, and the visit shared since goes up again even when the first try drops", arguments: [false, true])
+    @Test("What an earlier session owed isn't taken back when the user shares it since, and its new picture goes up even when the first try drops", arguments: [false, true])
     func owedRemovalIsNotADeleteElsewhere(readFails: Bool) async throws {
         let server = server()
         let me = try await Handset.joined("me", on: server)
@@ -182,8 +178,9 @@ struct SocialTakeBackTests {
         _ = try await me.sync.restore(now: t)
         await server.setOffline(false)
         try await me.journal.setAudience(.friends, for: visit.id, now: t + 60)
+        try await me.journal.setMoment(Spots.photo("p2", at: Fixture.date(16, 13)), for: visit.id, now: t + 60)
 
-        // Signed in again. The tombstone goes, and the pictures that follow don't.
+        // Signed in again. The new picture doesn't get through, and friends keep what they had.
         try await me.sync.signIn(with: .scripted("me"), sharingEarlierVisits: true, now: t + 60)
         await server.fail { call, _ in
             if case .upload = call { return SocialError.offline }
@@ -191,7 +188,7 @@ struct SocialTakeBackTests {
         }
         try await me.sync.refresh(journal: me.journal, now: t + 60)
         #expect(try await me.store.contents().owed.isEmpty)
-        #expect(await server.rows(of: me.me).isEmpty)
+        #expect(await server.rows(of: me.me).count == 1)
 
         // "Keep to myself" is about the visits never shared, and this one was.
         try await me.sync.setSharesEarlierVisits(false, keepingShared: true, now: t + 60)
@@ -202,6 +199,8 @@ struct SocialTakeBackTests {
         #expect(await server.rows(of: me.me).map(\.note) == ["Filter coffee"])
         #expect(try await me.store.shareStatus(of: visit.id) == .shared)
         #expect(try await me.journal.visit(visit.id)?.audience != .onlyMe)
+        let kept = try await me.paths(of: visit.id)
+        #expect(await Set(server.storedPaths()) == Set(kept))
     }
 
     @Test("The files of a visit that never got through are removed once its writer is back")
@@ -663,7 +662,6 @@ struct SocialTakeBackTests {
         try await asha.share()
         await server.advance(by: 31 * 86_400)
         #expect(await server.purgeExpired() == 1)
-        #expect(await server.deletedVisitIDs().isEmpty)
 
         // No tombstone will ever come, so the phone asks for everything and keeps only what it is given.
         let later = t + 31 * 86_400 + 7_300

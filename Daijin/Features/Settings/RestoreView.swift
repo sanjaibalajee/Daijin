@@ -103,7 +103,7 @@ struct RestoreView: View {
 
     private func showing(_ backup: CheckedBackup) -> some View {
         let contents = backup.contents
-        return Page {
+        return Page(rowsSetHeight: true) {
             row("Made", contents.madeAt.stamp)
             row("Visits", contents.visitCount.formatted())
             if let first = contents.firstVisitAt, let last = contents.lastVisitAt { row("From", Self.months(first, last)) }
@@ -113,17 +113,22 @@ struct RestoreView: View {
             if contents.missingPhotoCount > 0 {
                 Text(contents.missingPhotoCount == 1 ? "1 photo was already missing when it was made." : "\(contents.missingPhotoCount) photos were already missing when it was made.")
                     .foregroundStyle(Color.secondaryInk)
+                    .frame(minHeight: Row.height)
             }
             if let count = contents.paymentCount, count > 0 {
                 Gap()
                 Toggle(count == 1 ? "With 1 payment" : "With \(count.formatted()) payments", isOn: $withMoney)
                     .tint(Tint.leaf.color)
+                    .frame(minHeight: Row.height)
                     .accessibilityIdentifier("restore-money")
             }
         }
         .accessibilityIdentifier("restore-contents")
         .bottomAction {
             VStack(spacing: Space.small) {
+                if let problem = model.moneyLock.message {
+                    Text(problem).foregroundStyle(Color.secondaryInk).fixedSize(horizontal: false, vertical: true)
+                }
                 WideButton(hasOwn ? "Add to what is here" : "Bring it back") { bring(backup, hasOwn ? .merge : .replace) }
                     .accessibilityIdentifier("restore-add")
                 if hasOwn {
@@ -131,12 +136,20 @@ struct RestoreView: View {
                         .foregroundStyle(.red)
                         .accessibilityIdentifier("restore-replace")
                         .confirmationDialog("Replace what is here?", isPresented: $isReplacing, titleVisibility: .visible) {
-                            Button("Replace", role: .destructive) { bring(backup, .replace) }
+                            Button("Replace", role: .destructive) { replace(with: backup, takesPayments: contents.hasMoney && withMoney) }
                         } message: {
                             Text(warning(contents))
                         }
                 }
             }
+        }
+    }
+
+    /// Whoever may not see Money may not take its payments away either.
+    private func replace(with backup: CheckedBackup, takesPayments: Bool) {
+        Task {
+            if takesPayments, model.isMoneyLocked { guard await model.moneyLock.unlock(reason: "Replace your payments") else { return } }
+            bring(backup, .replace)
         }
     }
 

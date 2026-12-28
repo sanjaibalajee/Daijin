@@ -206,11 +206,25 @@ enum JournalSchema {
             // When the ledger was begun that `JournalKeeper` last saw, to tell a new one.
             try db.execute(sql: "ALTER TABLE journalInfo ADD COLUMN ledgerBegunAt TEXT")
         }
+        migrator.registerMigration("places.by.town") { db in
+            try db.execute(sql: """
+                -- How a visit made from a payment alone got its place. Empty for the
+                -- ones made before this was kept, which stay where they are.
+                ALTER TABLE visit ADD COLUMN placing TEXT CHECK (placing IN ('name', 'shop', 'sure'));
+                -- The place a tap's shop is named like, where its location was somewhere else. Never where.
+                -- A starter place that isn't in the journal can be ruled out too, so this points at no row.
+                CREATE TABLE ruledOutPlace (
+                    sourceItemID TEXT NOT NULL,
+                    placeID TEXT NOT NULL,
+                    PRIMARY KEY (sourceItemID, placeID)
+                ) STRICT;
+                """)
+        }
         return migrator
     }
 
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["quietShop", "tripLook", "visitCompanion", "companion", "discardedFile", "captureWindow", "shopPlace", "savedPlace", "visit", "place"] {
+        for table in ["ruledOutPlace", "quietShop", "tripLook", "visitCompanion", "companion", "discardedFile", "captureWindow", "shopPlace", "savedPlace", "visit", "place"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
     }

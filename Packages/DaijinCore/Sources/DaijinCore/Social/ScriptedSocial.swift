@@ -5,7 +5,9 @@ import Foundation
 ///
 /// It keeps the server's rules, the ones in `backend/supabase/migrations`, and
 /// is meant to be exactly as strict: a visit reaches friends two hours after
-/// the server first had it and its photo, a starter place has to be in the
+/// the server first had it and its photo unless it was a day old by then, a
+/// phone that hasn't heard of the last word on who sees a visit can't widen
+/// it, a starter place has to be in the
 /// catalogue, an Apple place is an identifier and nothing else, a deleted
 /// visit is blanked, only connected people's profiles are sent, each person
 /// has daily limits, a pending request gives nothing, friendships are mutual,
@@ -17,7 +19,7 @@ import Foundation
 public actor ScriptedSocial: SocialBackend {
     /// What was asked of the server, without anything that was said.
     public enum Call: Hashable, Sendable {
-        case signIn, signOut, saveProfile, deleteAccount
+        case signIn, signOut, saveProfile, agree, exportMe, deleteAccount
         case push(SharedVisit.ID)
         case upload(String)
         case removePhotos
@@ -28,7 +30,8 @@ public actor ScriptedSocial: SocialBackend {
         case handleStatus, setAvatar, setFindable
         case findProfiles, invitedProfile, requestFriend, acceptFriend, removeFriend, block, unblock, blockedProfiles, report
         case together
-        case savePlan, answerPlan, settlePlan, cancelPlan, leavePlan, leaveNote, openNote, thankNote, removeNote, sendReply, removeReply, setFavourites
+        case savePlan, answerPlan, settlePlan, cancelPlan, leavePlan, sayInPlan, removePlanLine
+        case leaveNote, openNote, thankNote, removeNote, sendReply, removeReply, setFavourites
     }
 
     /// Who is already on the server when it starts.
@@ -67,7 +70,9 @@ public actor ScriptedSocial: SocialBackend {
         public var savesPerDay = 1000
         /// What tells others of a plan: another time, another answer, somebody asked.
         public var planNoticesPerDay = 60
-        /// A note or reply that was taken back can still be reported for this many days.
+        /// Short lines on plans.
+        public var planLinesPerDay = 200
+        /// A line that was taken back can still be reported for this many days.
         public var removedLineDays = 30
 
         public init() {}
@@ -83,7 +88,7 @@ public actor ScriptedSocial: SocialBackend {
                 "handle_checks_per_day": handleChecksPerDay, "handle_change_wait_days": handleChangeWaitDays, "handle_hold_days": handleHoldDays,
                 "plans_per_day": plansPerDay, "notes_per_day": notesPerDay, "replies_per_day": repliesPerDay,
                 "visits_per_day": visitsPerDay, "reactions_per_day": reactionsPerDay, "blocks_per_day": blocksPerDay, "saves_per_day": savesPerDay,
-                "plan_notices_per_day": planNoticesPerDay, "removed_line_days": removedLineDays,
+                "plan_notices_per_day": planNoticesPerDay, "plan_lines_per_day": planLinesPerDay, "removed_line_days": removedLineDays,
             ]
         }
     }
@@ -93,6 +98,9 @@ public actor ScriptedSocial: SocialBackend {
     /// when it happened, when the server first had it, and when its photo
     /// last changed.
     public static let visibilityDelay: TimeInterval = 2 * 3600
+    /// One that is older than this when it is first sent doesn't wait: it says
+    /// nothing of where anybody is now.
+    public static let oldEnough: TimeInterval = 24 * 3600
 
     // MARK: - State
 
@@ -103,6 +111,7 @@ public actor ScriptedSocial: SocialBackend {
         var createdAt: Date
         var about = ""
         var isFindable = true
+        var consentVersion = 1
     }
 
     struct Pair: Hashable {
@@ -163,6 +172,13 @@ public actor ScriptedSocial: SocialBackend {
         var deletedAt: Date?
         var hiddenAt: Date?
         var audience = SharedVisit.Audience.friends
+        /// Raised whenever `audience` or `deletedAt` changes.
+        var revision = 1
+        /// Deleted so long ago that friends aren't told any more. The owner's phones always are.
+        var isExpired = false
+
+        /// It was old enough when it came, and its photo is still the one it came with.
+        var didNotWait: Bool { visibleAt < createdAt + ScriptedSocial.visibilityDelay }
     }
 
     /// What one person wants to be told, and the friends nothing is told of.
@@ -183,6 +199,9 @@ public actor ScriptedSocial: SocialBackend {
         var target: String
         /// Whose visit or profile it is.
         var owner: SocialProfile.ID
+        /// The picture it is about. It stays while the report is open.
+        var picture: String?
+        var isOpen = true
     }
 
     private struct StoredFile {
@@ -191,7 +210,7 @@ public actor ScriptedSocial: SocialBackend {
     }
 
     enum Limited: String {
-        case reports, friendRequests, placeUpserts, profileSearches, handleChecks, plans, notes, replies, visits, reactions, blocks, planNotices
+        case reports, friendRequests, placeUpserts, profileSearches, handleChecks, plans, notes, replies, visits, reactions, blocks, planNotices, planLines
     }
 
     private struct Spend: Hashable {
@@ -250,12 +269,23 @@ public actor ScriptedSocial: SocialBackend {
     /// back two seconds; the default here is none, so a fixed clock works.
     private let settle: TimeInterval
     private var delay: Duration
+    /// What `deleteAccount` says of Apple.
+    private var appleOutcome = AppleOutcome.revoked
 
     public private(set) var calls: [Call] = []
     private var isOffline = false
     private var refusals: (count: Int, error: SocialError) = (0, .refused)
     private var lostReplies = 0
     private var rule: (@Sendable (Call, Int) -> SocialError?)?
+
+    /// Whether Apple hears of the next account that is deleted.
+    public func setAppleOutcome(_ outcome: AppleOutcome) { appleOutcome = outcome }
+
+    /// The owner has looked at every report.
+    public func closeReports() { for index in reports.indices { reports[index].isOpen = false } }
+
+    /// Which agreement somebody said yes to, as if in an earlier version.
+    func setConsentVersion(_ version: Int, of user: SocialProfile.ID) { people[user]??.consentVersion = version }
 
     /// - Parameters:
     ///   - now: The server's clock. It moves only when told to, so the same
@@ -264,6 +294,8 @@ public actor ScriptedSocial: SocialBackend {
     ///     owner loads the real one. A phone can point at one of these and at
     ///     no other starter place. Most of the pretend friends' visits are at
     ///     them; without a catalogue they are all at invented places.
+    ///   - settle: How long a change is left out of what is read. The real
+    ///     server's two seconds need a clock that is moved between writing and reading.
     public init(
         now: Date, catalogue: SeedCatalogue = .empty, cast: Cast = .sample, limits: Limits = .standard, settle: TimeInterval = 0,
         delay: Duration = .zero
@@ -375,16 +407,21 @@ public actor ScriptedSocial: SocialBackend {
         return (rows.count, rows.filter { $0.reporter != nil }.count)
     }
 
-    /// The owner's daily housekeeping, as `purge_expired()`: visits deleted
-    /// longer ago than the limit go for good, and so do places nothing points
-    /// at and yesterday's counters. A report waits for the owner, whatever
-    /// became of what it is about. Returns how many visits went.
+    /// The owner's daily housekeeping, as `purge_expired()`: of visits deleted
+    /// longer ago than the limit friends hear nothing more, and places nothing
+    /// points at and yesterday's counters go. That a visit is gone stays for
+    /// its owner as long as the account, so that a phone which was away for
+    /// longer doesn't share it again. A report waits for the owner, whatever
+    /// became of what it is about. Returns how many visits it was.
     @discardableResult
     public func purgeExpired() -> Int {
         let line = clock - Double(limits.tombstoneDays) * 86_400
-        let expired = visits.values.filter { ($0.deletedAt ?? .distantFuture) < line }.map(\.id)
+        let expired = visits.values.filter { !$0.isExpired && ($0.deletedAt ?? .distantFuture) < line }.map(\.id)
         for id in expired {
-            visits[id] = nil
+            // Whose it was, its revision and when it was deleted.
+            visits[id]?.isExpired = true
+            visits[id]?.wasVisible = false
+            visits[id]?.hiddenAt = nil
             reactions[id] = nil
         }
         let today = Self.day(clock)
@@ -454,7 +491,10 @@ public actor ScriptedSocial: SocialBackend {
     func session(on device: String) -> SocialSession? {
         guard let id = sessions[device], people[id] != nil else { return nil }
         let profile = profile(of: id)
-        return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName, joinedAt: profile?.createdAt, isFindable: profile?.isFindable)
+        return SocialSession(
+            userID: id, handle: profile?.handle, displayName: profile?.displayName, joinedAt: profile?.createdAt, isFindable: profile?.isFindable,
+            consentVersion: profile?.consentVersion
+        )
     }
 
     func signIn(with credential: AppleCredential, on device: String) async throws -> SocialSession {
@@ -465,7 +505,10 @@ public actor ScriptedSocial: SocialBackend {
         sessions[device] = id
         try finish()
         let profile = profile(of: id)
-        return SocialSession(userID: id, handle: profile?.handle, displayName: profile?.displayName, joinedAt: profile?.createdAt, isFindable: profile?.isFindable)
+        return SocialSession(
+            userID: id, handle: profile?.handle, displayName: profile?.displayName, joinedAt: profile?.createdAt, isFindable: profile?.isFindable,
+            consentVersion: profile?.consentVersion
+        )
     }
 
     /// The phone forgets its session whether or not the server heard.
@@ -480,11 +523,11 @@ public actor ScriptedSocial: SocialBackend {
         let handle = draft.handle.lowercased()
         guard handle.wholeMatch(of: /[a-z0-9_]{3,20}/) != nil, !Self.hasBannedWord(handle, .handle) else { throw SocialError.refused }
         let name = draft.displayName
-        guard (1...40).contains(name.count), name == name.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard (1...SocialProfile.nameLimit).contains(ServerText.length(name)), name == name.trimmingCharacters(in: .whitespacesAndNewlines),
               !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
               !Self.hasBannedWord(name, .name) else { throw SocialError.refused }
         let about = draft.about.map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        guard (about ?? "").unicodeScalars.count <= SocialProfile.aboutLimit, !Self.hasBannedWord(about ?? "", .text) else { throw SocialError.refused }
+        guard ServerText.fits(about ?? "", SocialProfile.aboutLimit), !Self.hasBannedWord(about ?? "", .text) else { throw SocialError.refused }
         guard !people.contains(where: { $0.key != id && $0.value?.handle == handle }) else { throw SocialError.conflict }
         let old = profile(of: id)
         if old?.handle != handle {
@@ -500,7 +543,7 @@ public actor ScriptedSocial: SocialBackend {
         guard !isNew || draft.isComplete else { throw SocialError.refused }
         people[id] = Profile(
             handle: handle, displayName: name, avatarPath: old?.avatarPath, createdAt: old?.createdAt ?? clock, about: about ?? old?.about ?? "",
-            isFindable: old?.isFindable ?? true
+            isFindable: old?.isFindable ?? true, consentVersion: old?.consentVersion ?? 1
         )
         if isNew, !castIDs.contains(id) { meetCast(id) }
         try finish()
@@ -550,7 +593,42 @@ public actor ScriptedSocial: SocialBackend {
         try finish()
     }
 
-    func deleteAccount(on device: String) async throws {
+    func agree(_ version: Int, on device: String) async throws {
+        try await begin(.agree)
+        let me = try member(on: device)
+        guard (1...10_000).contains(version) else { throw SocialError.refused }
+        let newest = max(version, profile(of: me)?.consentVersion ?? 1)
+        people[me]??.consentVersion = newest
+        try finish()
+    }
+
+    /// As far as a pretend server has anything: the real one's answer is longer.
+    func exportMe(on device: String) async throws -> Data {
+        struct Export: Encodable {
+            var madeAt: Date
+            var profile: SocialProfile?
+            var visits: [SharedVisit]
+            var friends: [SocialProfile]
+            var plans: [SharedPlan]
+            var notes: [LeftNote]
+            var replies: [VisitReply]
+        }
+        try await begin(.exportMe)
+        let me = try user(on: device)
+        let shared = sharedState(for: me)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.outputFormatting = .sortedKeys
+        let export = Export(
+            madeAt: clock, profile: card(me), visits: rows(of: me),
+            friends: friends(of: me).keys.sorted { $0.rawValue < $1.rawValue }.compactMap(card), plans: shared.plans, notes: shared.notes, replies: shared.replies
+        )
+        guard let data = try? encoder.encode(export) else { throw SocialError.refused }
+        return data
+    }
+
+    func deleteAccount(on device: String) async throws -> AppleOutcome {
         try await begin(.deleteAccount)
         let id = try user(on: device)
         for pair in bonds.keys where pair.has(id) { endFriendship(pair) }
@@ -589,6 +667,7 @@ public actor ScriptedSocial: SocialBackend {
         sessions = sessions.filter { $0.value != id }
         purgeOrphanPlaces()
         try finish()
+        return appleOutcome
     }
 
     // MARK: - Up
@@ -603,12 +682,20 @@ public actor ScriptedSocial: SocialBackend {
         try finish()
     }
 
-    private func write(_ upload: VisitUpload, by me: SocialProfile.ID) throws {
+    /// Counted as any other push.
+    func save(_ visit: VisitUpload, revision: Int?, again: Bool, on device: String) async throws -> Int? {
+        try await begin(.push(visit.id))
+        try write(visit, revision: revision, again: again, by: try member(on: device))
+        try finish()
+        return visit.isDeleted ? nil : visits[visit.id]?.revision
+    }
+
+    private func write(_ upload: VisitUpload, revision: Int? = nil, again: Bool = false, by me: SocialProfile.ID) throws {
         let existing = visits[upload.id]
         if upload.isDeleted {
             // An update of the row with this id and this owner. No such row,
             // and nothing happens: a tombstone never makes one.
-            guard var row = existing, row.userID == me else { return }
+            guard var row = existing, row.userID == me, !row.isExpired else { return }
             let moment = stamp()
             if row.deletedAt == nil {
                 // All that is kept of when: whether friends could ever have
@@ -617,6 +704,7 @@ public actor ScriptedSocial: SocialBackend {
                 row.visibleAt = row.wasVisible ? moment : .distantFuture
                 row.deletedAt = moment
                 row.visitedAt = moment
+                row.revision += 1
             }
             row.placeID = nil
             row.note = nil
@@ -635,12 +723,17 @@ public actor ScriptedSocial: SocialBackend {
         // As the phone does it: the place first, in a call of its own. It
         // stays, and counts against the day, even if the visit is refused.
         let place = try place(for: upload.place, by: me)
-        if let existing, existing.userID != me { throw SocialError.refused }
+        if let existing {
+            guard existing.userID == me else { throw SocialError.refused }
+            // A phone that hasn't heard of the last word on who sees it doesn't widen that.
+            let isWider = existing.deletedAt != nil || (existing.audience == .close && upload.audience == .friends)
+            guard !isWider || again || revision == existing.revision else { throw SocialError.visitChanged }
+        }
         // Past visits only. A phone whose clock runs fast means now.
         guard upload.visitedAt <= clock + 86_400 else { throw SocialError.refused }
         let visitedAt = min(upload.visitedAt, clock)
         let note = upload.note.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard note.unicodeScalars.count <= VisitUpload.noteLimit, !Self.hasBannedWord(note, .text) else { throw SocialError.refused }
+        guard ServerText.fits(note, VisitUpload.noteLimit), !Self.hasBannedWord(note, .text) else { throw SocialError.refused }
         guard SocialPaths.isPhotoPath(upload.photoPath, user: me, visit: upload.id, thumb: false),
               SocialPaths.isPhotoPath(upload.thumbPath, user: me, visit: upload.id, thumb: true) else { throw SocialError.refused }
 
@@ -653,25 +746,36 @@ public actor ScriptedSocial: SocialBackend {
             spot = upload.coordinate
             if let spot, !(-90...90).contains(spot.latitude) || !(-180...180).contains(spot.longitude) { throw SocialError.refused }
             let line = (upload.placeLabel ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            guard line.unicodeScalars.count <= VisitUpload.labelLimit, !Self.hasBannedWord(line, .text) else { throw SocialError.refused }
+            guard ServerText.fits(line, VisitUpload.labelLimit), !Self.hasBannedWord(line, .text) else { throw SocialError.refused }
             label = line.isEmpty ? nil : line
         }
 
-        if existing == nil { try spend(.visits, by: me) }
+        if existing?.isExpired != false { try spend(.visits, by: me) }
         let moment = stamp()
-        let createdAt = existing?.createdAt ?? moment
+        let createdAt = existing.flatMap { $0.isExpired ? nil : $0.createdAt } ?? moment
         // A new row, one brought back after a delete, or another photo: the
         // two hours start again, whatever time the phone gave.
         let isSamePhoto = existing.map { $0.deletedAt == nil && $0.photoPath == upload.photoPath && $0.thumbPath == upload.thumbPath } ?? false
         let photoChangedAt = isSamePhoto ? existing?.photoChangedAt ?? moment : moment
+        let waits = max(visitedAt, createdAt, photoChangedAt) + Self.visibilityDelay
+        // One that was more than a day old when it first came is there at once.
+        // Only then: another date later on doesn't open a visit that waits.
+        let visibleAt: Date = if let existing {
+            if !isSamePhoto { waits }
+            else if existing.visitedAt == visitedAt { existing.visibleAt }
+            // Friends have it already. It goes only if it is said to be from just now.
+            else if existing.visibleAt <= moment { max(existing.visibleAt, visitedAt + Self.visibilityDelay) }
+            else { waits }
+        } else { visitedAt < createdAt - Self.oldEnough ? createdAt : waits }
         visits[upload.id] = VisitRow(
             id: upload.id, userID: me, placeID: place.id, visitedAt: visitedAt, note: note.isEmpty ? nil : note,
             photoPath: upload.photoPath, thumbPath: upload.thumbPath, latitude: spot?.latitude, longitude: spot?.longitude, placeLabel: label,
             createdAt: createdAt, photoChangedAt: photoChangedAt,
-            visibleAt: max(visitedAt, createdAt, photoChangedAt) + Self.visibilityDelay,
+            visibleAt: visibleAt,
             wasVisible: existing.map { $0.wasVisible || ($0.deletedAt == nil && $0.visibleAt <= moment) } ?? false,
             updatedAt: moment, deletedAt: nil,
-            hiddenAt: existing?.hiddenAt, audience: upload.audience
+            hiddenAt: existing?.hiddenAt, audience: upload.audience,
+            revision: existing.map { $0.deletedAt != nil || $0.audience != upload.audience ? $0.revision + 1 : $0.revision } ?? 1
         )
         if let existing, existing.audience == .friends, upload.audience == .close { narrow(upload.id) }
     }
@@ -749,7 +853,7 @@ public actor ScriptedSocial: SocialBackend {
         if sent.provider == .manual {
             guard sent.providerPlaceID == nil, let name, let spot = sent.coordinate else { throw SocialError.refused }
             // What the table itself insists on.
-            guard name.unicodeScalars.count <= PlaceReference.nameLimit, (-90...90).contains(spot.latitude), (-180...180).contains(spot.longitude),
+            guard ServerText.fits(name, PlaceReference.nameLimit), (-90...90).contains(spot.latitude), (-180...180).contains(spot.longitude),
                   city.map({ $0.wholeMatch(of: /[a-z][a-z ]{1,39}/) != nil }) ?? true,
                   category.map({ $0.wholeMatch(of: /[a-z][a-z_]{1,39}/) != nil }) ?? true else { throw SocialError.refused }
             let known = places.firstIndex {
@@ -818,6 +922,7 @@ public actor ScriptedSocial: SocialBackend {
         case .reactions: limits.reactionsPerDay
         case .blocks: limits.blocksPerDay
         case .planNotices: limits.planNoticesPerDay
+        case .planLines: limits.planLinesPerDay
         }
         let key = Spend(user: me, what: what, day: Self.day(clock))
         guard spent[key, default: 0] < cap else { throw SocialError.tooMany }
@@ -862,7 +967,9 @@ public actor ScriptedSocial: SocialBackend {
         try await begin(.removePhotos)
         let me = try user(on: device)
         guard paths.allSatisfy({ $0.hasPrefix(me.rawValue + "/") }) else { throw SocialError.refused }
-        for path in paths { files[path] = nil }
+        // The phone isn't told of one that a report is about: it stays until the owner has looked.
+        let evidence = Set(reports.filter { $0.isOpen && $0.owner == me }.compactMap(\.picture))
+        for path in paths where !evidence.contains(path) { files[path] = nil }
         try finish()
     }
 
@@ -898,7 +1005,7 @@ public actor ScriptedSocial: SocialBackend {
         for visit in visits.values {
             if visit.userID == me {
                 feed.append((Self.micros(visit.updatedAt), visit.id, visit.deletedAt != nil))
-            } else if let since = friends[visit.userID] {
+            } else if let since = friends[visit.userID], !visit.isExpired {
                 let close = closeLists[visit.userID]?[me]
                 if readable(visit, by: me) {
                     // Never behind the cursor when it turns visible, when we became friends, or when I was put on the list.
@@ -933,7 +1040,7 @@ public actor ScriptedSocial: SocialBackend {
 
         return SocialChanges(
             visits: rows,
-            tombstones: page.filter(\.gone).map { .init(id: $0.id) },
+            tombstones: page.filter(\.gone).map { .init(id: $0.id, revision: visits[$0.id].flatMap { $0.userID == me ? $0.revision : nil }) },
             places: places.filter { place in live.contains { $0.placeID == place.id } }
                 .sorted { $0.id.rawValue < $1.id.rawValue }
                 .map { SharedPlace(id: $0.id, reference: $0.reference) },
@@ -961,8 +1068,10 @@ public actor ScriptedSocial: SocialBackend {
         // Someone else's picture: a readable visit must point at it, and the
         // file itself must be two hours old, so a file swapped under the same
         // name is not in front of friends at once.
-        let isShown = stored.storedAt <= clock - Self.visibilityDelay && visits.values.contains {
+        // Nor does the file of a visit that didn't wait, if it came with it.
+        let isShown = visits.values.contains {
             ($0.photoPath == path || $0.thumbPath == path) && $0.userID.rawValue == folder && readable($0, by: me)
+                && (stored.storedAt <= clock - Self.visibilityDelay || ($0.didNotWait && stored.storedAt <= $0.visibleAt))
         }
         // A profile picture is for anyone signed in who isn't blocked.
         let isAvatar = people.contains { $0.value?.avatarPath == path && !isBlocked(me, $0.key) }
@@ -1091,12 +1200,14 @@ public actor ScriptedSocial: SocialBackend {
         try await begin(.report)
         let me = try writer(on: device)
         let reason = report.reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...SocialReport.reasonLimit).contains(reason.count) else { throw SocialError.refused }
+        guard (1...SocialReport.reasonLimit).contains(ServerText.length(reason)) else { throw SocialError.refused }
         let owner: SocialProfile.ID
+        var picture: String?
         switch report.targetType {
         case .visit:
             guard let visit = visits[.init(report.targetID)], readable(visit, by: me) else { throw SocialError.notFound }
             owner = visit.userID
+            picture = visit.photoPath
         case .profile:
             let id = SocialProfile.ID(report.targetID)
             guard profile(of: id) != nil else {
@@ -1106,6 +1217,7 @@ public actor ScriptedSocial: SocialBackend {
                 return
             }
             owner = id
+            picture = card(id)?.avatarPath
         case .note:
             // Only what someone else wrote to this user, also when it was taken back since.
             if let note = world.notes[.init(report.targetID)], note.reader == me, !isBlocked(me, note.author) {
@@ -1119,12 +1231,15 @@ public actor ScriptedSocial: SocialBackend {
             } else {
                 owner = try removedLine(report, from: me)
             }
+        case .planLine:
+            // Also when one of the two has blocked the other since.
+            owner = try world.author(ofLine: .init(report.targetID), readBy: me) ?? removedLine(report, from: me)
         }
         guard owner != me else { throw SocialError.refused }
         // Every call counts, the same report again too.
         try spend(.reports, by: me)
         if !reports.contains(where: { $0.reporter == me && $0.type == report.targetType && $0.target == report.targetID }) {
-            reports.append(ReportRow(reporter: me, type: report.targetType, target: report.targetID, owner: owner))
+            reports.append(ReportRow(reporter: me, type: report.targetType, target: report.targetID, owner: owner, picture: picture))
         }
         // Three different people hide a visit until the moderator looks.
         let reporters = Set(reports.filter { $0.type == .visit && $0.target == report.targetID }.compactMap(\.reporter))
@@ -1230,7 +1345,7 @@ public actor ScriptedSocial: SocialBackend {
             note: visit.note, photoPath: visit.photoPath, thumbPath: visit.thumbPath,
             coordinate: visit.latitude.flatMap { latitude in visit.longitude.map { Coordinate(latitude: latitude, longitude: $0) } },
             placeLabel: visit.placeLabel, updatedAt: visit.updatedAt, isHidden: visit.hiddenAt != nil,
-            audience: visit.userID == viewer ? visit.audience : nil,
+            audience: visit.userID == viewer ? visit.audience : nil, revision: visit.userID == viewer ? visit.revision : nil,
             reactions: (reactions[visit.id] ?? [:])
                 .filter { $0.key.user == viewer || !isBlocked(viewer, $0.key.user) }
                 .sorted { ($0.value, $0.key.user.rawValue) < ($1.value, $1.key.user.rawValue) }
@@ -1496,8 +1611,14 @@ extension ScriptedSocial {
     public func handleStatus(_ handle: String) async throws -> HandleStatus { try await handleStatus(handle, on: Self.thisPhone) }
     public func setAvatar(_ path: String?) async throws -> SocialProfile { try await setAvatar(path, on: Self.thisPhone) }
     public func setFindable(_ isFindable: Bool) async throws { try await setFindable(isFindable, on: Self.thisPhone) }
-    public func deleteAccount() async throws { try await deleteAccount(on: Self.thisPhone) }
+    public func agree(_ version: Int) async throws { try await agree(version, on: Self.thisPhone) }
+    public func exportMe() async throws -> Data { try await exportMe(on: Self.thisPhone) }
+    @discardableResult
+    public func deleteAccount() async throws -> AppleOutcome { try await deleteAccount(on: Self.thisPhone) }
     public func push(_ change: SocialChange) async throws { try await push(change, on: Self.thisPhone) }
+    public func save(_ visit: VisitUpload, revision: Int?, again: Bool) async throws -> Int? {
+        try await save(visit, revision: revision, again: again, on: Self.thisPhone)
+    }
     public func uploadPhoto(from file: URL, to path: String) async throws { try await uploadPhoto(from: file, to: path, on: Self.thisPhone) }
     public func removePhotos(at paths: [String]) async throws { try await removePhotos(at: paths, on: Self.thisPhone) }
     public func registerPushToken(_ registration: PushRegistration) async throws { try await registerPushToken(registration, on: Self.thisPhone) }
@@ -1540,8 +1661,14 @@ extension ScriptedSocial {
         public func handleStatus(_ handle: String) async throws -> HandleStatus { try await server.handleStatus(handle, on: name) }
         public func setAvatar(_ path: String?) async throws -> SocialProfile { try await server.setAvatar(path, on: name) }
         public func setFindable(_ isFindable: Bool) async throws { try await server.setFindable(isFindable, on: name) }
-        public func deleteAccount() async throws { try await server.deleteAccount(on: name) }
+        public func agree(_ version: Int) async throws { try await server.agree(version, on: name) }
+        public func exportMe() async throws -> Data { try await server.exportMe(on: name) }
+        @discardableResult
+        public func deleteAccount() async throws -> AppleOutcome { try await server.deleteAccount(on: name) }
         public func push(_ change: SocialChange) async throws { try await server.push(change, on: name) }
+        public func save(_ visit: VisitUpload, revision: Int?, again: Bool) async throws -> Int? {
+            try await server.save(visit, revision: revision, again: again, on: name)
+        }
         public func uploadPhoto(from file: URL, to path: String) async throws { try await server.uploadPhoto(from: file, to: path, on: name) }
         public func removePhotos(at paths: [String]) async throws { try await server.removePhotos(at: paths, on: name) }
         public func registerPushToken(_ registration: PushRegistration) async throws { try await server.registerPushToken(registration, on: name) }

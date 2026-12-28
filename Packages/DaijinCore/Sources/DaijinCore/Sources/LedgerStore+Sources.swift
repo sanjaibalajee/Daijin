@@ -170,6 +170,44 @@ extension LedgerStore {
         }
     }
 
+    /// Whether nobody told of this payment before the report that ended so.
+    func isFirstWord(_ candidate: ObservationCandidate, _ outcome: IngestOutcome) async throws -> Bool {
+        switch outcome {
+        case .created: return true
+        case .attached, .needsAmount, .noted, .replay: return false
+        case .needsReview(let id):
+            // Either a new payment with a question about it, or one more report of
+            // an old one. A new one that may be the same as another isn't sure to be new.
+            return try await writer.read { db in
+                let first = try PaymentObservation.fetchOne(db, sql: "SELECT * FROM observation WHERE entryID = ? ORDER BY rowid LIMIT 1", arguments: [id])
+                guard let first, first.source == candidate.source, first.sourceScope == candidate.sourceScope,
+                      first.sourceItemID == candidate.sourceItemID else { return false }
+                return try EntryLink
+                    .filter(Column("kind") == EntryLink.Kind.possibleDuplicate.rawValue && Column("toEntryID") == id)
+                    .isEmpty(db)
+            }
+        case .needsAccount:
+            // Its card is unknown, so it was compared with nothing. The same amount
+            // from another source, moments apart, is taken for the same payment.
+            return try await writer.read { db in
+                let from = candidate.eventAt - CaptureWindow.length, until = candidate.eventAt + CaptureWindow.length
+                let isFiled = try Bool.fetchOne(db, sql: """
+                    SELECT EXISTS (
+                        SELECT 1 FROM observation
+                        WHERE amountMinor = ? AND currencyCode = ? AND eventAt BETWEEN ? AND ? AND NOT (source = ? AND sourceScope = ?)
+                    )
+                    """, arguments: [
+                        candidate.amount.minorUnits, candidate.amount.currencyCode, from, until, candidate.source.rawValue, candidate.sourceScope,
+                    ]) ?? false
+                guard !isFiled else { return false }
+                return try !HeldObservation.fetchAll(db).contains {
+                    ($0.source != candidate.source || $0.sourceScope != candidate.sourceScope)
+                        && $0.candidate.amount == candidate.amount && (from...until).contains($0.candidate.eventAt)
+                }
+            }
+        }
+    }
+
     // MARK: - Accounts
 
     /// Payments waiting for the user to say which account a number belongs to.
@@ -199,6 +237,8 @@ extension LedgerStore {
             source: source, sourceScope: scope, issuer: hint.issuer, instrument: hint.instrument,
             digits: hint.digits, accountID: accountID, createdAt: now
         ).save(db)
+        // Whatever was taken back before, now there is an answer.
+        try RefusedAccount.naming(hint).deleteAll(db)
 
         // The same number seen elsewhere is the same card, unless the user said
         // otherwise there. Nobody is asked twice.

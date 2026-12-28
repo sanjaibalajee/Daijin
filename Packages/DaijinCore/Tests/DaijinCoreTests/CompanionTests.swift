@@ -136,6 +136,7 @@ struct CompanionTests {
         #expect(visit.audience == .friends)
         let social = try SocialStore.inMemory(now: Fixture.now)
         try await social.begin(SocialSession(userID: .init(SocialPaths.uuid(named: "asha")), handle: "asha_t", displayName: "Asha"), sharingSince: nil, now: Fixture.now)
+        try await social.setJoined(Fixture.now)
         #expect(try await social.queue(visit, at: Spots.kiosk, now: Fixture.now) == .queued)
         let wanted = try #require(try await social.outboxRow(visit.id)).wanted
         // The whole of what is sent, by its keys: a field for them would have to be added here first.

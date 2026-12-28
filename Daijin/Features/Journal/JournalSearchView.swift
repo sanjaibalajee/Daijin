@@ -172,8 +172,9 @@ struct JournalSearchView: View {
         guard let journal = app.journal else { return }
         do {
             await app.loadCatalogue()
+            await app.loadAtlas()
             let records = try await journal.records()
-            let ready = try await journal.search(catalogue: app.catalogue, calendar: app.calendar, records: records)
+            let ready = try await journal.search(catalogue: app.catalogue, atlas: app.atlas, calendar: app.calendar, records: records)
             let people = try await journal.companions()
             let written = await Self.usual(in: ready)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }

@@ -45,13 +45,19 @@ struct HomeView: View {
             }
         }
         .onChange(of: model.wantsWeek || model.wantsBills, initial: true) { openReminder() }
-        .onChange(of: model.statementToOpen?.id, initial: true) { openStatement() }
+        // While Money is locked these two wait, and open once it isn’t.
+        .onChange(of: model.isMoneyLocked ? nil : model.statementToOpen?.id, initial: true) { openStatement() }
+        .onChange(of: model.wantsEntry && !model.isMoneyLocked, initial: true) { openEntry() }
+        // These hang beside the page, so the lock on it doesn’t take them along.
+        // Settings has pages that are about other things, and locks its own.
+        .onChange(of: model.isMoneyLocked) { _, isLocked in
+            if isLocked, sheet != .settings { sheet = nil }
+        }
         .onChange(of: model.statements.step == nil) { _, isClosed in
             if isClosed, sheet == .statement { sheet = nil }
         }
         // Swiped away, what was read from the file goes as well.
         .onChange(of: sheet) { old, new in if old == .statement, new == nil { model.statements.close() } }
-        .onChange(of: model.wantsEntry, initial: true) { openEntry() }
         #if DEBUG
         .modifier(MoneyDebugPages())
         .onAppear {
@@ -131,7 +137,7 @@ struct HomeView: View {
     /// bill is worth a line.
     @ViewBuilder
     private func bills(urgent: Bool) -> some View {
-        let unpaid = model.cards.unpaidBills
+        let unpaid = model.cards.unpaidBills(now: model.now)
         let soon = unpaid.filter { $0.bill?.isUrgent(now: model.now, reminder: model.dueReminder.reminder) == true }
         ForEach(urgent ? soon : soon.isEmpty ? Array(unpaid.prefix(1)) : []) { standing in
             if let bill = standing.bill { NextBillRow(standing: standing, bill: bill) }
@@ -166,18 +172,26 @@ struct HomeView: View {
 
     /// A statement opened from Mail or Files is read at once, and shown.
     private func openStatement() {
-        guard let file = model.statementToOpen else { return }
+        guard !model.isMoneyLocked, let file = model.statementToOpen else { return }
         model.statementToOpen = nil
         statement = file
         Task {
             await model.statements.open(file.url)
             // An unreadable file has already said so.
-            if model.statements.step == nil { statement = nil } else { sheet = .statement }
+            if model.statements.step == nil {
+                statement = nil
+            } else if model.isMoneyLocked {
+                // Locked while it was read.
+                statement = nil
+                model.statements.close()
+            } else {
+                sheet = .statement
+            }
         }
     }
 
     private func openEntry() {
-        guard model.wantsEntry else { return }
+        guard model.wantsEntry, !model.isMoneyLocked else { return }
         model.wantsEntry = false
         sheet = .add
     }

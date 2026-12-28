@@ -59,15 +59,18 @@ struct HelpQuestion: Identifiable {
     var id: String { ask }
 
     static let all: [HelpQuestion] = [
-        .init(ask: "Who sees my photos?", answer: "Your friends in Daijin, two hours after you took one, if it is from a café, restaurant, bakery or dessert place. Photos from anywhere else stay with you. Change that in Settings, Privacy, Who sees my photos, or for one visit on its page.", isAboutFriends: true),
+        .init(ask: "Who sees my photos?", answer: "Your friends in Daijin, two hours after you shared one, if it is from a café, restaurant, bakery or dessert place. One that is more than a day old by then they see at once. Photos from anywhere else stay with you. Change that in Settings, Privacy, Who sees my photos, or for one visit on its page.", isAboutFriends: true),
         .init(ask: "Can friends see what I paid?", answer: "No. Amounts, cards and bank messages never leave this iPhone, and a visit friends get has no place for them.", isAboutFriends: true),
-        .init(ask: "Can friends see where I am right now?", answer: "No. They get a visit only two hours later, and Daijin never sends a live location.", isAboutFriends: true),
+        .init(ask: "Can friends see where I am right now?", answer: "No. A new visit reaches them two hours later at the earliest, and Daijin never sends a live location.", isAboutFriends: true),
+        .init(ask: "Who reads what I write on a plan?", answer: "Everyone on that plan, also those who aren’t your friends. Hold a line of yours to delete it. A day after the plan, all of it is gone.", isAboutFriends: true),
         .init(ask: "What are close friends?", answer: "A list only you see. Set a visit to Close friends and nobody else gets it. Take someone off the list and those visits go from their phone. They are never told, either way.", isAboutFriends: true),
         .init(ask: "Do people know that I muted or blocked them?", answer: "No. Nobody is told that they are muted. Blocking ends the friendship, and neither of you sees the other again. Daijin doesn’t say so to them either.", isAboutFriends: true),
+        .init(ask: "Can someone I blocked come back with a new account?", answer: "Not with the same Apple Account. If they delete theirs and sign up again, your block still holds, for a year.", isAboutFriends: true),
         .init(ask: "What happens when I report someone?", answer: "A person looks at the report. Until you say otherwise you don’t see them any more: your account in Friends lists whom you hid. They aren’t told.", isAboutFriends: true),
         .init(ask: "Who can find me?", answer: "Anyone who types the first three letters of your handle, or more. Switch off Found by search in your account, and only your code or link leads to you.", isAboutFriends: true),
         .init(ask: "Why did a friend’s news come late?", answer: "News from friends can take a while when Daijin is closed, above all without a good connection. During your quiet hours nothing is said, and the news comes after them.", isAboutFriends: true),
         .init(ask: "How do I delete my account?", answer: "Open Friends, then your account, then Delete account. It removes your name, your friends, and every visit and photo you shared. Your journal stays on this iPhone.", isAboutFriends: true),
+        .init(ask: "Can I see what the server knows about me?", answer: "Yes. In Settings, Backup, Export, tap What the server holds about you. You get a file with all of it.", isAboutFriends: true),
         .init(ask: "Can I use a photo I took earlier?", answer: "No. Photos are taken in Daijin while you are there. A visit without one can still get it on the same day."),
         .init(ask: "I forgot to take a photo. Can I still add the visit?", answer: "Yes. Find the place on the map, open its menu and tap I was here. Friends only get visits with a photo, so this one stays with you."),
         .init(ask: "Why isn’t my visit on the map?", answer: "A visit needs a place to have a pin. Open it in the Journal and say where it was."),

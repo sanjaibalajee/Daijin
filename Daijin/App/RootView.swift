@@ -76,7 +76,7 @@ struct RootView: View {
         .sensoryFeedback(Haptic.saved, trigger: model.successes)
         .sensoryFeedback(Haptic.failed, trigger: model.failures)
         .presentsProblems()
-        .task(id: model.toast?.id) { await announceToast() }
+        .task(id: model.toastInFront) { await announceToast() }
     }
 
     /// As the cover in the app switcher looks, so that one goes over into the other.
@@ -93,7 +93,9 @@ struct RootView: View {
 
     /// Announced once here, because several screens may be showing the toast.
     private func announceToast() async {
-        guard let toast = model.toast else { return }
+        // One nobody asked for has its time once Money is in front.
+        guard let toast = model.toast, model.toastInFront == toast.id else { return }
+        model.toastWasSeen(toast.id)
         AccessibilityNotification.Announcement(toast.message).post()
         // VoiceOver users need time to reach Undo, so it stays.
         guard !voiceOverEnabled || toast.undo == nil else { return }

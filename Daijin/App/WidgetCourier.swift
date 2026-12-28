@@ -135,7 +135,7 @@ final class WidgetCourier {
         guard let app, let journal = app.isDemo ? app.journal : app.personalJournal else { return nil }
         let now = app.clock, today = app.calendar.startOfDay(for: now)
         guard let visits = try? await journal.visits(), let places = try? await journal.places() else { return nil }
-        var draft = Draft(snapshot: WidgetSnapshot(friend: old.friend, picks: old.picks, friends: old.friends))
+        var draft = Draft(snapshot: WidgetSnapshot(friend: old.friend, picks: old.picks, friends: old.friends, earlier: old.earlier))
 
         // Somebody else may be looking at this screen, so only what every friend may see is on it. An "Only me"
         // visit stays in the app, also one that is so by itself, such as a bar, and one for close friends too.
@@ -159,12 +159,18 @@ final class WidgetCourier {
         case .ready where app.social.me != nil:
             draft.snapshot.friend = nil
             draft.snapshot.friends = []
+            draft.snapshot.earlier = []
             await add(friendsOf: app.social, asked: asked, to: &draft, now: now)
+            #if DEBUG
+            if QuietDebug.isOn { (draft.snapshot.friend, draft.snapshot.memories, draft.snapshot.picks) = (nil, [], []) }
+            #endif
+            await add(quietDaysOf: app, to: &draft, from: today)
         case .opening, .ready:
             break
         case .unavailable, .signedOut, .unfinished, .unreachable:
             draft.snapshot.friend = nil
             draft.snapshot.friends = []
+            draft.snapshot.earlier = []
         }
         return draft
     }
@@ -213,6 +219,21 @@ final class WidgetCourier {
         draft.snapshot.friends = social.shownFriends.filter { !hidden.contains($0.id) }
             .sorted { ($0.firstName, $0.id.rawValue) < ($1.firstName, $1.id.rawValue) }
             .map { .init(id: $0.id, firstName: $0.firstName, visit: visits[$0.id]) }
+    }
+
+    /// A friend's visit from before for today and tomorrow, where there would
+    /// be only the cat. The store leaves out whoever is muted or hidden.
+    private func add(quietDaysOf app: AppModel, to draft: inout Draft, from today: Date) async {
+        let calendar = app.calendar
+        for offset in 0..<WidgetSnapshot.quietDays {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+            let hasOther = (draft.snapshot.memories.map(\.day) + draft.snapshot.picks.map(\.day)).contains { calendar.isDate($0, inSameDayAs: day) }
+            guard !hasOther, let quiet = await app.lookBack(on: day), let found = await visit(quiet.item, app.social, in: &draft) else { continue }
+            draft.snapshot.earlier.append(.init(
+                id: found.id, firstName: found.firstName, place: found.place, photo: found.photo, visitedAt: quiet.item.visit.visitedAt,
+                isTogether: quiet.kind == .table, day: day
+            ))
+        }
     }
 
     /// `nil` while its picture can't be had.

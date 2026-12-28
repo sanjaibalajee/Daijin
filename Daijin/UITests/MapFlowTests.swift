@@ -119,8 +119,11 @@ final class MapFlowTests: XCTestCase {
         XCTAssertTrue(lines.waitForExistence(timeout: 90))
         XCTAssertTrue(lines.label.contains("Kaapi Kadai"), lines.label)
         capture("photo")
-        tap(app.buttons["photo-close"])
-        XCTAssertTrue(lines.waitForNonExistence(timeout: 90))
+        // Drawn down, it goes back to the sheet it came from.
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        XCTAssertTrue(lines.waitForNonExistence(timeout: 30), "The photo stayed open")
         XCTAssertTrue(name.exists)
     }
 
@@ -340,11 +343,17 @@ final class MapFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["start-remind"].waitForExistence(timeout: 90))
         capture("first-reminder")
         tap(app.buttons["start-open"])
-        // The cat's pick matters more, and how it starts is the card behind it.
-        let first = app.buttons["first-photo"]
-        if app.buttons["round-strip"].waitForExistence(timeout: 90) { app.buttons["round-strip"].swipeLeft() }
+        // How it starts comes first, and the cat's pick is the card behind it.
+        let first = app.buttons["first-photo"], round = app.buttons["round-strip"]
         XCTAssertTrue(first.waitForExistence(timeout: 90))
+        XCTAssertTrue(app.descendants(matching: .any)["now-dots"].waitForExistence(timeout: 90))
+        XCTAssertTrue(first.exists)
+        XCTAssertFalse(round.exists)
         capture("first-map")
+        // Nobody asked for a reminder, so nothing is missing.
+        first.swipeLeft()
+        XCTAssertTrue(round.waitForExistence(timeout: 90))
+        XCTAssertFalse(app.buttons["hearing-strip"].exists)
         tap(app.buttons["map-profile"])
         let saved = app.descendants(matching: .any)["profile-saved"].firstMatch
         let two = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Want to go, 2'"), object: saved)

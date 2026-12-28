@@ -43,12 +43,24 @@ struct FriendsView: View {
     @State private var newFriend: SocialProfile?
     /// The user wants to make a plan with them, once that page is away.
     @State private var planned: SocialProfile.ID?
+    /// Whose code was opened, until the user has answered.
+    @State private var invitation: SocialProfile?
+    /// That page is up, or still on its way out.
+    @State private var isInviting = false
     @Namespace private var photos
 
     /// Whom to greet. It waits for the tab, and for whatever lies over it.
     private var greeting: SocialProfile? {
-        app.tab == .friends && opened == nil && viewing == nil && page == nil && app.social.setup == nil ? app.social.newFriend : nil
+        isClear ? app.social.newFriend : nil
     }
+
+    /// Friends is in front with nothing over it.
+    private var isClear: Bool {
+        app.tab == .friends && opened == nil && viewing == nil && page == nil && !isInviting && app.social.setup == nil
+    }
+
+    /// What is shared grew since the user agreed. A new friend and an invitation come first.
+    private var asksAgreement: Bool { isClear && newFriend == nil && app.social.invited == nil && app.social.asksAgreement }
 
     /// What another part of the app wants shown here.
     private struct Asked: Equatable {
@@ -59,6 +71,10 @@ struct FriendsView: View {
         var ask: FriendsAsk?
         /// A code opened without a connection gets its turn once there is one.
         var isOffline: Bool
+        /// Its page never comes up over another tab.
+        var isInvitedHere: Bool
+        /// The next code opened gets its turn once the page of the one before is gone.
+        var isInviting: Bool
     }
 
     var body: some View {
@@ -91,7 +107,13 @@ struct FriendsView: View {
                     }
                 }
         }
-        .onChange(of: social.phase) { _, phase in if phase != .ready { path = [] } }
+        .onChange(of: social.phase) { _, phase in
+            guard phase != .ready else { return }
+            path = []
+            guard invitation != nil else { return }
+            invitation = nil
+            isInviting = false
+        }
         .onChange(of: social.isLeaving) { _, isLeaving in if isLeaving { path = [] } }
         .watchesFriends(.calmly, isOn: app.tab == .friends)
         .visitSheet($opened)
@@ -108,13 +130,16 @@ struct FriendsView: View {
                 newFriend = nil
             }
         }
+        .fullScreenCover(item: $invitation) { isInviting = false } content: { InvitationPage(person: $0) }
+        .onChange(of: asksAgreement, initial: true) { _, isDue in if isDue { social.askAgreement() } }
         .onChange(of: greeting, initial: true) { _, friend in
             guard let friend else { return }
             newFriend = friend
             social.didWelcome()
         }
         .task(id: Asked(isReady: social.phase == .ready && social.setup == nil, invited: social.invited, inviteTurn: social.inviteTurn, wantsAccount: social.wantsAccount,
-                        ask: social.asked, isOffline: social.invited != nil && social.isOffline)) {
+                        ask: social.asked, isOffline: social.invited != nil && social.isOffline, isInvitedHere: social.invited != nil && app.tab == .friends,
+                        isInviting: isInviting)) {
             guard social.phase == .ready, social.setup == nil else { return }
             if social.wantsAccount {
                 social.wantsAccount = false
@@ -125,12 +150,26 @@ struct FriendsView: View {
                 // Its own task: clearing the question ends this one.
                 Task { await show(ask) }
             }
-            if let person = await social.openInvited() { path = [.people, .person(person)] }
+            // While somebody's page is up, nothing may move behind it. It may also
+            // have come up during the question, asked twice as the connection came back.
+            guard app.tab == .friends, !isInviting, let person = await social.openInvited(), !isInviting else { return }
+            guard social.isToAnswer(person.id) else { return path = [.people, .person(person)] }
+            // Nothing can come up while the sign-in, or whatever was open, still leaves.
+            while FrontScreen.isMoving {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+            isInviting = true
+            invitation = person
         }
         #if DEBUG
+        .task(id: invitation?.id) { await FriendsDebug.askElsewhere(invitation, app) }
         .task(id: social.phase) {
             path = await FriendsDebug.path(app) ?? path
             page = await FriendsDebug.page(app) ?? page
+            if let person = await FriendsDebug.invitation(app) {
+                isInviting = true
+                invitation = person
+            }
         }
         #endif
     }
@@ -161,6 +200,9 @@ struct FriendsView: View {
 
     private var signedOutLine: String {
         if !app.social.isSample, let invited = app.social.invited { return "Sign in to add @\(invited)" }
+        if app.social.staysAtApple {
+            return "Your account is deleted. In the Settings app, remove Daijin under Apple Account, Sign in with Apple."
+        }
         return app.social.wasSignedOut ? "You were signed out. Sign in to see your friends again." : "See where your friends eat"
     }
 
@@ -230,16 +272,8 @@ private struct TryAgain: View {
 private struct OwnerLinks: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var pages: OwnerPages {
-        #if DEBUG
-        FriendsDebug.pages ?? OwnerPages.ofThisBuild
-        #else
-        OwnerPages.ofThisBuild
-        #endif
-    }
-
     var body: some View {
-        let pages = pages
+        let pages = OwnerPages.shown
         if !pages.isEmpty {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: Space.large))
             layout {
@@ -256,6 +290,17 @@ private struct OwnerLinks: View {
         }
         .buttonStyle(PressableStyle())
         .accessibilityIdentifier(identifier)
+    }
+}
+
+extension OwnerPages {
+    /// Those of this build, or made-up ones for looking at a screen that has them.
+    static var shown: OwnerPages {
+        #if DEBUG
+        FriendsDebug.pages ?? ofThisBuild
+        #else
+        ofThisBuild
+        #endif
     }
 }
 
@@ -298,7 +343,7 @@ private struct SuspendedActions: View {
 
     var body: some View {
         VStack(spacing: Space.small) {
-            if let support = OwnerPages.ofThisBuild.support {
+            if let support = OwnerPages.shown.support {
                 WideButton("Write to us") { openURL(support) }.accessibilityIdentifier("suspended-support")
             }
             QuietButton("Account", action: openAccount).accessibilityIdentifier("suspended-account")

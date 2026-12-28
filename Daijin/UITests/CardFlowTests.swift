@@ -160,6 +160,34 @@ final class CardFlowTests: XCTestCase {
         scroll(to: bill)
     }
 
+    /// An overdue bill stands at Money's top until the user says it is paid or puts it
+    /// away. Put away, its card still says that it is unpaid.
+    func testAnOverdueBillIsPaidOrPutAway() {
+        importMail("overdue", payments: 2, accounts: ["Axis Credit Card"])
+        app.openReview()
+        tap(app.buttons.matching(NSPredicate(format: "identifier == 'review-item' AND label CONTAINS 'bill'")).firstMatch)
+        app.answerAndLeaveReview(app.buttons["save-bill"])
+        app.openMoney()
+        let bill = app.buttons["next-bill"]
+        XCTAssertTrue(bill.waitForExistence(timeout: 90))
+        XCTAssertTrue(bill.label.contains("₹8,150, was due"), bill.label)
+        capture("overdue")
+        for answer in ["bill-paid", "bill-put-away"] {
+            tap(app.buttons[answer])
+            XCTAssertTrue(bill.waitForNonExistence(timeout: 90), answer)
+            tap(app.buttons["undo"])
+            XCTAssertTrue(bill.waitForExistence(timeout: 90), answer)
+        }
+        tap(app.buttons["bill-put-away"])
+        XCTAssertTrue(bill.waitForNonExistence(timeout: 90))
+        let card = app.buttons.matching(identifier: "card").firstMatch
+        scroll(to: card)
+        card.tap()
+        let paid = app.buttons["mark-paid"]
+        scroll(to: paid)
+        capture("overdue-card")
+    }
+
     /// Payments to people are one list, answered for at once or one by one.
     func testPaymentsToPeopleAreOneQuestion() {
         importMail("people", payments: 5, accounts: ["Axis Bank"])

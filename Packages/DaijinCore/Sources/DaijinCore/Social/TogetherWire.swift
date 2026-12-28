@@ -154,10 +154,12 @@ public struct SharedPlan: Identifiable, Hashable, Codable, Sendable {
     public var options: [Option]
     /// The maker is one of them.
     public var people: [Person]
+    /// What people on it wrote, oldest first.
+    public var lines: [PlanLine]
 
     public init(
         id: ID, ownerID: SocialProfile.ID, startsAt: Date, status: Status = .open, settledOptionID: Option.ID? = nil, updatedAt: Date,
-        options: [Option], people: [Person]
+        options: [Option], people: [Person], lines: [PlanLine] = []
     ) {
         self.id = id
         self.ownerID = ownerID
@@ -167,6 +169,7 @@ public struct SharedPlan: Identifiable, Hashable, Codable, Sendable {
         self.updatedAt = updatedAt
         self.options = options
         self.people = people
+        self.lines = lines
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -176,18 +179,84 @@ public struct SharedPlan: Identifiable, Hashable, Codable, Sendable {
         case status
         case settledOptionID = "settled_option_id"
         case updatedAt = "updated_at"
-        case options, people
+        case options, people, lines
+    }
+
+    /// An answer from before there were lines has none.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(ID.self, forKey: .id)
+        ownerID = try container.decode(SocialProfile.ID.self, forKey: .ownerID)
+        startsAt = try container.decode(Date.self, forKey: .startsAt)
+        status = try container.decode(Status.self, forKey: .status)
+        settledOptionID = try container.decodeIfPresent(Option.ID.self, forKey: .settledOptionID)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        options = try container.decode([Option].self, forKey: .options)
+        people = try container.decode([Person].self, forKey: .people)
+        lines = try container.decodeIfPresent([PlanLine].self, forKey: .lines) ?? []
+    }
+}
+
+/// A short line to everybody on a plan, such as "Running late". It goes with the plan.
+public struct PlanLine: Identifiable, Hashable, Codable, Sendable {
+    public typealias ID = RecordID<PlanLine>
+
+    /// The server takes one to this many characters.
+    public static let textLimit = 200
+    /// And sends this many of a plan, the newest.
+    public static let most = 100
+
+    public let id: ID
+    public var authorID: SocialProfile.ID
+    public var text: String
+    public var at: Date
+
+    public init(id: ID, authorID: SocialProfile.ID, text: String, at: Date) {
+        self.id = id
+        self.authorID = authorID
+        self.text = text
+        self.at = at
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case authorID = "author_id"
+        case text, at
+    }
+}
+
+/// A line on its way up.
+public struct PlanLineDraft: Identifiable, Hashable, Codable, Sendable {
+    public let id: PlanLine.ID
+    public var planID: SharedPlan.ID
+    public var text: String
+
+    public init(id: PlanLine.ID = .init(SocialPaths.newID()), planID: SharedPlan.ID, text: String) {
+        self.id = id
+        self.planID = planID
+        self.text = text
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case planID = "plan_id"
+        case text
     }
 }
 
 /// What the maker of a plan says. The same identifier again changes the plan
-/// that is there, for as long as it is open.
+/// that is there. A settled one with another time or other places is open again.
 public struct PlanDraft: Identifiable, Hashable, Codable, Sendable {
     public let id: SharedPlan.ID
     public var startsAt: Date
     public var options: [SharedPlan.Option]
     /// Friends to ask, without the maker.
     public var people: [SocialProfile.ID]
+    /// Those of them the user just added, who are asked again if they had left
+    /// the plan. Left `nil`, the store fills it in when the draft is queued:
+    /// everybody who wasn't on the plan as this phone last had it. A page that
+    /// was open for a while knows better whom the user put on.
+    public var again: [SocialProfile.ID]?
 
     /// Whether the server could take it: a time ahead, one to three places, one to eleven friends.
     public func isComplete(now: Date) -> Bool {
@@ -210,7 +279,17 @@ public struct PlanDraft: Identifiable, Hashable, Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id
         case startsAt = "starts_at"
-        case options, people
+        case options, people, again
+    }
+
+    /// One that waited in the outbox from before has nobody to ask again.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(SharedPlan.ID.self, forKey: .id)
+        startsAt = try container.decode(Date.self, forKey: .startsAt)
+        options = try container.decode([SharedPlan.Option].self, forKey: .options)
+        people = try container.decode([SocialProfile.ID].self, forKey: .people)
+        again = try container.decodeIfPresent([SocialProfile.ID].self, forKey: .again)
     }
 }
 
@@ -446,6 +525,8 @@ public enum TogetherChange: Hashable, Codable, Sendable {
     case settlePlan(SharedPlan.ID, SharedPlan.Option.ID)
     case cancelPlan(SharedPlan.ID)
     case leavePlan(SharedPlan.ID)
+    case sayInPlan(PlanLineDraft)
+    case removePlanLine(PlanLine.ID)
     case leaveNote(NoteDraft)
     /// Asks for the words of a note whose place the reader has been to.
     case openNote(LeftNote.ID)

@@ -234,14 +234,27 @@ actor SupabaseSocial: SocialBackend {
         }
     }
 
-    func deleteAccount() async throws {
+    func agree(_ version: Int) async throws {
+        _ = try await call(.agree, SupabaseRows.AgreeArguments(version))
+    }
+
+    func exportMe() async throws -> Data {
         _ = try userID()
-        try await attempt {
+        return try await attempt {
+            try await self.body(self.database.rpc(SupabaseRows.Function.exportMe.rawValue))
+        }
+    }
+
+    func deleteAccount() async throws -> AppleOutcome {
+        _ = try userID()
+        let outcome = try await attempt {
             try await self.functions.invoke(
-                SupabaseRows.EdgeFunction.deleteAccount.rawValue, options: FunctionInvokeOptions(body: SupabaseRows.DeleteAccountBody())
+                SupabaseRows.EdgeFunction.deleteAccount.rawValue, options: FunctionInvokeOptions(body: SupabaseRows.DeleteAccountBody()),
+                decode: { data, _ in SupabaseRows.appleOutcome(from: data) }
             )
         }
         try? await auth.signOut(scope: .local)
+        return outcome
     }
 
     // MARK: - Up
@@ -258,13 +271,7 @@ actor SupabaseSocial: SocialBackend {
                 )
             }
         case .visit(let upload):
-            try await attempt(.visit) {
-                let answer = try await self.body(
-                    self.database.rpc(SupabaseRows.Function.upsertPlace.rawValue, params: SupabaseRows.PlaceArguments(upload.place))
-                )
-                let visit = SupabaseRows.VisitWrite(upload, placeID: try SupabaseRows.placeID(from: answer))
-                _ = try await self.body(self.database.rpc(SupabaseRows.Function.saveVisit.rawValue, params: visit))
-            }
+            _ = try await save(upload, revision: nil, again: false)
         case .reaction(let change) where change.isRemoved:
             let row = SupabaseRows.ReactionWrite(change, userID: user)
             try await attempt {
@@ -281,6 +288,21 @@ actor SupabaseSocial: SocialBackend {
                     self.database.from(table.rawValue).upsert(row, onConflict: table.conflictColumns, returning: .minimal, ignoreDuplicates: true)
                 )
             }
+        }
+    }
+
+    func save(_ upload: VisitUpload, revision: Int?, again: Bool) async throws -> Int? {
+        guard !upload.isDeleted else {
+            try await push(.visit(upload))
+            return nil
+        }
+        _ = try userID()
+        return try await attempt(.visit) {
+            let answer = try await self.body(
+                self.database.rpc(SupabaseRows.Function.upsertPlace.rawValue, params: SupabaseRows.PlaceArguments(upload.place))
+            )
+            let visit = SupabaseRows.VisitWrite(upload, placeID: try SupabaseRows.placeID(from: answer), revision: revision, again: again)
+            return SupabaseRows.revision(from: try await self.body(self.database.rpc(SupabaseRows.Function.saveVisit.rawValue, params: visit)))
         }
     }
 
@@ -466,6 +488,8 @@ actor SupabaseSocial: SocialBackend {
         case .removeNote(let id): _ = try await call(.removeNote, SupabaseRows.NoteArgument(id))
         case .sendReply(let draft): _ = try await call(.sendReply, SupabaseRows.ReplyArguments(draft))
         case .removeReply(let id): _ = try await call(.removeReply, SupabaseRows.ReplyArgument(id))
+        case .sayInPlan(let draft): _ = try await call(.sayInPlan, SupabaseRows.PlanLineArguments(draft))
+        case .removePlanLine(let id): _ = try await call(.removePlanLine, SupabaseRows.PlanLineArgument(id))
         case .setFavourites(let spots):
             let places = try await placeIDs(of: spots)
             _ = try await call(.setFavourites, SupabaseRows.FavouritesArguments(spots, placeIDs: places))
@@ -574,7 +598,7 @@ actor SupabaseSocial: SocialBackend {
         case let error as PostgrestError:
             return switch kind {
             case .paw: SupabaseFailure.paw(code: error.code)
-            case .visit: SupabaseFailure.visit(code: error.code)
+            case .visit: SupabaseFailure.visit(code: error.code, message: error.message)
             case .plain, .signIn: SupabaseFailure.database(code: error.code, message: error.message)
             }
         case let error as StorageError:

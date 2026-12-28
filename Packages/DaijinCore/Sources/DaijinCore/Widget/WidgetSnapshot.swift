@@ -4,8 +4,8 @@ import Foundation
 /// friend's latest visit, photos from this day in earlier months, and the
 /// week's picks. For a widget that shows something else, by `WidgetChoice`: the
 /// user's own newest photo, photos from this week in earlier months, and the
-/// friends with a photo each. The widget reads nothing else, and there is no
-/// field for an amount.
+/// friends with a photo each. For a day with none of that, a friend's visit
+/// from before. The widget reads nothing else, and there is no field for an amount.
 ///
 /// It covers a week, so the widget turns to the next day by itself while the
 /// app stays closed.
@@ -92,12 +92,37 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
         }
     }
 
+    /// A friend's visit from before, for one day that nothing new came for (`QuietDay`).
+    public struct Earlier: Codable, Hashable, Sendable {
+        public var id: SharedVisit.ID
+        public var firstName: String
+        /// `nil` where only Apple knows the name: that is never written down.
+        public var place: String?
+        public var photo: String
+        public var visitedAt: Date
+        /// The user was at the same table.
+        public var isTogether: Bool
+        /// The day it shows on.
+        public var day: Date
+
+        public init(id: SharedVisit.ID, firstName: String, place: String?, photo: String, visitedAt: Date, isTogether: Bool, day: Date) {
+            self.id = id
+            self.firstName = firstName
+            self.place = place
+            self.photo = photo
+            self.visitedAt = visitedAt
+            self.isTogether = isTogether
+            self.day = day
+        }
+    }
+
     /// The one thing the widget shows.
     public enum Content: Hashable, Sendable {
         case friend(FriendVisit)
         case memory(Memory)
         case own(Own)
         case pick(Pick)
+        case earlier(Earlier)
         case cat
 
         public var photo: String? {
@@ -105,6 +130,7 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
             case .friend(let visit): visit.photo
             case .memory(let memory): memory.photo
             case .own(let own): own.photo
+            case .earlier(let visit): visit.photo
             case .pick, .cat: nil
             }
         }
@@ -116,6 +142,7 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
             case .memory(let memory): .visit(memory.id)
             case .own(let own): .visit(own.id)
             case .pick(let pick): .pick(pick.id)
+            case .earlier(let visit): .friendVisit(visit.id)
             case .cat: nil
             }
         }
@@ -134,9 +161,12 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
     public var around: [Memory]
     public var own: Own?
     public var friends: [Friend]
+    /// Instead of the bare cat, on the next days that nothing new comes for.
+    public var earlier: [Earlier]
 
     public init(
-        friend: FriendVisit? = nil, memories: [Memory] = [], picks: [Pick] = [], around: [Memory] = [], own: Own? = nil, friends: [Friend] = []
+        friend: FriendVisit? = nil, memories: [Memory] = [], picks: [Pick] = [], around: [Memory] = [], own: Own? = nil, friends: [Friend] = [],
+        earlier: [Earlier] = []
     ) {
         self.friend = friend
         self.memories = memories
@@ -144,10 +174,11 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
         self.around = around
         self.own = own
         self.friends = friends
+        self.earlier = earlier
     }
 
-    /// A file from before there were choices has none of the last three. It
-    /// goes on showing what it did until the app writes the next one.
+    /// A file from before there were choices, or quiet days, has none of the
+    /// last four. It goes on showing what it did until the app writes the next one.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         friend = try values.decodeIfPresent(FriendVisit.self, forKey: .friend)
@@ -156,6 +187,7 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
         around = try values.decodeIfPresent([Memory].self, forKey: .around) ?? []
         own = try values.decodeIfPresent(Own.self, forKey: .own)
         friends = try values.decodeIfPresent([Friend].self, forKey: .friends) ?? []
+        earlier = try values.decodeIfPresent([Earlier].self, forKey: .earlier) ?? []
     }
 
     /// A friend's visit gives way after two days. It keeps the widget from
@@ -172,6 +204,9 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
     public static let friendsWithPhoto = 6
     /// How many days a snapshot looks ahead, as the picks do.
     public static let days = PickPlan.length
+    /// How many days are looked back at ahead of time. Few, like `freshness`:
+    /// a visit taken back while the app was closed is gone after them.
+    public static let quietDays = 2
 
     // MARK: - Choosing
 
@@ -185,11 +220,12 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
     }
 
     /// The first that applies: a friend's fresh visit, a photo from this day,
-    /// the day's pick, the cat.
+    /// the day's pick, something from before with a friend, the cat.
     private func newest(at moment: Date, calendar: Calendar) -> Content {
         if let friend, Self.isFresh(visibleAt: friend.visibleAt, at: moment) { return .friend(friend) }
         if let memory = memories.first(where: { calendar.isDate($0.day, inSameDayAs: moment) }) { return .memory(memory) }
         if let pick = picks.first(where: { calendar.isDate($0.day, inSameDayAs: moment) }) { return .pick(pick) }
+        if let visit = earlier.first(where: { calendar.isDate($0.day, inSameDayAs: moment) }) { return .earlier(visit) }
         return .cat
     }
 
@@ -265,9 +301,9 @@ public struct WidgetSnapshot: Codable, Hashable, Sendable {
     // MARK: - Files
 
     /// Every picture it names. Any other in the folder is left over.
-    public var photos: Set<String> { Set((memories + around).map(\.photo) + (friends.map(\.visit?.photo) + [friend?.photo, own?.photo]).compactMap(\.self)) }
+    public var photos: Set<String> { Set((memories + around).map(\.photo) + (friends.map(\.visit?.photo) + [friend?.photo, own?.photo]).compactMap(\.self) + earlier.map(\.photo)) }
 
     /// The same with nothing of friends in it, as after signing out.
     public var withoutFriends: WidgetSnapshot { WidgetSnapshot(memories: memories, picks: picks, around: around, own: own) }
-    public var hasFriends: Bool { friend != nil || !friends.isEmpty }
+    public var hasFriends: Bool { friend != nil || !friends.isEmpty || !earlier.isEmpty }
 }

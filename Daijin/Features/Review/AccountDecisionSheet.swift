@@ -14,11 +14,14 @@ struct AccountDecisionSheet: View {
 
     var body: some View {
         NavigationStack {
-            Page {
-                AccountChoices(accounts: accounts, selection: $accountID)
-                Button { adding = .named(by: group.hint) } label: { NewAccountLabel() }
-                    .foregroundStyle(.primary)
-                    .accessibilityIdentifier("new-account")
+            Page(rowsSetHeight: true) {
+                Group {
+                    AccountChoices(accounts: accounts, selection: $accountID)
+                    Button { adding = .named(by: group.hint) } label: { NewAccountLabel() }
+                        .foregroundStyle(.primary)
+                        .accessibilityIdentifier("new-account")
+                }
+                .frame(minHeight: Row.height)
                 Gap()
                 ForEach(group.payments, id: \.sourceItemID) { PaymentRow(payment: $0) }
             }

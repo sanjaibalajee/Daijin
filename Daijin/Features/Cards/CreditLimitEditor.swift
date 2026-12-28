@@ -20,8 +20,8 @@ struct CreditLimitEditor: View {
 
     var body: some View {
         NavigationStack {
-            Page {
-                AmountField(text: $amountText, isFocused: $isFocused)
+            Page(rowsSetHeight: true) {
+                AmountField(text: $amountText, isFocused: $isFocused).frame(minHeight: Row.height)
                 if let proposal {
                     if let current = proposal.current { row("Now", current.formatted()) }
                     if let available = proposal.figures.availableMinor {
@@ -36,6 +36,7 @@ struct CreditLimitEditor: View {
                 if case .card(let standing) = subject, standing.limit != nil {
                     Button("Remove limit", role: .destructive) { remove(standing) }
                         .foregroundStyle(.red)
+                        .frame(minHeight: Row.height)
                         .accessibilityIdentifier("remove-limit")
                 }
             }
@@ -81,7 +82,7 @@ struct CreditLimitEditor: View {
                     .foregroundStyle(isChosen ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.secondaryInk))
                 Text(card.fullName).multilineTextAlignment(.leading)
             }
-            .frame(minHeight: Row.target)
+            .frame(minHeight: Row.height)
         }
         .foregroundStyle(.primary)
         .accessibilityAddTraits(isChosen ? .isSelected : [])

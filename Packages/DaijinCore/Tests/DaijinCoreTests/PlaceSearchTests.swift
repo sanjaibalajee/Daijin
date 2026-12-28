@@ -44,6 +44,15 @@ struct PlaceSearchTests {
         #expect(PlaceSearch.places(own, matching: "indiranagar", near: Self.indiranagar).map(\.id) == [Spots.garage.id, starter.id])
         #expect(PlaceSearch.places(own, matching: "mango").map(\.id) == [Spots.tiffin.id])
         #expect(PlaceSearch.places(own, matching: "").isEmpty)
+        // One outside the launch cities by its town, under its older name as well.
+        let atlas = TownAtlas(towns: [Town(name: "Pune", country: "IN", centre: Coordinate(latitude: 18.520, longitude: 73.855), reach: 25_000)])
+        let away = Place(
+            id: .init("away"), name: "Vaishali", coordinate: Coordinate(latitude: 18.521, longitude: 73.841), category: .restaurant, origin: .manual,
+            createdAt: Fixture.now
+        )
+        for typed in ["pune", "poona restaurant"] {
+            #expect(PlaceSearch.places(own + [away], matching: typed, atlas: atlas).map(\.id) == [away.id])
+        }
     }
 }
 

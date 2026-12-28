@@ -417,6 +417,70 @@ struct CardTests {
         #expect(report.earlierBills.map(\.isPaid) == [true])
     }
 
+    // MARK: - Overdue
+
+    /// The bill of 22 November, unpaid, seen on 16 December.
+    private func overdue() async throws -> (LedgerStore, BillStatus) {
+        let store = try await ledger()
+        _ = try await store.saveBill(
+            BillDraft(accountID: hsbc.id, total: .inr(paise: 900_00), minimum: nil, due: Fixture.date(22, month: 11), issued: nil, calendar: Fixture.calendar),
+            now: Fixture.now
+        )
+        return (store, try #require(try await standing(hsbc, store).bill))
+    }
+
+    @Test("An overdue bill leaves Money once it is put away, and stays unpaid on its card")
+    func putAway() async throws {
+        let (store, bill) = try await overdue()
+        #expect(bill.isOnMoney(now: Fixture.now))
+        let undo = try await store.putAwayBill(bill.id, now: Fixture.now)
+        let after = try #require(try await standing(hsbc, store).bill)
+        #expect(!after.isOnMoney(now: Fixture.now) && !after.isPaid && after.remaining == bill.remaining)
+        // A bill that is still to come always shows.
+        #expect(after.isOnMoney(now: Fixture.date(20, month: 11)))
+        try await store.undo(undo)
+        #expect(try await standing(hsbc, store).bill?.isOnMoney(now: Fixture.now) == true)
+    }
+
+    @Test("An overdue bill leaves Money by itself with the next statement, agreed to or not, and once it is paid", arguments: [true, false])
+    func overdueGoes(byStatement: Bool) async throws {
+        let (store, bill) = try await overdue()
+        if byStatement {
+            try await receive([mail(CardMail.hsbcReminder(), "r1", .hsbc, at: Fixture.date(12, 9))], in: store)
+            #expect(try await bills(store).count == 1)
+        } else {
+            _ = try await store.add(EntryDraft(
+                kind: .cardRepayment, amount: bill.remaining, accountID: hsbc.id, paymentMethod: .bankTransfer, occurredAt: bill.paymentDate(now: Fixture.now)
+            ), now: Fixture.now)
+        }
+        let after = try #require(try await standing(hsbc, store).bill)
+        #expect(after.id == bill.id && after.isPaid == !byStatement)
+        #expect(!after.isOnMoney(now: Fixture.now))
+    }
+
+    @Test("A next statement the user said no to leaves the overdue bill on Money")
+    func overdueStaysWhenTheNextIsRefused() async throws {
+        let (store, bill) = try await overdue()
+        try await receive([mail(CardMail.hsbcReminder(), "r1", .hsbc, at: Fixture.date(12, 9))], in: store)
+        let next = try #require(try await bills(store).first)
+        let undo = try await store.dismissBills([next.bill.id])
+        let after = try #require(try await standing(hsbc, store).bill)
+        #expect(after.id == bill.id && after.isOnMoney(now: Fixture.now))
+        try await store.undo(undo)
+        #expect(try await standing(hsbc, store).bill?.isOnMoney(now: Fixture.now) == false)
+    }
+
+    @Test("Correcting a bill that was put away shows it again")
+    func correctedAfterPuttingAway() async throws {
+        let (store, bill) = try await overdue()
+        _ = try await store.putAwayBill(bill.id, now: Fixture.now)
+        _ = try await store.saveBill(
+            BillDraft(accountID: hsbc.id, total: .inr(paise: 950_00), minimum: nil, due: bill.bill.dueAt, issued: nil, calendar: Fixture.calendar),
+            replacing: bill.id, now: Fixture.now
+        )
+        #expect(try await standing(hsbc, store).bill?.isOnMoney(now: Fixture.now) == true)
+    }
+
     @Test("The newest bill reads the same without the bills that can't change it", arguments: [nil, 10, 11])
     func newestBill(knownMonth: Int?) async throws {
         let store = try await ledger()

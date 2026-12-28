@@ -127,9 +127,10 @@ extension [CardStanding] {
         return PaymentCard.Look(account)
     }
 
-    /// Bills that still have to be paid, the one due first at the top.
-    var unpaidBills: [CardStanding] {
-        filter { $0.bill?.isPaid == false }.sorted { ($0.bill?.bill.dueAt ?? .distantFuture) < ($1.bill?.bill.dueAt ?? .distantFuture) }
+    /// Bills that still have to be paid, the one due first at the top. Not an
+    /// overdue one that was put away or has a newer statement after it.
+    func unpaidBills(now: Date) -> [CardStanding] {
+        filter { $0.bill?.isOnMoney(now: now) == true }.sorted { ($0.bill?.bill.dueAt ?? .distantFuture) < ($1.bill?.bill.dueAt ?? .distantFuture) }
     }
 }
 

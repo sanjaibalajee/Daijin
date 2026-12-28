@@ -97,6 +97,16 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
         case settled
     }
 
+    /// How a visit made from a payment alone got its place.
+    public enum Placing: String, Codable, Sendable {
+        /// The shop goes by a starter place's name, and the user was in its city.
+        case name
+        /// The user had said which place that shop is.
+        case shop
+        /// The tap's own location was there, or the user said so for this visit.
+        case sure
+    }
+
     public let id: ID
     /// `nil` until the place is known.
     public var placeID: Place.ID?
@@ -113,6 +123,9 @@ public struct Visit: Identifiable, Hashable, Codable, Sendable {
     public var moment: Moment?
     /// `nil` while the payment behind it is evidence's or the keeper's to find.
     public internal(set) var pairing: Pairing?
+    /// `nil` for every other visit, and for one from before this was kept,
+    /// whose place `JournalKeeper` leaves as it is.
+    public internal(set) var placing: Placing?
     public var createdAt: Date
     public var updatedAt: Date
     /// Deleted visits stay as a row, so their files can be swept and the delete
@@ -203,6 +216,7 @@ extension Visit: FetchableRecord, PersistableRecord {
         isAudienceChosen = row["audienceChosen"]
         audienceChosenAt = row["audienceChosenAt"]
         pairing = (row["pairing"] as String?).flatMap(Pairing.init(rawValue:))
+        placing = (row["placing"] as String?).flatMap(Placing.init(rawValue:))
         createdAt = row["createdAt"]
         updatedAt = row["updatedAt"]
         deletedAt = row["deletedAt"]
@@ -238,6 +252,7 @@ extension Visit: FetchableRecord, PersistableRecord {
         container["audienceChosen"] = isAudienceChosen
         container["audienceChosenAt"] = audienceChosenAt
         container["pairing"] = pairing?.rawValue
+        container["placing"] = placing?.rawValue
         container["fileName"] = moment?.fileName
         container["thumbName"] = moment?.thumbName
         container["pixelWidth"] = moment?.pixelWidth

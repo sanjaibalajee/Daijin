@@ -25,6 +25,10 @@ final class CaptureModel {
     /// iOS doesn't let Daijin notify, although the user wants it to.
     private(set) var reminderIsBlocked = false
     private(set) var isChangingReminder = false
+    /// The reminder is on and nothing tells Daijin of a payment. Not once that was put away.
+    private var missesSource = false
+    /// A made-up one, for looking at the card in a debug build.
+    var debugMissesSource = false
 
     @ObservationIgnored weak var app: AppModel?
     @ObservationIgnored let nearby: any NearbyPlaces
@@ -51,6 +55,7 @@ final class CaptureModel {
     private static let askedKey = "captureAsked"
     private static let notNowKey = "captureNotNow"
     private static let onLockScreenKey = "captureOnLockScreen"
+    private static let putAwayKey = "captureMissingSourcePutAway"
 
     init(
         defaults: UserDefaults, camera: CameraChoice, nearby: any NearbyPlaces, prompts: any CapturePrompts = NotificationCapturePrompts(),
@@ -94,6 +99,7 @@ final class CaptureModel {
         } else {
             prompts.clearDelivered()
         }
+        await followSources()
         await reopenDraft()
     }
 
@@ -408,8 +414,11 @@ final class CaptureModel {
             reminderIsOn = false
             reminderIsBlocked = false
             prompts.clearDelivered()
+            // Turned on again some day, it says again what is missing.
+            defaults.removeObject(forKey: Self.putAwayKey)
         }
         defaults.set(reminderIsOn, forKey: Self.reminderKey)
+        await followSources()
     }
 
     enum Offer {
@@ -431,6 +440,23 @@ final class CaptureModel {
         return sources.isEmpty
     }
 
+    /// Whether the map says that the reminder has nothing to set it off. Never about the sample.
+    var saysSourceIsMissing: Bool { debugMissesSource || missesSource && app?.isDemo == false }
+
+    /// Looks again whether anything tells Daijin of a payment. Called whenever that may have changed.
+    func followSources() async {
+        guard reminderIsOn, !defaults.bool(forKey: Self.putAwayKey) else { return missesSource = false }
+        missesSource = await hearsNothing()
+    }
+
+    /// The user has read it, and doesn't want to hear of it again.
+    func putAwayMissingSource() {
+        defaults.set(true, forKey: Self.putAwayKey)
+        debugMissesSource = false
+        missesSource = false
+        reminderOffered()
+    }
+
     /// It was offered. Settings has it from now on.
     func reminderOffered() { defaults.set(true, forKey: Self.offeredKey) }
 
@@ -449,10 +475,11 @@ final class CaptureModel {
         session = nil
         reminderIsOn = false
         reminderIsBlocked = false
+        missesSource = false
         prompts.clearDelivered()
         drafts?.remove()
         if usesLockScreen { Task { await PhotoWaitActivity.end() } }
-        for key in [Self.reminderKey, Self.offeredKey, Self.billLineKey, Self.askedKey, Self.notNowKey, Self.onLockScreenKey] {
+        for key in [Self.reminderKey, Self.offeredKey, Self.billLineKey, Self.askedKey, Self.notNowKey, Self.onLockScreenKey, Self.putAwayKey] {
             defaults.removeObject(forKey: key)
         }
     }

@@ -124,7 +124,7 @@ struct WidgetFace: View {
 
     private var isPersonal: Bool {
         switch content {
-        case .friend, .memory, .own: true
+        case .friend, .memory, .own, .earlier: true
         case .pick, .cat: false
         }
     }
@@ -137,6 +137,7 @@ struct WidgetFace: View {
         case .memory(let memory): PhotoMemory.words(monthsAgo: memory.monthsAgo)
         case .own(let own): own.place ?? "Your photo"
         case .pick(let pick): pick.name
+        case .earlier(let visit): visit.isTogether ? "You and \(visit.firstName)" : visit.firstName
         case .cat: ""
         }
     }
@@ -148,6 +149,7 @@ struct WidgetFace: View {
         case .own(let own): own.startedAt.formatted(.dateTime.day().month(.wide))
         // The cat beside it is what says "the cat’s pick".
         case .pick(let pick): pick.area
+        case .earlier(let visit): [visit.place, when(visit)].compactMap(\.self).joined(separator: ", ")
         case .cat: nil
         }
     }
@@ -158,7 +160,12 @@ struct WidgetFace: View {
         case .memory(let memory): "Your photo, \(PhotoMemory.words(monthsAgo: memory.monthsAgo).lowercased())" + (memory.place.map { ", \($0)" } ?? "")
         case .own(let own): "Your photo" + (own.place.map { ", \($0)" } ?? "") + ", \(own.startedAt.formatted(.dateTime.day().month(.wide)))"
         case .pick(let pick): "The cat’s pick, \(pick.name)" + (pick.area.map { ", \($0)" } ?? "")
+        case .earlier(let visit):
+            "\(visit.firstName)’s photo" + (visit.place.map { ", \($0)" } ?? "") + ", \(when(visit))" + (visit.isTogether ? ", you were there too" : "")
         case .cat: "Daijin"
         }
     }
+
+    /// By the day it shows on, so the words are the same however late iOS draws it.
+    private func when(_ visit: WidgetSnapshot.Earlier) -> String { EarlierWords.when(visit.visitedAt, now: visit.day, calendar: .autoupdatingCurrent) }
 }

@@ -20,7 +20,9 @@ extension SocialStore {
     // MARK: - Mute
 
     /// A friend stays a friend, and their visits leave the feed, the round,
-    /// the map, the count of new ones and the notices. They are never told.
+    /// the map, the count of new ones and the notices. Nothing else they do is
+    /// told either, but for a plan the user is on: that it moved, or was called
+    /// off (`SocialActivity.isTold`). They are never told.
     /// The server hears of it only where it sends this phone's notices
     /// (`getsPushes`): it has to know whose to leave out.
     public func setMuted(_ isMuted: Bool, _ id: SocialProfile.ID, now: Date = .now) async throws {
@@ -38,9 +40,11 @@ extension SocialStore {
     }
 
     public func muted() async throws -> Set<SocialProfile.ID> {
-        try await writer.read { db in
-            try SocialProfile.ID.fetchSet(db, sql: "SELECT friendID FROM mutedFriend WHERE userID = (SELECT userID FROM signedIn)")
-        }
+        try await writer.read { db in try Self.mutedIDs(db) }
+    }
+
+    static func mutedIDs(_ db: Database) throws -> Set<SocialProfile.ID> {
+        try SocialProfile.ID.fetchSet(db, sql: "SELECT friendID FROM mutedFriend WHERE userID = (SELECT userID FROM signedIn)")
     }
 
     /// For any query of `sharedVisit` that a muted friend's visits stay out

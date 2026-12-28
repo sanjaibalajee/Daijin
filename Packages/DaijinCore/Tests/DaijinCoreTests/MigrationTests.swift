@@ -265,6 +265,37 @@ struct MigrationTests {
         #expect(try await store.visitLinks().isEmpty)
     }
 
+    /// A ledger from before an account Daijin made could be taken back, and an
+    /// overdue bill put away.
+    @Test("Bills stay as they were and on Money, and an overdue one can be put away")
+    func upgradesToTakenBack() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "old.sqlite")
+        do {
+            let old = try DatabaseQueue(path: url.path(percentEncoded: false))
+            try LedgerSchema.migrator.migrate(old, upTo: "v11.answers")
+            try await old.write { db in
+                try LedgerInfo(kind: .personal, createdAt: Fixture.now).insert(db)
+                try LedgerSchema.insertEssentials(db, now: Fixture.now)
+                try Fixture.card.insert(db)
+                // As that version wrote it: without the new column.
+                try db.execute(
+                    sql: "INSERT INTO cardBill (id, accountID, totalMinor, dueAt, state, updatedAt) VALUES ('b1', ?, 90000, ?, 'confirmed', ?)",
+                    arguments: [Fixture.card.id.rawValue, Fixture.date(22, month: 11), Fixture.date(4, month: 11)]
+                )
+                #expect(try !db.tableExists("refusedAccount"))
+            }
+            try old.close()
+        }
+        let store = try LedgerStore(url: url, kind: .personal, now: Fixture.now)
+        let bill = try #require(try await store.cardStandings().first?.bill)
+        #expect(bill.remaining == .inr(paise: 900_00) && bill.isOnMoney(now: Fixture.now))
+        _ = try await store.putAwayBill(bill.id, now: Fixture.now)
+        #expect(try await store.cardStandings().first?.bill?.isOnMoney(now: Fixture.now) == false)
+    }
+
     /// A ledger from before Daijin remembered what was deleted or answered.
     @Test("Payments stay as they were, and what is deleted or answered from now on is remembered")
     func upgradesToAnswers() async throws {

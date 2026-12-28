@@ -15,7 +15,7 @@ insert into t.ids (name, id) values
   ('esha',   '55555555-5555-4555-8555-5555555555a7'),
   ('v_ana',  'aaaaaaaa-0000-4000-8000-0000000000a1'), ('v_old', 'aaaaaaaa-0000-4000-8000-0000000000a2'),
   ('v_day',  'aaaaaaaa-0000-4000-8000-0000000000a3'), ('v_sly', 'aaaaaaaa-0000-4000-8000-0000000000a4'),
-  ('v_bala', 'aaaaaaaa-0000-4000-8000-0000000000a5'),
+  ('v_bala', 'aaaaaaaa-0000-4000-8000-0000000000a5'), ('v_gone', 'aaaaaaaa-0000-4000-8000-0000000000a6'),
   ('plan',   'cccccccc-0000-4000-8000-0000000000a1'), ('opt1',  'cccccccc-0000-4000-8000-0000000000a2'),
   ('opt2',   'cccccccc-0000-4000-8000-0000000000a3'), ('opt3',  'cccccccc-0000-4000-8000-0000000000a4'),
   ('l1',     'dddddddd-0000-4000-8000-0000000000a1'), ('l2',    'dddddddd-0000-4000-8000-0000000000a2'),
@@ -76,6 +76,21 @@ begin
     from jsonb_array_elements(claimed) e join public.push_tokens p on p.apns_token = e -> 'tokens' -> 0 ->> 'token' join t.ids i on i.id = p.user_id
   ), '');
 end $$;
+-- Everybody's clock but the server's: the visit was deleted this long ago, and the clean-up runs.
+create function t.purge(visit text, how_long interval) returns text language plpgsql as $$
+begin
+  alter table public.visits disable trigger visits_before_write;
+  alter table public.visits disable trigger visits_revision;
+  update public.visits set visited_at = now() - how_long, deleted_at = now() - how_long, updated_at = now() - how_long where id = t.id(visit) and deleted_at is not null;
+  alter table public.visits enable trigger visits_before_write;
+  alter table public.visits enable trigger visits_revision;
+  return t.value('service', $q$select public.purge_expired() ->> 'visits'$q$);
+end $$;
+create function t.reads(who text, visit text) returns text language sql as $$
+  select (select count(*) from jsonb_array_elements(a -> 'visits') e where e ->> 'id' = t.id(visit)::text) || '/'
+    || coalesce((select string_agg(e::text, ' ') from jsonb_array_elements(a -> 'tombstones') e where e ->> 'id' = t.id(visit)::text), '')
+  from (select t.value(who, 'select public.changes_since()')::jsonb) x (a);
+$$;
 create function t.used(who text, what text) returns integer language sql as $$
   select coalesce((select c.n from private.daily_counts c where c.user_id = t.id(who) and c.what = used.what), 0);
 $$;
@@ -110,6 +125,40 @@ select t.is(t.rows('bala', 'select revision from public.visits'), -1::bigint, 'w
 select t.is(concat_ws('/', t.err('bala', format('select public.save_visit(%L::jsonb, ''friends'', 7, true)', jsonb_build_object('id', t.id('v_ana'), 'place_id', t.id('p1'), 'visited_at', now()))),
   t.err('ana', $$update public.visits set revision = 99 where id = t.id('v_ana')$$)), '42501/42501', 'nobody writes over somebody else''s, and no phone writes a revision');
 select t.is((select count(*) from pg_proc where proname in ('save_visit', 'save_plan')), 2::bigint, 'there is one of each function, so that a call is never ambiguous');
+
+-- However long ago it was deleted.
+select t.is(t.save('v_gone', 'friends', '5 hours', 'First001'), '1', 'ana shares a visit');
+select t.age('v_gone', interval '3 hours');
+select t.settle();
+select t.is(t.reads('bala', 'v_gone'), '1/', 'bala has it');
+select t.is(t.err('chitra', $$select public.report('visit', t.id('v_gone'), 'Not nice')$$) is null and t.err('dev', $$select public.report('visit', t.id('v_gone'), 'Not nice')$$) is null, true, 'two friends report it');
+update public.reports set status = 'reviewed' where reporter = t.id('chitra');
+select t.is(t.changed('ana', $$update public.visits set deleted_at = now() where id = t.id('v_gone')$$) || t.state('v_gone'), '1friends/true/2', 'she deletes it');
+select t.is(t.purge('v_gone', interval '29 days'), '0', 'it is a blank row for thirty days');
+select t.is(t.reads('bala', 'v_gone'), '0/' || jsonb_build_object('id', t.id('v_gone'))::text, 'and bala is told to drop it');
+select t.is(t.purge('v_gone', interval '31 days') || t.changed('service', $$select 1 from public.visits where id = t.id('v_gone')$$), '10', 'then the row goes');
+select t.is((select jsonb_object_agg(k, 1) from private.gone_visits g, jsonb_object_keys(to_jsonb(g)) k where g.id = t.id('v_gone')), '{"id": 1, "user_id": 1, "revision": 1, "gone_at": 1}'::jsonb, 'and leaves whose it was, its revision and when');
+select t.is((select string_agg(status, ',') from public.reports where target_type = 'visit' and target_id = t.id('v_gone')), 'open', 'the closed report about it goes as before, the open one stays');
+delete from public.reports;
+select t.is(t.reads('bala', 'v_gone'), '0/', 'bala hears no more of it');
+select t.is(t.reads('ana', 'v_gone'), '0/' || jsonb_build_object('id', t.id('v_gone'), 'revision', 2)::text, 'ana''s own phones do, with the revision');
+select t.keep('first', t.value('ana', 'select public.changes_since(null, 1)'));
+select t.is(t.kept('first') -> 'tombstones' -> 0 ->> 'id', t.id('v_gone')::text, 'in its turn, the oldest first');
+select t.is(t.value('ana', format('select public.changes_since(%L::jsonb)', t.kept('first') -> 'next_cursor')) like '%' || t.id('v_gone')::text || '%', false, 'and once');
+select t.keep('counted', coalesce(t.used('ana', 'visits'), 0)::text);
+select t.is(concat_ws('/', t.save('v_gone', 'friends', '40 days', 'Stale001', 1), t.save('v_gone', 'friends', '40 days', 'Stale001'), t.save('v_gone', 'close', '40 days', 'Stale001', 1)),
+  'visit_changed P0001/visit_changed P0001/visit_changed P0001', 'a phone that was away all that time brings it back to nobody');
+select t.is((select count(*) from public.visits where id = t.id('v_gone')) || '/' || (t.used('ana', 'visits') - t.kept('counted')::text::integer), '0/0', 'nothing is kept of it, and nothing counted');
+select t.is(concat_ws('/', t.err('bala', format('select public.save_visit(%L::jsonb, ''friends'', 2, true)', jsonb_build_object('id', t.id('v_gone'), 'place_id', t.id('p1'), 'visited_at', now()))), t.rows('ana', 'select 1 from private.gone_visits')),
+  '42501/-1', 'nobody else takes its number, and no phone reads that table');
+select t.is(t.save('v_gone', 'friends', '40 days', 'Again001', 1, true) || t.state('v_gone'), '3friends/false/3', 'when she herself shares it again it is back, and goes on counting');
+select t.is(t.sees('bala', 'v_gone') || '/' || (select count(*) from private.gone_visits), '0/0/0', 'it waits two hours, however old, and nothing says any more that it is gone');
+select t.settle();
+select t.is(t.reads('ana', 'v_gone'), '1/', 'her other phones get it back');
+select t.is(t.changed('ana', $$update public.visits set deleted_at = now() where id = t.id('v_gone')$$) || t.purge('v_gone', interval '31 days') || t.save('v_gone', 'friends', '40 days', 'Stale001', 3), '11visit_changed P0001', 'deleted a second time it holds again');
+select t.is(t.save('v_gone', 'friends', '40 days', 'Again002', 4), '5', 'who has read the newest revision may share it');
+select t.is(t.changed('ana', $$update public.visits set deleted_at = now() where id = t.id('v_gone')$$) || t.purge('v_gone', interval '31 days'), '11', 'and it goes once more');
+select t.is((select revision from private.gone_visits), 6, 'with its newest revision');
 
 -- ---------------------------------------------------------------------------
 -- B. Old visits don't wait
@@ -319,11 +368,12 @@ select t.keep('copy', t.value('ana', 'select public.export_me()'));
 select t.is(
   (select string_agg(k, ',' order by k) from jsonb_object_keys(t.kept('copy') - 'blocks_kept_after_the_account_went') k),
   'answers_to_plans,counted_today,earlier_handles,favourites,friends,left_out,made_at,notes,notifications,people_you_blocked,pictures,places_you_added,places_you_saved,plans,profile,'
-    || 'reactions_you_gave,replies,reports_you_made,requests_you_sent,sign_in,suspended_since,visits,words_you_wrote', 'ana gets all of hers, under plain names');
+    || 'reactions_you_gave,replies,reports_you_made,requests_you_sent,sign_in,suspended_since,visits,visits_deleted_before,words_you_wrote', 'ana gets all of hers, under plain names');
 select t.is(concat_ws('|', t.kept('copy') -> 'profile' ->> 'handle', t.kept('copy') -> 'profile' ->> 'consent_version', t.kept('copy') -> 'sign_in' -> 'identifiers' -> 0 ->> 'identifier',
     jsonb_array_length(t.kept('copy') -> 'visits'), (select string_agg(p ->> 'name', '+' order by p ->> 'name') from jsonb_array_elements(t.kept('copy') -> 'places_you_added') p), t.kept('copy') -> 'places_you_saved' -> 0 ->> 'note',
     (select string_agg(w ->> 'text', '+') from jsonb_array_elements(t.kept('copy') -> 'words_you_wrote') w where w ->> 'in' = 'note')),
   'ana_first|2|000001.ana.0001|' || (select count(*) from public.visits where user_id = t.id('ana')) || '|Bun Counter+Corner Kaapi|The bun|Sealed for dev', 'who she is, her visits, places and words');
+select t.is((select string_agg((e ->> 'id') || (e ->> 'revision'), ',') from jsonb_array_elements(t.kept('copy') -> 'visits_deleted_before') e), t.id('v_gone') || '6', 'also what is left of a visit deleted long ago');
 select t.is((select string_agg(f ->> 'handle', ',' order by f ->> 'handle') from jsonb_array_elements(t.kept('copy') -> 'friends') f), 'chitra_first,dev_first', 'and her friends');
 select t.is(t.kept('copy')::text ~ ('made-up-refresh|Told on|bala|' || t.id('bala')::text), false, 'not the key from Apple, not who reported her, and nothing of somebody who blocked her');
 select t.is(t.value('dev', 'select public.export_me()') like '%Sealed for dev%', false, 'and dev''s copy doesn''t open his note before its time');
@@ -331,6 +381,12 @@ select t.is(t.kept('copy')::text ~* '"[^"]*(amount|paise|rupee|card|account_numb
 select private.suspend(t.id('ana'), 'Private reason');
 select t.is((t.value('ana', 'select public.export_me()')::jsonb ->> 'suspended_since') is not null and t.value('ana', 'select public.export_me()') not like '%Private reason%', true, 'somebody suspended gets a copy too, which says so');
 select t.is(t.err('anon', 'select public.export_me()'), '42501', 'nobody gets one without a session');
+
+
+-- Deleting the account.
+select t.is((select count(*) from private.gone_visits where user_id = t.id('ana')), 1::bigint, 'one of ana''s visits is long gone');
+select t.is(t.err('service', $$delete from public.profiles where id = t.id('ana')$$), null, 'she deletes her account');
+select t.is((select count(*) from private.gone_visits), 0::bigint, 'and nothing is left of that either');
 
 select t.finish();
 rollback;

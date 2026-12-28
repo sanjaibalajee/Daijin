@@ -102,6 +102,9 @@ public struct CardBill: Identifiable, Hashable, Codable, Sendable, FetchableReco
     public var state: State
     /// When the email that said so was sent, or the user did.
     public var updatedAt: Date
+    /// Overdue, and the user doesn't want to see it on Money any more. It stays
+    /// on its card's page, where it can still be paid.
+    public var putAwayAt: Date?
 
     public var total: Money { .inr(paise: totalMinor) }
     public var minimum: Money? { minimumMinor.map(Money.inr(paise:)) }
@@ -189,6 +192,9 @@ public struct BillStatus: Identifiable, Hashable, Sendable {
     public var paid: Money
     /// From here on a payment is for another bill.
     var paidBefore = Date.distantFuture
+    /// The card's next statement has come. The user may not have agreed to it yet,
+    /// but didn't say no to it either.
+    public internal(set) var hasNext = false
 
     public var id: CardBill.ID { bill.id }
     public var remaining: Money {
@@ -207,6 +213,14 @@ public struct BillStatus: Identifiable, Hashable, Sendable {
 
     /// Below zero once the day has passed.
     public func daysLeft(now: Date) -> Int { BankDate.days(from: now, to: bill.dueAt) }
+
+    /// Whether Money still names it. A bill whose day has passed goes when the
+    /// user puts it away, or by itself when the next statement comes, which
+    /// has what is left of it.
+    public func isOnMoney(now: Date) -> Bool {
+        guard !isPaid else { return false }
+        return daysLeft(now: now) >= 0 || bill.putAwayAt == nil && !hasNext
+    }
 }
 
 /// How one credit card stands today.

@@ -7,6 +7,8 @@ struct ExportView: View {
     @Environment(AppModel.self) private var model
     @State private var document: ExportDocument?
     @State private var isExporting = false
+    /// The server was asked and hasn't answered yet.
+    @State private var isAsking = false
 
     var body: some View {
         Page {
@@ -16,6 +18,11 @@ struct ExportView: View {
                 .type(.sub)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, Space.medium)
+            if !model.isDemo, model.social.isSignedIn {
+                row("What the server holds about you", "Your profile, what you shared and who your friends are", "person.crop.circle") { exportServerCopy() }
+                    .disabled(isAsking)
+                    .accessibilityIdentifier("export-server")
+            }
             if let problem = model.moneyLock.message { Text(problem).foregroundStyle(Color.secondaryInk) }
         }
         .navigationTitle(Setting.export.name)
@@ -24,7 +31,7 @@ struct ExportView: View {
             isPresented: $isExporting,
             document: document,
             contentType: document?.contentType ?? .folder,
-            defaultFilename: model.isDemo ? "Daijin sample" : "Daijin"
+            defaultFilename: document?.contentType == .json ? "Daijin on the server" : model.isDemo ? "Daijin sample" : "Daijin"
         ) { result in
             document = nil
             if case .failure = result { model.problem = "The file wasn’t saved. Try another location." }
@@ -50,6 +57,21 @@ struct ExportView: View {
         .accessibilityHint(words)
     }
 
+    /// The server knows nothing about money, so the lock has no say in it.
+    private func exportServerCopy() {
+        isAsking = true
+        Task {
+            defer { isAsking = false }
+            do {
+                document = ExportDocument(serverCopy: try await model.social.exportMe())
+                isExporting = true
+            } catch is CancellationError {
+            } catch {
+                model.problem = "The server couldn’t be asked. Check your connection and try again."
+            }
+        }
+    }
+
     private func export(_ type: UTType) {
         guard let store = model.store, let journal = model.journal else { return }
         Task {
@@ -72,13 +94,13 @@ struct ExportView: View {
     }
 }
 
-/// Export data handed straight to the system's save panel: one spreadsheet, or
-/// a folder with the payments, the journal and its photos.
+/// Export data handed straight to the system's save panel: one spreadsheet, the
+/// server's own words, or a folder with the payments, the journal and its photos.
 nonisolated struct ExportDocument: FileDocument {
-    static let readableContentTypes: [UTType] = [.commaSeparatedText, .folder]
+    static let readableContentTypes: [UTType] = [.commaSeparatedText, .json, .folder]
 
     var contentType: UTType
-    /// By name. A spreadsheet is the only one of its export.
+    /// By name. Outside a folder there is only the one.
     private var files: [String: Data]
     /// Copied by the system when it writes, so they are never all in memory.
     private var photos: [URL] = []
@@ -86,6 +108,11 @@ nonisolated struct ExportDocument: FileDocument {
     init(spreadsheet: Data) {
         contentType = .commaSeparatedText
         files = ["": spreadsheet]
+    }
+
+    init(serverCopy: Data) {
+        contentType = .json
+        files = ["": serverCopy]
     }
 
     init(files: [String: Data], photos: [URL]) {
@@ -98,7 +125,7 @@ nonisolated struct ExportDocument: FileDocument {
     init(configuration: ReadConfiguration) throws { throw CocoaError(.featureUnsupported) }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        if contentType == .commaSeparatedText { return FileWrapper(regularFileWithContents: files[""] ?? Data()) }
+        if contentType != .folder { return FileWrapper(regularFileWithContents: files[""] ?? Data()) }
         var contents = files.mapValues { FileWrapper(regularFileWithContents: $0) }
         var pictures: [String: FileWrapper] = [:]
         for url in photos {

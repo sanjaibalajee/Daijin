@@ -16,6 +16,8 @@ struct FeedView: View {
     /// When the feed was looked at before this time.
     @State private var lastLook: Date?
     @State private var hasLooked = false
+    /// Something from before, on a day when friends are quiet. It stays until the feed is left.
+    @State private var quiet: QuietDay?
     @Environment(\.scenePhase) private var scenePhase
     @Namespace private var photos
 
@@ -33,7 +35,7 @@ struct FeedView: View {
     private static let lookKey = SocialProfile.ID("feed")
 
     var body: some View {
-        let social = app.social, weeks = shown, lastNew = query.isEmpty ? self.lastNew : nil
+        let social = app.social, weeks = shown, lastNew = query.isEmpty ? self.lastNew : nil, quiet = query.isEmpty ? shownQuiet : nil
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.extraLarge) {
                 if social.isOffline { OfflineLine() }
@@ -48,6 +50,8 @@ struct FeedView: View {
                         nobody.frame(maxWidth: .infinity)
                     }
                 }
+                // Nothing is new, so it stands where that would.
+                if let quiet, lastNew == nil { QuietVisit(day: quiet) { path.append(.person($0)) }.fades() }
                 ForEach(weeks) { week in
                     Text(app.title(of: week.interval))
                         .type(.display)
@@ -61,7 +65,10 @@ struct FeedView: View {
                             let item = group.items[0]
                             FriendVisitView(item: item, photos: photos, isNew: new.contains(item.id)) { path.append(.person(item.author)) } open: { open(item) }.fades()
                         }
-                        if group.id == lastNew { CaughtUp(since: lastLook).fades() }
+                        if group.id == lastNew {
+                            CaughtUp(since: lastLook).fades()
+                            if let quiet { QuietVisit(day: quiet) { path.append(.person($0)) }.fades() }
+                        }
                     }
                 }
                 // A year of friends is more than one read. Looking for something has a page of its own.
@@ -155,6 +162,7 @@ struct FeedView: View {
     private func see() async {
         guard app.tab == .friends, scenePhase != .background else {
             new = []
+            quiet = nil
             hasLooked = false
             return
         }
@@ -165,7 +173,18 @@ struct FeedView: View {
             lastLook = social.looks.look(at: Self.lookKey, now: social.clock, isSample: app.isDemo)
         }
         new.formUnion(social.newVisits.map(\.id))
+        quiet = await app.lookBack(on: social.clock)
         await social.markSeen()
+    }
+
+    /// Not where the visit already stands at the top, in the newest week.
+    private var shownQuiet: QuietDay? {
+        #if DEBUG
+        // The sample's friends share all the time, so there the newest week has nearly everything.
+        if QuietDebug.isOn { return quiet }
+        #endif
+        guard let quiet, let first = app.social.tables.first, !first.groups.flatMap(\.items).contains(where: { $0.id == quiet.item.id }) else { return nil }
+        return quiet
     }
 
     /// No visit to show yet.
@@ -300,6 +319,34 @@ private struct FeedSearch: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// One visit from before, while nothing comes from friends. Its photo opens by
+/// itself: the feed has the same one further down.
+private struct QuietVisit: View {
+    var day: QuietDay
+    var openAuthor: (SocialProfile) -> Void
+    @Environment(AppModel.self) private var app
+    @State private var viewing: PhotoViewing?
+    @Namespace private var photos
+
+    var body: some View {
+        let item = day.item
+        VStack(alignment: .leading, spacing: Space.medium) {
+            // As today's round and the widget say it.
+            Text(EarlierWords.here(
+                item.author.firstName, isTogether: day.kind == .table, item.visit.visitedAt, now: app.social.clock, calendar: app.calendar
+            ))
+            .type(.title)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("feed-quiet")
+            FriendVisitView(item: item, photos: photos) { openAuthor(item.author) } open: {
+                viewing = PhotoViewing(photos: app.viewed([item]), first: item.photoID)
+            }
+        }
+        .photoViewer($viewing, in: photos)
     }
 }
 

@@ -70,11 +70,11 @@ enum Kept {
     /// Runs the keeper, and checks that one call was enough.
     @discardableResult
     static func keep(
-        _ journal: JournalStore, _ ledger: LedgerStore, catalogue: SeedCatalogue = .empty, now: Date = Fixture.now,
+        _ journal: JournalStore, _ ledger: LedgerStore, catalogue: SeedCatalogue = .empty, homes: [Town] = [], now: Date = Fixture.now,
         _ label: @autoclosure () -> String = ""
     ) async throws -> JournalKeeper.Changes {
-        let changes = try await JournalKeeper.run(journal: journal, ledger: ledger, catalogue: catalogue, now: now)
-        let again = try await JournalKeeper.run(journal: journal, ledger: ledger, catalogue: catalogue, now: now)
+        let changes = try await JournalKeeper.run(journal: journal, ledger: ledger, catalogue: catalogue, homes: homes, now: now)
+        let again = try await JournalKeeper.run(journal: journal, ledger: ledger, catalogue: catalogue, homes: homes, now: now)
         #expect(again.isEmpty, "a second run changed something \(label())")
         return changes
     }
@@ -245,7 +245,7 @@ struct JournalKeeperRulesTests {
         try await Kept.tap(ledger, journal, "t1", "₹250.00", "Sundal Stop", at: Fixture.date(13, 13), where: Spots.garage.coordinate)
         let there = try await Kept.tap(ledger, journal, "t2", "₹260.00", "Sundal Stop", at: Fixture.date(14, 13), where: stop.coordinate.moved(east: 40))
 
-        let changes = try await Kept.keep(journal, ledger, catalogue: catalogue)
+        let changes = try await Kept.keep(journal, ledger, catalogue: catalogue, homes: [City.chennai.town])
         #expect(changes == Changes(adopted: [Kept.bare(whole), Kept.bare(there)]))
         #expect(try await journal.visit(Kept.bare(whole))?.placeID == stop.placeID)
         #expect(try await journal.visit(Kept.bare(there))?.placeID == stop.placeID)

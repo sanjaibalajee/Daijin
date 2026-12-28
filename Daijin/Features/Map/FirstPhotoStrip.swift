@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// On a map without a visit, where today's pick will be later: how it starts.
+/// On a map without a visit, before today's pick: how it starts.
 struct FirstPhotoStrip: View {
     @Environment(AppModel.self) private var app
 

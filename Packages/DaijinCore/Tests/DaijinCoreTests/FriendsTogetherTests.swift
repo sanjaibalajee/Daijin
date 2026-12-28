@@ -182,6 +182,8 @@ struct FriendsOnThePhoneTests {
         #expect(try await me.store.friendPage(asha.me)?.visits.count == 3)
         #expect(try await me.store.friends().count == 2)
         #expect(try await me.store.activity().contains { $0.kind == .paw && $0.profile.id == asha.me && $0.visit?.id == SocialPaths.remoteID(for: own.id) })
+        // In the list, and in no notice and no number.
+        #expect(try await me.store.activity().filter { $0.profile.id == asha.me }.allSatisfy { $0.isMuted && !$0.isTold })
         // Nobody is told, and the next read changes nothing.
         await server.forgetCalls()
         try await me.sync.push(now: t)

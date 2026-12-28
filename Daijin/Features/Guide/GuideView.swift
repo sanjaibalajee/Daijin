@@ -33,7 +33,7 @@ struct GuideView: View {
         var tries: Int
     }
 
-    private var fallback: String { Guide.title(areas: choices.map(\.area), cities: choices.map(\.place.city)) }
+    private var fallback: String { Guide.title(areas: choices.map(\.area), towns: choices.map(\.town)) }
     private var guide: Guide? { stops.map { Guide(title: title, fallback: fallback, stops: $0) } }
     /// Only one that says what the title says now can be sent.
     private var ready: VisitPictureCard.Made? { made[shape].flatMap { $0.guide == guide ? $0.picture : nil } }

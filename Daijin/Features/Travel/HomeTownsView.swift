@@ -1,8 +1,9 @@
 import DaijinCore
 import SwiftUI
 
-/// Where the user lives, which decides what is a trip. Worked out from their
-/// visits until they say otherwise; any town of the world can be found.
+/// Where the user lives, which decides what is a trip. The town they picked at the
+/// first launch until they say otherwise, or worked out from their visits; any town
+/// of the world can be found.
 struct HomeTownsView: View {
     @Environment(AppModel.self) private var app
     @State private var travels: Travels?
@@ -49,6 +50,8 @@ struct HomeTownsView: View {
         .autocorrectionDisabled()
         .task(id: app.journalRevision) { await load() }
         .sensoryFeedback(Haptic.selection, trigger: app.homeTowns)
+        // A payment at a shop named like a known place may be a visit now.
+        .onChange(of: app.homeTowns) { Task { await app.keepJournal() } }
     }
 
     private var found: [Town] { app.atlas.towns(matching: typed, country: homes.first?.country ?? "IN") }

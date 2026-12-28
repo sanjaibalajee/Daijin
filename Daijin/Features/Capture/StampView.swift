@@ -203,7 +203,7 @@ private struct StampActions: View {
 
     init(session: CaptureSession) {
         self.session = session
-        _step = State(initialValue: session.offer == .source ? .needsApplePay : .offered)
+        _step = State(initialValue: session.offer == .source ? .needsSource : .offered)
     }
 
     private enum Step {
@@ -211,7 +211,7 @@ private struct StampActions: View {
         /// On, and iOS says no.
         case blocked
         /// On, and nothing tells Daijin of a payment yet.
-        case needsApplePay
+        case needsSource
         case done
     }
 
@@ -222,12 +222,12 @@ private struct StampActions: View {
         .motion(Motion.fade, value: step)
         .task { if session.offer != nil { app.capture.reminderOffered() } }
         .sheet(isPresented: $isSettingUp) {
-            NavigationStack {
-                ApplePayView { isSettingUp = false }
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { isSettingUp = false } } }
-            }
+            HearingSheet { isSettingUp = false }
         }
-        .onChange(of: isSettingUp) { _, isUp in if !isUp, app.wallet.isOn { step = .done } }
+        .onChange(of: isSettingUp) { _, isUp in
+            guard !isUp else { return }
+            Task { if await !app.capture.hearsNothing() { step = .done } }
+        }
         // Allowed meanwhile, in the iPhone's settings.
         .onChange(of: app.capture.reminderIsBlocked) { _, isBlocked in if !isBlocked, step == .blocked { step = .done } }
     }
@@ -246,9 +246,9 @@ private struct StampActions: View {
                 if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
             }
             quiet("Done")
-        case .needsApplePay:
-            line("Daijin hears about a payment from Apple Pay")
-            WideButton("Set up Apple Pay") { isSettingUp = true }.accessibilityIdentifier("offer-apple-pay")
+        case .needsSource:
+            line("Nothing tells Daijin when you pay yet")
+            WideButton("Choose what does") { isSettingUp = true }.accessibilityIdentifier("offer-source")
             quiet("Later")
         case .done:
             line("You’ll be reminded after you pay")
@@ -263,7 +263,7 @@ private struct StampActions: View {
         await SystemQuestion.during { await app.capture.setReminder(true) }
         await app.permission.check()
         guard !app.capture.reminderIsBlocked else { return step = .blocked }
-        step = await app.capture.hearsNothing() ? .needsApplePay : .done
+        step = await app.capture.hearsNothing() ? .needsSource : .done
     }
 
     private func line(_ words: String) -> some View {

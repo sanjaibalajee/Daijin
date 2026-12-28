@@ -32,7 +32,8 @@ struct PlaceWaiting: View {
                 .fades()
             }
             ForEach(plans) { plan in
-                TogetherRow(person: app.face(of: plan), words: app.planWords.title(plan.startsAt), isNew: plan.needsAnswer, identifier: "place-plan") {
+                let news = app.news(on: plan)
+                TogetherRow(person: app.face(of: plan), words: app.planWords.title(plan.startsAt), state: news, isNew: plan.needsAnswer || news != nil, identifier: "place-plan") {
                     page = .plan(plan.id)
                 }
                 .fades()

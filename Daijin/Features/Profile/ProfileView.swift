@@ -34,6 +34,8 @@ struct ProfileView: View {
         var saved = 0
         /// Towns they have been to, home among them.
         var towns = 0
+        /// Some town has enough places for one.
+        var canMakeGuide = false
     }
 
     private enum Route: Hashable { case settings }
@@ -121,10 +123,10 @@ struct ProfileView: View {
             .navigationTitle(app.isDemo ? "Sample profile" : "Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let counts, counts.places >= Guide.least || counts.saved > 0 {
+                if let counts, counts.canMakeGuide || counts.saved > 0 {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu("Share", systemImage: "square.and.arrow.up") {
-                            if counts.places >= Guide.least {
+                            if counts.canMakeGuide {
                                 Button("Make a guide", systemImage: "map") { isMakingGuide = true }.accessibilityIdentifier("profile-guide")
                             }
                             if counts.saved > 0 {
@@ -187,7 +189,7 @@ struct ProfileView: View {
     }
 
     private var guide: some View {
-        GuidePicker(city: counts?.city ?? city)
+        GuidePicker(home: homeTown ?? (counts?.city ?? city).town)
     }
 
     private var saved: some View {
@@ -288,8 +290,11 @@ struct ProfileView: View {
             // Worked out from the visits, never stored.
             let stamps = try await journal.heldStamps(travels: travels, calendar: app.calendar, records: records)
             let company = try await journal.companions(), saved = try await journal.savedPlaces()
-            // A trip doesn't move them: away from both cities it is the town they live in.
-            let homeTown = last?.place.city?.town ?? travels.homes.first ?? town ?? city.town
+            // The home they named or picked. Without one a trip doesn't move them: away from both
+            // cities it is the town they seem to live in.
+            let isNamed = !app.isDemo && !app.homeTowns.isEmpty
+            let homeTown = (isNamed ? nil : last?.place.city?.town) ?? travels.homes.first ?? town ?? city.town
+            let guides = GuideTown.all(of: try await journal.guidePlaces(atlas: app.atlas, records: records))
             let placed = records.visits.compactMap(\.placeID)
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
             withAnimation(counts == nil ? Motion.fade : nil) {
@@ -301,7 +306,8 @@ struct ProfileView: View {
                     stamps: stamps,
                     company: company,
                     saved: saved.count,
-                    towns: travels.towns.count
+                    towns: travels.towns.count,
+                    canMakeGuide: !guides.isEmpty
                 )
             }
         } catch is CancellationError {

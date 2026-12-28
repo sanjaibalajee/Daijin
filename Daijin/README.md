@@ -30,13 +30,17 @@ is there without asking for location, and `DAIJIN_KEEP_MOTION=1` leaves animatio
 
 Capture has its own: `-captureState camera` (the camera, no payment), `window` (the camera with a payment's half hour
 running and the place named), `look` (the look before keeping, as at the first photo ever), `choices` (the look step with
-three places to pick from), `stamp` and `regular` (a kept visit's stamp landing) and `strip` (the map with the capture strip).
+three places to pick from), `stamp` and `regular` (a kept visit's stamp landing), `strip` (the map with the capture strip),
+`hearing` (the choice of what tells Daijin of a payment) and `unheard` (the map's card while nothing does).
+`-captureFirst YES` with `stamp` is the first photo ever, which offers the reminder.
 `-capturePlace "Kaapi Kadai"` says which place it is about and `-capturePhoto cappuccino` which sample picture the pretend
 camera starts with. `-captureCamera refused` or `unavailable` shows the camera screen without a camera. The simulator has no
 camera, so it always gets the pretend one, as every test ledger does.
 
 Friends screens open with `-startTab friends` and `-friendsScreen people` (or `search` with `-friendsQuery text`, `person`,
-`stranger`, `personCities`, `personMap`, `personTrip`, `personTown`, `own`, `friendSearch`, `muted`, `account`, `edit`, `shares`, `close`, `suspended`, `hidden`, `hiddenPerson`, `signInLinks`, `scan` (with `-scanShows refused`), `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`). The sample ledger is signed in to
+`stranger`, `personCities`, `personMap`, `personTrip`, `personTown`, `own`, `friendSearch`, `muted`, `account`, `edit`, `shares`, `close`, `suspended`, `hidden`, `hiddenPerson`, `signInLinks`, `scan` (with `-scanShows refused`), `blocked`, `agreement`, `photo`, `visit`, `spot`, `report`). `invitation` and `invitationAsked` are the page
+behind somebody's code, `invitationElsewhere` asks them from another iPhone while a real code's page is up, `agreementAgain` asks about a longer list of what is shared, `deletedAtApple` is the last page when Apple
+wasn't told, and `takenBack`, `stillSeen` and `hiddenVisit` open one of the user's own visits in that state. The sample ledger is signed in to
 a pretend server. `DAIJIN_FAKE_FRIENDS=1` gives a test ledger of the user's own one too, signed out, and
 `DAIJIN_FAKE_FRIENDS=visits` also puts four made-up visits in its journal (`refused`: the first with a word no server takes). There `-friendsStep agreement` (or `name`,
 `earlier`) signs in and stops at that step. No Apple sheet appears and nothing leaves the Mac.
@@ -45,15 +49,16 @@ The Journal has its own: `-journalLayout grid`, `-journalBack 2` (months before 
 of the first visit in that month whose place or note says so), `-journalSheet recap`, `photo`, `unplaced`, or `payment` and
 `place` on a visit's page, `-journalEnd 1` (both start scrolled to their end), `-recapPage 3`, and `-profilePage stamps` or
 `saved` together with `-mapSheet profile`. `-mapPlace "…" -mapWasHere 1` is "I was here", `-journalSheet removephoto` asks about a visit's
-photo, `-startScreen town`, `places` or `reminder` (with `-startTown Pune`) is the first start, and `-widgetShows memories` or `friend` is what the widget in
-Settings is about.
+photo, `-startScreen town`, `places`, `reminder` or `hearing` (with `-startTown Pune`) is the first start,
+`-startInvited asha` has it opened by her invitation (with `DAIJIN_FAKE_FRIENDS=1`), and `-widgetShows memories` or `friend` is what the widget in
+Settings is about. `-quietFriends 1` is friends after days without anything new, in today's round, in the feed and in the widget.
 
 Money: `-moneyPart on` (or `hidden`, `undecided`, which shows how it introduces itself), `-showsAmounts 1` for amounts on the map
 and in the Journal, `DAIJIN_FAKE_LOCK=yes` (or `no`, `nopasscode`) for a pretend Face ID, `-startTab money -moneyPage entry` (or `card`, `categories`, `merchants`, `history`, `day`), or a sheet: `limit`, `budget`,
 `add`, `edit`, `paste`, `bill`, `cardlimit`, and `decision` with `-moneyItem 0` (which question of Review).
 
 Together and the second round: `-startTab friends -friendsScreen plan` (or `planNew`, `plans`, `note`, `noteNew`, `noteOpen`, `reply`,
-`favourites`, `common`). On the map: `-mapPairAt 0.4` (first and latest), `-mapCatPick 1`, `-photoTilt 1`; Adyar Brew Works has shut.
+`favourites`, `common`; `planToday`, `planLeft`, `planSettled`, `planMoved` and `planRefused` make a plan like that first). On the map: `-mapPairAt 0.4` (first and latest), `-mapCatPick 1`, `-photoTilt 1`; Adyar Brew Works has shut.
 With `-mapSheet profile`: `-profilePage guide`, `guide-picture`, `send` or `with` (and `-profilePerson Amma`). In the Journal:
 `-journalSheet search` (and `-journalSearch "filter coffee"`), `week`, `weekpicture`. With `-startTab money`: `-settingsScreen` and
 the identifier of any setting (`all` for the list, `home-towns`, `quiet-hours`, `who-sees-what`, `storage`, `backup`, `help`,
@@ -62,7 +67,7 @@ the identifier of any setting (`all` for the list, `home-towns`, `quiet-hours`, 
 `homes`, `town`, `townmap`, `trip`, `tripmap`, `tripedit`, `tripshare`) with `-travelTown Goa` or `-travelTrip Goa`, and `-mapTown Goa`. In Capture: `-captureBack "Back after 8 months"`.
 
 To run against a pretend mailbox, set the environment variables `DAIJIN_TEST_LEDGER=anything` and
-`DAIJIN_FAKE_GMAIL=alerts` (or `signed`, `cards`, `people`, `empty`, `adverts`, `expiring`, `offline`, `refused`, `slow`). Every
+`DAIJIN_FAKE_GMAIL=alerts` (or `signed`, `cards`, `overdue`, `people`, `empty`, `adverts`, `expiring`, `offline`, `refused`, `slow`). Every
 alert in it is synthetic. `DAIJIN_OPEN_SAMPLE=1` opens the sample ledger and its journal, and `DAIJIN_NUDGE_SOON=1` sends
 the first reminder after 8 seconds. A test ledger named `X` keeps its journal and photos in `UITests/X-journal`.
 
@@ -81,9 +86,10 @@ Friends need a server, and it is the builder's own: a Supabase project set up fr
 
 1. Copy `Config/Supabase.local.example.xcconfig` to `Config/Supabase.local.xcconfig`, which git ignores. Set `SUPABASE_HOST`
    (the host only, no `https://`) and `SUPABASE_PUBLISHABLE_KEY`. Never the secret key.
-2. For Sign in with Apple, uncomment `DAIJIN_ENTITLEMENTS = Config/Daijin.entitlements` in that file. This needs a paid Apple
-   Developer Program team with Sign in with Apple switched on for the App ID. A free team can't sign an app that asks for it,
-   so the line is off by default and the app still installs.
+2. For Sign in with Apple and notices from the server, uncomment `DAIJIN_ENTITLEMENTS = Config/Daijin.entitlements` in that
+   file. This needs a paid Apple Developer Program team with Sign in with Apple and Push Notifications switched on for the App
+   ID. A free team can't sign an app that asks for them, so the line is off by default and the app still installs. A Debug
+   build then uses Apple's development server for notices and a Release build the production one (`DAIJIN_APS`).
 3. In the Supabase dashboard, under the Apple provider, turn on "Allow users without an email". Daijin asks Apple for neither
    name nor email.
 
@@ -193,7 +199,14 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   visits and the ledger what they cost (`visitPayments`). No amount is ever written to the journal.
 - `JournalKeeper.run` keeps the two in step, on the user's own files only: after waiting taps and messages are taken in, and
   whenever the app comes forward. An eating-out payment at a known place becomes a visit that way. The starter places it
-  knows are read once from `Resources/Places/places-*.json` (`AppModel.catalogue`).
+  knows are read once from `Resources/Places/places-*.json` (`AppModel.catalogue`). A shop's name alone says nothing about the
+  town, so a starter place counts only while the user is known to be in its city (`Whereabouts`): by the nearest visit of
+  that day, by visits on both sides of it within three days, or else by the home they named or picked at the first launch
+  (`AppModel.namedHomes`). Otherwise the payment stays unplaced.
+- The cat's pick and the ideas for a plan are for the town the user is around (`Surroundings`): where the iPhone is, else the last
+  visit or their home. Outside the two launch cities they come from the user's own places and friends', and with none there is
+  nothing. After three days without news from friends, today's round starts with something from before (`AppModel.lookBack`), and
+  the widget has it where there would be only the cat.
 - The sample journal is loaded whenever the sample ledger is. Clearing the sample empties the sample journal and removes
   only the photos it names. "Erase everything" empties both journals and removes every photo.
 - `MomentFiles` turns a photo's name into a file: one that starts with `sample-` ships with the app, any other is in
@@ -218,7 +231,8 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   `PlaceMatcher`. A clear winner is taken. Otherwise up to three are offered with search, and the pick is remembered for the
   payment's shop (`rememberShop`). From Apple only the identifier and the name are kept, with the user's own spot; a place the
   journal has already never moves. A test ledger never asks Apple. Location is looked for between opening and closing the
-  camera and at no other time. Without any place the visit is kept without one.
+  camera and at no other time. Without a location a starter place is taken by the shop's name only in the city the user is
+  known to be in, and offered as a choice where nobody knows. Without any place the visit is kept without one.
 - A payment opens a `CaptureWindow` in the user's own journal, keyed by the tap's or the message's own ID
   (`CaptureModel.paymentReported`): every Apple Pay tap unless the shop is known for something else, and a bank message only
   for a shop the user has placed before, paid at within the last half hour by the bank's clock. While it is open the map shows
@@ -228,6 +242,9 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - Settings > Photo reminder is off until the user turns it on, which is when iOS asks about notifications. Then the first
   report of a payment posts "Take your photo" and nothing else, time-sensitive where the app has that entitlement. Tapping
   it opens the camera with animations off (`CaptureModel.openFromNotice`).
+- A reminder needs a source. Whoever turns it on at the first start or on the first stamp picks one (`HearingChoice`), and its
+  own page from Settings opens (`HearingSheet`, asked for with `AppModel.hearingAsk`). While none is on, the map has a card that
+  says so until it is put away (`CaptureModel.saysSourceIsMissing`).
 - “Record Wallet tap” takes an optional Location. The ready Apple Pay shortcut records the tap first and only then runs Get
   Current Location and “Add tap location”, because Shortcuts stops at an action that fails and a location is not always to be
   had. A tap recorded without one gets its place from the shutter.
@@ -255,7 +272,12 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - `AppModel.tab` is the tab in front and `AppModel.moneyPath` what Money has pushed. A reminder, or "Open Review" in a
   source's settings, changes those two and nothing else.
 - `SpendingLedger.lines(matching:)` in `DaijinCore` is the only definition of spending. Views only add up lines and days that came from it.
-- `GmailModel` runs sign-in, preview, import and disconnect. It only ever writes to the personal ledger.
+- `GmailModel` runs sign-in, preview, import and disconnect. It only ever writes to the personal ledger. Connected, it also
+  reads new mail in the background refresh it shares with friends' news (iOS keeps one such request for an app). While the
+  iPhone is locked the ledger is sealed, so that does nothing and is asked for again. A payment just made and read there opens
+  its `CaptureWindow` by the rules for a bank message. Nothing on screen promises any of it: iOS decides when, and whether.
+- A card or account a bank names for the first time makes itself (`AppModel.nameNewAccounts`). Undone, its payments wait again
+  and the same name is a question in Review from then on (`refusedAccount`), until the user says which account it is.
 - `WalletModel` turns Apple Pay on and off. A tap is first written to `WalletInbox`, one file each, and then moved into
   the personal ledger. The ledger can't be opened while the iPhone is locked, but a new inbox file can be created then.
   The tap keeps its ID on the way, so stopping between the two steps neither loses it nor adds it twice.
@@ -290,7 +312,8 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
 - What a bank prints about a card (limit, available, owed) is kept as a `CardSnapshot` beside the payment it came with. The newest by the
   bank's own time wins. "Used" on Money is always that figure with its date, never a sum of purchases.
 - A `CardBill` or a limit read from mail waits in Review and shows nowhere else until the user saves it. Whether a bill is paid is worked
-  out from repayments each time (`BillStatus`), never stored. A payment belongs to the card whose number the bank printed, and one
+  out from repayments each time (`BillStatus`), never stored. An overdue one leaves Money when the user says "Paid" or puts it
+  away, or once the card's next statement is there (`isOnMoney`). A payment belongs to the card whose number the bank printed, and one
   that is still a question in Review counts once.
 - `CashFlow` counts money in, and spending as `SpendingLedger` does. Refunds, own transfers and card repayments are not money in.
 - `DueReminderModel` hands iOS two notices for each card's newest bill while it is unpaid: some days ahead, and on the day. They never say how much or which card.
@@ -298,9 +321,12 @@ UI tests hand over made-up files with `DAIJIN_FAKE_STATEMENTS=card,bank` (or `to
   are different files, servers and picture folders. It is handed the journal and never the ledger.
 - When the journal changes, `SocialModel` queues what may be shared and sends it. It reads and sends again when the app comes
   forward and when the feed is pulled down. A visit goes up at once, and the server shows it to
-  friends two hours after the visit or after it arrived, whichever is later. A deleted visit is taken back when its Undo is gone
-  or the app leaves the screen. One taken back on another phone becomes "Only me" here before anything else is sent
-  (`SocialSync.takeWithdrawals`).
+  friends two hours after the visit or after it arrived, whichever is later; one more than a day old by then, at once. A deleted visit is taken back when its Undo is gone
+  or the app leaves the screen. One taken back on another phone becomes "Only me" here before anything else is sent, and one
+  made close friends only there is that here too (`SocialSync.takeWithdrawals`). Its page says it was taken back, and shares it again.
+- Who sees a visit is always said by the server's last word (`SocialModel.sharing(of:)`): one just made "Only me" is still seen
+  until that was sent.
+- Somebody's code opens `InvitationPage`, which adds them in one tap. The invitation is kept until it is answered, also through a restart.
 - Joining shares nothing from before. That is the last question of the sign-in, "No" unless changed, and until it is answered
   nothing is sent. Changing it later is in the Friends account. Signing in again takes nothing back, whatever the answer:
   only the switch in the account does. A second iPhone sends no dates for the confirmations, so the server keeps the first.

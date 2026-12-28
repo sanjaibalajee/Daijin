@@ -21,8 +21,7 @@ extension SupabaseRows {
             self.id = id?.rawValue.lowercased()
             self.placeID = placeID.rawValue.lowercased()
             guard spot.applePlaceID != nil else { return }
-            let label = SupabaseRows.clamped(SupabaseRows.singleSpaced(spot.placeLabel ?? ""), to: VisitUpload.labelLimit)
-            placeLabel = label.isEmpty ? nil : label
+            placeLabel = SupabaseRows.placeName(spot.placeLabel, to: VisitUpload.labelLimit)
             if let latitude = spot.latitude, let longitude = spot.longitude, (-90...90).contains(latitude), (-180...180).contains(longitude) {
                 self.latitude = latitude
                 self.longitude = longitude
@@ -44,6 +43,8 @@ extension SupabaseRows {
         public var startsAt: String
         public var options: [SpotArgument]
         public var people: [String]
+        /// Those of them who are asked again if they had left the plan.
+        public var again: [String]
 
         /// - Parameter placeIDs: What `upsert_place` answered, in the options' order.
         public init(_ draft: PlanDraft, placeIDs: [SharedPlace.ID]) {
@@ -51,6 +52,7 @@ extension SupabaseRows {
             startsAt = SupabaseRows.text(draft.startsAt)
             options = zip(draft.options, placeIDs).map { SpotArgument($0.spot, id: $0.id, placeID: $1) }
             people = draft.people.map { $0.rawValue.lowercased() }
+            again = (draft.again ?? []).map { $0.rawValue.lowercased() }
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -58,6 +60,7 @@ extension SupabaseRows {
             case startsAt = "p_starts_at"
             case options = "p_options"
             case people = "p_people"
+            case again = "p_again"
         }
     }
 
@@ -105,6 +108,34 @@ extension SupabaseRows {
         private enum CodingKeys: String, CodingKey { case plan = "p_plan" }
     }
 
+    /// The arguments of `say_in_plan`.
+    public struct PlanLineArguments: Encodable, Hashable, Sendable {
+        public var plan: String
+        public var line: String
+        public var text: String
+
+        public init(_ draft: PlanLineDraft) {
+            plan = draft.planID.rawValue.lowercased()
+            line = draft.id.rawValue.lowercased()
+            text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case plan = "p_plan"
+            case line = "p_id"
+            case text = "p_text"
+        }
+    }
+
+    /// The argument of `remove_plan_line`.
+    public struct PlanLineArgument: Encodable, Hashable, Sendable {
+        public var line: String
+
+        public init(_ id: PlanLine.ID) { line = id.rawValue.lowercased() }
+
+        private enum CodingKeys: String, CodingKey { case line = "p_id" }
+    }
+
     /// The arguments of `leave_note`. The label and the spot are left out
     /// when there are none, and the function then takes them as nothing.
     public struct NoteArguments: Encodable, Hashable, Sendable {
@@ -121,7 +152,7 @@ extension SupabaseRows {
             note = draft.id.rawValue.lowercased()
             reader = draft.readerID.rawValue.lowercased()
             place = spot.placeID
-            text = SupabaseRows.clamped(draft.text.trimmingCharacters(in: .whitespacesAndNewlines), to: LeftNote.textLimit)
+            text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
             placeLabel = spot.placeLabel
             latitude = spot.latitude
             longitude = spot.longitude
@@ -158,7 +189,7 @@ extension SupabaseRows {
             reply = draft.id.rawValue.lowercased()
             visit = draft.visitID.rawValue.lowercased()
             guest = draft.guestID.rawValue.lowercased()
-            text = SupabaseRows.clamped(draft.text.trimmingCharacters(in: .whitespacesAndNewlines), to: VisitReply.textLimit)
+            text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -242,6 +273,18 @@ extension SupabaseRows {
             }
         }
 
+        struct Line: Decodable {
+            var id: String
+            var authorID: String
+            var text: String
+            var at: Timestamp
+
+            private enum CodingKeys: String, CodingKey {
+                case id, text, at
+                case authorID = "author_id"
+            }
+        }
+
         var id: String
         var ownerID: String
         var startsAt: Timestamp
@@ -250,6 +293,8 @@ extension SupabaseRows {
         var updatedAt: Timestamp
         var options: [Option]
         var people: [Person]
+        /// A server from before there were lines has none.
+        var lines: [Line]?
 
         /// A state this version doesn't know isn't shown.
         var plan: SharedPlan? {
@@ -262,7 +307,8 @@ extension SupabaseRows {
                             profile: person.profile.profile, answer: person.answer.flatMap(SharedPlan.Answer.init(rawValue:)),
                             votes: person.votes.map { .init($0) }, askedAt: person.askedAt.date, answeredAt: person.answeredAt?.date
                         )
-                    }
+                    },
+                    lines: (lines ?? []).map { PlanLine(id: .init($0.id), authorID: .init($0.authorID), text: $0.text, at: $0.at.date) }
                 )
             }
         }
@@ -274,7 +320,7 @@ extension SupabaseRows {
             case status
             case settledOptionID = "settled_option_id"
             case updatedAt = "updated_at"
-            case options, people
+            case options, people, lines
         }
     }
 

@@ -20,6 +20,9 @@ public enum SocialError: Error, Hashable, Sendable {
     case tooMany
     /// This person was asked to be a friend not long ago. They can be asked again after a week.
     case askedRecently
+    /// The visit was taken back, or is for close friends now, and this phone
+    /// hadn't heard of it. Nothing was changed: it has to read first.
+    case visitChanged
 }
 
 extension SocialError: LocalizedError {
@@ -32,8 +35,34 @@ extension SocialError: LocalizedError {
         case .conflict: "That’s already taken."
         case .tooMany: "That’s all for today. Try again tomorrow."
         case .askedRecently: "You asked them this week. You can ask again in a few days."
+        case .visitChanged: "You changed this visit on another iPhone."
         }
     }
+}
+
+/// Whether Apple heard that an account is gone, so that Daijin is no longer
+/// under "Sign in with Apple" in the user's settings.
+public enum AppleOutcome: String, Codable, Sendable {
+    case revoked
+    /// Apple's code never reached the server, or it has no key for Apple.
+    case noToken = "no_token"
+    case notConfigured = "not_configured"
+    /// Apple didn't answer, twice.
+    case failed
+    /// The server said nothing about it.
+    case unknown
+
+    /// The user can only take Daijin off that list themselves.
+    public var needsUser: Bool { self != .revoked }
+
+    /// A word this version doesn't know is no word.
+    public init(word: String?) { self = word.flatMap(AppleOutcome.init(rawValue:)) ?? .unknown }
+}
+
+/// The list of what is uploaded, which the user said yes to.
+public enum Agreement {
+    /// Raised when that list grows. Whoever agreed to an older one is asked again.
+    public static let version = 1
 }
 
 /// The server, as much of it as the app uses. The app talks to this and never
@@ -62,16 +91,31 @@ public protocol SocialBackend: Sendable {
     /// Whether people who don't know this user find them by searching. Friends
     /// and an invitation do either way.
     func setFindable(_ isFindable: Bool) async throws
+    /// The user said yes to this version of what is uploaded. An older one than
+    /// the server has changes nothing.
+    func agree(_ version: Int) async throws
+    /// Everything the server holds about this user, as JSON under plain names.
+    func exportMe() async throws -> Data
     /// Removes the account and everything of it on the server, then signs out.
-    func deleteAccount() async throws
+    func deleteAccount() async throws -> AppleOutcome
 
     // MARK: Up
 
     /// Sends one change. The same change again is harmless: a visit is
     /// replaced by itself, a paw given twice is one paw, and a tombstone for a
     /// visit the server never had does nothing. `.tooMany` is past a day's
-    /// worth of visits, paws or wants.
+    /// worth of visits, paws or wants. A visit goes as with `save` when nothing
+    /// is known of it: `.visitChanged` when it was taken back meanwhile.
     func push(_ change: SocialChange) async throws
+    /// Sends a visit, with what this phone knows of who sees it.
+    ///
+    /// - Parameters:
+    ///   - revision: The newest one this phone has read, `SharedVisit.revision`.
+    ///   - again: The user chose on this phone to share it again, or with more
+    ///     people. Without either a visit that was taken back, or is for close
+    ///     friends, stays that way: `.visitChanged`.
+    /// - Returns: Its revision now. `nil` from a server that has none.
+    func save(_ visit: VisitUpload, revision: Int?, again: Bool) async throws -> Int?
     /// Puts a JPEG under `path`. A file is never replaced: `.conflict` means
     /// one is already there.
     func uploadPhoto(from file: URL, to path: String) async throws
@@ -234,6 +278,21 @@ public enum SocialPaths {
     public static func randomToken() -> String {
         let alphabet = Array("abcdefghijklmnopqrstuvwxyz0123456789")
         return String((0..<12).map { _ in alphabet.randomElement() ?? "a" })
+    }
+
+    /// The same with a mark of the journal's photo behind it, so that any of
+    /// the user's phones can tell from a path whether the server has the
+    /// picture it has itself. The mark says nothing to anybody else: it is
+    /// made from a file name that never leaves the phone.
+    static func token(forPhoto fileName: String) -> String { randomToken() + mark(ofPhoto: fileName) }
+
+    static func mark(ofPhoto fileName: String) -> String {
+        SHA256.hash(data: Data("photo.\(fileName)".utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// `nil` for a path made before there were marks.
+    static func mark(inPath path: String) -> String? {
+        path.firstMatch(of: #/-[a-z0-9]{12}([0-9a-f]{12})(?:-t)?\.jpg$/#).map { String($0.output.1) }
     }
 
     public static func photo(user: SocialProfile.ID, visit: SharedVisit.ID, token: String) -> String {

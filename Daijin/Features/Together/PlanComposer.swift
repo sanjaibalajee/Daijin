@@ -38,6 +38,9 @@ private struct PlanComposer: View {
     @State private var options: [SharedPlan.Option] = []
     /// The plan as it was, when one is being changed.
     @State private var before: PlanDraft?
+    /// It was settled, so the page starts with the one place that was chosen.
+    /// Any change to where or when opens it again.
+    @State private var settled: SharedPlan.Option.ID?
     /// Everyone to choose from. Those the plan starts with stand first, and stay there.
     @State private var everyone: [SocialProfile] = []
     @State private var ideas: [PlanIdea] = []
@@ -45,6 +48,8 @@ private struct PlanComposer: View {
     @State private var isTiming = false
     @State private var isPlacing = false
     @State private var isSearching = false
+    /// The town of the first place, or the user's, for the search.
+    @State private var here: Surroundings?
     /// Once the user set a time or a place, nothing sets it for them.
     @State private var hasSetTime = false
     @State private var hasSetPlace = false
@@ -80,12 +85,17 @@ private struct PlanComposer: View {
         .toolbar(removing: .title)
         .hasClose { dismiss() }
         .bottomAction {
-            WideButton(asking, isBusy: isSending) { save() }
-                .disabled(!canAsk)
-                .accessibilityIdentifier("plan-ask")
+            VStack(spacing: Space.small) {
+                // Before the tap, for those who said yes already.
+                if asksAgain { Text("Everyone is asked again").type(.sub).fades().accessibilityIdentifier("plan-asks-again") }
+                WideButton(asking, isBusy: isSending) { save() }
+                    .disabled(!canAsk)
+                    .accessibilityIdentifier("plan-ask")
+            }
+            .motion(Motion.fade, value: asksAgain)
         }
         .sheet(isPresented: $isSearching) {
-            PlacePicker(title: "Where", purpose: .look, city: options.first?.spot.city) { add(TogetherPlace($0)) }
+            PlacePicker(title: "Where", purpose: .look, city: here?.city, town: here?.town) { add(TogetherPlace($0)) }
         }
         .sensoryFeedback(Haptic.saved, trigger: asks)
         .onAppear { begin() }
@@ -134,9 +144,23 @@ private struct PlanComposer: View {
     private var asking: String {
         if friends.isEmpty { return "Choose a friend" }
         if options.isEmpty { return "Choose a place" }
-        guard let before else { return PlanWords.ask(names) }
-        // Another time is another question to everyone.
-        return before.startsAt == startsAt ? "Save" : "Ask again"
+        guard before != nil else { return PlanWords.ask(names) }
+        return asksAgain ? "Ask again" : "Save"
+    }
+
+    /// Another time or a new place is another question to everyone, and so is
+    /// any other place for a settled plan. The server asks by the same rule.
+    private var asksAgain: Bool {
+        guard let before else { return false }
+        if before.startsAt != startsAt { return true }
+        if settled != nil { return hasOtherPlaces }
+        return options.contains { option in !before.options.contains { $0.spot.isSame(as: option.spot) } }
+    }
+
+    /// Not the places the page started with.
+    private var hasOtherPlaces: Bool {
+        guard let before else { return false }
+        return options.map(\.id) != (settled.map { [$0] } ?? before.options.map(\.id))
     }
 
     // MARK: - When
@@ -256,12 +280,13 @@ private struct PlanComposer: View {
         guard startsAt == nil else { return }
         let social = app.social
         if let id = start.plan {
-            // Settled or called off meanwhile: there is nothing left to change.
+            // Over or called off meanwhile: there is nothing left to change.
             guard let plan = social.plan(id), let draft = social.draft(of: plan) else { return dismiss() }
             self.id = draft.id
             before = draft
             friends = draft.people
-            options = draft.options
+            settled = plan.settled?.id
+            options = settled.map { chosen in draft.options.filter { $0.id == chosen } } ?? draft.options
             startsAt = draft.startsAt
         } else {
             friends = start.friends.filter { id in social.friends.contains { $0.id == id } }
@@ -281,8 +306,9 @@ private struct PlanComposer: View {
     }
 
     private func findIdeas() async {
+        if here == nil { here = await surroundings() }
         guard !friends.isEmpty else { return ideas = [] }
-        let found = await app.social.planIdeas(for: friends.filter { id in everyone.contains { $0.id == id } }, in: options.first?.spot.city)
+        let found = await app.social.planIdeas(for: friends.filter { id in everyone.contains { $0.id == id } }, near: options.first?.spot)
         guard !Task.isCancelled else { return }
         ideas = found
         // From a friend's page there is no place yet: the best one stands there.
@@ -292,11 +318,26 @@ private struct PlanComposer: View {
         }
     }
 
-    private var draft: PlanDraft? { startsAt.map { PlanDraft(id: id, startsAt: $0, options: options, people: friends) } }
+    private func surroundings() async -> Surroundings? {
+        await app.loadAtlas()
+        if let spot = options.first?.spot.coordinate { return Surroundings(at: spot, atlas: app.atlas) }
+        return await app.surroundings()
+    }
+
+    private var draft: PlanDraft? {
+        guard let startsAt else { return nil }
+        // A settled plan with its time and place as they were stays settled, so all its places go along.
+        let isKept = settled != nil && !hasOtherPlaces && before?.startsAt == startsAt
+        var draft = PlanDraft(id: id, startsAt: startsAt, options: isKept ? before?.options ?? options : options, people: friends)
+        // Whom the user put on here is asked again if they had left. The rest are only kept.
+        if let before { draft.again = friends.filter { !before.people.contains($0) } }
+        return draft
+    }
 
     private var canAsk: Bool {
         guard let draft, draft.isComplete(now: app.social.clock) else { return false }
-        return draft != before
+        guard let before else { return true }
+        return draft.startsAt != before.startsAt || draft.options != before.options || draft.people != before.people
     }
 
     private func save() {
@@ -309,7 +350,7 @@ private struct PlanComposer: View {
             asks += 1
             onSaved(draft.id)
             // Now there is something to be reminded of. The sample never reminds.
-            if !app.isDemo { await app.social.keeper.askToRemind() }
+            if !app.isDemo { await SystemQuestion.during { await app.social.keeper.askToRemind(calendar: app.calendar) } }
         }
     }
 }

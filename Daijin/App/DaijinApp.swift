@@ -62,8 +62,12 @@ struct DaijinApp: App {
         .backgroundTask(.appRefresh(FriendNotices.task)) {
             // Asked for again first: each request is good for one look.
             await model.social.notices.schedule()
+            await model.gmail.schedule()
             await model.capture.refresh()
-            await model.social.refreshInBackground()
+            // Side by side, because iOS gives half a minute for both.
+            async let friends: Void = model.social.refreshInBackground()
+            await model.gmail.refreshInBackground()
+            await friends
         }
     }
 }

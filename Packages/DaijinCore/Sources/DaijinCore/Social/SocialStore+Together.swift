@@ -48,6 +48,12 @@ extension SocialStore {
         try await writer.read { db in try TogetherScene(db)?.threads.filter { $0.visitID == visitID } ?? [] }
     }
 
+    /// The thread a reply is in, for a notice about it: the newest line may be
+    /// another by the time it is tapped. `nil` when the reply was taken back.
+    public func replyThread(containing id: VisitReply.ID) async throws -> ReplyThread? {
+        try await writer.read { db in try TogetherScene(db)?.threads.first { $0.lines.contains { $0.id == id } } }
+    }
+
     /// Lines nobody has looked at yet, by visit.
     public func unreadReplies() async throws -> [SharedVisit.ID: Int] {
         try await writer.read { db in
@@ -138,6 +144,8 @@ extension SocialStore {
                 // Nothing said of it before goes up any more, also what a day's
                 // limit holds back.
                 for row in about { try row.delete(db) }
+                // Nor does what was to be said on a plan the user is out of.
+                for row in waiting where row.change.plan == change.subject { try row.delete(db) }
                 // The maker takes back what never left the phone.
                 let wasSent = about.contains { $0.touchedAt != nil && $0.refusedAt == nil }
                 let isKnown = try Self.answer(db)?.has(change.subject) ?? false
@@ -146,10 +154,33 @@ extension SocialStore {
                 for row in about where row.touchedAt == nil && row.change.isReplaced(by: change) { try row.delete(db) }
                 if case .openNote = change, let same = about.first(where: { $0.change == change }) { return same.number }
             }
+            var change = change
+            if case .savePlan(var draft) = change {
+                draft.again = try Self.askedAgain(by: draft, over: waiting, account: account, db)
+                change = .savePlan(draft)
+            }
             var row = TogetherRow(change: change, queuedAt: now)
             try row.insert(db)
             return row.number
         }
+    }
+
+    /// Whom the user put on a plan that is there already. If one of them had
+    /// left, the server asks them again.
+    private static func askedAgain(
+        by draft: PlanDraft, over waiting: [TogetherRow], account: SignedIn, _ db: Database
+    ) throws -> [SocialProfile.ID] {
+        // A draft this one replaces before it was sent.
+        let earlier = waiting.flatMap { row -> [SocialProfile.ID] in
+            if row.touchedAt == nil, case .savePlan(let old) = row.change, old.id == draft.id { old.again ?? [] } else { [] }
+        }
+        if let again = draft.again { return draft.people.filter { again.contains($0) || earlier.contains($0) } }
+        let known = try knownProfiles(account, db)
+        var all = try answer(db) ?? Together(serverTime: account.signedInAt)
+        for row in waiting { all = all.applying(row.change, by: account.profile, at: row.queuedAt, known: known) }
+        // A new plan has nobody who could have left.
+        guard let plan = all.plans.first(where: { $0.id == draft.id }) else { return [] }
+        return draft.people.filter { id in earlier.contains(id) || !plan.people.contains { $0.id == id } }
     }
 
     func waitingChanges() async throws -> [TogetherRow] {
@@ -189,17 +220,17 @@ extension SocialStore {
         _ = try await writer.write { db in try TogetherRow.deleteOne(db, key: number) }
     }
 
-    /// The server won't take this reply. It stays, as not sent, with what the user wrote.
+    /// The server won't take this reply, or line on a plan. It stays, as not sent, with what the user wrote.
     func refuse(change number: Int64, now: Date) async throws {
         try await writer.write { db in try db.execute(sql: "UPDATE togetherOutbox SET refusedAt = ? WHERE number = ?", arguments: [now, number]) }
     }
 
-    /// The user wants a refused reply sent again as it is.
+    /// The user wants a refused reply, or line on a plan, sent again as it is.
     ///
     /// - Returns: `nil` when it isn't there any more.
-    func retry(_ id: VisitReply.ID) async throws -> TogetherRow? {
+    func retry(words id: String) async throws -> TogetherRow? {
         try await writer.write { db in
-            guard var row = try TogetherRow.fetchAll(db).first(where: { $0.refusedAt != nil && $0.change.subject == id.rawValue }) else { return nil }
+            guard var row = try TogetherRow.fetchAll(db).first(where: { $0.refusedAt != nil && $0.change.subject == id }) else { return nil }
             row.refusedAt = nil
             try row.update(db)
             return row
@@ -212,6 +243,7 @@ extension SocialStore {
             guard var answer = try Self.answer(db) else { return }
             answer.notes.removeAll { $0.id.rawValue == id }
             answer.replies.removeAll { $0.id.rawValue == id }
+            for index in answer.plans.indices { answer.plans[index].lines.removeAll { $0.id.rawValue == id } }
             try Self.keep(answer, db)
             try db.execute(sql: "UPDATE signedIn SET togetherEdition = togetherEdition + 1")
         }
@@ -229,11 +261,24 @@ extension SocialStore {
             guard let account = try SignedIn.fetchOne(db), account.userID == userID else { return [] }
             guard account.togetherEdition == edition else { return nil }
             let shownBefore = try Self.referencedPaths(db)
+            try Self.noteMoves(from: try Self.answer(db), to: together, me: userID, db)
             try Self.keep(together, db)
             try Self.dropTogetherWithStrangers(db)
             let visits = Set(together.replies.map(\.visitID.rawValue))
             for seen in try ReplySeen.fetchAll(db) where !visits.contains(seen.visitID.rawValue) { try seen.delete(db) }
             return shownBefore.subtracting(try Self.referencedPaths(db)).sorted()
+        }
+    }
+
+    /// Which plans the user was asked about a second time.
+    private static func noteMoves(from old: Together?, to new: Together, me: SocialProfile.ID, _ db: Database) throws {
+        func asked(_ plan: SharedPlan?) -> Date? { plan?.people.first { $0.id == me }?.askedAt }
+        for id in try SharedPlan.ID.fetchAll(db, sql: "SELECT planID FROM movedPlan") where !new.plans.contains(where: { $0.id == id }) {
+            try db.execute(sql: "DELETE FROM movedPlan WHERE planID = ?", arguments: [id])
+        }
+        for plan in new.plans where plan.ownerID != me {
+            guard let before = asked(old?.plans.first { $0.id == plan.id }), let now = asked(plan), now > before + 0.001 else { continue }
+            try db.execute(sql: "INSERT OR IGNORE INTO movedPlan (planID) VALUES (?)", arguments: [plan.id])
         }
     }
 
@@ -274,6 +319,7 @@ extension SocialStore {
                 let left = draft.people.filter(friends.contains)
                 if left.isEmpty { try row.delete(db) } else if left != draft.people {
                     draft.people = left
+                    draft.again = draft.again?.filter(friends.contains)
                     row.change = .savePlan(draft)
                     try row.update(db)
                 }
@@ -284,6 +330,8 @@ extension SocialStore {
                 if other.map(friends.contains) != true { try row.delete(db) }
             case .answerPlan(let id, _, _), .leavePlan(let id):
                 if let plan = old?.plans.first(where: { $0.id == id }), plan.ownerID != me, !friends.contains(plan.ownerID) { try row.delete(db) }
+            case .sayInPlan(let draft):
+                if let plan = old?.plans.first(where: { $0.id == draft.planID }), plan.ownerID != me, !friends.contains(plan.ownerID) { try row.delete(db) }
             default: break
             }
         }
@@ -292,7 +340,7 @@ extension SocialStore {
 
 private extension Together {
     func has(_ subject: String) -> Bool {
-        plans.contains { $0.id.rawValue == subject } || notes.contains { $0.id.rawValue == subject } || replies.contains { $0.id.rawValue == subject }
+        plans.contains { plan in plan.id.rawValue == subject || plan.lines.contains { $0.id.rawValue == subject } } || notes.contains { $0.id.rawValue == subject } || replies.contains { $0.id.rawValue == subject }
     }
 }
 
@@ -304,13 +352,15 @@ struct TogetherScene {
     let together: Together
     /// What a change on its way is about.
     let waiting: Set<String>
-    /// Replies the server refused.
+    /// Replies and lines on plans the server refused.
     private let unsent: Set<String>
     /// Who in each plan the user hid. They are in nothing here.
     private let hidden: [SharedPlan.ID: [SharedPlan.Person]]
     private let known: [SocialProfile.ID: SocialProfile]
     private let authors: [SharedVisit.ID: SocialProfile.ID]
     private let seen: [String: Date]
+    private let moved: Set<SharedPlan.ID>
+    private let muted: Set<SocialProfile.ID>
 
     init?(_ db: Database) throws {
         guard let account = try SignedIn.fetchOne(db) else { return nil }
@@ -332,8 +382,13 @@ struct TogetherScene {
         var shown = all.limited(
             to: try SocialStore.shownFriendIDs(db), of: me.id, blocked: try SocialProfile.ID.fetchSet(db, sql: "SELECT id FROM blockedProfile"), authors: authors
         )
-        for index in shown.plans.indices { shown.plans[index].people.removeAll { hiddenIDs.contains($0.id) } }
+        for index in shown.plans.indices {
+            shown.plans[index].people.removeAll { hiddenIDs.contains($0.id) }
+            shown.plans[index].lines.removeAll { hiddenIDs.contains($0.authorID) }
+        }
         together = shown
+        moved = try SharedPlan.ID.fetchSet(db, sql: "SELECT planID FROM movedPlan")
+        muted = try SocialStore.mutedIDs(db)
         seen = Dictionary(
             uniqueKeysWithValues: try ReplySeen.fetchAll(db).map { ("\($0.visitID.rawValue).\($0.personID.rawValue)", $0.seenAt) }
         )
@@ -361,6 +416,12 @@ struct TogetherScene {
         let people = plan.people.sorted {
             (rank($0), $0.profile.displayName, $0.id.rawValue) < (rank($1), $1.profile.displayName, $1.id.rawValue)
         }
+        let lines = plan.lines.sorted { ($0.at, $0.id.rawValue) < ($1.at, $1.id.rawValue) }.map { line in
+            PlanItem.Line(
+                id: line.id, author: self.author(of: line, on: plan), text: line.text, isMine: line.authorID == me.id, at: line.at,
+                isWaiting: waiting.contains(line.id.rawValue), isNotSent: unsent.contains(line.id.rawValue)
+            )
+        }
         let isPast = plan.startsAt <= now
         let answer = isMine ? .in : mine?.answer
         return PlanItem(
@@ -368,8 +429,12 @@ struct TogetherScene {
             settled: plan.settledOptionID.flatMap { id in options.first { $0.id == id } }, people: people, myAnswer: answer,
             needsAnswer: answer == nil && !isPast && plan.status != .cancelled, isPast: isPast, isWaiting: waiting.contains(plan.id.rawValue),
             hiddenIDs: (hidden[plan.id] ?? []).map(\.id), hiddenGoingCount: (hidden[plan.id] ?? []).count { $0.answer == .in },
-            hasBlockedPerson: together.plansWithBlocked.contains(plan.id)
+            hasBlockedPerson: together.plansWithBlocked.contains(plan.id), lines: lines, wasMoved: moved.contains(plan.id)
         )
+    }
+
+    private func author(of line: PlanLine, on plan: SharedPlan) -> SocialProfile? {
+        line.authorID == me.id ? me : plan.people.first { $0.id == line.authorID }?.profile ?? known[line.authorID]
     }
 
     var noteBox: NoteBox {
@@ -424,12 +489,18 @@ struct TogetherScene {
     func activity(since seen: Date, visit item: (SharedVisit.ID) -> FeedItem?) -> [SocialActivity] {
         var all: [SocialActivity] = []
         func add(_ id: String, _ kind: SocialActivity.Kind, _ profile: SocialProfile, _ at: Date, plan: PlanItem? = nil, note: NoteItem? = nil) {
-            all.append(SocialActivity(id: id, kind: kind, profile: profile, plan: plan, note: note, at: at, isNew: at > seen))
+            all.append(SocialActivity(
+                id: id, kind: kind, profile: profile, plan: plan, note: note, at: at, isNew: at > seen, isMuted: muted.contains(profile.id)
+            ))
         }
         // Whether a plan is over is a question for its page, by the page's own clock.
         for plan in together.plans {
             guard let shown = self.item(plan, now: together.serverTime) else { continue }
             let id = plan.id.rawValue
+            // One for each plan, however much was said.
+            if plan.status != .cancelled, let line = shown.lines.last(where: { !$0.isMine }), let author = line.author {
+                add("plan.line.\(line.id.rawValue)", .planLine, author, line.at, plan: shown)
+            }
             if shown.isMine {
                 guard plan.status != .cancelled else { continue }
                 for person in plan.people where person.id != me.id {
@@ -458,7 +529,7 @@ struct TogetherScene {
             guard let line = thread.lines.last(where: { !$0.isMine }) else { continue }
             all.append(SocialActivity(
                 id: "reply.\(line.id.rawValue)", kind: .reply, profile: thread.person, visit: item(thread.visitID), at: line.at,
-                isNew: line.isNew && line.at > seen
+                isNew: line.isNew && line.at > seen, isMuted: muted.contains(thread.person.id)
             ))
         }
         return all

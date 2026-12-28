@@ -36,8 +36,27 @@ final class WidgetFlowTests: XCTestCase {
         capture("privacy")
         tap(row("what-leaves"))
         XCTAssertTrue(app.staticTexts["On this iPhone"].waitForExistence(timeout: 90))
+        let lines = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'what you write on them'")).firstMatch
+        for _ in 0..<6 where !lines.exists { app.swipeUp() }
+        XCTAssertTrue(lines.exists)
         expectNoAmount()
         capture("what-leaves")
+    }
+
+    /// With nothing new and nothing else to show, the widget looks back at a friend's visit.
+    func testTheWidgetLooksBackOnAQuietDay() {
+        app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
+        app.launchArguments += ["-quietFriends", "1"]
+        app.launch()
+        tap(app.buttons["map-profile"])
+        tap(row("profile-settings"))
+        app.openSetting("widget")
+        let face = any("widget-medium")
+        XCTAssertTrue(face.waitForExistence(timeout: 90))
+        let looksBack = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS '’s photo'"), object: face)
+        XCTAssertEqual(XCTWaiter.wait(for: [looksBack], timeout: 60), .completed, face.label)
+        expectNoAmount()
+        capture("widget-quiet")
     }
 
     /// Today's pick on the widget opens that place on the map, over whatever

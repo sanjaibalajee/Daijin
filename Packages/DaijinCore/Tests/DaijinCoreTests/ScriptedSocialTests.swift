@@ -178,15 +178,15 @@ struct ScriptedSocialTests {
         let asha = try await join(server, "asha"), bala = try await join(server, "bala")
         try await befriend(asha, bala)
         let copy = shelf.directory.appending(path: "b.jpg")
-        // Yesterday, her phone says. The server counts from when it was told.
-        let fresh = try await post(upload(1, by: asha.id, on: Fixture.now - 86_400, note: "Yesterday, I say"), from: asha)
+        // Last night, her phone says. The server counts from when it was told.
+        let fresh = try await post(upload(1, by: asha.id, on: Fixture.now - 20 * 3_600, note: "Last night, I say"), from: asha)
         let early = try await post(upload(2, by: asha.id, on: Fixture.now - 20 * 60, note: "Never seen"), from: asha)
 
         var page = try await everything(bala)
         #expect(page.visits.isEmpty && page.places.isEmpty)
         // Its owner has it at once, and so does the file.
         let hers = try await everything(asha).visits
-        #expect(hers.map(\.note) == ["Yesterday, I say", "Never seen"])
+        #expect(hers.map(\.note) == ["Last night, I say", "Never seen"])
         #expect(hers.allSatisfy { $0.visibleAt >= Fixture.now + 7_200 && $0.visibleAt < Fixture.now + 7_201 })
         await #expect(throws: SocialError.notFound) { try await bala.phone.fetchPhoto(at: fresh.photoPath, to: copy) }
         // Deleted before anyone could see it: friends never hear of it at all.
@@ -196,17 +196,17 @@ struct ScriptedSocialTests {
         #expect(try await everything(bala).visits.isEmpty)
         await server.advance(by: 2)
         page = try await bala.phone.changes(after: page.nextCursor, limit: 500)
-        #expect(page.visits.map(\.note) == ["Yesterday, I say"] && page.tombstones.isEmpty && page.places.map(\.reference.name) == ["Kaapi Kiosk"])
+        #expect(page.visits.map(\.note) == ["Last night, I say"] && page.tombstones.isEmpty && page.places.map(\.reference.name) == ["Kaapi Kiosk"])
         try await bala.phone.fetchPhoto(at: fresh.photoPath, to: copy)
 
         // Words can change without a wait. Another picture can't: the two hours start again, for the row and for the file.
         var edited = fresh
-        edited.note = "Yesterday, and vada"
+        edited.note = "Last night, and vada"
         try await asha.phone.push(.visit(edited))
         var next = try await bala.phone.changes(after: page.nextCursor, limit: 500)
-        #expect(next.visits.map(\.note) == ["Yesterday, and vada"])
+        #expect(next.visits.map(\.note) == ["Last night, and vada"])
         page = next
-        let swapped = try await post(upload(1, by: asha.id, on: Fixture.now - 86_400, note: "Another picture", token: "zzz999zzz999"), from: asha)
+        let swapped = try await post(upload(1, by: asha.id, on: Fixture.now - 20 * 3_600, note: "Another picture", token: "zzz999zzz999"), from: asha)
         #expect(swapped.id == fresh.id && swapped.photoPath != fresh.photoPath)
         // Until they are over nothing of it is with friends, not the picture they had either.
         let retaken = try await bala.phone.changes(after: page.nextCursor, limit: 500)
@@ -278,10 +278,26 @@ struct ScriptedSocialTests {
         #expect(await server.purgeExpired() == 0)
         await server.advance(by: 2 * 86_400)
         #expect(await server.purgeExpired() == 2)
-        #expect(await server.deletedVisitIDs().isEmpty)
-        #expect(try await everything(asha).tombstones.isEmpty)
+        // Once: the next night there is nothing new to do.
+        #expect(await server.purgeExpired() == 0)
+        // A friend who reads everything hears nothing of it any more. Her own phones always do.
+        #expect(try await everything(bala).tombstones.isEmpty)
+        #expect(try await everything(asha).tombstones == [.init(id: early.id, revision: 2), .init(id: seen.id, revision: 2)])
         // The places nothing points at any more went with them.
         #expect(await server.storedPlaces().isEmpty)
+
+        // A phone that was away sends it as if nothing had happened, and is told. Chosen again, it goes on from there.
+        for old in [nil, 1] {
+            await #expect(throws: SocialError.visitChanged) { try await asha.phone.save(seen, revision: old, again: false) }
+        }
+        #expect(await server.rows(of: asha.id).isEmpty)
+        #expect(try await asha.phone.save(seen, revision: nil, again: true) == 3)
+        // Old as it is, friends get it after the two hours.
+        #expect(try await everything(bala).visits.isEmpty)
+        await server.advance(by: Self.twoHours)
+        #expect(try await everything(bala).visits.map(\.note) == ["Seen"])
+        // The one who has read that it is gone needs no more than the revision.
+        #expect(try await asha.phone.save(early, revision: 2, again: false) == 3)
     }
 
     @Test("A block ends the friendship and hides each from the other")
@@ -703,7 +719,8 @@ struct ScriptedSocialTests {
         await server.advance(by: 86_400)
         try await asha.phone.report(.profile(bala.id, reason: "Pretending"))
         #expect(try await asha.phone.findProfiles(handlePrefix: "bal").count == 1)
-        try await chitra.phone.push(.visit(first))
+        // Taken back above, so that it is shared again has to be the user's own word.
+        #expect(try await chitra.phone.save(first, revision: nil, again: true) == 3)
         // The owner changes a number without a new version of anything.
         limits.profileSearchesPerDay = 1
         await server.setLimits(limits)

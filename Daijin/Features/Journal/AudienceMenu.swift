@@ -66,13 +66,19 @@ struct AudienceMenu: View {
 /// The same as a small button under a visit's headline: only its symbol and the name.
 struct AudienceChip: View {
     @Binding var audience: Visit.Audience
+    /// Who still sees it until the choice is sent.
+    var note: String?
 
     var body: some View {
         Menu {
-            Picker("Who sees it", selection: $audience) {
-                ForEach(Visit.Audience.allCases, id: \.self) { choice in
-                    Label(choice.name, systemImage: choice.symbol).tag(choice)
+            Section {
+                Picker("Who sees it", selection: $audience) {
+                    ForEach(Visit.Audience.allCases, id: \.self) { choice in
+                        Label(choice.name, systemImage: choice.symbol).tag(choice)
+                    }
                 }
+            } header: {
+                if let note { Text(note) }
             }
         } label: {
             HStack(spacing: Space.half) {
@@ -91,7 +97,7 @@ struct AudienceChip: View {
         .buttonStyle(ChipStyle())
         .sensoryFeedback(Haptic.selection, trigger: audience)
         .accessibilityLabel("Who sees it")
-        .accessibilityValue(audience.name)
+        .accessibilityValue([audience.name, note].compactMap(\.self).joined(separator: ", "))
         .accessibilityIdentifier("visit-audience")
     }
 }

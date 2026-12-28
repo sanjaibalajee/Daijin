@@ -61,6 +61,10 @@ public enum SupabaseRows {
         case sendReply = "send_reply"
         case removeReply = "remove_reply"
         case setFavourites = "set_favourites"
+        case sayInPlan = "say_in_plan"
+        case removePlanLine = "remove_plan_line"
+        case agree
+        case exportMe = "export_me"
     }
 
     /// The functions under `/functions/v1/`.
@@ -72,8 +76,8 @@ public enum SupabaseRows {
     /// What is read of a profile. Never the two confirmation times.
     public static let profileColumns = "id,handle,display_name,avatar_path,about"
 
-    /// The same of the user's own, with when they joined and whether a search finds them.
-    public static let ownProfileColumns = profileColumns + ",created_at,findable"
+    /// The same of the user's own, with when they joined, whether a search finds them and which agreement they said yes to.
+    public static let ownProfileColumns = profileColumns + ",created_at,findable,consent_version"
 
     /// What is read of the user's own choices of notices. Not who is silent:
     /// each phone knows that itself.
@@ -192,13 +196,12 @@ extension SupabaseRows {
 // MARK: - Text the server measures
 
 extension SupabaseRows {
-    /// `text` cut to what Postgres counts as `limit` characters. It counts
-    /// code points, so a flag or a family emoji is several; the cut never
-    /// splits one.
-    static func clamped(_ text: String, to limit: Int) -> String {
-        var text = String(text.prefix(limit))
-        while text.unicodeScalars.count > limit { text.removeLast() }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// What a place is called, short enough for its column. Only for that: a
+    /// visit goes up also from a place with an endless name. What the user
+    /// writes goes whole or not at all (`ServerText`).
+    static func placeName(_ text: String?, to limit: Int) -> String? {
+        let line = ServerText.shortened(singleSpaced(text ?? ""), to: limit).trimmingCharacters(in: .whitespaces)
+        return line.isEmpty ? nil : line
     }
 
     /// Runs of spaces and line breaks become one space, as `upsert_place` does.
@@ -240,7 +243,7 @@ extension SupabaseRows {
             id = userID.rawValue.lowercased()
             handle = draft.handle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             displayName = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-            about = draft.about.map { SupabaseRows.clamped(SupabaseRows.singleSpaced($0), to: SocialProfile.aboutLimit) }
+            about = draft.about.map(SupabaseRows.singleSpaced)
             adultConfirmedAt = draft.adultConfirmedAt.map(SupabaseRows.text)
             consentAt = draft.consentAt.map(SupabaseRows.text)
         }
@@ -308,8 +311,7 @@ extension SupabaseRows {
                 providerPlaceID = reference.providerPlaceID
                 city = SupabaseRows.word(reference.city, separator: " ")
             case .manual:
-                let line = SupabaseRows.clamped(SupabaseRows.singleSpaced(reference.name ?? ""), to: PlaceReference.nameLimit)
-                name = line.isEmpty ? nil : line
+                name = SupabaseRows.placeName(reference.name, to: PlaceReference.nameLimit)
                 latitude = reference.coordinate?.latitude
                 longitude = reference.coordinate?.longitude
                 city = SupabaseRows.word(reference.city, separator: " ")
@@ -364,13 +366,20 @@ extension SupabaseRows {
         public var longitude: Double?
         public var placeLabel: String?
         public var audience: String
+        /// Which version of who sees it the phone knows, and whether the user
+        /// chose there to share it again or with more people. A phone that
+        /// knows an older one and has no choice to tell can't widen anything.
+        public var revision: Int?
+        public var isAgain: Bool
 
-        public init(_ upload: VisitUpload, placeID: SharedPlace.ID) {
+        public init(_ upload: VisitUpload, placeID: SharedPlace.ID, revision: Int? = nil, again: Bool = false) {
+            self.revision = revision
+            isAgain = again
             id = upload.id.rawValue.lowercased()
             audience = upload.audience.rawValue
             self.placeID = placeID.rawValue.lowercased()
             visitedAt = SupabaseRows.text(upload.visitedAt)
-            let line = SupabaseRows.clamped(upload.note.trimmingCharacters(in: .whitespacesAndNewlines), to: VisitUpload.noteLimit)
+            let line = upload.note.trimmingCharacters(in: .whitespacesAndNewlines)
             note = line.isEmpty ? nil : line
             photoPath = upload.photoPath
             thumbPath = upload.thumbPath
@@ -379,14 +388,15 @@ extension SupabaseRows {
                     latitude = coordinate.latitude
                     longitude = coordinate.longitude
                 }
-                let label = SupabaseRows.clamped(SupabaseRows.singleSpaced(upload.placeLabel ?? ""), to: VisitUpload.labelLimit)
-                placeLabel = label.isEmpty ? nil : label
+                placeLabel = SupabaseRows.placeName(upload.placeLabel, to: VisitUpload.labelLimit)
             }
         }
 
         private enum Arguments: String, CodingKey {
             case visit = "p_visit"
             case audience = "p_audience"
+            case revision = "p_revision"
+            case isAgain = "p_again"
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -404,6 +414,8 @@ extension SupabaseRows {
         public func encode(to encoder: any Encoder) throws {
             var arguments = encoder.container(keyedBy: Arguments.self)
             try arguments.encode(audience, forKey: .audience)
+            try arguments.encode(revision, forKey: .revision)
+            try arguments.encode(isAgain, forKey: .isAgain)
             var container = arguments.nestedContainer(keyedBy: CodingKeys.self, forKey: .visit)
             try container.encode(id, forKey: .id)
             try container.encode(placeID, forKey: .placeID)
@@ -577,7 +589,7 @@ extension SupabaseRows {
         public init(_ report: SocialReport) {
             targetType = report.targetType.rawValue
             targetID = report.targetID.lowercased()
-            reason = SupabaseRows.clamped(report.reason.trimmingCharacters(in: .whitespacesAndNewlines), to: SocialReport.reasonLimit)
+            reason = report.reason.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -585,6 +597,15 @@ extension SupabaseRows {
             case targetID = "target_id"
             case reason
         }
+    }
+
+    /// The argument of `agree`.
+    public struct AgreeArguments: Encodable, Hashable, Sendable {
+        public var version: Int
+
+        public init(_ version: Int) { self.version = version }
+
+        private enum CodingKeys: String, CodingKey { case version = "p_version" }
     }
 
     /// The arguments of `changes_since`. The cursor is the server's own text,
@@ -700,6 +721,8 @@ extension SupabaseRows {
         var hidden: Bool
         /// Only of the user's own visits.
         var audience: String?
+        /// As the audience. A server from before it had one doesn't say.
+        var revision: Int?
         var reactions: [ReactionRow]
 
         var visit: SharedVisit {
@@ -709,7 +732,8 @@ extension SupabaseRows {
                 coordinate: latitude.flatMap { latitude in longitude.map { Coordinate(latitude: latitude, longitude: $0) } },
                 placeLabel: placeLabel, updatedAt: updatedAt.date, isHidden: hidden,
                 // A word this version doesn't know is the narrower one.
-                audience: audience.map { SharedVisit.Audience(rawValue: $0) ?? .close }, reactions: reactions.compactMap(\.reaction)
+                audience: audience.map { SharedVisit.Audience(rawValue: $0) ?? .close }, revision: revision,
+                reactions: reactions.compactMap(\.reaction)
             )
         }
 
@@ -726,7 +750,7 @@ extension SupabaseRows {
             case longitude = "lng"
             case placeLabel = "place_label"
             case updatedAt = "updated_at"
-            case hidden, audience, reactions
+            case hidden, audience, revision, reactions
         }
     }
 
@@ -790,6 +814,7 @@ extension SupabaseRows {
 
     struct TombstoneRow: Decodable {
         var id: String
+        var revision: Int?
     }
 
     /// The answer of `changes_since`.
@@ -807,7 +832,7 @@ extension SupabaseRows {
 
         var changes: SocialChanges {
             SocialChanges(
-                visits: visits.map(\.visit), tombstones: tombstones.map { .init(id: .init($0.id)) }, places: places.map(\.place),
+                visits: visits.map(\.visit), tombstones: tombstones.map { .init(id: .init($0.id), revision: $0.revision) }, places: places.map(\.place),
                 profiles: profiles.map(\.profile), friendships: friendships.compactMap(\.friendship),
                 closeFriends: (closeFriends ?? []).map { SocialProfile.ID($0) }, isSuspended: suspended ?? false, nextCursor: nextCursor,
                 hasMore: hasMore, serverTime: serverTime.date
@@ -835,9 +860,13 @@ extension SupabaseRows {
             var display_name: String
             var created_at: Timestamp?
             var findable: Bool?
+            var consent_version: Int?
         }
         let own = try JSONDecoder().decode([Own].self, from: data).first
-        return SocialSession(userID: userID, handle: own?.handle, displayName: own?.display_name, joinedAt: own?.created_at?.date, isFindable: own?.findable)
+        return SocialSession(
+            userID: userID, handle: own?.handle, displayName: own?.display_name, joinedAt: own?.created_at?.date, isFindable: own?.findable,
+            consentVersion: own?.consent_version
+        )
     }
 
     /// The answer of `handle_status`. A word this version doesn't know is no.
@@ -862,6 +891,19 @@ extension SupabaseRows {
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Not an identifier."))
         }
         return .init(text)
+    }
+
+    /// The answer of `save_visit`: `SharedVisit.revision` afterwards. `nil` from
+    /// a server that doesn't say, where the visit was saved all the same.
+    public static func revision(from data: Data) -> Int? {
+        try? JSONDecoder().decode(Int.self, from: data)
+    }
+
+    /// The answer of `delete-account`: whether Apple was told as well. The
+    /// account is gone whatever it says, so an answer nobody can read is no error.
+    public static func appleOutcome(from data: Data) -> AppleOutcome {
+        struct Answer: Decodable { var apple: String? }
+        return AppleOutcome(word: (try? JSONDecoder().decode(Answer.self, from: data))?.apple)
     }
 
     /// The answer of `request_friend`.
@@ -906,6 +948,8 @@ public enum SupabaseFailure {
     ///
     /// - Parameter message: The reason beside it, which tells the limits apart.
     public static func database(code: String?, message: String? = nil) -> SocialError {
+        // Known by its word alone: the code is that of any refusal by a function.
+        if message?.contains("visit_changed") == true { return .visitChanged }
         guard let code, !code.isEmpty else { return .offline }
         switch code {
         // not_signed_in, and a session the server no longer takes.
@@ -938,7 +982,7 @@ public enum SupabaseFailure {
     }
 
     /// A visit that wasn't taken.
-    public static func visit(code: String?) -> SocialError { database(code: code) }
+    public static func visit(code: String?, message: String? = nil) -> SocialError { database(code: code, message: message) }
 
     /// An answer that carried nothing but its HTTP status.
     public static func status(_ status: Int) -> SocialError {

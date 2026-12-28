@@ -263,7 +263,8 @@ struct PersonView: View {
                 if isMuted { muted }
                 if opens, !news.isEmpty { newsRow.fades() }
                 if opens, let content, !content.towns.isEmpty { TownStampRow(towns: content.towns.map { .init(id: $0.id, name: $0.name, facts: $0.facts) }) { page = .town($0) }.fades() }
-                if opens { actions(isMuted: isMuted) }
+                // Once read, or what comes in above would move them away from under a finger.
+                if opens, loaded != nil { actions(isMuted: isMuted).fades() }
             }
             .padding(.bottom, Space.medium)
             .inPage()

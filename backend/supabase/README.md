@@ -119,7 +119,7 @@ Daijin needs: email sign-up is on.
       )
     $$);
     ```
-    The first (02:45 in India) removes for good the visits deleted more than 30 days ago, plans a day after their time, closed
+    The first (02:45 in India) removes the blank rows of visits deleted more than 30 days ago (only their number, revision and date stay, as long as the account), plans a day after their time, closed
     reports about what is gone, notes, replies and lines on plans taken back more than 30 days ago, handles of deleted accounts after 90,
     blocks kept for a year, yesterday's counters, and places nothing points at. The privacy page promises those times. The second
     (03:15) removes files in the bucket that no visit, profile or open report has named for two days: an upload whose visit
@@ -271,7 +271,7 @@ The limits are rows of `private.limits`, changed with an `update` and in force a
 | `handle_hold_days` | 90 | How long nobody can take a handle that was changed or whose account was deleted |
 | `removed_line_days` | 30 | How long a note, a reply or a line on a plan that was taken back can still be reported |
 | `stored_objects` | 4000 | Files one person may hold in the bucket |
-| `tombstone_days` | 30 | How long a deleted visit stays as a blank row |
+| `tombstone_days` | 30 | How long a deleted visit stays as a blank row, and friends' phones are told of it |
 
 Past a daily limit the answer is `too_many_today` (`54000`), which the phone treats as a refusal and tries again later.
 
@@ -310,7 +310,9 @@ What the privacy review changed, and why each rule is there:
   picture on an old visit, one that comes back after a delete, a file put back under an old name, and a visit whose date is
   only later said to be older.
 - **A deleted visit is blanked at once**: place, note, both paths, coordinate, label and its paws go, and `visited_at`
-  becomes the time of deletion. What is left is whose it was and that it is gone, until `purge_expired()` removes it.
+  becomes the time of deletion. What is left is whose it was and that it is gone. After 30 days
+  `purge_expired()` removes the row and keeps its id, owner, revision and the time in `private.gone_visits` until the account is deleted. Without
+  that, a phone that was away or restored from a backup could send the visit again and friends would see it.
 - **A deleted account leaves its handle, and for somebody blocked or suspended a mark** ("Blocks and suspensions that stay"). Handles go to `private.retired_handles`, with a date and
   nothing that says whose they were, so for 90 days nobody can take one and be found by an old invitation, not even the
   person who had it. `delete-account` removes the profile first (so no upload can follow), then the
@@ -381,7 +383,8 @@ What the privacy review changed, and why each rule is there:
 - **Nobody's profile is read from the table.** Friends and requests come with `changes_since`; anyone else is found
   with `find_profiles`. Someone who gave a paw to a friend's visit and is not connected to you is an id in that
   visit's `reactions` and nothing more.
-- **The server forgets a deleted visit after 30 days.** A phone that has not read to the end for longer than that
+- **Friends are told of a deleted visit for 30 days, its owner always.** `changes_since` from null has a tombstone with its revision for
+  every visit the caller ever deleted, and `save_visit` answers `visit_changed` for one as on the first day. A phone that has not read to the end for longer than that
   must call `changes_since` from null and drop whatever the answer does not hold (`SocialSync` does after 25 days).
 - **Who sees a visit** is `audience` on it, `friends` or `close`, sent with `save_visit`. Someone
   taken off the list, or a visit narrowed to it, reaches the others as a tombstone. Nobody can read who is on a list
@@ -424,14 +427,14 @@ The first needs only a local Postgres 15 or newer (no Docker, no Supabase). It s
 every `tests/*_test.sql` and removes the server. `tests/rules_test.sql` prints TAP by itself and rolls back, so it is
 also meant to run under `supabase test db`; that has not been tried.
 
-**Proven locally** (Postgres 17, 942 checks): every migration applies to an empty database; the seed applies and the
+**Proven locally** (Postgres 17, 969 checks): every migration applies to an empty database; the seed applies and the
 loader puts in all 478 starter places, and none the second time; every rule in the table above, in both directions for
 blocks; a pending request gives nothing; only the person asked can accept; the two-hour wait by the server's clock,
 for rows, places and files, including a visit claimed to be hours old, and none for one more than a day old, another picture and a file put back under the
 same name; `created_by` and `created_at` of a place cannot be selected and an Apple row cannot be read without a
 visit there; a seed or Apple place cannot be made, renamed or moved by a user; `profiles` cannot be listed; nothing
-can be uploaded or written without a profile, and nothing is left of a deleted one; a deleted visit is blank and is
-gone after 31 days; each daily limit, the wait before asking again and the cap on files; the word list through
+can be uploaded or written without a profile, and nothing is left of a deleted one; a deleted visit is blank, its row is
+gone after 31 days, and an old phone still can't bring it back; each daily limit, the wait before asking again and the cap on files; the word list through
 digits, signs, separators and capitals; three distinct reporters hide a visit; `changes_since` never
 returns another person's hidden, deleted or not-yet-visible visit, and does not miss a visit that turns visible, or a
 friendship accepted, after the cursor; no column or function argument is named after an amount, paise, rupees, a card

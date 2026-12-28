@@ -1,3 +1,4 @@
+import notify
 import XCTest
 
 /// The three tabs, what each shows in the sample and in a fresh ledger, and that
@@ -175,7 +176,74 @@ final class ShellFlowTests: XCTestCase {
         XCTAssertFalse(ownVisit.exists)
     }
 
+    /// A friend's link opens the app before the start is done: the start says from
+    /// whom, also after the app was closed, and leads to Friends.
+    func testAnInvitationIsRememberedThroughTheStart() {
+        app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "1"
+        app.open(URL(string: "daijin://add/asha")!)
+        let invited = app.staticTexts["start-invited"]
+        XCTAssertTrue(invited.waitForExistence(timeout: 90))
+        XCTAssertEqual(invited.label, "@asha invited you")
+        capture("start-invited")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(invited.waitForExistence(timeout: 90))
+        app.startOwn()
+        XCTAssertTrue(app.staticTexts["Sign in to add @asha"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.hasInFront("Friends"))
+    }
+
+    /// Somebody invited who also wants the reminder sets that up first, over the map.
+    func testTheReminderIsSetUpBeforeTheInvitation() {
+        app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "1"
+        app.launchArguments += ["-startInvited", "asha", "-startScreen", "hearing"]
+        app.launch()
+        tap(app.buttons["hear-bank-sms"])
+        allowNotifications()
+        XCTAssertTrue(app.buttons["turn-on-messages"].waitForExistence(timeout: 90))
+        tap(app.buttons["hearing-done"])
+        XCTAssertTrue(app.staticTexts["Sign in to add @asha"].waitForExistence(timeout: 90))
+    }
+
+    /// From the setup to Review, and only then to Friends.
+    func testAnInvitationWaitsUntilReviewIsDone() {
+        app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "1"
+        app.launchArguments += ["-startInvited", "asha", "-startScreen", "hearing"]
+        app.launch()
+        tap(app.buttons["hear-bank-sms"])
+        allowNotifications()
+        tap(app.buttons["turn-on-messages"])
+        XCTAssertTrue(app.staticTexts["messages-status"].waitForExistence(timeout: 90))
+        let answered = XCTDarwinNotificationExpectation(notificationName: "dev.daijin.uitests.saved")
+        notify_post("dev.daijin.uitests.tap.sms")
+        XCTAssertEqual(XCTWaiter.wait(for: [answered], timeout: 90), .completed)
+        tap(app.buttons["Open Review"])
+        XCTAssertTrue(app.navigationBars["Review"].waitForExistence(timeout: 90))
+        let signIn = app.staticTexts["Sign in to add @asha"]
+        XCTAssertFalse(signIn.waitForExistence(timeout: 3), "Friends came over Review")
+        app.navigationBars["Review"].buttons.firstMatch.tap()
+        XCTAssertTrue(signIn.waitForExistence(timeout: 90))
+    }
+
+    /// At the largest text the cat makes way, and who invited stands at the top.
+    func testTheInvitationIsReadableInLargeText() {
+        app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "1"
+        app.launchArguments += ["-startInvited", "asha", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        let invited = app.staticTexts["start-invited"]
+        XCTAssertTrue(invited.waitForExistence(timeout: 90))
+        // The cat alone is 240 points tall.
+        XCTAssertLessThan(invited.frame.minY, 240)
+        capture("start-invited-large")
+    }
+
     // MARK: - Helpers
+
+    /// iOS asks once on each iPhone.
+    private func allowNotifications() {
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+    }
 
     private var ownVisit: XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'visit' AND label CONTAINS 'Pumpkin Tales'")).firstMatch

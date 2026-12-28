@@ -268,6 +268,41 @@ struct BackupTests {
         }
     }
 
+    @Test("A ledger from before an account could be taken back still opens")
+    func olderLedger() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "ledger.sqlite")
+        let old = try DatabaseQueue(path: url.path(percentEncoded: false))
+        try LedgerSchema.migrator.migrate(old, upTo: "v11.answers")
+        try old.write { db in
+            try LedgerInfo(kind: .personal, createdAt: Fixture.now).insert(db)
+            try LedgerSchema.insertEssentials(db, now: Fixture.now)
+            try Fixture.card.insert(db)
+        }
+        try old.close()
+        let rows = try LedgerStore.rows(inBackupAt: url).rows
+        #expect(rows["account"].contains { $0.text("id") == Fixture.card.id.rawValue })
+        #expect(rows["refusedAccount"].isEmpty)
+    }
+
+    @Test("What the user took back is still theirs to answer after a backup")
+    func takenBack() async throws {
+        try await withPhones { old, new, file in
+            _ = try await fill(old)
+            let hint = AccountHint(issuer: .hsbc, instrument: .card, digits: "9876")
+            let made = Account(name: "HSBC Credit Card", kind: .creditCard, issuer: .hsbc, lastFour: "9876", createdAt: Fixture.now)
+            let undo = try await old.ledger.makeAccounts(
+                [made], filing: [AccountFiling(hint: hint, source: .email, sourceScope: "mailbox", accountID: made.id)], now: Fixture.now
+            )
+            try await old.ledger.undo(undo)
+            try await old.write(file, money: true)
+            try await new.take(file, .replace, money: true)
+            #expect(try await new.ledger.writer.read { try RefusedAccount.fetchAll($0) }.map(\.hint) == [hint])
+        }
+    }
+
     @Test("A name that is a path is no photo")
     func names() {
         let id = UUID().uuidString

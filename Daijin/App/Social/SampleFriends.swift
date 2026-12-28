@@ -49,7 +49,8 @@ enum SampleFriends {
         let there = Dictionary(await server.rows(of: me).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var hasChanged = false
         for share in wanted where there[share.id]?.note ?? "" != share.note || there[share.id]?.audience != share.audience {
-            try? await server.push(.visit(share))
+            // The sample has this one phone: what its journal says is always the newest choice, also for a visit taken back before.
+            _ = try? await server.save(share, revision: nil, again: true)
             hasChanged = true
         }
         let kept = Set(wanted.map(\.id))

@@ -64,8 +64,11 @@ struct TogetherTests {
         let settled = try #require(try await all.asha.store.plan(draft.id, now: t))
         #expect(settled.status == .settled && settled.settled?.spot.name == Spots.garage.name && !settled.needsAnswer)
         #expect(try await kinds(all.asha).contains(.planSettled))
-        // Opened again it isn't, and its places stay.
-        await #expect(throws: SocialError.refused) { try await all.me.sync.send(.savePlan(self.draft(for: [all.asha]).with(id: draft.id)), now: t) }
+        // Said again with other places it is open again, and asks again.
+        #expect(try await all.me.sync.send(.savePlan(self.draft(for: [all.asha]).with(id: draft.id)), now: t) == .sent)
+        try await all.asha.sync.pull(now: t)
+        let reopened = try #require(try await all.asha.store.plan(draft.id, now: t))
+        #expect(reopened.status == .open && reopened.settled == nil && reopened.needsAnswer && reopened.options.allSatisfy { $0.voteCount == 0 })
 
         try await all.me.sync.send(.cancelPlan(draft.id), now: t)
         #expect(try await all.me.store.plans(now: t).isEmpty)
@@ -89,7 +92,7 @@ struct TogetherTests {
         #expect(try await all.asha.store.plans(now: t + 7_200).map(\.id) == [later.id, other.id, soon.id])
     }
 
-    @Test("Another time asks everyone again; another place only loses its votes")
+    @Test("Another time or another place asks everyone again; a place taken off only loses its votes")
     func changingAPlan() async throws {
         let all = try await three()
         var draft = draft(for: [all.asha])
@@ -114,6 +117,13 @@ struct TogetherTests {
         try await all.asha.sync.pull(now: t)
         seen = try #require(try await all.asha.store.plan(draft.id, now: t))
         #expect(seen.needsAnswer && seen.startsAt == draft.startsAt && seen.options.map(\.voteCount) == [0])
+
+        try await all.asha.sync.send(.answerPlan(draft.id, .in, votes: []), now: t)
+        draft.options.append(.init(spot: TogetherPlace(Spots.brewery)))
+        try await all.me.sync.send(.savePlan(draft), now: t)
+        #expect(try await all.me.store.plan(draft.id, now: t)?.going.map(\.id) == [all.me.me])
+        try await all.asha.sync.pull(now: t)
+        #expect(try await all.asha.store.plan(draft.id, now: t)?.needsAnswer == true)
     }
 
     @Test("An answer given offline shows at once, the last one goes up, and once")

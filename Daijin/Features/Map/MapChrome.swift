@@ -135,16 +135,20 @@ private enum NowItem: Identifiable {
     case photo(CaptureWindow)
     /// A note that opened, or today's plan.
     case together(TogetherStrip.Content)
-    case round([DailyRound.Stop])
+    /// How it starts, before anything else there is to look at.
     case firstPhoto
+    /// The reminder is on, and nothing tells Daijin of a payment.
+    case hearing
+    case round([DailyRound.Stop])
     case week(MapModel.Week)
 
     var id: String {
         switch self {
         case .photo: "photo"
         case .together(let content): "together.\(content.page)"
-        case .round: "round"
         case .firstPhoto: "first"
+        case .hearing: "hearing"
+        case .round: "round"
         case .week: "week"
         }
     }
@@ -153,8 +157,9 @@ private enum NowItem: Identifiable {
         var all: [NowItem] = []
         if let window = app.capture.strip { all.append(.photo(window)) }
         if let content = TogetherStrip.Content(app) { all.append(.together(content)) }
-        if !app.round.stops.isEmpty { all.append(.round(app.round.stops)) }
         if map.awaitsFirstVisit { all.append(.firstPhoto) }
+        if app.capture.saysSourceIsMissing { all.append(.hearing) }
+        if !app.round.stops.isEmpty { all.append(.round(app.round.stops)) }
         if let week = map.week { all.append(.week(week)) }
         return all
     }
@@ -198,8 +203,9 @@ private struct NowCard: View {
         switch item {
         case .photo(let window): CaptureStrip(window: window)
         case .together(let content): TogetherStrip(content: content) { open(content.page) }
-        case .round(let stops): RoundStrip(stops: stops, open: beginRound)
         case .firstPhoto: FirstPhotoStrip()
+        case .hearing: HearingStrip()
+        case .round(let stops): RoundStrip(stops: stops, open: beginRound)
         case .week(let week): WeekStrip(week: week) { app.tab = .journal }
         }
     }

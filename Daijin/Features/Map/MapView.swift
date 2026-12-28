@@ -7,6 +7,12 @@ import SwiftUI
 struct MapView: View {
     @Environment(AppModel.self) private var app
     @State private var map: MapModel?
+    /// What was asked for, still known once its sheet has closed.
+    @State private var asked: HearingAsk?
+    /// The user went from there to Review, and Friends waits until they are done.
+    @State private var isInvitationHeld = false
+
+    private var isReviewing: Bool { app.tab == .money && !app.moneyPath.isEmpty }
 
     var body: some View {
         ZStack {
@@ -18,6 +24,26 @@ struct MapView: View {
         }
         // The canvas is made once and not with every redraw of the tabs.
         .onAppear { if map == nil { map = MapModel(app: app) } }
+        // Here and not on its card, which goes once something is set up. The first launch asks for it too.
+        .sheet(item: Bindable(app).hearingAsk, onDismiss: hearingClosed) { ask in
+            HearingSheet(opensOn: ask.way) {
+                app.hearingAsk = nil
+                app.openReview()
+            }
+        }
+        .onChange(of: app.hearingAsk, initial: true) { _, ask in if let ask { asked = ask } }
+        .onChange(of: isReviewing) { _, isReviewing in
+            guard !isReviewing, isInvitationHeld else { return }
+            isInvitationHeld = false
+            // Another tab was their own choice. The invitation waits in Friends.
+            if app.tab == .money { app.showInvitation() }
+        }
+    }
+
+    private func hearingClosed() {
+        defer { asked = nil }
+        guard asked?.isBeforeInvitation == true else { return }
+        if isReviewing { isInvitationHeld = true } else if app.tab == .map { app.showInvitation() }
     }
 }
 

@@ -400,6 +400,21 @@ enum LedgerSchema {
                 ) STRICT;
                 """)
         }
+        migrator.registerMigration("v12.taken-back") { db in
+            try db.execute(sql: """
+                -- What a bank calls a card or account Daijin made by itself and the
+                -- user took back. The next payment asks instead of making it again.
+                CREATE TABLE refusedAccount (
+                    issuer TEXT NOT NULL,
+                    instrument TEXT NOT NULL,
+                    digits TEXT NOT NULL,
+                    PRIMARY KEY (issuer, instrument, digits)
+                ) STRICT;
+
+                -- An overdue bill the user doesn't want at the top of Money any more.
+                ALTER TABLE cardBill ADD COLUMN putAwayAt TEXT;
+                """)
+        }
         return migrator
     }
 
@@ -412,7 +427,7 @@ enum LedgerSchema {
     }
 
     static func deleteAllRecords(_ db: Database) throws {
-        for table in ["deletedPayment", "payeeRule", "notVisit", "shopWithoutVisits", "visitLink", "cardBillSource", "cardBill", "refusedLimit", "creditLimitCard", "creditLimit", "cardSnapshot", "monthlyBudget", "categoryTarget", "statementRow", "statementImport", "paymentDraft", "heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
+        for table in ["refusedAccount", "deletedPayment", "payeeRule", "notVisit", "shopWithoutVisits", "visitLink", "cardBillSource", "cardBill", "refusedLimit", "creditLimitCard", "creditLimit", "cardSnapshot", "monthlyBudget", "categoryTarget", "statementRow", "statementImport", "paymentDraft", "heldObservation", "accountBinding", "sourceItem", "sourceConnection", "entryLink", "entryOverride", "observation", "merchantRule", "ledgerEntry", "account", "category"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
     }

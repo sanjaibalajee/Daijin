@@ -72,11 +72,17 @@ enum PlaceFinder {
     /// - Parameters:
     ///   - fix: Where the shutter was pressed, or where Shortcuts said the tap was.
     ///   - shopKey: The shop the payment named, if a payment opened the camera.
+    ///   - date: When the photo was taken.
+    ///   - homes: The user's own towns, from `AppModel.namedHomes`.
     static func find(
-        fix: PlaceMatcher.Fix?, shopKey: String?, journal: JournalStore, catalogue: SeedCatalogue, nearby: any NearbyPlaces
+        fix: PlaceMatcher.Fix?, shopKey: String?, at date: Date = .now, homes: [Town] = [], journal: JournalStore, catalogue: SeedCatalogue,
+        nearby: any NearbyPlaces
     ) async -> PlaceFinding {
         let fix = fix.flatMap { $0.isUsable ? $0 : nil }
         var candidates: [Place.ID: PlaceCandidate] = [:]
+        var remembered = (try? await journal.rememberedShops()) ?? [:]
+        // Places the name may mean, in a city nobody knows the user to be in.
+        var doubtful: Set<Place.ID> = []
         for place in (try? await journal.places()) ?? [] {
             let seed = catalogue.place(for: place.id)
             candidates[place.id] = PlaceCandidate(place, altNames: seed?.altNames ?? [], isChain: seed?.isChain ?? false)
@@ -98,12 +104,23 @@ enum PlaceFinder {
             for seed in catalogue.places(named: shopKey) where candidates[seed.placeID] == nil {
                 candidates[seed.placeID] = seed.candidate
             }
+            // And a name says nothing about the town: there is a "Geetha Cafe" in many.
+            let whereabouts = (try? await journal.whereabouts(homes: homes)) ?? Whereabouts()
+            let answers = remembered.places(for: shopKey)
+            for (id, candidate) in candidates {
+                switch whereabouts.canBe(candidate.place, isAnswer: answers.contains(id), at: date) {
+                case .there: continue
+                case .elsewhere: candidates[id] = nil
+                case .unknown: doubtful.insert(id)
+                }
+            }
+            remembered = RememberedShops([shopKey: answers.filter { candidates[$0] != nil }])
         }
-        let remembered = (try? await journal.rememberedShops()) ?? [:]
         let match = PlaceMatcher.match(
             fix: fix, shopName: shopKey.flatMap { $0.isEmpty ? nil : $0 }, candidates: Array(candidates.values), remembered: remembered
         )
         switch match {
+        case .winner(let id) where doubtful.contains(id): return PlaceFinding(choices: [candidates[id]?.place].compactMap(\.self))
         case .winner(let id): return PlaceFinding(winner: candidates[id]?.place)
         case .choices(let ids): return PlaceFinding(choices: ids.compactMap { candidates[$0]?.place })
         case .none: return PlaceFinding()

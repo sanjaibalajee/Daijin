@@ -74,7 +74,7 @@ struct NewNotePage: View {
                         .submitLabel(.done)
                         .onChange(of: text) { tidy() }
                         .accessibilityIdentifier("note-text")
-                    let left = LeftNote.textLimit - text.count
+                    let left = LeftNote.textLimit - ServerText.length(text)
                     if left <= 20 { Text("\(left) left").type(.sub).monospacedDigit() }
                 }
                 if explains {
@@ -101,7 +101,7 @@ struct NewNotePage: View {
             text = text.split(whereSeparator: \.isNewline).joined(separator: " ")
             isWriting = false
         }
-        if text.count > LeftNote.textLimit { text = String(text.prefix(LeftNote.textLimit)) }
+        if !ServerText.fits(text, LeftNote.textLimit) { text = ServerText.shortened(text, to: LeftNote.textLimit) }
     }
 
     private func leave() {

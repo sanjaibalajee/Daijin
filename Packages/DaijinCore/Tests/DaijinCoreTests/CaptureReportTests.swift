@@ -21,6 +21,14 @@ struct CaptureReportTests {
         #expect(window.accuracy == nil && window.fix != nil)
     }
 
+    @Test("Only a payment of the last half hour is fresh, and never one whose time isn't known", arguments: [
+        (0.0, true), (1_740.0, true), (1_800.0, false), (86_400.0, false), (-60.0, true), (-3_600.0, false),
+    ] as [(Double, Bool)])
+    func fresh(age: Double, isFresh: Bool) {
+        #expect(CaptureReport(sourceItemID: "a", paidAt: paid, merchantName: "Kaapi Kiosk").isFresh(at: paid + age) == isFresh)
+        #expect(!CaptureReport(sourceItemID: "a", paidAt: paid, isTimeExact: false, merchantName: "Kaapi Kiosk").isFresh(at: paid + age))
+    }
+
     @Test("A shop known for something other than a meal out, and a gateway, ask for no photo")
     func elsewhere() {
         #expect(CaptureReport(sourceItemID: "a", paidAt: paid, merchantName: "Apollo Pharmacy").isElsewhere)

@@ -57,16 +57,34 @@ extension SocialModel {
         return (try? await line.store.favourites(of: id)) ?? []
     }
 
-    /// Up to six places to propose to these friends, best first, each with why.
-    func planIdeas(for friends: [SocialProfile.ID], in city: City? = nil) async -> [PlanIdea] {
-        guard phase == .ready, let line else { return [] }
-        return (try? await line.store.planIdeas(for: friends, own: await ownPlaces(line), in: city)) ?? []
+    /// Up to six places to propose to these friends, best first, each with why:
+    /// in the town the user is around, or that of the first place.
+    func planIdeas(for friends: [SocialProfile.ID], near first: TogetherPlace? = nil) async -> [PlanIdea] {
+        guard phase == .ready, let line, let app else { return [] }
+        await app.loadAtlas()
+        let there = first.flatMap { spot in
+            spot.city.map(Surroundings.city) ?? facts(SharedSpot(spot)).coordinate.flatMap { Surroundings(at: $0, atlas: app.atlas) }
+        }
+        var here = there
+        if here == nil { here = await app.surroundings() }
+        guard let here else { return [] }
+        return (try? await line.store.planIdeas(for: friends, own: await ownPlaces(line), around: here, atlas: app.atlas)) ?? []
+    }
+
+    /// The plan a notice is about. The server names a line's after its plan,
+    /// and the list of news after the line.
+    func planPage(ofNotice name: String) -> TogetherRoute? {
+        guard name.hasPrefix("plan.line.") else { return nil }
+        let id = name.dropFirst("plan.line.".count)
+        return plans.first { plan in plan.id.rawValue == id || plan.lines.contains { $0.id.rawValue == id } }.map { .plan($0.id) }
     }
 
     func readTogether(_ line: Line) async throws -> TogetherState {
         guard let me = try await line.store.session()?.userID else { return TogetherState() }
+        let plans = try await line.store.plans(now: clock)
+        keeper.keepUp(with: plans, inSample: line.kind == .demo)
         return TogetherState(
-            plans: try await line.store.plans(now: clock), notes: try await line.store.notes(),
+            plans: plans, notes: try await line.store.notes(),
             unreadReplies: try await line.store.unreadReplies(), favourites: try await line.store.favourites(of: me),
             sharedWants: try await line.store.sharedWants(saved: await journal(for: line)?.savedPlaces() ?? [])
         )
@@ -80,24 +98,49 @@ extension SocialModel {
 
     // MARK: - Plans
 
-    /// Makes a plan, or changes one of the user's own that is still open
-    /// (`PlanDraft(startsAt:options:people:)`, `PlanDraft(plan)`). Another time
-    /// asks everyone again.
+    /// Makes a plan, or changes one of the user's own (`draft(of:)`). Another
+    /// time or a new place asks everyone again, and any change to where or when
+    /// opens a settled one again.
     @discardableResult
     func save(_ draft: PlanDraft) async -> Delivery {
         guard let line else { return .failed(.signedOut) }
-        let own = await ownPlaces(line)
+        let own = await ownPlaces(line), inSample = line.kind == .demo
         var draft = draft
         for index in draft.options.indices { draft.options[index].spot = draft.options[index].spot.told(with: own) }
-        return await send(.savePlan(draft), [
+        // Whoever left before was asked too, and whoever the user took off now wasn't.
+        let before = keeper.asked(to: draft.id, inSample: inSample)
+        let present = plan(draft.id).map { Set($0.people.map(\.id) + $0.hiddenIDs) } ?? []
+        let left = (before ?? []).filter { !present.contains($0) && !draft.people.contains($0) }
+        keeper.setAsked(draft.people + left, to: draft.id, inSample: inSample)
+        let delivery = await send(.savePlan(draft), [
             .refused: "Daijin couldn’t make that plan. Its time may have passed, or you made many today.",
             .notFound: "That’s no longer possible. A friend or a place in it is gone.",
         ])
+        // Said again: a read on its way may have put back somebody the user just took off.
+        keeper.setAsked(delivery.isKept ? draft.people + left : before, to: draft.id, inSample: inSample)
+        return delivery
     }
 
-    /// The plan as a draft, to change it. `nil` for one that isn't the user's or isn't open.
+    /// Friends who were asked to a plan of the user's own and took themselves out of it.
+    func whoLeft(_ plan: PlanItem) -> [SocialProfile] {
+        guard plan.canChange, !plan.isWaiting, let asked = keeper.asked(to: plan.id, inSample: isSample) else { return [] }
+        let here = Set(plan.people.map(\.id) + plan.hiddenIDs)
+        return shownFriends.filter { asked.contains($0.id) && !here.contains($0.id) }
+    }
+
+    /// Asks somebody who left once more. Nobody else hears of it.
+    @discardableResult
+    func askAgain(_ person: SocialProfile.ID, to plan: PlanItem) async -> Delivery {
+        guard var draft = draft(of: plan), draft.people.count < SharedPlan.mostFriends else { return .failed(.refused) }
+        if !draft.people.contains(person) { draft.people.append(person) }
+        draft.again = [person]
+        return await save(draft)
+    }
+
+    /// The plan as a draft, to change it, also a settled one. `nil` for one that
+    /// isn't the user's, is over or was called off.
     func draft(of plan: PlanItem) -> PlanDraft? {
-        guard plan.isMine, plan.status == .open else { return nil }
+        guard plan.canChange else { return nil }
         return PlanDraft(
             id: plan.id, startsAt: plan.startsAt, options: plan.options.map { .init(id: $0.id, spot: $0.spot) },
             // Somebody hidden here stays asked: a list without them would take them out.
@@ -126,6 +169,29 @@ extension SocialModel {
     /// Takes the user out of someone else's plan.
     @discardableResult
     func leave(_ plan: SharedPlan.ID) async -> Bool { await send(.leavePlan(plan)).isKept }
+
+    // MARK: - Lines on a plan
+
+    /// Writes to everybody on the plan. One the server won't take stays there as not sent.
+    @discardableResult
+    func say(_ text: String, in plan: SharedPlan.ID) async -> Delivery {
+        await send(.sayInPlan(PlanLineDraft(planID: plan, text: text)), Self.lineWords)
+    }
+
+    private static let lineWords: [SocialError: String] = [.notFound: "This plan is no longer there."]
+
+    /// Sends a line once more that the server refused, as it is.
+    func retryLine(_ id: PlanLine.ID) async {
+        guard let line else { return }
+        if case .failed(let error) = await line.sync.retryLine(id, shown: { await self.reload() }) {
+            tell(error, [.refused: "That line wasn’t accepted. Change it and try again.", .notFound: "This plan is no longer there."])
+        }
+        await reload()
+    }
+
+    /// Takes back a line the user wrote.
+    @discardableResult
+    func removeLine(_ id: PlanLine.ID) async -> Bool { await send(.removePlanLine(id)).isKept }
 
     // MARK: - Left notes
 
@@ -219,8 +285,11 @@ extension SocialModel {
         let turn = turn
         let delivery = await line.sync.deliver(change, now: clock) { await self.reload() }
         if case .failed(let error) = delivery, self.turn == turn {
-            // A line that wasn't accepted stays in its conversation and says so there.
-            if case .sendReply = change, error == .refused {} else { tell(error, words) }
+            // A line that wasn't accepted stays where it was written and says so there.
+            switch change {
+            case .sendReply where error == .refused, .sayInPlan where error == .refused: break
+            default: tell(error, words)
+            }
         }
         await reload()
         if delivery.isKept, line.kind == .demo, let server = line.backend as? ScriptedSocial, let me {
@@ -238,14 +307,19 @@ extension SocialModel {
         guard let first = outcome.dropped.first else {
             if !outcome.refusedReplies.isEmpty {
                 app?.problem = "A reply couldn’t be sent. It’s still in its conversation."
+            } else if !outcome.refusedLines.isEmpty {
+                app?.problem = "A line couldn’t be sent. It’s still in its plan."
             } else if !outcome.refusedReactions.isEmpty {
                 app?.problem = "That visit is no longer there."
             }
             return
         }
+        // Nobody was asked by it after all. The next read says who is on the plan.
+        for case .savePlan(let draft) in outcome.dropped { keeper.setAsked(nil, to: draft.id, inSample: isSample) }
         app?.problem = switch first {
         case .savePlan: "Your plan couldn’t be sent, so nobody was asked."
         case .answerPlan, .settlePlan, .cancelPlan, .leavePlan: "Your change to a plan came too late."
+        case .sayInPlan, .removePlanLine: "That plan is no longer there."
         case .leaveNote: "Your note couldn’t be left."
         case .openNote, .thankNote, .removeNote: "That note is no longer there."
         case .sendReply, .removeReply: "Your reply couldn’t be sent."
@@ -257,4 +331,15 @@ extension SocialModel {
 extension SocialSync.Delivery {
     /// The server has it, or it goes as soon as it can.
     var isKept: Bool { if case .failed = self { false } else { true } }
+
+    /// Whether words that were written still stand where they were written, sent
+    /// or as not sent. If not, they go back into the field.
+    var keepsWords: Bool {
+        switch self {
+        case .sent, .waiting: true
+        // Gone from there, or never written down.
+        case .failed(.notFound), .failed(.signedOut), .failed(.offline): false
+        case .failed: true
+        }
+    }
 }

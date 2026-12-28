@@ -43,6 +43,7 @@ extension GmailModel {
         case "adverts": [message(1, hoursAgo: 30, "Get INR 500 cashback this weekend. T&C apply.")]
         case "signed": signed
         case "cards": cards
+        case "overdue": overdue
         case "people": people
         case "slow": (0..<80).map { axisCard($0, hoursAgo: Double($0) * 6 + 5, "INR \($0 + 100).00", "SHOP \($0)") }
         default: alerts
@@ -82,6 +83,13 @@ extension GmailModel {
         fromAxis(10, hoursAgo: 24 * 8, isSigned: true, """
             We wish to inform you that your A/c no. XX0043 has been debited with INR 8150.00 on \(stamp(24 * 8, " ")) IST by CreditCard Payment XX 4321.
             """),
+    ]
+
+    /// A bill whose day has passed, and nothing that says it was paid.
+    private static let overdue: [GmailMessage] = [
+        axisSummary(1, hoursAgo: 2, "480.00", "BLUE TOKAI COFFEE"),
+        axisSummary(3, hoursAgo: 26, "1,299.00", "DECATHLON"),
+        axisStatement(9, daysAgo: 24, total: "8150", minimum: "408", dueInDays: -6),
     ]
 
     /// Mostly payments to people, which only the user can tell from transfers.

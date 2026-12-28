@@ -29,7 +29,6 @@ struct RepliesPage: View {
     /// On a friend's visit the user can begin. On their own they only answer.
     private var canWrite: Bool { thread != nil || item.map { !app.social.isMine($0) } == true }
     private var other: SocialProfile? { thread?.person ?? person ?? item?.author }
-    private var line: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         ScrollView {
@@ -114,7 +113,12 @@ struct RepliesPage: View {
                 if before.map({ line.at.timeIntervalSince($0.at) > Self.pause }) ?? true {
                     Text(app.friendlyTime(line.at)).type(.stamp).foregroundStyle(Color.secondaryInk).frame(maxWidth: .infinity).padding(.top, Space.small)
                 }
-                ReplyLine(line: line, person: thread.person) {
+                LineBubble(
+                    line: WrittenLine(
+                        id: line.id.rawValue, author: thread.person, text: line.text, isMine: line.isMine, isWaiting: line.isWaiting, isNotSent: line.isNotSent
+                    ),
+                    identifier: "reply"
+                ) {
                     Task { await app.social.removeReply(line.id) }
                 } retry: {
                     Task { await app.social.retryReply(line.id) }
@@ -129,103 +133,19 @@ struct RepliesPage: View {
     // MARK: - Writing
 
     private var field: some View {
-        HStack(alignment: .bottom, spacing: Space.small) {
-            TextField(other.map { "Write to \($0.firstName)" } ?? "Write", text: $text, axis: .vertical)
-                .lineLimit(1...5)
-                .focused($isWriting)
-                .padding(.leading, Space.medium)
-                .padding(.vertical, Space.row)
-                .onChange(of: text) { if text.count > VisitReply.textLimit { text = String(text.prefix(VisitReply.textLimit)) } }
-                .accessibilityIdentifier("reply-text")
-            Button { send() } label: {
-                Image(systemName: "arrow.up")
-                    .fontWeight(.semibold)
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .foregroundStyle(line.isEmpty ? Color.secondaryInk : Color.onAccent)
-                    .frame(width: 34, height: 34)
-                    .background(line.isEmpty ? Color.clear : Color.persimmon, in: .circle)
-                    .frame(width: Row.target, height: Row.target)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .disabled(line.isEmpty)
-            .motion(Motion.quick, value: line.isEmpty)
-            .accessibilityLabel("Send")
-            .accessibilityIdentifier("reply-send")
-        }
-        .floatingSurface(in: .rect(cornerRadius: 24, style: .continuous))
+        LineField(
+            prompt: other.map { "Write to \($0.firstName)" } ?? "Write", text: $text, limit: VisitReply.textLimit, identifier: "reply", isWriting: $isWriting, send: send
+        )
     }
 
-    private func send() {
-        let words = line
-        guard !words.isEmpty else { return }
-        text = ""
+    private func send(_ words: String) {
         sent += 1
         Task {
             var delivery: SocialModel.Delivery?
             if let thread { delivery = await app.social.reply(words, in: thread) } else if let item { delivery = await app.social.reply(words, to: item) }
-            switch delivery {
-            // One the server refused stays above as not sent.
-            case .sent?, .waiting?, .failed(.refused)?: break
-            // Any other is gone from there. It goes back into the field, before what was typed since.
-            case .failed?, nil: text = text.isEmpty ? words : "\(words) \(text)"
-            }
+            if delivery?.keepsWords != true { text.takeBack(words) }
         }
     }
-}
-
-/// One line in a bubble: a friend's on the left with their picture and in their
-/// color, the user's own on the right.
-private struct ReplyLine: View {
-    var line: ReplyThread.Line
-    var person: SocialProfile
-    var remove: () -> Void
-    var retry: () -> Void
-    var report: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Space.small) {
-            if line.isMine { Spacer(minLength: Space.extraLarge) } else { PersonMark(person.displayName, picture: person.avatarPath, side: 28) }
-            VStack(alignment: line.isMine ? .trailing : .leading, spacing: Space.half) {
-                Text(line.text)
-                    .foregroundStyle(line.isMine ? Color.onAccent : Color.primary)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Space.medium)
-                    .padding(.vertical, 10)
-                    .background(line.isMine ? Color.persimmon : Tint(for: person.displayName).soft, in: .rect(cornerRadius: Radius.photo, style: .continuous))
-                    .opacity(line.isNotSent ? 0.6 : 1)
-                if line.isWaiting {
-                    Label("Not sent yet", systemImage: "clock").type(.stamp).foregroundStyle(Color.secondaryInk)
-                } else if line.isNotSent {
-                    Label("Not sent", systemImage: "exclamationmark.circle").type(.stamp).foregroundStyle(Color.secondaryInk)
-                    HStack(spacing: Space.small) {
-                        Button("Try again", action: retry).buttonStyle(.quietCapsule).accessibilityIdentifier("reply-retry")
-                        Button("Delete", role: .destructive, action: remove).buttonStyle(.quietCapsule).accessibilityIdentifier("reply-not-sent-delete")
-                    }
-                    .font(TextRole.sub.font)
-                }
-            }
-            if !line.isMine { Spacer(minLength: Space.extraLarge) }
-        }
-        .contentShape(.rect)
-        .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc", action: copy).accessibilityIdentifier("reply-copy")
-            if line.isMine {
-                Button("Delete", systemImage: "trash", role: .destructive, action: remove).accessibilityIdentifier("reply-delete")
-            } else {
-                Button("Report", systemImage: "flag", action: report).accessibilityIdentifier("reply-report")
-            }
-        }
-        .accessibilityElement(children: line.isNotSent ? .contain : .ignore)
-        .accessibilityLabel("\(line.isMine ? "You" : person.firstName): \(line.text)")
-        .accessibilityValue(line.isWaiting ? "Not sent yet" : line.isNotSent ? "Not sent" : "")
-        .accessibilityAction(named: "Copy", copy)
-        .accessibilityAction(named: line.isMine ? "Delete" : "Report") { if line.isMine { remove() } else { report() } }
-        .accessibilityIdentifier(line.isMine ? "reply-mine" : "reply-theirs")
-    }
-
-    private func copy() { UIPasteboard.general.string = line.text }
 }
 
 /// A small dot for what wasn't looked at yet. Beside it VoiceOver has the words.

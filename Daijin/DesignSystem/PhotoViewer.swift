@@ -118,7 +118,7 @@ private struct PhotoViewerCover: ViewModifier {
 
 /// A photo on black, in both modes, with nothing drawn on it. Under it: the
 /// place and the time; then who, what was had, the area, and the amount last.
-/// Pinched or tapped twice it gets larger, and the lines make way.
+/// Pinched or tapped twice it gets larger, and the lines make way. Drawn down it closes.
 struct PhotoViewer: View {
     var viewing: PhotoViewing
     var namespace: Namespace.ID
@@ -137,6 +137,8 @@ struct PhotoViewer: View {
     @State private var isZoomed = false
     @State private var reporting: ViewedPhoto?
     @State private var spotShown: SharedSpot?
+    @State private var pull = PhotoPull()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var photos: [ViewedPhoto] { viewing.photos.map { changed[$0.id] ?? $0 } }
     private var front: ViewedPhoto? { photos.first { $0.id == current ?? viewing.first } }
@@ -145,7 +147,7 @@ struct PhotoViewer: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(photos) { photo in
-                    PhotoPage(photo: photo, isInFront: photo.id == front?.id, isZoomed: $isZoomed, leave: leave) { spotShown = $0 }
+                    PhotoPage(photo: photo, isInFront: photo.id == front?.id, isZoomed: $isZoomed, pull: pull, leave: leave) { spotShown = $0 }
                         .containerRelativeFrame(.horizontal)
                         .id(photo.id)
                 }
@@ -157,8 +159,19 @@ struct PhotoViewer: View {
         .scrollIndicators(.hidden)
         // A photo made larger runs to the screen's edges.
         .scrollClipDisabled()
-        .background(Color.black.ignoresSafeArea())
-        .overlay(alignment: .top) { controls }
+        .gesture(DownwardPan(isOn: !isZoomed) { pull.follow($0, reduceMotion: reduceMotion) } ended: { last in
+            guard let last, PhotoPull.closes(after: last.drag, speed: last.speed) else { return pull.springBack() }
+            pull.letGo(reduceMotion: reduceMotion) {
+                // Nothing of it is left to be seen, so nothing moves any more.
+                var still = Transaction()
+                still.disablesAnimations = true
+                withTransaction(still) { dismiss() }
+            }
+        })
+        .background { PullGround(pull: pull) }
+        .overlay(alignment: .top) { controls.fadesWithPull(pull) }
+        // The black is the page's own, so that the photo can be drawn away from it.
+        .presentationBackground(.clear)
         // Black whatever the iPhone is set to.
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
@@ -301,6 +314,7 @@ private struct PhotoPage: View {
     var photo: ViewedPhoto
     var isInFront: Bool
     @Binding var isZoomed: Bool
+    var pull: PhotoPull
     var leave: (@escaping () -> Void) -> Void
     /// A place only the friend has, which the user's map can't show.
     var showSpot: (SharedSpot) -> Void
@@ -322,8 +336,9 @@ private struct PhotoPage: View {
             .aspectRatio(3 / 4, contentMode: .fit)
             .frame(maxWidth: .infinity)
             .sensoryFeedback(Haptic.settled, trigger: settles)
-            // Larger, it covers what stands around it.
-            .zIndex(isZoomed ? 1 : 0)
+            .followsPull(pull, isInFront: isInFront)
+            // Larger, or drawn away, it covers what stands around it.
+            .zIndex(1)
             HStack(spacing: Space.small) {
                 lines
                 if photo.author != nil, let actions {
@@ -337,6 +352,7 @@ private struct PhotoPage: View {
             .allowsHitTesting(!isZoomed)
             .accessibilityHidden(isZoomed)
             .motion(Motion.fade, value: isZoomed)
+            .fadesWithPull(pull)
         }
         .padding(.horizontal, Space.small)
         .frame(maxWidth: 640)

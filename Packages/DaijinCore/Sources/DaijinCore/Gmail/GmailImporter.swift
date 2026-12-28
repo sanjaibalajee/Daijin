@@ -85,8 +85,14 @@ public struct GmailImporter: Sendable {
     }
 
     /// Finishes an interrupted import, then fetches what arrived since.
+    ///
+    /// - Parameter justPaid: Told of each purchase made within the last half hour,
+    ///   once it is saved, so that its photo can be asked for in time. Not of one a
+    ///   tap or a message told of before: that one was asked about already.
     @discardableResult
-    public func refresh(progress: @Sendable (Int) async -> Void = { _ in }) async throws -> [IngestOutcome] {
+    public func refresh(
+        progress: @Sendable (Int) async -> Void = { _ in }, justPaid: @Sendable (CaptureReport) async -> Void = { _ in }
+    ) async throws -> [IngestOutcome] {
         try await attempt { source, connection in
             var outcomes: [IngestOutcome] = []
             let window = Self.window(for: connection, now: source.now)
@@ -97,7 +103,13 @@ public struct GmailImporter: Sendable {
 
             while let current = checkpoint {
                 let page = try await source.page(after: current)
-                outcomes += try await store.commit(page, session: source.session, now: source.now)
+                let settled = try await store.commit(page, session: source.session, now: source.now)
+                outcomes += settled
+                for (payment, outcome) in zip(page.candidates, settled) {
+                    guard let report = payment.captureReport, report.isFresh(at: source.now),
+                          try await store.isFirstWord(payment, outcome) else { continue }
+                    await justPaid(report)
+                }
                 checkpoint = page.nextCheckpoint
                 checked += page.itemCount
                 await progress(checked)

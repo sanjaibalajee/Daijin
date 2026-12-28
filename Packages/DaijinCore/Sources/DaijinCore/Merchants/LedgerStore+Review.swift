@@ -181,6 +181,7 @@ extension LedgerStore {
             if key == own, !asked.contains(own) { asked.append(own) }
             held[key, default: []].append(item)
         }
+        let takenBack = Set(try RefusedAccount.fetchAll(db).map(\.hint))
         return try held.map { key, group in
             // What two sources say about one purchase is listed once.
             var payments: [ObservationCandidate] = []
@@ -189,7 +190,8 @@ extension LedgerStore {
             let rupees = payments.map(\.amount.magnitude).filter { $0.currencyCode == "INR" }
             return .unknownAccount(.init(
                 hint: key.hint, source: key.source, sourceScope: key.scope, payments: payments,
-                atStake: rupees.isEmpty ? payments[0].amount.magnitude : try Money.sum(rupees)
+                atStake: rupees.isEmpty ? payments[0].amount.magnitude : try Money.sum(rupees),
+                wasTakenBack: takenBack.contains(key.hint)
             ))
         }
     }

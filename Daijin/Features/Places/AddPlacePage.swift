@@ -12,7 +12,7 @@ struct PlaceDraft: Hashable {
     /// Apple's identifier for it. Some places have none.
     var appleID: String?
 
-    static let nameLimit = 80
+    static let nameLimit = PlaceReference.nameLimit
 
     /// A place the user added, to be changed.
     init(_ place: Place) {
@@ -65,7 +65,7 @@ struct AddPlacePage: View {
         self.action = action
         self.onRemove = onRemove
         self.onAdd = onAdd
-        _name = State(initialValue: String(draft.name.prefix(PlaceDraft.nameLimit)))
+        _name = State(initialValue: ServerText.shortened(draft.name, to: PlaceDraft.nameLimit))
         _category = State(initialValue: draft.category)
         _centre = State(initialValue: draft.coordinate)
         _camera = State(initialValue: .region(MKCoordinateRegion(center: draft.coordinate.location, latitudinalMeters: 400, longitudinalMeters: 400)))
@@ -86,7 +86,7 @@ struct AddPlacePage: View {
                         .submitLabel(.done)
                         .onSubmit { isNaming = false }
                         .onChange(of: name) { _, text in
-                            if text.count > PlaceDraft.nameLimit { name = String(text.prefix(PlaceDraft.nameLimit)) }
+                            if !ServerText.fits(text, PlaceDraft.nameLimit) { name = ServerText.shortened(text, to: PlaceDraft.nameLimit) }
                             // On several lines Return writes a new one, where it should finish.
                             if text.contains(where: \.isNewline) {
                                 name = text.filter { !$0.isNewline }
@@ -127,6 +127,7 @@ struct AddPlacePage: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
         .sensoryFeedback(Haptic.selection, trigger: isMoving) { _, moving in !moving }
+        .task { await app.loadAtlas() }
     }
 
     // MARK: - Where
@@ -181,7 +182,7 @@ struct AddPlacePage: View {
         app.catalogue.nearest(to: centre, within: 500, limit: 1).first?.neighbourhood
     }
 
-    private var area: String? { neighbourhood ?? City.containing(centre)?.name }
+    private var area: String? { neighbourhood ?? City.containing(centre)?.name ?? app.atlas.town(at: centre)?.name }
 
     // MARK: - What
 

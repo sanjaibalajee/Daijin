@@ -19,6 +19,10 @@ struct StartTown: View {
 
     var body: some View {
         StartPage(title: "Where do you eat?", art: .map) {
+            // Whoever has seen the sample starts here, past the page that says it.
+            if model.skipsWelcome, let handle = model.invitation {
+                Text("@\(handle) invited you").type(.sub).accessibilityIdentifier("start-invited")
+            }
             if search == .failed {
                 Text("Daijin couldn’t find you. Pick your town.").type(.sub).accessibilityIdentifier("start-lost").fades()
             }
@@ -149,14 +153,33 @@ struct StartReminder: View {
                 .tint(Tint.leaf.color)
                 .accessibilityIdentifier("start-money")
         } actions: {
-            WideButton("Remind me", isBusy: start.isOpening) { open(reminding: true) }.accessibilityIdentifier("start-remind")
-            QuietButton("Not now") { open(reminding: false) }
+            WideButton("Remind me") { start.path = [.town, .places, .reminder, .hearing] }
+                .disabled(start.isOpening)
+                .accessibilityIdentifier("start-remind")
+            QuietButton("Not now") { Task { await start.open(in: model, reminding: false) } }
                 .disabled(start.isOpening)
                 .accessibilityIdentifier("start-open")
         }
     }
+}
 
-    private func open(reminding: Bool) { Task { await start.open(in: model, reminding: reminding) } }
+/// A reminder needs something that tells Daijin of a payment. Picked here, its
+/// setup comes up over the map.
+struct StartHearing: View {
+    var start: FirstStart
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        StartPage(title: "What tells Daijin you paid?", art: .receipt) {
+            HearingChoice { open(setting: $0) }.disabled(start.isOpening)
+        } actions: {
+            QuietButton("Later") { open(setting: nil) }
+                .disabled(start.isOpening)
+                .accessibilityIdentifier("start-later")
+        }
+    }
+
+    private func open(setting way: HearingWay?) { Task { await start.open(in: model, reminding: true, setting: way) } }
 }
 
 /// How each of these pages stands: the cat, a question, and the way on below.

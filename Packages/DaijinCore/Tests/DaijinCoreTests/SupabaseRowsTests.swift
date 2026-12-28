@@ -51,6 +51,7 @@ struct SupabaseRowsTests {
               "updated_at": "2026-12-15T07:31:02.123456+00:00",
               "hidden": false,
               "audience": "close",
+              "revision": 3,
               "reactions": [
                 {"user_id": "22222222-2222-4222-8222-222222222222", "kind": "paw", "created_at": "2026-12-15T10:00:00.5+00:00"},
                 {"user_id": "33333333-3333-4333-8333-333333333333", "kind": "confetti", "created_at": "2026-12-15T10:00:01+00:00"}
@@ -89,7 +90,7 @@ struct SupabaseRowsTests {
               "reactions": []
             }
           ],
-          "tombstones": [{"id": "aaaaaaaa-0000-4000-8000-000000000003"}],
+          "tombstones": [{"id": "aaaaaaaa-0000-4000-8000-000000000003"}, {"id": "aaaaaaaa-0000-4000-8000-000000000005", "revision": 2}],
           "places": [
             {
               "id": "bbbbbbbb-0000-4000-8000-000000000001", "provider": "seed", "provider_place_id": "che_0007", "name": "Kaapi Kiosk",
@@ -155,8 +156,11 @@ struct SupabaseRowsTests {
         #expect(changes.places[2].id == corner.placeID)
         #expect(changes.places[2].reference == PlaceReference(provider: .apple, providerPlaceID: "I63802885C8189B2B", city: "chennai"))
 
-        // A tombstone is an id and nothing else.
-        #expect(changes.tombstones == [.init(id: .init("aaaaaaaa-0000-4000-8000-000000000003"))])
+        // A tombstone is an id, and to its owner how often it was decided who sees the visit.
+        #expect(changes.tombstones == [
+            .init(id: .init("aaaaaaaa-0000-4000-8000-000000000003")), .init(id: .init("aaaaaaaa-0000-4000-8000-000000000005"), revision: 2),
+        ])
+        #expect(mine.revision == 3 && hidden.revision == nil)
 
         #expect(changes.places.map(\.reference.provider) == [.seed, .manual, .apple])
         #expect(changes.places[0].id == placeID && changes.places[0].reference.providerPlaceID == "che_0007")
@@ -256,6 +260,16 @@ struct SupabaseRowsTests {
         #expect(try SupabaseRows.friendStatus(from: Data("\"accepted\"".utf8)) == .accepted)
         #expect(try SupabaseRows.removed(from: Data("true".utf8)))
         #expect(try !SupabaseRows.removed(from: Data("false".utf8)))
+        // A server from before there were revisions answers nothing.
+        #expect(SupabaseRows.revision(from: Data("7".utf8)) == 7)
+        #expect(SupabaseRows.revision(from: Data()) == nil && SupabaseRows.revision(from: Data("null".utf8)) == nil)
+        // Whether Apple heard. Silence and a new word are both "tell the user".
+        #expect(SupabaseRows.appleOutcome(from: Data(#"{"deleted": true, "apple": "revoked", "files": 2}"#.utf8)) == .revoked)
+        #expect(SupabaseRows.appleOutcome(from: Data(#"{"deleted": true, "apple": "no_token", "files": 0}"#.utf8)) == .noToken)
+        for text in [#"{"deleted": true, "apple": "asleep"}"#, #"{"deleted": true}"#, ""] {
+            #expect(SupabaseRows.appleOutcome(from: Data(text.utf8)) == .unknown)
+        }
+        #expect(!AppleOutcome.revoked.needsUser && AppleOutcome.unknown.needsUser && AppleOutcome.failed.needsUser)
     }
 
     @Test("Something that isn't the answer is an error, never a half-read page")
@@ -368,8 +382,11 @@ struct SupabaseRowsTests {
                 "note": "Filter coffee", "photo_path": "\(asha.rawValue)/\(visitID.rawValue)-k3Jx9QpL.jpg",
                 "thumb_path": "\(asha.rawValue)/\(visitID.rawValue)-k3Jx9QpL-t.jpg", "lat": NSNull(), "lng": NSNull(), "place_label": NSNull(),
             ] as [String: Any],
-            "p_audience": "friends",
+            "p_audience": "friends", "p_revision": NSNull(), "p_again": false,
         ]))
+        // What the phone knows of who sees it, and whether the user chose that here.
+        let again = try object(SupabaseRows.VisitWrite(upload, placeID: placeID, revision: 4, again: true))
+        #expect(again["p_revision"] as? Int == 4 && again["p_again"] as? Bool == true)
         var narrow = upload
         narrow.audience = .close
         #expect(try object(SupabaseRows.VisitWrite(narrow, placeID: placeID))["p_audience"] as? String == "close")
@@ -411,15 +428,13 @@ struct SupabaseRowsTests {
         #expect(removal.id == visitID.rawValue && removal.userID == asha.rawValue)
     }
 
-    @Test("Notes, names and reasons are cut to what the server counts, which is code points")
+    @Test("What the user wrote goes whole, too long or not; only a place's name is cut to what the server counts, which is code points")
     func limits() throws {
         let flags = String(repeating: "🇮🇳", count: 200)
         var long = upload
         long.note = flags
-        let note = try #require(SupabaseRows.VisitWrite(long, placeID: placeID).note)
-        #expect(note.unicodeScalars.count == 280 && note.count == 140 && note.last == "🇮🇳")
-        long.note = String(repeating: "a", count: 279) + "  b and more"
-        #expect(SupabaseRows.VisitWrite(long, placeID: placeID).note == String(repeating: "a", count: 279))
+        // The server refuses it, and the user is told. Half of it would go up without a word.
+        #expect(SupabaseRows.VisitWrite(long, placeID: placeID).note == flags)
 
         let name = String(repeating: "Kaapi ", count: 30)
         let place = try #require(SupabaseRows.PlaceArguments(PlaceReference(provider: .manual, providerPlaceID: nil, name: name, coordinate: Spots.mylapore)).name)
@@ -432,8 +447,11 @@ struct SupabaseRowsTests {
         let label = try #require(SupabaseRows.VisitWrite(labelled, placeID: placeID).placeLabel)
         #expect(label.unicodeScalars.count <= VisitUpload.labelLimit && label.hasPrefix("Kaapi Kaapi") && !label.hasSuffix(" "))
 
-        let reason = SupabaseRows.ReportArguments(.visit(visitID, reason: " " + String(repeating: "é", count: 600)))
-        #expect(reason.reason.unicodeScalars.count == SocialReport.reasonLimit)
+        let flagged = try #require(SupabaseRows.PlaceArguments(PlaceReference(provider: .manual, providerPlaceID: nil, name: flags, coordinate: Spots.mylapore)).name)
+        #expect(ServerText.length(flagged) == PlaceReference.nameLimit && flagged.last == "🇮🇳")
+
+        let reason = String(repeating: "é", count: 600)
+        #expect(SupabaseRows.ReportArguments(.visit(visitID, reason: " " + reason)).reason == reason)
     }
 
     @Test("Paws, device tokens and the arguments of every function have the server's names")
@@ -454,6 +472,10 @@ struct SupabaseRowsTests {
         #expect(try sends(SupabaseRows.ReportArguments(.profile(bala, reason: "Pretending")), [
             "target_type": "profile", "target_id": bala.rawValue, "reason": "Pretending",
         ]))
+        #expect(try sends(SupabaseRows.ReportArguments(.planLine(.init(visitID.rawValue), reason: "Rude")), [
+            "target_type": "plan_line", "target_id": visitID.rawValue, "reason": "Rude",
+        ]))
+        #expect(try sends(SupabaseRows.AgreeArguments(2), ["p_version": 2]))
         #expect(try sends(SupabaseRows.AppleTokenBody(authorizationCode: "made-up-code"), ["authorization_code": "made-up-code"]))
         #expect(try sends(SupabaseRows.DeleteAccountBody(), ["confirm": "delete"]))
     }
@@ -473,6 +495,9 @@ struct SupabaseRowsTests {
             options: [.init(id: .init("0F0F0F0F-0000-4000-8000-0000000000D1"), spot: corner), .init(id: .init("0F0F0F0F-0000-4000-8000-0000000000D2"), spot: TogetherPlace(Spots.kiosk))], people: [bala]
         )
     }
+    private var line: PlanLineDraft {
+        PlanLineDraft(id: .init("0F0F0F0F-0000-4000-8000-0000000000E1"), planID: plan.id, text: " Running late ")
+    }
     private var note: NoteDraft { NoteDraft(readerID: bala, spot: corner, text: " Try the podi ") }
     private var reply: ReplyDraft { ReplyDraft(visitID: visitID, guestID: bala, text: String(repeating: "é", count: 300)) }
 
@@ -484,7 +509,16 @@ struct SupabaseRowsTests {
         #expect(sent.options[0].placeLabel == "My corner" && sent.options[0].latitude == Spots.mylapore.latitude)
         #expect(sent.options[1].placeLabel == nil && sent.options[1].latitude == nil && sent.options[1].longitude == nil)
         #expect(SupabaseRows.NoteArguments(note, placeID: placeID).text == "Try the podi")
-        #expect(SupabaseRows.ReplyArguments(reply).text.unicodeScalars.count == VisitReply.textLimit)
+        // Too long for the server, and sent as it is all the same: it is refused and kept as not sent.
+        #expect(SupabaseRows.ReplyArguments(reply).text == reply.text)
+        #expect(sent.again == [])
+        var asking = plan
+        asking.again = [.init(bala.rawValue.uppercased())]
+        #expect(SupabaseRows.PlanArguments(asking, placeIDs: [placeID, placeID]).again == [bala.rawValue])
+        #expect(try sends(SupabaseRows.PlanLineArguments(line), [
+            "p_plan": plan.id.rawValue.lowercased(), "p_id": line.id.rawValue.lowercased(), "p_text": "Running late",
+        ]))
+        #expect(try sends(SupabaseRows.PlanLineArgument(line.id), ["p_id": line.id.rawValue.lowercased()]))
     }
 
     private static let togetherPage = """
@@ -495,7 +529,8 @@ struct SupabaseRowsTests {
             {"id": "o2", "place": {"id": "p2", "provider": "apple", "provider_place_id": "I1A2B3C", "name": null, "lat": null, "lng": null, "city": null, "category": null}, "place_label": "My corner", "lat": 13.0, "lng": 80.2}],
           "people": [
             {"profile": {"id": "u1", "handle": "asha", "display_name": "Asha", "avatar_path": null}, "answer": "in", "votes": ["o2"], "asked_at": "2026-12-15T10:00:00+00:00", "answered_at": "2026-12-15T10:00:00+00:00"},
-            {"profile": {"id": "u2", "handle": "bala", "display_name": "Bala", "avatar_path": "u2/avatar-abc123.jpg"}, "answer": null, "votes": [], "asked_at": "2026-12-15T10:00:00+00:00", "answered_at": null}]},
+            {"profile": {"id": "u2", "handle": "bala", "display_name": "Bala", "avatar_path": "u2/avatar-abc123.jpg"}, "answer": null, "votes": [], "asked_at": "2026-12-15T10:00:00+00:00", "answered_at": null}],
+          "lines": [{"id": "l1", "author_id": "u2", "text": "Running late", "at": "2026-12-16T11:00:00+00:00"}]},
           {"id": "later", "owner_id": "u1", "starts_at": "2026-12-18T14:30:00+00:00", "status": "postponed", "settled_option_id": null, "updated_at": "2026-12-16T10:00:00+00:00", "options": [], "people": []}],
          "notes": [{"id": "n1", "author": {"id": "u1", "handle": "asha", "display_name": "Asha", "avatar_path": null}, "reader": {"id": "u2", "handle": "bala", "display_name": "Bala", "avatar_path": null},
           "place": {"id": "p1", "provider": "seed", "provider_place_id": "che_0007", "name": "Kaapi Kiosk", "lat": 13.03, "lng": 80.26, "city": "chennai", "category": "cafe"},
@@ -517,6 +552,13 @@ struct SupabaseRowsTests {
         #expect(answer.notes[0].text == nil && answer.notes[0].openedAt == nil && answer.replies[0].text == "Saturday" && answer.favourites[0].position == 0)
         #expect(try SupabaseRows.noteText(from: Data("\"Try the podi\"".utf8)) == "Try the podi")
         #expect(answer.plansWithBlocked == [plan.id])
+        #expect(plan.lines == [PlanLine(id: .init("l1"), authorID: .init("u2"), text: "Running late", at: Fixture.date(16, 16, 30))])
+        // One from before there were lines.
+        let page = try #require(try JSONSerialization.jsonObject(with: Data(Self.togetherPage.utf8)) as? [String: Any])
+        var first = try #require((page["plans"] as? [[String: Any]])?.first)
+        first["lines"] = nil
+        let bare = try JSONSerialization.data(withJSONObject: page.merging(["plans": [first]]) { $1 })
+        #expect(try SupabaseRows.together(from: bare).plans.first?.lines == [])
         // A server that doesn't tell yet is read as well.
         let older = #"{"plans": [], "notes": [], "replies": [], "favourites": [], "server_time": "2026-12-16T12:30:00+00:00"}"#
         #expect(try SupabaseRows.together(from: Data(older.utf8)).plansWithBlocked.isEmpty)
@@ -528,6 +570,7 @@ struct SupabaseRowsTests {
         // The phone stops where the server does.
         let all = try Self.sql()
         #expect(all.contains("private.clean_line(p_text, \(LeftNote.textLimit))") && all.contains("private.clean_line(p_text, \(VisitReply.textLimit))"))
+        #expect(all.contains("p_plan, me, private.clean_line(p_text, \(PlanLine.textLimit))") && all.contains("limit \(PlanLine.most)\n"))
         #expect(all.contains("jsonb_array_length(p_options) not between 1 and \(SharedPlan.mostPlaces)"))
         #expect(all.contains("cardinality(asked) not between 1 and \(SharedPlan.mostFriends)") && all.contains("jsonb_array_length(p_places) > \(Favourite.most)"))
         #expect(all.contains("interval '\(Int(SharedPlan.furthestAhead / 86_400)) days'"))
@@ -537,7 +580,7 @@ struct SupabaseRowsTests {
         [
             ("profile", SupabaseRows.ProfileWrite(ProfileDraft(handle: "asha_t", displayName: "Asha", about: "Coffee first", adultConfirmedAt: Fixture.now, consentAt: Fixture.now), userID: asha)),
             ("place", SupabaseRows.PlaceArguments(PlaceReference(Spots.kiosk))),
-            ("visit", SupabaseRows.VisitWrite(upload, placeID: placeID)),
+            ("visit", SupabaseRows.VisitWrite(upload, placeID: placeID, revision: 1, again: true)),
             ("tombstone", SupabaseRows.VisitRemoval(upload.tombstone, userID: asha, at: Fixture.now)),
             ("paw", SupabaseRows.ReactionWrite(ReactionChange(visitID: visitID), userID: asha)),
             ("device", SupabaseRows.PushTokenWrite(PushRegistration(deviceID: "device-0001", token: Data(repeating: 1, count: 32), environment: .production), userID: asha)),
@@ -560,6 +603,9 @@ struct SupabaseRowsTests {
             ("reply", SupabaseRows.ReplyArguments(reply)),
             ("one reply", SupabaseRows.ReplyArgument(reply.id)),
             ("favourites", SupabaseRows.FavouritesArguments([corner, TogetherPlace(Spots.kiosk)], placeIDs: [placeID, placeID])),
+            ("line on a plan", SupabaseRows.PlanLineArguments(line)),
+            ("one line", SupabaseRows.PlanLineArgument(line.id)),
+            ("agreement", SupabaseRows.AgreeArguments(1)),
             ("apple code", SupabaseRows.AppleTokenBody(authorizationCode: "made-up-code")),
             ("delete", SupabaseRows.DeleteAccountBody()),
         ]
@@ -582,7 +628,7 @@ struct SupabaseRowsTests {
             "p_plan", "p_starts_at", "p_options", "p_people", "p_answer", "p_votes", "p_option", "p_note", "p_reader", "p_place", "p_text", "p_place_label",
             "p_reply", "p_visit", "p_guest", "p_places",
             "about", "p_audience", "p_friend", "p_is_close", "off", "bells", "silent", "quiet_from", "quiet_to", "time_zone",
-            "p_handle", "findable",
+            "p_handle", "findable", "p_revision", "p_again", "p_id", "p_version",
             "reason", "p_cursor", "p_limit", "at", "authorization_code", "confirm",
         ])
         // Table, function and bucket names are checked the same way.
@@ -651,7 +697,7 @@ struct SupabaseRowsTests {
             .compactMap { $0.components(separatedBy: ";").first }.joined()
         var limits: [String: Int] = [:]
         for match in rows.matches(of: /\('([a-z_]+)',\s*(\d+)\)/) { limits[String(match.1)] = Int(match.2) }
-        #expect(limits == ScriptedSocial.Limits.standard.byName && limits.count == 19)
+        #expect(limits == ScriptedSocial.Limits.standard.byName && limits.count == 20)
 
         // Every word of every insert, the first kind given winning as `on conflict do nothing` has it, then the one change of kind.
         var kinds: [String: String] = [:]
@@ -687,6 +733,8 @@ struct SupabaseRowsTests {
         #expect(ScriptedSocial.visibilityDelay == 7_200)
         #expect(sql.contains("new.visible_at := greatest(new.visited_at, new.created_at, new.photo_changed_at) + interval '2 hours'"))
         #expect(sql.contains("statement_timestamp() - interval '2 hours'"))
+        #expect(ScriptedSocial.oldEnough == 86_400 && sql.contains("when gone_of is null and new.visited_at < new.created_at - interval '24 hours' then new.created_at"))
+        for type in ["visit", "profile", "note", "reply", "plan_line"] { #expect(SocialReport.TargetType(rawValue: type) != nil && sql.contains("'\(type)'")) }
         #expect(sql.contains("check (char_length(place_label) between 1 and \(VisitUpload.labelLimit))"))
         #expect(SocialSync.fullReadAfter < Double(ScriptedSocial.Limits.standard.tombstoneDays) * 86_400)
     }
@@ -718,6 +766,9 @@ struct SupabaseRowsTests {
             (.sendReply, SupabaseRows.ReplyArguments(reply)),
             (.removeReply, SupabaseRows.ReplyArgument(reply.id)),
             (.setFavourites, SupabaseRows.FavouritesArguments([corner], placeIDs: [placeID])),
+            (.sayInPlan, SupabaseRows.PlanLineArguments(line)),
+            (.removePlanLine, SupabaseRows.PlanLineArgument(line.id)),
+            (.agree, SupabaseRows.AgreeArguments(1)),
             (.saveVisit, SupabaseRows.VisitWrite(upload, placeID: placeID)),
             (.setCloseFriend, SupabaseRows.CloseArguments(bala, true)),
         ]
@@ -727,7 +778,8 @@ struct SupabaseRowsTests {
         }
         #expect(try Self.arguments(of: SupabaseRows.Function.blockedProfiles.rawValue, in: sql).isEmpty)
         #expect(try Self.arguments(of: SupabaseRows.Function.together.rawValue, in: sql).isEmpty)
-        #expect(Set(sent.map(\.0)).union([.blockedProfiles, .together]) == Set(SupabaseRows.Function.allCases))
+        #expect(try Self.arguments(of: SupabaseRows.Function.exportMe.rawValue, in: sql).isEmpty)
+        #expect(Set(sent.map(\.0)).union([.blockedProfiles, .together, .exportMe]) == Set(SupabaseRows.Function.allCases))
         // And a signed-in user is allowed to call each of them.
         let grants = sql.components(separatedBy: "grant execute on function").dropFirst()
             .compactMap { $0.components(separatedBy: ";").first }.filter { $0.contains("to authenticated") }.joined()
@@ -757,6 +809,9 @@ struct SupabaseRowsTests {
         #expect(!saving.contains("security definer"))
         #expect(visit.union(["user_id", "deleted_at", "audience"]) == (try Self.granted("insert", on: "visits", in: sql)))
         #expect(visit.union(["user_id", "deleted_at", "audience"]) == (try Self.granted("update", on: "visits", in: sql)))
+        // Counted by the server, and read by the user of their own row.
+        #expect(sql.contains("alter table public.profiles add column consent_version integer") && SupabaseRows.ownProfileColumns.contains("consent_version"))
+        #expect(sql.contains("raise exception 'visit_changed'"))
         let choices = try keys(SupabaseRows.NoticeWrite(PushChoices(), silent: [], userID: asha))
         #expect(choices == (try Self.granted("insert", on: "notice_choices", in: sql)))
         #expect(choices == (try Self.granted("update", on: "notice_choices", in: sql)))
@@ -790,7 +845,7 @@ struct SupabaseRowsTests {
         #expect(try Self.resultColumns(of: "invited_profile", in: sql) == Self.resultColumns(of: "find_profiles", in: sql))
         #expect(try Self.resultColumns(of: "blocked_profiles", in: sql) == ["id", "handle", "display_name", "blocked_at"])
         #expect(sql.contains("values ('\(SupabaseRows.bucket)', '\(SupabaseRows.bucket)', false, \(SocialPaths.photoByteLimit), array['\(SupabaseRows.photoContentType)'])"))
-        // The server's limits are the ones the phone cuts to.
+        // The server's limits are the ones the phone counts to.
         #expect(sql.contains("check (char_length(note) <= \(VisitUpload.noteLimit))"))
         #expect(sql.contains("char_length(name) between 1 and \(PlaceReference.nameLimit)"))
         #expect(sql.contains("char_length(reason) between 1 and \(SocialReport.reasonLimit)"))
@@ -801,6 +856,8 @@ struct SupabaseRowsTests {
         #expect(appleToken.contains("authorization_code?: unknown"))
         let deleteAccount = try String(contentsOf: functions.appending(path: "\(SupabaseRows.EdgeFunction.deleteAccount.rawValue)/index.ts"), encoding: .utf8)
         #expect(deleteAccount.contains("?.confirm !== 'delete'"))
+        let handler = try String(contentsOf: functions.appending(path: "\(SupabaseRows.EdgeFunction.deleteAccount.rawValue)/handler.ts"), encoding: .utf8)
+        for outcome in [AppleOutcome.revoked, .noToken, .notConfigured, .failed] { #expect(handler.contains("'\(outcome.rawValue)'"), "\(outcome)") }
     }
 
     // MARK: - Sign in with Apple
@@ -862,6 +919,11 @@ struct SupabaseRowsTests {
         #expect(SupabaseFailure.database(code: "54000", message: "handle_changed_recently") == .refused)
         #expect(SupabaseFailure.database(code: "54000", message: "too_many_today") == .tooMany)
         #expect(SupabaseFailure.database(code: "23514", message: "asked_recently") == .refused)
+        // Another phone had the last word on who sees a visit. It goes by the word: the code says nothing,
+        // and 40001 beside anything else is still a server that is busy.
+        #expect(SupabaseFailure.visit(code: "P0001", message: "visit_changed") == .visitChanged)
+        #expect(SupabaseFailure.database(code: "P0001", message: "visit_changed") == .visitChanged)
+        #expect(SupabaseFailure.visit(code: "40001", message: "could not serialize access") == .offline)
         // A day's limit is over tomorrow, a word that isn't allowed never.
         #expect(SupabaseFailure.visit(code: "54000") == .tooMany && SupabaseFailure.visit(code: "23514") == .refused)
         #expect(SupabaseFailure.visit(code: "57014") == .offline && SupabaseFailure.visit(code: nil) == .offline)

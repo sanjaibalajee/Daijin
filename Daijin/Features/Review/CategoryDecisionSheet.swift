@@ -26,7 +26,7 @@ struct CategoryDecisionSheet: View {
 
     var body: some View {
         NavigationStack {
-            Page {
+            Page(rowsSetHeight: true) {
                 // What it is about comes before the answers.
                 if rows.count == 1 { EntryRowView(row: rows[0], showsDate: true) }
                 CategoryGrid(selection: choice, suggestion: isQuestion ? nil : suggestion)
@@ -74,7 +74,7 @@ struct CategoryDecisionSheet: View {
                     .foregroundStyle(scope == option ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.secondaryInk))
                 Text(title).multilineTextAlignment(.leading)
             }
-            .frame(minHeight: Row.target)
+            .frame(minHeight: Row.height)
         }
         .foregroundStyle(.primary)
         .accessibilityAddTraits(scope == option ? .isSelected : [])

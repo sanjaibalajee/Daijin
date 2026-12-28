@@ -15,7 +15,7 @@ extension SampleFriends {
 
     private static func id(of handle: String) -> SocialProfile.ID { ScriptedSocial.userID(for: "scripted.\(handle)") }
 
-    /// A plan that waits for an answer, one settled for tomorrow, a note still
+    /// A plan that waits for an answer, one settled for tomorrow with a few lines on it, a note still
     /// sealed and one opened, two conversations, and everyone's favourites.
     static func gather(on server: ScriptedSocial, as me: SocialProfile.ID, shares: [SharedVisit.ID], journal: JournalStore, now: Date) async {
         guard let places = try? await journal.places(), let visits = try? await journal.visits() else { return }
@@ -68,6 +68,10 @@ extension SampleFriends {
         try? await server.send(.answerPlan(lunch.id, .in, votes: lunch.options.prefix(1).map(\.id)))
         try? await asha.send(.answerPlan(lunch.id, .out, votes: []))
         if let first = lunch.options.first { try? await kabir.send(.settlePlan(lunch.id, first.id)) }
+        let written: [(any SocialBackend, String)] = [(kabir, "I’ll ask for the table by the window"), (server, "I’ll come straight from work"), (kabir, "Come hungry")]
+        for (index, line) in written.enumerated() {
+            try? await line.0.send(.sayInPlan(PlanLineDraft(id: .init(SocialPaths.uuid(named: "sample.line.lunch.\(index)")), planID: lunch.id, text: line.1)))
+        }
 
         if let thinnai = spot("thinnai") {
             let note = NoteDraft(id: .init(SocialPaths.uuid(named: "sample.note.thinnai")), readerID: me, spot: thinnai, text: "Ask for the podi dosa. It isn’t on the menu.")
@@ -120,6 +124,15 @@ extension SampleFriends {
                 let votes = draft.options.isEmpty ? [] : [draft.options[index % draft.options.count].id]
                 try? await phone(handle, on: server).send(.answerPlan(draft.id, .in, votes: votes))
             }
+            return true
+        case .sayInPlan(let draft):
+            // Whoever else is coming.
+            let people = (try? await server.together())?.plans.first { $0.id == draft.planID }?.people ?? []
+            guard let handle = handles.first(where: { handle in people.contains { $0.id == id(of: handle) && $0.answer == .in } }) else { return false }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return false }
+            let words = ["No hurry, we’ll order", "See you there", "I’ll keep you a seat"]
+            let pick = draft.text.unicodeScalars.reduce(0) { $0 + Int($1.value) } % words.count
+            try? await phone(handle, on: server).send(.sayInPlan(PlanLineDraft(planID: draft.planID, text: words[pick])))
             return true
         case .sendReply(let draft):
             guard let handle = await other(in: draft, on: server, as: me) else { return false }

@@ -21,7 +21,7 @@ enum TogetherRoute: Hashable, Identifiable {
     /// true and a new friend, which lead to a visit or a person.
     init?(_ activity: SocialActivity) {
         switch activity.kind {
-        case .planAsked, .planSettled, .planCancelled, .planAnswered:
+        case .planAsked, .planSettled, .planCancelled, .planAnswered, .planLine:
             guard let plan = activity.plan else { return nil }
             self = .plan(plan.id)
         case .noteLeft, .noteThanked:
@@ -40,7 +40,7 @@ enum TogetherRoute: Hashable, Identifiable {
 struct PlanStart: Hashable {
     var friends: [SocialProfile.ID] = []
     var spots: [TogetherPlace] = []
-    /// One of the user's own that is still open, to change it.
+    /// One of the user's own that is still ahead, to change it.
     var plan: SharedPlan.ID?
 }
 

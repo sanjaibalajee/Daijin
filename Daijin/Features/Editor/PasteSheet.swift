@@ -28,13 +28,13 @@ struct PasteSheet: View {
 
     var body: some View {
         NavigationStack {
-            Page {
+            Page(rowsSetHeight: true) {
                 if let payment {
                     PaymentRow(payment: payment).accessibilityIdentifier("pasted-payment")
                     if payment.isEventTimeExact {
                         FigureRow(name: "When", figure: payment.eventAt.stamp).accessibilityElement(children: .combine)
                     } else {
-                        DatePicker("When", selection: date, in: ...max(Date.now, payment.eventAt)).tint(.gray)
+                        DatePicker("When", selection: date, in: ...max(Date.now, payment.eventAt)).tint(.gray).frame(minHeight: Row.height)
                     }
                     // One that is new here goes by its number, to compare with the message.
                     if let account = needsAccount || newAccount != nil
@@ -42,14 +42,17 @@ struct PasteSheet: View {
                         FigureRow(name: "Paid from", figure: newAccount == nil ? account : "\(account), new").accessibilityElement(children: .combine)
                     }
                     if needsAccount {
-                        AccountChoices(accounts: accounts(for: payment.accountHint), selection: $accountID)
-                        Button { adding = payment.accountHint.map(Account.named(by:)) } label: { NewAccountLabel() }
-                            .foregroundStyle(.primary)
-                            .accessibilityIdentifier("new-account")
+                        Group {
+                            AccountChoices(accounts: accounts(for: payment.accountHint), selection: $accountID)
+                            Button { adding = payment.accountHint.map(Account.named(by:)) } label: { NewAccountLabel() }
+                                .foregroundStyle(.primary)
+                                .accessibilityIdentifier("new-account")
+                        }
+                        .frame(minHeight: Row.height)
                     }
                     if let alreadyHere {
                         Gap()
-                        Text("Already in Daijin").fontWeight(.semibold).padding(.vertical, Space.small)
+                        Text("Already in Daijin").fontWeight(.semibold).frame(minHeight: Row.height)
                         EntryRowView(row: alreadyHere, showsDate: true)
                     }
                 } else if let problem {

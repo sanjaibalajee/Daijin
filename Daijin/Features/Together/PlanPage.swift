@@ -1,13 +1,15 @@
 import DaijinCore
 import SwiftUI
 
-/// One plan: when, where, and who is in. A guest answers it here, and whoever
-/// made it picks the place, changes it or calls it off.
+/// One plan: when, where, who is in, and what they wrote to each other. A guest
+/// answers it here, and whoever made it picks the place, changes it, asks
+/// somebody again or calls it off.
 struct PlanPage: View {
     var id: SharedPlan.ID
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var photos: [SharedPlan.Option.ID: [ViewedPhoto]] = [:]
     @State private var viewing: PhotoViewing?
     @State private var spotShown: SharedSpot?
@@ -24,7 +26,20 @@ struct PlanPage: View {
     /// Places liked here, until the plan itself says so.
     @State private var votes: Set<SharedPlan.Option.ID>?
     @State private var answers = 0
+    /// The line being written, to everybody on the plan.
+    @State private var text = ""
+    @State private var said = 0
+    @State private var reported: Reported?
+    /// On its way to the newest line.
+    @State private var showing: Task<Void, Never>?
+    @FocusState private var isWriting: Bool
     @Namespace private var photoSpace
+
+    /// Kept while its report is written: reported, the line is gone from here at once.
+    private struct Reported: Identifiable {
+        var id: PlanLine.ID
+        var author: SocialProfile
+    }
 
     private struct Evening: Equatable {
         var visit: Visit
@@ -49,18 +64,49 @@ struct PlanPage: View {
         .toolbar(removing: .title)
         .hasClose { dismiss() }
         .toolbar { if let plan { ToolbarItem(placement: .topBarTrailing) { menu(plan) } } }
-        .bottomAction { VStack(spacing: 0) { if let plan { action(plan) } } }
+        .bottomAction { VStack(spacing: Space.small) { if let plan { foot(plan) } } }
         .photoViewer($viewing, in: photoSpace)
         .sheet(item: $spotShown) { SpotSheet(spot: $0) }
-        .sheet(item: $event) { EventSheet(event: $0).ignoresSafeArea() }
+        .sheet(item: $event) { event in
+            EventSheet(event: event) {
+                app.social.keeper.setInCalendar(.init(startsAt: event.startsAt, place: event.option), event.id, inSample: app.isDemo)
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(item: $reported) { ReportSheet(profile: $0.author, line: .planLine($0.id)) }
         .sheet(item: $invitation) { SharePlanView(invitation: $0) }
         .togetherSheet($changing)
         .sensoryFeedback(Haptic.stamp, trigger: picks)
+        .sensoryFeedback(Haptic.cat, trigger: said)
         .watchesFriends()
         .task(id: PhotosKey(plan?.options.map(\.spot) ?? [], app)) { await load(plan) }
     }
 
     private func page(_ plan: PlanItem) -> some View {
+        ScrollViewReader { reader in
+            scroll(plan)
+                // What was just written, and what it answers, stay in sight above the keyboard.
+                .onChange(of: plan.lines.last?.id) { if isWriting || plan.lines.last?.isMine == true { show(plan.lines.last, reader) } }
+                .onChange(of: isWriting) { if isWriting { show(plan.lines.last, reader) } }
+                .onDisappear { showing?.cancel() }
+        }
+        .onChange(of: plan.lines.last { !$0.isMine }?.at, initial: true) { _, newest in
+            if let newest { app.social.keeper.markLinesSeen(on: plan.id, upTo: newest, inSample: app.isDemo) }
+        }
+    }
+
+    private func show(_ line: PlanItem.Line?, _ reader: ScrollViewProxy) {
+        // Only the newest is gone to.
+        showing?.cancel()
+        guard let line else { return }
+        showing = Task {
+            // The keyboard, or the line itself, is only on its way.
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            withAnimation(Motion.gentle(Motion.move, reduceMotion: reduceMotion)) { reader.scrollTo(line.id, anchor: .bottom) }
+        }
+    }
+
+    private func scroll(_ plan: PlanItem) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.large) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -71,18 +117,24 @@ struct PlanPage: View {
                         .accessibilityIdentifier("plan-title")
                     Text(app.planWords.moment(plan.startsAt)).type(.sub)
                 }
+                if plan.wasMoved, plan.needsAnswer {
+                    Label("Changed. Can you still come?", systemImage: "arrow.triangle.2.circlepath").fontWeight(.semibold).accessibilityIdentifier("plan-moved")
+                }
                 if plan.status == .cancelled {
                     CatNote("\(plan.isMine ? "You" : plan.owner.firstName) called this off", .umbrella)
                         .frame(maxWidth: .infinity)
                         .padding(.top, Space.extraLarge)
                         .accessibilityIdentifier("plan-cancelled")
+                    calendarNote(plan)
+                    lines(plan)
                 } else {
                     places(plan)
-                    PlanPeople(plan: plan, me: app.social.me?.session.userID)
+                    PlanPeople(plan: plan, left: app.social.whoLeft(plan), me: app.social.me?.session.userID)
                     if plan.hasBlockedPerson, !plan.isMine, !plan.isPast { blocked(plan) }
                     if plan.isWaiting {
                         Label("Not sent yet", systemImage: "clock").type(.sub).accessibilityIdentifier("plan-waiting")
                     }
+                    lines(plan)
                     if let evening { SameTableSection(visit: evening.visit, place: evening.place) }
                     if !plan.isPast { rows(plan) }
                 }
@@ -91,7 +143,9 @@ struct PlanPage: View {
             .padding(.vertical, Space.small)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
+            .motion(Motion.move, value: plan.lines.map(\.id))
         }
+        .scrollDismissesKeyboard(.interactively)
         .refreshable { await app.social.refresh() }
     }
 
@@ -133,13 +187,89 @@ struct PlanPage: View {
         answers += 1
         let mine = answers
         Task {
-            await app.social.answer(plan.id, answer, votes: plan.options.map(\.id).filter(liked.contains))
+            let isKept = await app.social.answer(plan.id, answer, votes: plan.options.map(\.id).filter(liked.contains))
             // The last tap has its answer: from here on the plan is right.
             if answers == mine { votes = nil }
+            // Now there is something to be reminded of. The sample never reminds.
+            if isKept, answer == .in, !plan.isPast, !app.isDemo {
+                await SystemQuestion.during { await app.social.keeper.askToRemind(calendar: app.calendar) }
+            }
         }
     }
 
+    // MARK: - What was written
+
+    /// With this much time between two lines, the second says when it was.
+    private static let pause: TimeInterval = 3600
+    /// What people write on the way, one tap each.
+    private static let quick = ["On my way", "Running 10 late"]
+
+    @ViewBuilder
+    private func lines(_ plan: PlanItem) -> some View {
+        if !plan.lines.isEmpty {
+            VStack(alignment: .leading, spacing: Space.row) {
+                ForEach(Array(plan.lines.enumerated()), id: \.element.id) { index, line in
+                    LineBubble(line: written(line, after: index > 0 ? plan.lines[index - 1] : nil), identifier: "plan-line") {
+                        Task { await app.social.removeLine(line.id) }
+                    } retry: {
+                        Task { await app.social.retryLine(line.id) }
+                    } report: {
+                        if let author = line.author { reported = Reported(id: line.id, author: author) }
+                    }
+                    .id(line.id)
+                    .fades()
+                }
+            }
+        }
+    }
+
+    private func written(_ line: PlanItem.Line, after before: PlanItem.Line?) -> WrittenLine {
+        let isLater = before.map { line.at.timeIntervalSince($0.at) > Self.pause } ?? true
+        let isSame = before.map { $0.isMine == line.isMine && $0.author?.id == line.author?.id } ?? false
+        let time = app.friendlyTime(line.at)
+        let heading: String? = if line.isMine { isLater ? time : nil } else { isLater || !isSame ? "\(line.author?.firstName ?? "Somebody") · \(time)" : nil }
+        return WrittenLine(
+            id: line.id.rawValue, author: line.author, text: line.text, isMine: line.isMine, heading: heading, isWaiting: line.isWaiting, isNotSent: line.isNotSent
+        )
+    }
+
+    /// While there is somebody to read it and the plan isn't over: as long as it
+    /// stands on the map, for whoever is late.
+    private func takesLines(_ plan: PlanItem) -> Bool {
+        let now = app.social.clock
+        return plan.status != .cancelled && plan.takesLines(at: now) && now < plan.startsAt + PlanItem.stands && plan.people.count + plan.hiddenCount > 1
+    }
+
+    /// On the plan's own day, for whoever is coming. Said once, it is gone.
+    private func quickLines(_ plan: PlanItem) -> [String] {
+        guard takesLines(plan), plan.myAnswer == .in, app.calendar.isDate(plan.startsAt, inSameDayAs: app.social.clock) else { return [] }
+        return Self.quick.filter { words in !plan.lines.contains { $0.isMine && $0.text == words } }
+    }
+
+    private func write(_ words: String, in plan: PlanItem) {
+        said += 1
+        Task { if await !app.social.say(words, in: plan.id).keepsWords { text.takeBack(words) } }
+    }
+
     // MARK: - Doing
+
+    @ViewBuilder
+    private func foot(_ plan: PlanItem) -> some View {
+        // While somebody writes, the keyboard leaves room for the plan alone.
+        if !isWriting { action(plan) }
+        if takesLines(plan) {
+            let quick = quickLines(plan)
+            if !quick.isEmpty, !isWriting {
+                WrappingRow(spacing: Space.small) {
+                    ForEach(quick, id: \.self) { words in
+                        Button(words) { write(words, in: plan) }.buttonStyle(.quietCapsule(.leaf)).accessibilityIdentifier("plan-quick")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            LineField(prompt: "Running late?", text: $text, limit: PlanLine.textLimit, identifier: "plan-line", isWriting: $isWriting) { write($0, in: plan) }
+        }
+    }
 
     @ViewBuilder
     private func action(_ plan: PlanItem) -> some View {
@@ -205,6 +335,7 @@ struct PlanPage: View {
     @ViewBuilder
     private func rows(_ plan: PlanItem) -> some View {
         VStack(alignment: .leading, spacing: 0) {
+            calendarNote(plan)
             if let place = plan.place {
                 let facts = app.social.facts(SharedSpot(place.spot))
                 if let coordinate = facts.coordinate {
@@ -222,6 +353,25 @@ struct PlanPage: View {
         }
     }
 
+    /// iOS lets Daijin add to the calendar and not change what is there, so the
+    /// user hears of what no longer fits.
+    @ViewBuilder
+    private func calendarNote(_ plan: PlanItem) -> some View {
+        if let words = calendarWords(plan) {
+            Label(words, systemImage: "calendar.badge.exclamationmark")
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: Row.target)
+                .accessibilityIdentifier("plan-calendar-old")
+        }
+    }
+
+    private func calendarWords(_ plan: PlanItem) -> String? {
+        guard let note = app.social.keeper.inCalendar(plan.id, inSample: app.isDemo) else { return nil }
+        if plan.status == .cancelled || plan.myAnswer == .out { return "This is still in your calendar" }
+        if abs(note.startsAt.timeIntervalSince(plan.startsAt)) >= 60 { return "Your calendar still says \(app.planWords.moment(note.startsAt))" }
+        return plan.place.map { $0.id != note.place } == true ? "Your calendar still has the old place" : nil
+    }
+
     private func row(_ symbol: String, _ title: String, _ identifier: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) { ActionRow(symbol: symbol, title: title) }
             .buttonStyle(PressableStyle())
@@ -233,7 +383,7 @@ struct PlanPage: View {
         if !plan.isPast, plan.status != .cancelled {
             Menu {
                 if plan.isMine {
-                    if plan.status == .open {
+                    if plan.canChange {
                         Button("Change", systemImage: "pencil") { changing = .newPlan(PlanStart(plan: plan.id)) }
                             .accessibilityIdentifier("plan-change")
                     }
@@ -435,10 +585,15 @@ private struct PlanPlace: View {
 /// Whoever answers goes over to the others.
 private struct PlanPeople: View {
     var plan: PlanItem
+    /// Asked to the user's own plan, and gone from it since.
+    var left: [SocialProfile]
     var me: SocialProfile.ID?
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var typeSize
     @Namespace private var circles
+    /// On their way to be asked again.
+    @State private var asking: Set<SocialProfile.ID> = []
+    @State private var asks = 0
 
     private static let most = 5
     private static let side: CGFloat = 40
@@ -462,9 +617,39 @@ private struct PlanPeople: View {
             if plan.hiddenCount > 0 {
                 Text("And \(plan.hiddenCount) more").foregroundStyle(Color.secondaryInk).accessibilityIdentifier("plan-hidden-people")
             }
+            ForEach(left) { person in leftRow(person).fades() }
         }
+        .motion(Motion.move, value: left.map(\.id))
+        .sensoryFeedback(Haptic.cat, trigger: asks)
         .motion(Motion.arrive, value: plan.people.map(\.answer))
         .motion(Motion.arrive, value: plan.people.map(\.id))
+    }
+
+    /// Only the user can ask them again, so this is where it is done.
+    private func leftRow(_ person: SocialProfile) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.small)) : AnyLayout(HStackLayout(spacing: Space.row))
+        return layout {
+            HStack(spacing: Space.row) {
+                PersonMark(person.displayName, picture: person.avatarPath, side: Self.side).opacity(0.5)
+                Text("\(person.firstName) left").foregroundStyle(Color.secondaryInk).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("plan-left")
+            Button("Ask again") {
+                asks += 1
+                asking.insert(person.id)
+                Task {
+                    await app.social.askAgain(person.id, to: plan)
+                    asking.remove(person.id)
+                }
+            }
+            .buttonStyle(.quietCapsule)
+            .disabled(asking.contains(person.id))
+            .accessibilityLabel("Ask \(person.firstName) again")
+            .accessibilityIdentifier("plan-ask-again")
+        }
+        .frame(minHeight: Row.target)
     }
 
     private func row(_ group: Group) -> some View {

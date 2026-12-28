@@ -12,6 +12,8 @@ public struct LedgerUndo: Sendable {
     /// journal may link a visit at any moment, and that must not refuse an undo.
     let visitsBefore: [VisitLink]
     let visitsAfter: [VisitLink]
+    /// The accounts the change made, and what had waited for them.
+    var making: AccountMaking?
 }
 
 /// The entries and merchant rules one change is allowed to touch.
@@ -86,6 +88,22 @@ struct LedgerCapture: Equatable, Sendable {
         try Set(observations.filter { $0.source == .statement }.map(\.sourceScope)).filter { try StatementImport.exists(db, key: $0) }
     }
 
+    /// The part of `all` that is about these entries, as it was then.
+    init(_ all: LedgerContents, of ids: Set<LedgerEntry.ID>, cards: CardCapture, _ db: Database) throws {
+        entries = all.entries.filter { ids.contains($0.id) }
+        observations = all.observations.filter { ids.contains($0.entryID) }
+        links = all.links.filter { ids.contains($0.fromEntryID) || ids.contains($0.toEntryID) }
+        overrides = all.overrides.filter { ids.contains($0.entryID) }
+        rules = []
+        payeeRules = []
+        notVisits = all.notVisits.filter { ids.contains($0.entryID) }
+        shopsWithoutVisits = []
+        statementRows = all.statementRows.filter { $0.suggestedEntryID.map(ids.contains) ?? false }
+        knownItems = try Self.knownItems(observations, db)
+        statements = try Self.statements(of: observations, db)
+        self.cards = cards
+    }
+
     /// Replaces whatever the scope holds now with this capture.
     func restore(_ db: Database, scope: UndoScope) throws {
         let ids = Array(scope.entryIDs)
@@ -120,6 +138,9 @@ extension LedgerStore {
             guard try LedgerCapture(db, scope: undo.scope) == undo.after else {
                 throw LedgerError.changedSinceUndo
             }
+            if let making = undo.making {
+                guard try making.isAsItWasLeft(db) else { throw LedgerError.changedSinceUndo }
+            }
             // The statement it came from was undone meanwhile.
             guard try undo.before.statements.isSubset(of: LedgerCapture.statements(of: undo.before.observations, db)) else {
                 throw LedgerError.changedSinceUndo
@@ -133,6 +154,7 @@ extension LedgerStore {
                 try undo.before.restore(db, scope: undo.scope)
                 try VisitLink.restore(before: undo.visitsBefore, after: undo.visitsAfter, current: visits, db)
                 try Self.forgetDeletion(of: undo.before.entries.map(\.id), db)
+                try undo.making?.takeBack(db)
             } catch let error as DatabaseError where error.resultCode == .SQLITE_CONSTRAINT {
                 // An account or linked entry this change relied on is gone.
                 throw LedgerError.changedSinceUndo

@@ -1,13 +1,37 @@
 import DaijinCore
 import SwiftUI
 
-/// The bill to pay next. It is about today, so past periods don't show it.
+/// The bill to pay next. It is about today, so past periods don't show it. Once
+/// its day has passed Daijin can't tell whether it was paid elsewhere, so the
+/// user can say so, or put it away.
 struct NextBillRow: View {
     var standing: CardStanding
     var bill: BillStatus
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row
+            if bill.daysLeft(now: model.now) < 0 { answers }
+        }
+    }
+
+    private var answers: some View {
+        HStack(spacing: Space.small) {
+            Button("Paid") { Task { await model.markPaid(bill) } }
+                .buttonStyle(.quietCapsule(.leaf))
+                .accessibilityLabel("\(standing.account.name) bill, paid")
+                .accessibilityIdentifier("bill-paid")
+            Button("Put away") { Task { await model.putAway(bill) } }
+                .buttonStyle(.quietCapsule)
+                .accessibilityLabel("\(standing.account.name) bill, put away")
+                .accessibilityIdentifier("bill-put-away")
+        }
+        .padding(.leading, Row.iconWidth + Space.medium)
+        .padding(.bottom, Space.medium)
+    }
+
+    private var row: some View {
         NavigationLink(value: LedgerRoute.card(standing.id)) {
             let isUrgent = bill.isUrgent(now: model.now, reminder: model.dueReminder.reminder)
             HStack(spacing: Space.medium) {
@@ -18,6 +42,27 @@ struct NextBillRow: View {
         .buttonStyle(PressableStyle())
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("next-bill")
+    }
+}
+
+extension AppModel {
+    /// Records the rest of the bill as paid. The bank account's own email pairs
+    /// with it, and the card's is a question in Review.
+    @discardableResult
+    func markPaid(_ status: BillStatus) async -> Bool {
+        guard let account = status.bill.accountID else { return false }
+        let now = now
+        return await perform("Marked as paid") { store in
+            try await store.add(EntryDraft(
+                kind: .cardRepayment, amount: status.remaining, accountID: account, paymentMethod: .bankTransfer,
+                occurredAt: status.paymentDate(now: now)
+            ), now: now).undo
+        }
+    }
+
+    /// Takes an overdue bill off Money. Its card still says that it is unpaid.
+    func putAway(_ status: BillStatus) async {
+        await perform("Bill put away") { store in try await store.putAwayBill(status.id) }
     }
 }
 

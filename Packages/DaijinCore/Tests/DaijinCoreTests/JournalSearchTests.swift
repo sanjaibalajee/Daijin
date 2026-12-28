@@ -32,6 +32,18 @@ struct JournalSearchTests {
     ].filter { $0.0 != "with" })
     func finds(_ text: String, _ expected: String) { #expect(ids(text) == expected) }
 
+    @Test("A visit in any town is found by the town")
+    func byTown() {
+        let atlas = TownAtlas(towns: [Town(name: "Pune", country: "IN", centre: Coordinate(latitude: 18.520, longitude: 73.855), reach: 25_000)])
+        let away = Place(
+            id: .init("away"), name: "Vaishali", coordinate: Coordinate(latitude: 18.521, longitude: 73.841), category: .restaurant, origin: .manual,
+            createdAt: Fixture.now
+        )
+        let visits = [visit("b", "Dosa", Fixture.date(4), at: away), visit("a", "Dosa", Fixture.date(3))]
+        let search = JournalSearch(visits: visits, places: [Spots.kiosk, away], atlas: atlas, calendar: Fixture.calendar)
+        #expect(search.find("dosa in pune")?.rows.map(\.id.rawValue) == ["b"])
+    }
+
     @Test("The heading says the dish as the user writes it, or what was typed")
     func title() throws {
         let coffee = try #require(search.find("filter  coffees"))

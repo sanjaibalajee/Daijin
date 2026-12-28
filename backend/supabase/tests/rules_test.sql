@@ -1273,7 +1273,7 @@ alter table public.visits disable trigger visits_before_write;
 update public.visits set deleted_at = now() - interval '31 days' where id = t.id('v_late');
 alter table public.visits enable trigger visits_before_write;
 select t.is(t.value('service', $$select public.purge_expired() ->> 'visits'$$), '1',
-  'and removes for good the one deleted more than thirty days ago');
+  'and removes the row of the one deleted more than thirty days ago');
 select t.is(
   (select string_agg(i.name, ',' order by i.name)
    from public.visits v join t.ids i on i.id = v.id where v.deleted_at is not null),

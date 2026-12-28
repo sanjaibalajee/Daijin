@@ -19,6 +19,7 @@ struct GetStartedView: View {
                     case .town: StartTown(start: start)
                     case .places: StartPlaces(start: start)
                     case .reminder: StartReminder(start: start)
+                    case .hearing: StartHearing(start: start)
                     }
                 }
         }
@@ -35,7 +36,10 @@ struct GetStartedView: View {
 
     private var welcome: some View {
         CenteredPage {
-            Loop().padding(Space.page)
+            Group {
+                if let handle = model.invitation { Invited(handle: handle) } else { Loop() }
+            }
+            .padding(Space.page)
         }
         .pageGround()
         .bottomAction {
@@ -44,6 +48,8 @@ struct GetStartedView: View {
                     .accessibilityIdentifier("start-personal")
                 QuietButton("Try with sample data") {
                     isWorking = true
+                    // An invitation brought Friends forward, and the sample's friends are made up.
+                    if model.invitation != nil { model.tab = .map }
                     Task {
                         await model.startWithDemo()
                         isWorking = false
@@ -60,6 +66,30 @@ struct GetStartedView: View {
             case .success(let url): model.openBackup(url)
             case .failure: model.problem = "That file couldn’t be opened. Try again."
             }
+        }
+    }
+}
+
+/// Somebody's link brought the user here: from whom, and what this is.
+private struct Invited: View {
+    var handle: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(spacing: Space.medium) {
+            // At the largest text the words need the room.
+            if !typeSize.isAccessibilitySize { CatView(pose: .wave).frame(maxWidth: 320).frame(height: 240) }
+            Text("@\(handle) invited you")
+                .type(.display)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("start-invited")
+                .padding(.top, Space.small)
+            Text("Daijin is a map of where you eat. Start yours, then add @\(handle).")
+                .fontWeight(.semibold)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -115,7 +145,7 @@ private struct Loop: View {
 /// until the map opens.
 @Observable
 final class FirstStart {
-    enum Step: Hashable { case town, places, reminder }
+    enum Step: Hashable { case town, places, reminder, hearing }
 
     var path: [Step] = []
     private(set) var town: Town?
@@ -146,24 +176,41 @@ final class FirstStart {
         if !wants(place) { wanted.append(place) }
     }
 
-    /// The end of it: the map opens with what was picked.
-    func open(in app: AppModel, reminding: Bool) async {
+    /// The end of it: the map opens with what was picked, and Friends after
+    /// it for whoever was invited.
+    ///
+    /// - Parameter way: What is to tell Daijin of a payment. Its setup needs
+    ///   the user's own ledger, so it comes up over the map.
+    func open(in app: AppModel, reminding: Bool, setting way: HearingWay? = nil) async {
         guard !isOpening, let town else { return }
         isOpening = true
         defer { isOpening = false }
-        if reminding { await SystemQuestion.during { await app.capture.setReminder(true) } }
+        if reminding {
+            await SystemQuestion.during { await app.capture.setReminder(true) }
+            // Asked here, so the first photo doesn't ask again.
+            app.capture.reminderOffered()
+        }
         if tracksMoney { app.preferences.money = .on }
+        if way != nil { app.tab = .map } else { app.showInvitation() }
         await app.startPersonal(in: town, saving: wanted)
+        guard let way, app.phase == .ready else { return }
+        app.hearingAsk = HearingAsk(way: way, isBeforeInvitation: app.invitation != nil)
     }
 }
 
 #if DEBUG
 /// Debug launch arguments for the first launch, without tapping there:
-/// `-startScreen town`, `places` or `reminder`, with `-startTown Pune` for the town.
+/// `-startScreen town`, `places`, `reminder` or `hearing`, with `-startTown Pune` for the town, and
+/// `-startInvited asha` as if her link had opened the app (with `DAIJIN_FAKE_FRIENDS=1`).
 private enum StartDebug {
     private static var isSpent = false
+    private static var isInviteSpent = false
 
     static func apply(to start: FirstStart, in model: AppModel) {
+        if !isInviteSpent, let invite = UserDefaults.standard.string(forKey: "startInvited").flatMap(FriendInvite.init(handle:)) {
+            isInviteSpent = true
+            model.social.take(invite)
+        }
         guard !isSpent, let screen = UserDefaults.standard.string(forKey: "startScreen") else { return }
         isSpent = true
         guard screen != "town" else { return start.path = [.town] }
@@ -171,6 +218,7 @@ private enum StartDebug {
         guard let town = model.atlas.towns(in: "IN", matching: name).first else { return }
         start.pick(town)
         if screen == "reminder" { start.path = [.town, .places, .reminder] }
+        if screen == "hearing" { start.path = [.town, .places, .reminder, .hearing] }
     }
 }
 #endif

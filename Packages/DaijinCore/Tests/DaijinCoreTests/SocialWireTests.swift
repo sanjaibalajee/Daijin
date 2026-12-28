@@ -34,18 +34,23 @@ struct SocialWireTests {
         let options = [SharedPlan.Option(spot: spot), SharedPlan.Option(spot: TogetherPlace(Spots.kiosk))]
         let plan = SharedPlan(
             id: .init("p"), ownerID: asha.id, startsAt: Fixture.now, status: .settled, settledOptionID: options[0].id, updatedAt: Fixture.now, options: options,
-            people: [.init(profile: asha, answer: .in, votes: [options[0].id], askedAt: Fixture.now, answeredAt: Fixture.now)]
+            people: [.init(profile: asha, answer: .in, votes: [options[0].id], askedAt: Fixture.now, answeredAt: Fixture.now)],
+            lines: [PlanLine(id: .init("l"), authorID: asha.id, text: "Running late", at: Fixture.now)]
         )
+        var again = PlanDraft(plan)
+        again.again = [asha.id]
         let note = LeftNote(id: .init("n"), author: asha, reader: asha, spot: spot, text: "Hello", createdAt: Fixture.now, openedAt: Fixture.now, thankedAt: Fixture.now)
         let reply = VisitReply(id: .init("r"), visitID: visitID, guestID: asha.id, senderID: asha.id, text: "Hello", createdAt: Fixture.now)
         let changes: [TogetherChange] = [
             .savePlan(PlanDraft(plan)), .answerPlan(plan.id, .in, votes: [options[0].id]), .settlePlan(plan.id, options[0].id), .cancelPlan(plan.id), .leavePlan(plan.id),
+            .savePlan(again), .sayInPlan(PlanLineDraft(planID: plan.id, text: "Running late")), .removePlanLine(plan.lines[0].id),
             .leaveNote(NoteDraft(readerID: asha.id, spot: spot, text: "Hello")), .openNote(note.id), .thankNote(note.id), .removeNote(note.id),
             .sendReply(ReplyDraft(visitID: visitID, guestID: asha.id, text: "Hello")), .removeReply(reply.id), .setFavourites([spot]),
         ]
         return [
             ("together", Together(plans: [plan], notes: [note], replies: [reply], favourites: [Favourite(userID: asha.id, position: 0, spot: spot)], plansWithBlocked: [plan.id], serverTime: Fixture.now)),
             ("report of a note", SocialReport.note(note.id, reason: "Rude")), ("report of a reply", SocialReport.reply(reply.id, reason: "Rude")),
+            ("report of a line", SocialReport.planLine(plan.lines[0].id, reason: "Rude")),
         ] + changes.enumerated().map { ("change \($0.offset)", $0.element) }
     }
 
@@ -63,6 +68,53 @@ struct SocialWireTests {
         #expect(answer.plansWithBlocked.isEmpty)
     }
 
+    @Test("What a server or a phone from before wrote is read: no revision, no lines, no agreement, nobody asked again")
+    func olderShapes() throws {
+        func without(_ keys: Set<String>, _ value: some Encodable) throws -> Data {
+            var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any])
+            #expect(keys.isSubset(of: object.keys))
+            for key in keys { object[key] = nil }
+            return try JSONSerialization.data(withJSONObject: object)
+        }
+        let decoder = JSONDecoder()
+        var visit = shared
+        visit.revision = 4
+        #expect(try decoder.decode(SharedVisit.self, from: without(["revision"], visit)) == shared)
+        let gone = SocialChanges.Tombstone(id: visitID, revision: 4)
+        #expect(try decoder.decode(SocialChanges.Tombstone.self, from: without(["revision"], gone)) == .init(id: visitID))
+        let session = try decoder.decode(SocialSession.self, from: without(["consent_version"], SocialSession(userID: asha.id, handle: "asha_t", consentVersion: 1)))
+        #expect(session.consentVersion == nil && !session.needsAgreement)
+
+        let option = SharedPlan.Option(spot: TogetherPlace(Spots.kiosk))
+        let line = PlanLine(id: .init("l"), authorID: asha.id, text: "Running late", at: Fixture.now)
+        let plan = SharedPlan(id: .init("p"), ownerID: asha.id, startsAt: Fixture.now, updatedAt: Fixture.now, options: [option], people: [], lines: [line])
+        #expect(try decoder.decode(SharedPlan.self, from: without(["lines"], plan)).lines.isEmpty)
+        var draft = PlanDraft(startsAt: Fixture.now, options: [option], people: [asha.id])
+        let plain = draft
+        draft.again = [asha.id]
+        #expect(try decoder.decode(PlanDraft.self, from: without(["again"], draft)) == plain)
+    }
+
+    @Test("Text is counted as Postgres counts it, and only an editor shortens it, by whole letters")
+    func serverText() {
+        #expect(ServerText.length("🇮🇳") == 2 && ServerText.length("cafe\u{301}") == 5 && ServerText.length("காபி") == 4)
+        #expect(ServerText.fits(String(repeating: "🇮🇳", count: 20), SocialProfile.nameLimit) && !ServerText.fits(String(repeating: "🇮🇳", count: 21), SocialProfile.nameLimit))
+        #expect(ServerText.shortened("Idli 🇮🇳🇮🇳", to: 8) == "Idli 🇮🇳")
+        #expect(ServerText.shortened("Idli", to: 4) == "Idli" && ServerText.shortened("Idli", to: 0).isEmpty)
+    }
+
+    @Test("A path tells the user's own phones which of the journal's photos the server has, and nobody the photo's name")
+    func photoMarks() {
+        let token = SocialPaths.token(forPhoto: "IMG-7.heic"), photo = SocialPaths.photo(user: asha.id, visit: visitID, token: token)
+        #expect(SocialPaths.mark(inPath: photo) == SocialPaths.mark(ofPhoto: "IMG-7.heic") && SocialPaths.mark(inPath: photo) != SocialPaths.mark(ofPhoto: "IMG-8.heic"))
+        #expect(SocialPaths.mark(inPath: SocialPaths.thumb(user: asha.id, visit: visitID, token: token)) == SocialPaths.mark(inPath: photo))
+        #expect(SocialPaths.isPhotoPath(photo, user: asha.id, visit: visitID, thumb: false) && !photo.contains("IMG"))
+        #expect(token != SocialPaths.token(forPhoto: "IMG-7.heic"))
+        // From before there were marks.
+        #expect(SocialPaths.mark(inPath: SocialPaths.photo(user: asha.id, visit: visitID, token: SocialPaths.randomToken())) == nil)
+        #expect(SocialPaths.mark(inPath: "\(asha.id.rawValue)/avatar-abc123.jpg") == nil)
+    }
+
     @Test("No type that leaves the phone has a key for an amount, an account, a card, a shop's bank name, an email or a ledger entry")
     func wireKeys() throws {
         let place = SharedPlace(id: shared.placeID, reference: PlaceReference(Spots.kiosk))
@@ -72,7 +124,7 @@ struct SocialWireTests {
             ("profile", asha),
             ("profile with a picture", SocialProfile(id: asha.id, handle: "asha_t", displayName: "Asha", avatarPath: "\(asha.id.rawValue)/avatar-abc123.jpg")),
             ("draft", ProfileDraft(handle: "asha_t", displayName: "Asha", adultConfirmedAt: Fixture.now, consentAt: Fixture.now)),
-            ("session", SocialSession(userID: asha.id, handle: "asha_t", displayName: "Asha")),
+            ("session", SocialSession(userID: asha.id, handle: "asha_t", displayName: "Asha", consentVersion: 1)),
             ("credential", AppleCredential(identityToken: "token", nonce: "nonce", authorizationCode: "code")),
             ("friendship", friendship),
             ("place reference", PlaceReference(Spots.kiosk)),
@@ -92,7 +144,7 @@ struct SocialWireTests {
             ("push registration", PushRegistration(deviceID: "device-0001", token: Data(repeating: 0xAB, count: 32), environment: .sandbox)),
             ("cursor", SocialCursor(at: "1", id: visitID.rawValue)),
             ("changes", SocialChanges(
-                visits: [shared], tombstones: [.init(id: visitID)], places: [place], profiles: [asha], friendships: [friendship],
+                visits: [shared], tombstones: [.init(id: visitID, revision: 2)], places: [place], profiles: [asha], friendships: [friendship],
                 nextCursor: SocialCursor(at: "1", id: visitID.rawValue), hasMore: true, serverTime: Fixture.now
             )),
         ]
@@ -115,7 +167,7 @@ struct SocialWireTests {
             "server_time", "about", "audience", "close_friends", "suspended",
             "plans", "notes", "replies", "favourites", "owner_id", "starts_at", "settled_option_id", "options", "people", "profile", "answer", "votes",
             "asked_at", "answered_at", "author", "reader", "text", "opened_at", "thanked_at", "guest_id", "sender_id", "position", "reader_id",
-            "plans_with_blocked",
+            "plans_with_blocked", "revision", "consent_version", "lines", "author_id", "plan_id", "again",
         ]))
         #expect(try AmountWords.keys(of: upload) == [
             "id", "place", "visited_at", "note", "photo_path", "thumb_path", "deleted", "audience", "provider", "name", "lat", "lng", "city", "category",
@@ -144,6 +196,7 @@ struct SocialWireTests {
 
         let store = try SocialStore.inMemory(now: Fixture.now)
         try await store.begin(SocialSession(userID: asha.id, handle: "asha_t", displayName: "Asha"), sharingSince: nil, now: Fixture.now)
+        try await store.setJoined(Fixture.now)
         #expect(try await store.queue(visit, at: Spots.kiosk, now: Fixture.now) == .queued)
         let wanted = try #require(try await store.outboxRow(visit.id)).wanted
         #expect(wanted.place.name == "Kaapi Kiosk" && wanted.place.provider == .manual && wanted.place.providerPlaceID == nil)
@@ -289,6 +342,7 @@ struct SocialWireTests {
 
         let store = try SocialStore.inMemory(now: Fixture.now)
         try await store.begin(SocialSession(userID: asha.id, handle: "asha_t", displayName: "Asha"), sharingSince: nil, now: Fixture.now)
+        try await store.setJoined(Fixture.now)
         #expect(try await store.queue(visit, at: found, now: Fixture.now) == .queued)
         let wanted = try #require(try await store.outboxRow(visit.id)).wanted
         #expect(wanted.place == PlaceReference(provider: .apple, providerPlaceID: "I1A2B3C", city: "chennai"))

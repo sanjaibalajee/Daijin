@@ -506,7 +506,77 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertTrue((shutter.value as? String ?? "").hasSuffix("minutes left"), shutter.value as? String ?? "")
     }
 
+    /// "Remind me" at the start asks what tells Daijin of a payment, and opens
+    /// that source's own page. Until one is on, the map says so, until it is put away.
+    func testTheStartsReminderNeedsSomethingThatTellsOfAPayment() {
+        app.launchArguments += ["-startScreen", "reminder"]
+        app.launch()
+        tap(app.buttons["start-remind"])
+        XCTAssertTrue(app.buttons["hear-bank-sms"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.staticTexts["hear-banks"].label.contains("Axis and HSBC"))
+        capture("start-hearing")
+        tap(app.buttons["hear-apple-pay"])
+        allowNotifications()
+        XCTAssertTrue(app.buttons["turn-on-wallet"].waitForExistence(timeout: 90))
+        capture("start-apple-pay")
+        tap(app.buttons["hearing-done"])
+
+        // Nothing was turned on. The first photo still comes first.
+        let first = app.buttons["first-photo"], missing = app.buttons["hearing-strip"]
+        XCTAssertTrue(first.waitForExistence(timeout: 90))
+        first.swipeLeft()
+        XCTAssertTrue(missing.waitForExistence(timeout: 90))
+        capture("reminder-missing")
+        missing.tap()
+        tap(app.buttons["hear-bank-sms"])
+        tap(app.buttons["turn-on-messages"])
+        XCTAssertTrue(app.staticTexts["messages-status"].waitForExistence(timeout: 90))
+        tap(app.buttons["hearing-done"])
+        XCTAssertTrue(first.waitForExistence(timeout: 90))
+        XCTAssertTrue(missing.waitForNonExistence(timeout: 30))
+    }
+
+    /// Put away, the card doesn't come back at the next launch.
+    func testTheMissingSourceCanBePutAway() {
+        app.launchArguments += ["-startScreen", "hearing"]
+        app.launch()
+        tap(app.buttons["start-later"])
+        allowNotifications()
+        let first = app.buttons["first-photo"]
+        XCTAssertTrue(first.waitForExistence(timeout: 90))
+        first.swipeLeft()
+        tap(app.buttons["hearing-strip-dismiss"])
+        XCTAssertTrue(app.buttons["hearing-strip"].waitForNonExistence(timeout: 30))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["now-dots"].waitForExistence(timeout: 90))
+        first.swipeLeft()
+        XCTAssertTrue(app.buttons["round-strip"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.buttons["hearing-strip"].exists)
+    }
+
+    /// After the first photo the reminder offers every way there is, not Apple Pay alone.
+    func testTheStampOffersTheChoice() {
+        app.launchEnvironment["DAIJIN_OPEN_SAMPLE"] = "1"
+        app.launchArguments += ["-captureState", "stamp", "-captureFirst", "YES"]
+        app.launch()
+        tap(app.buttons["offer-reminder"])
+        allowNotifications()
+        tap(app.buttons["offer-source"])
+        XCTAssertTrue(app.buttons["hear-apple-pay"].waitForExistence(timeout: 90))
+        XCTAssertTrue(app.buttons["hear-bank-sms"].exists)
+        capture("stamp-hearing")
+        tap(app.buttons["hearing-done"])
+        XCTAssertTrue(app.buttons["offer-source"].waitForExistence(timeout: 90))
+    }
+
     // MARK: - Helpers
+
+    /// iOS asks once on each iPhone.
+    private func allowNotifications() {
+        let allow = home.alerts.buttons["Allow"]
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+    }
 
     private var home: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 

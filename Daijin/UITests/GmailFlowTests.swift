@@ -61,6 +61,31 @@ final class GmailFlowTests: XCTestCase {
         capture("gmail-activity")
     }
 
+    /// The card that named itself can be taken back once Money is in front, and then
+    /// Review asks about it instead, also after the next launch.
+    func testACardThatNamedItselfIsTakenBack() {
+        openGmail("alerts")
+        tap(app.buttons["connect-gmail"])
+        tap(app.buttons.matching(identifier: "account-hint").firstMatch)
+        tap(app.buttons["New account"])
+        tap(app.buttons["save-account"])
+        XCTAssertTrue(app.staticTexts["Axis Credit Card"].waitForExistence(timeout: 90))
+        tap(app.buttons["import-gmail"])
+        expectStatus("7 payments to check")
+        app.navigationBars.buttons.firstMatch.tap()
+        tap(app.navigationBars.buttons.firstMatch)
+        tap(app.buttons["Done"])
+        tap(app.buttons["undo"])
+        let question = app.staticTexts["HSBC card ·· 9876"]
+        app.openReview()
+        XCTAssertTrue(question.waitForExistence(timeout: 90))
+        capture("account-taken-back")
+        app.terminate()
+        app.launch()
+        app.openReview()
+        XCTAssertTrue(question.waitForExistence(timeout: 90))
+    }
+
     /// Mail the bank signed counts by itself. What came without a signature is one
     /// question, whichever layout it has, and one tap answers it.
     func testSignedAlertsCountAndTheRestIsOneTap() {

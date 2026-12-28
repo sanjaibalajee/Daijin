@@ -154,10 +154,10 @@ struct GuideTests {
 
     @Test("Named after the area, or the city when there are several")
     func titles() {
-        #expect(Guide.title(areas: ["Indiranagar", "Indiranagar"], cities: [.bengaluru, .bengaluru]) == "My Indiranagar")
-        #expect(Guide.title(areas: ["Indiranagar", nil], cities: [.bengaluru, .bengaluru]) == "My Bengaluru")
-        #expect(Guide.title(areas: ["Adyar", "Indiranagar"], cities: [.chennai, .bengaluru]) == "My places")
-        #expect(Guide.title(areas: [], cities: []) == "My places")
+        #expect(Guide.title(areas: ["Indiranagar", "Indiranagar"], towns: [City.bengaluru.town, City.bengaluru.town]) == "My Indiranagar")
+        #expect(Guide.title(areas: ["Indiranagar", nil], towns: [City.bengaluru.town, City.bengaluru.town]) == "My Bengaluru")
+        #expect(Guide.title(areas: ["Adyar", "Indiranagar"], towns: [City.chennai.town, City.bengaluru.town]) == "My places")
+        #expect(Guide.title(areas: [], towns: []) == "My places")
         #expect(Guide(title: "  \n ", fallback: "My Adyar", stops: []).title == "My Adyar")
         #expect(Guide(title: " Filter\ncoffee first ", fallback: "", stops: []).title == "Filter coffee first")
         #expect(Guide(title: String(repeating: "a", count: 90), fallback: "", stops: []).title.count == Guide.longestTitle)

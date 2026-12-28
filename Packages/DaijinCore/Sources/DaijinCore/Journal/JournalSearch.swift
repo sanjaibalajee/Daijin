@@ -35,7 +35,10 @@ public struct JournalSearch: Sendable {
     /// - Parameters:
     ///   - visits: Newest first. Deleted ones are left out.
     ///   - names: Who was at each visit.
-    public init(visits: [Visit], places: [Place], names: [Visit.ID: [String]] = [:], catalogue: SeedCatalogue = .empty, calendar: Calendar) {
+    ///   - atlas: Knows the town of a place outside the launch cities.
+    public init(
+        visits: [Visit], places: [Place], names: [Visit.ID: [String]] = [:], catalogue: SeedCatalogue = .empty, atlas: TownAtlas? = nil, calendar: Calendar
+    ) {
         let live = visits.filter { !$0.isDeleted }
         let byID = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         rows = live.map { JournalRow(visit: $0, place: $0.placeID.flatMap { byID[$0] }) }
@@ -51,7 +54,8 @@ public struct JournalSearch: Sendable {
         }
         let finder = AreaFinder(catalogue: catalogue, places: places)
         let spots = byID.mapValues { place in
-            Set(words(place.name) + words(place.neighbourhood ?? "") + words(finder.area(of: place) ?? "") + words(place.city?.name ?? ""))
+            let town = place.city?.name ?? atlas?.town(at: place.coordinate)?.name
+            return Set(words(place.name) + words(place.neighbourhood ?? "") + words(finder.area(of: place) ?? "") + words(town ?? ""))
         }
         // In the user's own language, and in English.
         var english = Calendar(identifier: .gregorian)
@@ -109,8 +113,10 @@ public struct JournalSearch: Sendable {
 }
 
 extension JournalStore {
-    public func search(catalogue: SeedCatalogue = .empty, calendar: Calendar, records: JournalRecords? = nil) async throws -> JournalSearch {
+    public func search(
+        catalogue: SeedCatalogue = .empty, atlas: TownAtlas? = nil, calendar: Calendar, records: JournalRecords? = nil
+    ) async throws -> JournalSearch {
         let records = try await known(records), names = try await companionNames()
-        return JournalSearch(visits: records.visits, places: records.places, names: names, catalogue: catalogue, calendar: calendar)
+        return JournalSearch(visits: records.visits, places: records.places, names: names, catalogue: catalogue, atlas: atlas, calendar: calendar)
     }
 }

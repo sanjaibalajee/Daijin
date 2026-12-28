@@ -43,10 +43,10 @@ public struct Guide: Hashable, Codable, Sendable {
         self.stops = stops
     }
 
-    /// "My Indiranagar" when all are there, else "My Bengaluru", else "My places".
-    public static func title(areas: [String?], cities: [City?]) -> String {
+    /// "My Indiranagar" when all are there, else "My Pune", else "My places".
+    public static func title(areas: [String?], towns: [Town?]) -> String {
         if let area = areas.first ?? nil, areas.allSatisfy({ $0 == area }) { return "My \(area)" }
-        if let city = cities.first ?? nil, cities.allSatisfy({ $0 == city }) { return "My \(city.name)" }
+        if let town = towns.first ?? nil, towns.allSatisfy({ $0?.id == town.id }) { return "My \(town.name)" }
         return "My places"
     }
 

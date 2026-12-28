@@ -75,7 +75,7 @@ public enum SourceProblem: String, Codable, Sendable {
     case unexpected
 }
 
-struct SourceItem: Codable, FetchableRecord, PersistableRecord {
+struct SourceItem: Hashable, Codable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "sourceItem"
 
     var source: PaymentObservation.Source

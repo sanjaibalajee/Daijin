@@ -17,7 +17,7 @@ struct FriendsAccountView: View {
 
     var body: some View {
         let social = app.social
-        Page {
+        Page(rowsSetHeight: true) {
             Button { isEditing = true } label: { header }
                 .buttonStyle(PressableStyle())
                 .accessibilityHint("Changes your picture, name, handle and line")
@@ -99,7 +99,7 @@ struct FriendsAccountView: View {
             NavigationLink(value: FriendsRoute.blocked) { count("Blocked", "nosign", .stone, social.blocked.count) }
                 .accessibilityIdentifier("account-blocked")
             Gap()
-            Button("Sign out") { isSigningOut = true }
+            Button { isSigningOut = true } label: { Text("Sign out").airy() }
                 .disabled(social.isDeletingAccount)
                 .accessibilityIdentifier("sign-out")
                 .confirmationDialog("Sign out of Friends?", isPresented: $isSigningOut, titleVisibility: .visible) {
@@ -112,6 +112,7 @@ struct FriendsAccountView: View {
                     Text(social.isDeletingAccount ? "Deleting your account" : "Delete account").contentTransition(.opacity)
                     if social.isDeletingAccount { ProgressView().fades() }
                 }
+                .airy()
             }
             .foregroundStyle(.red)
             .motion(Motion.fade, value: social.isDeletingAccount)
@@ -170,7 +171,7 @@ struct FriendsAccountView: View {
 }
 
 private extension View {
-    /// Room between rows whose words wrap at the largest sizes.
+    /// As tall as a row, with room between rows whose words wrap at the largest sizes.
     func airy() -> some View { modifier(Airy()) }
 }
 
@@ -178,7 +179,7 @@ private struct Airy: ViewModifier {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     func body(content: Content) -> some View {
-        content.padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0)
+        content.padding(.vertical, typeSize.isAccessibilitySize ? Space.row : 0).frame(minHeight: Row.height)
     }
 }
 

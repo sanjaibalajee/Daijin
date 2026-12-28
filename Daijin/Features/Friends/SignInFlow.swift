@@ -4,6 +4,9 @@ import SwiftUI
 /// The steps after Apple's sheet: what friends see, for somebody who is 18 or
 /// older, and a name. Whoever comes back is asked about the visits since then
 /// instead. Nothing is shared before the last one is answered.
+///
+/// When more is shared than somebody once agreed to, the first of them comes
+/// again by itself, and leaving it changes nothing.
 struct SignInFlow: View {
     @Environment(AppModel.self) private var app
     @State private var path: [SocialModel.Step] = []
@@ -14,7 +17,9 @@ struct SignInFlow: View {
                 screen(setup.first)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Not now", systemImage: "xmark") { Task { await app.social.abandonSetup() } }
+                            Button("Not now", systemImage: "xmark") {
+                                if setup.isAgain { app.social.putOffAgreement() } else { Task { await app.social.abandonSetup() } }
+                            }
                                 .accessibilityIdentifier("setup-close")
                         }
                     }
@@ -31,7 +36,7 @@ struct SignInFlow: View {
     @ViewBuilder
     private func screen(_ step: SocialModel.Step) -> some View {
         switch step {
-        case .agreement: AgreementStep { path.append(.name) }
+        case .agreement: if app.social.setup?.isAgain == true { AgreementAgain() } else { AgreementStep { path.append(.name) } }
         case .name: NameStep()
         case .earlier: EarlierStep()
         }
@@ -102,6 +107,34 @@ private struct AgreementStep: View {
     }
 }
 
+/// The list has grown since the user agreed to it.
+private struct AgreementAgain: View {
+    @Environment(AppModel.self) private var app
+    @State private var isAgreeing = false
+
+    var body: some View {
+        StepPage(title: "What friends see has changed") {
+            CatView(pose: .privacy)
+        } content: {
+            Agreement()
+        } action: {
+            VStack(spacing: Space.small) {
+                WideButton("I agree", isBusy: isAgreeing) {
+                    isAgreeing = true
+                    Task {
+                        _ = await app.social.agreeAgain()
+                        isAgreeing = false
+                    }
+                }
+                .accessibilityIdentifier("agree-again")
+                QuietButton("Later") { app.social.putOffAgreement() }
+                    .disabled(isAgreeing)
+                    .accessibilityIdentifier("agree-later")
+            }
+        }
+    }
+}
+
 /// The same list, from the account page.
 struct AgreementPage: View {
     var body: some View {
@@ -129,7 +162,7 @@ private struct Agreement: View {
                 ("indianrupeesign", "What you paid"), ("creditcard", "Your cards"), ("message", "Bank messages"), ("location", "Your live location"),
             ])
             VStack(alignment: .leading, spacing: Space.small) {
-                Text("Friends see a visit two hours after it’s sent, never sooner.")
+                Text("Friends see a visit two hours after it’s sent. One more than a day old they see at once.")
                 Text("Cafés, restaurants, bakeries and dessert places are shared. Other places stay with you unless you choose.")
                 Text("“Close friends” keeps a visit to the friends you pick, and nobody is told who they are. “Only me” keeps it to yourself.")
                 Text("A reply or a note goes to one friend. A plan goes to the people asked, who see each other’s name, handle and picture.")
@@ -224,7 +257,6 @@ final class ProfileForm {
     }
 
     static let handleLength = 3...20
-    static let nameLimit = 40
 
     private var cleanName: String { Self.clean(name) }
 
@@ -242,9 +274,9 @@ final class ProfileForm {
     func tidy() {
         let typed = Self.tidyHandle(handle)
         if typed != handle { handle = typed }
-        if name.count > Self.nameLimit { name = String(name.prefix(Self.nameLimit)) }
+        if !ServerText.fits(name, SocialProfile.nameLimit) { name = ServerText.shortened(name, to: SocialProfile.nameLimit) }
         // One line, also when several are pasted.
-        let line = String(about.replacing(/\s*\n\s*/, with: " ").prefix(SocialProfile.aboutLimit))
+        let line = ServerText.shortened(about.replacing(/\s*\n\s*/, with: " "), to: SocialProfile.aboutLimit)
         if line != about { about = line }
     }
 

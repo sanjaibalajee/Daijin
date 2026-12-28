@@ -69,7 +69,7 @@ private struct PreviewStep: View {
     private var statements: StatementModel { model.statements }
 
     var body: some View {
-        Page {
+        Page(rowsSetHeight: true) {
             accountMenu
             StatementFigures(
                 period: readout.period, rowCount: readout.rows.count,

@@ -33,6 +33,8 @@ final class SocialModel {
     /// A sign-in under way. While there is one, its screens are in front.
     struct Setup: Equatable {
         var first: Step
+        /// Signed in all along: the list of what is shared grew, and it is the only step.
+        var isAgain = false
     }
 
     private(set) var phase = Phase.opening
@@ -71,12 +73,20 @@ final class SocialModel {
     private(set) var closeFriends: Set<SocialProfile.ID> = []
     /// Paws, wants, new friends, and what they did with plans, notes and replies, newest first.
     private(set) var activity: [SocialActivity] = []
+    /// Friends' visits that came since the feed was last looked at, oldest
+    /// first: the ones the badge counts. One sent late may be from long ago.
+    private(set) var newVisits: [FeedItem] = []
     /// What came since the user last looked, by kind.
     private(set) var news = SocialBadge()
     /// The session ended by itself, and the page says so once.
     private(set) var wasSignedOut = false
     /// The user signed out or deleted the account just now.
     private(set) var hasLeft = false
+    /// The account is gone and Apple wasn't told, so Daijin is still listed under
+    /// Sign in with Apple. Only the user can take it off there.
+    private(set) var staysAtApple = false
+    /// The user said "Later" to the list that grew. Asked again after the next start.
+    private(set) var putsOffAgreement = false
     /// The account page was asked for from another tab. Friends shows it and clears this.
     var wantsAccount = false
     /// Something another part of the app wants shown. Friends shows it and clears this.
@@ -153,10 +163,12 @@ final class SocialModel {
     @ObservationIgnored private var sampleAnswers: [String: Date] = [:]
     @ObservationIgnored private var sampleWants: Set<String> = []
     @ObservationIgnored private var samplePaws = PawLog()
+    @ObservationIgnored private var sampleTakenBack: Set<String> = []
     private static let wantsKey = "social.wantedPlaces"
     private static let pawsKey = "social.pawsSeen"
     private static let invitedKey = "social.invited"
     private static let noticesAskedKey = "social.noticesAsked"
+    private static let takenBackKey = "social.takenBack"
     /// Whose answers are kept here, for when somebody else signs in.
     private static let lastUserKey = "social.lastUser"
     private static let feedStep = 300
@@ -184,6 +196,8 @@ final class SocialModel {
     func attach(to app: AppModel) {
         self.app = app
         pushes.social = self
+        // iOS keeps one request for the whole app, and mail may still want it.
+        notices.askForMail = { [weak app] in app?.gmail.schedule() }
         // A friend's picture is named by its path on the server.
         app.moments.elsewhere = { [weak self] path in await self?.picture(at: path) }
         app.companionsInYear = { [weak self] in await self?.companions(during: $0) ?? [] }
@@ -195,10 +209,6 @@ final class SocialModel {
 
     /// What the tab shows as its number: requests, new visits, and what friends did.
     var badge: Int { phase == .ready ? news.total : 0 }
-    /// Friends' visits that came since the feed was last looked at, oldest first.
-    var newVisits: [FeedItem] {
-        weeks.flatMap(\.items).sorted { $0.visit.visibleAt > $1.visit.visibleAt }.prefix(news.newVisitCount).reversed()
-    }
     var picture: String? { me?.avatarPath }
     var handle: String { me?.session.handle ?? "" }
     var displayName: String { me?.session.displayName ?? "" }
@@ -263,6 +273,7 @@ final class SocialModel {
         hidden = []
         closeFriends = []
         activity = []
+        newVisits = []
         news = SocialBadge()
         together = TogetherState()
         isOffline = false
@@ -393,6 +404,8 @@ final class SocialModel {
         setup = nil
         wasSignedOut = byItself
         hasLeft = false
+        staysAtApple = false
+        putsOffAgreement = false
         // The next to sign in may be someone else: they say their own age and agree themselves.
         if line?.kind == .personal {
             for key in [Self.adultKey, Self.consentKey] { defaults.removeObject(forKey: key) }
@@ -401,7 +414,10 @@ final class SocialModel {
             keeper.forgetReminders()
             pushes.stop()
         }
-        if line?.kind == .demo { sampleAnswers = [:] }
+        if line?.kind == .demo {
+            sampleAnswers = [:]
+            sampleTakenBack = []
+        }
         asked = nil
         visitToShow = nil
         forgetScreens()
@@ -476,7 +492,7 @@ final class SocialModel {
                 if self.turn == turn { tellRefused(pushed) }
                 _ = try? await line.sync.openNotes(in: journal, now: clock)
             case .personal:
-                let (pulled, pushed) = try await line.sync.refresh(journal: journal, holding: { await self.held }, now: clock, force: force)
+                let (pulled, pushed) = try await exchange(on: line, journal, force: force)
                 if pushed.stoppedBy == .signedOut { throw SocialError.signedOut }
                 // A wait from before says nothing about the connection there is now.
                 isStopped = pulled == nil || pushed.isOffline
@@ -489,8 +505,6 @@ final class SocialModel {
                 }
                 if self.turn == turn { tellRefused(pushed) }
                 if !isStopped { _ = try? await line.sync.openNotes(in: journal, now: clock) }
-                // Taken back from another phone: the switch here says so by now.
-                if pulled?.withdrawn.isEmpty == false, self.turn == turn { app?.journalChanged() }
                 await removeCopies(of: journal)
             }
             guard self.turn == turn else { return }
@@ -507,6 +521,65 @@ final class SocialModel {
         // Back online, pictures that are missing are asked for again.
         await reload(isLook: isLook && !(wasOffline && !isOffline))
     }
+
+    /// `SocialSync.refresh` in its steps, so that what another phone took back is
+    /// known by name. Offline there is no read, and the outbox has its own backoff.
+    private func exchange(
+        on line: Line, _ journal: JournalStore, force: Bool
+    ) async throws -> (pull: SocialSync.PullOutcome?, push: SocialSync.PushOutcome) {
+        var pulled: SocialSync.PullOutcome?
+        do { pulled = try await line.sync.pull(now: clock) } catch SocialError.offline {}
+        // Before the journal is looked at, or a visit taken back would go up again.
+        await takeElsewhere(on: line)
+        let noted = try await line.sync.lookThrough(journal, holding: { await self.held }, now: clock)
+        await keep(noted.changed, in: journal, on: line)
+        let pushed = try await line.sync.push(now: clock, force: force)
+        // The newer choice was made on another phone. It counts here too, and this one isn't sent again.
+        if pushed.changedElsewhere > 0 { await takeElsewhere(on: line) }
+        return (pulled, pushed)
+    }
+
+    /// Brings into the journal what another phone decided about the user's
+    /// visits, and keeps in mind which of them it took back.
+    private func takeElsewhere(on line: Line) async {
+        guard let journal = journal(for: line), let changed = try? await line.sync.takeWithdrawals(in: journal, now: clock) else { return }
+        await keep(changed, in: journal, on: line)
+    }
+
+    private func keep(_ changed: [Visit.ID], in journal: JournalStore, on line: Line) async {
+        guard !changed.isEmpty else { return }
+        var back = Set(defaults.stringArray(forKey: Self.takenBackKey) ?? [])
+        for id in changed {
+            let visit = try? await journal.visit(id)
+            if visit?.audience == .onlyMe { back.insert(id.rawValue) }
+        }
+        // Straight into the user's own list: the sample has no other phone, and may be on screen by now.
+        defaults.set(back.sorted(), forKey: Self.takenBackKey)
+        // The switch here says so from now on.
+        if self.line?.kind == line.kind { app?.journalChanged() }
+    }
+
+    /// Visits that are "Only me" because another iPhone said so.
+    private var takenBack: Set<String> {
+        get { isSample ? sampleTakenBack : Set(defaults.stringArray(forKey: Self.takenBackKey) ?? []) }
+        set { if isSample { sampleTakenBack = newValue } else { defaults.set(newValue.sorted(), forKey: Self.takenBackKey) } }
+    }
+
+    /// Shared again, a visit is no longer taken back. Nor is one that is gone.
+    private func forgetSharedAgain(in journal: JournalStore) async {
+        guard !takenBack.isEmpty, let visits = try? await journal.visits() else { return }
+        let left = takenBack.intersection(visits.filter { $0.audience == .onlyMe }.map(\.id.rawValue))
+        if left != takenBack { takenBack = left }
+    }
+
+    #if DEBUG
+    /// As if another iPhone had taken this one back.
+    func pretendTakenBack(_ id: Visit.ID) async {
+        guard let app else { return }
+        await app.setAudience(.onlyMe, for: id)
+        takenBack.insert(id.rawValue)
+    }
+    #endif
 
     /// Something in the journal changed. Several changes in a row are looked at once.
     func journalChanged() {
@@ -532,7 +605,10 @@ final class SocialModel {
     /// are being sent: a visit taken back must not go up meanwhile.
     private func noteJournal() async {
         guard phase == .ready, let line, line.kind == .personal, let journal = journal(for: line) else { return }
-        guard let noted = try? await line.sync.noteAll(in: journal, holding: { await self.held }, now: clock), noted > 0 else { return }
+        await takeElsewhere(on: line)
+        guard let noted = try? await line.sync.lookThrough(journal, holding: { await self.held }, now: clock) else { return }
+        await keep(noted.changed, in: journal, on: line)
+        guard noted.queued > 0 else { return }
         hasNoted = true
         // It shows as on its way before it is.
         await reload()
@@ -548,6 +624,7 @@ final class SocialModel {
 
     private func takeInJournal() async {
         guard phase == .ready, let line, let journal = journal(for: line) else { return }
+        await forgetSharedAgain(in: journal)
         do {
             switch line.kind {
             case .demo:
@@ -622,9 +699,7 @@ final class SocialModel {
         guard let line, phase == .ready else { return }
         let turn = turn, limit = feedLimit, calendar = app?.calendar ?? .autoupdatingCurrent
         // Every read may bring word of a visit taken back on another phone.
-        if let journal = journal(for: line), let taken = try? await line.sync.takeWithdrawals(in: journal), !taken.isEmpty, self.turn == turn {
-            app?.journalChanged()
-        }
+        await takeElsewhere(on: line)
         do {
             let me = try await line.store.myProfile()
             let weeks = try await line.store.feed(calendar: calendar, limit: limit)
@@ -637,6 +712,7 @@ final class SocialModel {
             let isPushed = try await line.store.getsPushes()
             let activity = try await line.store.activity()
             let news = try await line.store.badge(activity: activity)
+            let newVisits: [FeedItem] = try await line.store.newVisits().reversed()
             let statuses = try await line.store.shareStatuses()
             let places = try await journal(for: line)?.places() ?? []
             let ownVisits = try await line.store.journalVisits()
@@ -665,6 +741,7 @@ final class SocialModel {
             take(close, as: \.closeFriends)
             take(activity, as: \.activity)
             take(news, as: \.news)
+            take(newVisits, as: \.newVisits)
             take(together, as: \.together)
             take(places, as: \.ownPlaces)
             take(ownVisits, as: \.ownVisits)
@@ -707,6 +784,7 @@ final class SocialModel {
         isSigningIn = true
         wasSignedOut = false
         hasLeft = false
+        staysAtApple = false
         defer { isSigningIn = false }
         let turn = turn
         do {
@@ -767,6 +845,32 @@ final class SocialModel {
     func agree() {
         note(.now, for: Self.adultKey)
         note(.now, for: Self.consentKey)
+    }
+
+    /// More is shared than the user once agreed to, and it is time to ask. Until
+    /// they answer, everything goes on as before.
+    var asksAgreement: Bool {
+        guard phase == .ready, setup == nil, !isSuspended, !putsOffAgreement, let me else { return false }
+        #if DEBUG
+        if FriendsDebug.screen == "agreementAgain" { return true }
+        #endif
+        return me.needsAgreement
+    }
+
+    func askAgreement() { setup = Setup(first: .agreement, isAgain: true) }
+
+    /// Yes to the list as it is now. `false` when the server couldn't be told, which was said.
+    func agreeAgain() async -> Bool {
+        guard await attempt([:], { try await $0.agree() }) else { return false }
+        await reload()
+        putOffAgreement()
+        return true
+    }
+
+    /// "Later" takes nothing away. The question comes back after the next start.
+    func putOffAgreement() {
+        putsOffAgreement = true
+        setup = nil
     }
 
     private func note(_ date: Date, for key: String) {
@@ -920,14 +1024,17 @@ final class SocialModel {
     }
 
     /// Removes the account and everything of it on the server. Says so when
-    /// the server can't be reached, because then nothing was removed.
+    /// the server can't be reached, because then nothing was removed. Where
+    /// Apple wasn't told, the last page says what is left to do.
     @discardableResult
     func deleteAccount() async -> Bool {
         guard let line, !isDeletingAccount else { return false }
         isDeletingAccount = true
         defer { isDeletingAccount = false }
+        // Until the server says otherwise.
+        var apple = AppleOutcome.unknown
         do {
-            try await line.sync.deleteAccount()
+            apple = try await line.sync.deleteAccount()
         } catch SocialError.offline {
             // The server may have done it, and only its answer got lost.
             switch await isAccountThere(on: line) {
@@ -948,6 +1055,7 @@ final class SocialModel {
         if self.line?.kind == line.kind {
             signedOut()
             hasLeft = true
+            staysAtApple = apple.needsUser
         }
         return true
     }
@@ -970,7 +1078,7 @@ final class SocialModel {
     /// - Parameter keepsInvitation: A code was opened to be there after signing in.
     private func forgetAnswers(of line: Line, keepsInvitation: Bool = false) {
         guard line.kind == .personal else { return }
-        for key in [Self.askEarlierKey, Self.joinedKey, Self.adultKey, Self.consentKey, Self.wantsKey, Self.pawsKey, Self.noticesAskedKey, Self.lastUserKey] {
+        for key in [Self.askEarlierKey, Self.joinedKey, Self.adultKey, Self.consentKey, Self.wantsKey, Self.pawsKey, Self.noticesAskedKey, Self.lastUserKey, Self.takenBackKey] {
             defaults.removeObject(forKey: key)
         }
         if !keepsInvitation { forgetInvited() }
@@ -987,6 +1095,8 @@ final class SocialModel {
     /// seconds at most: erasing a phone must not wait for a bad network.
     func eraseEverything() async throws {
         close()
+        // Also where nobody ever signed in, or the next person here would be asked about them.
+        forgetInvited()
         last?.cancel()
         await last?.value
         if let line = try await personalLine() {
@@ -1014,6 +1124,7 @@ final class SocialModel {
     func clearSample() async throws {
         if line?.kind == .demo { close() }
         samplePaws = PawLog()
+        sampleTakenBack = []
         try await openVault().clearDemo()
         photos(for: .demo).removeAll()
     }
@@ -1176,7 +1287,8 @@ final class SocialModel {
         guard self.line?.kind == line.kind else { return outcome }
         tellRefused(outcome)
         // What was refused no longer shows, or shows as not sent.
-        if !(outcome.dropped.isEmpty && outcome.refusedReplies.isEmpty && outcome.refusedReactions.isEmpty) { await reload() }
+        if !(outcome.dropped.isEmpty && outcome.refusedReplies.isEmpty && outcome.refusedLines.isEmpty && outcome.refusedReactions.isEmpty)
+            || outcome.changedElsewhere > 0 { await reload() }
         return outcome
     }
 
@@ -1231,7 +1343,7 @@ final class SocialModel {
 
     /// The feed was on screen: everything in it was seen.
     func markSeen() async {
-        guard let newest = weeks.flatMap(\.items).map(\.visit.visibleAt).max() else { return }
+        guard let newest = (weeks.flatMap(\.items) + newVisits).map(\.visit.visibleAt).max() else { return }
         await markSeen(upTo: newest)
     }
 
@@ -1241,7 +1353,9 @@ final class SocialModel {
     func markSeen(upTo moment: Date) async {
         guard let line, news.newVisitCount > 0 else { return }
         try? await line.store.markFeedSeen(now: moment)
-        if let left = try? await line.store.badge(activity: activity), self.line?.kind == line.kind { news.newVisitCount = left.newVisitCount }
+        guard let left = try? await line.store.newVisits(), self.line?.kind == line.kind else { return }
+        newVisits = left.reversed()
+        news.newVisitCount = left.count
     }
 
     func markActivitySeen() async {
@@ -1280,14 +1394,18 @@ final class SocialModel {
         }
     }
 
-    /// The person behind the code, once.
+    /// The person behind the code. One who can be added, or who asked, stays
+    /// invited until the user has answered (`forgetInvited`), however often
+    /// Friends is opened meanwhile. Everybody else is opened once.
     func openInvited() async -> SocialProfile? {
-        guard line?.kind == .personal, phase == .ready, setup == nil, let handle = invited else { return nil }
+        guard line?.kind == .personal, phase == .ready, setup == nil, !isSuspended, let handle = invited else { return nil }
         do {
             guard let line else { return nil }
             // Also someone who isn't found by searching: the code is from them.
             let person = try await line.sync.invitedProfile(handle: handle)
-            forgetInvited()
+            // Another code was opened meanwhile, and has a turn of its own.
+            guard invited == handle else { return nil }
+            if person.map({ isToAnswer($0.id) }) != true { forgetInvited() }
             if person == nil, handle != self.handle { app?.problem = "Nobody is called @\(handle) on Daijin." }
             return person
         } catch {
@@ -1298,7 +1416,17 @@ final class SocialModel {
         }
     }
 
-    private func forgetInvited() {
+    /// Whether an invitation from them is a question. With a friend, somebody who
+    /// was asked already or who is blocked, their page says how things stand.
+    func isToAnswer(_ id: SocialProfile.ID) -> Bool {
+        switch tie(with: id) {
+        case .askedMe: true
+        case .stranger: !askedRecently.contains(id) && !isHidden(id) && !blocked.contains { $0.id == id }
+        case .friend, .askedByMe: false
+        }
+    }
+
+    func forgetInvited() {
         invited = nil
         defaults.removeObject(forKey: Self.invitedKey)
     }
@@ -1398,8 +1526,20 @@ final class SocialModel {
         case waiting(until: Date)
         /// Friends see it, and these gave it a paw.
         case shared(paws: [SocialProfile])
-        /// Being taken back.
+        /// Being taken back, before anybody could see it.
         case removing
+        /// The user chose fewer people, and those from before see it until the server is told.
+        case stillSeen
+        /// "Only me" since another iPhone of the user's said so.
+        case takenBack
+    }
+
+    /// One of the user's own visits, and who that is about.
+    struct Standing: Equatable {
+        var sharing: Sharing
+        /// Only close friends see it, by the server's last word. What was chosen
+        /// here may not have got there yet.
+        var isClose = false
     }
 
     /// One of the user's own visits the way friends see it.
@@ -1416,30 +1556,55 @@ final class SocialModel {
         var isClose = false
     }
 
-    func sharing(of visit: Visit) async -> Sharing {
-        guard phase == .ready, let line, let journal = journal(for: line), let me else { return .off }
+    func sharing(of visit: Visit) async -> Standing {
+        guard phase == .ready, let line, let journal = journal(for: line), let me else { return Standing(sharing: .off) }
         let place: Place? = if let id = visit.placeID { try? await journal.place(id) } else { nil }
-        let status = (try? await line.store.shareStatus(of: visit.id)) ?? .notShared
-        if status == .removing { return .removing }
+        let state = try? await line.store.shareState(of: visit.id)
         let remote = SocialPaths.remoteID(for: visit.id)
         let known = (try? await line.store.friendPage(me.session.userID))?.visits.first { $0.id == remote }
-        guard SharePolicy.audience(of: visit, at: place) != .onlyMe else {
-            // Friends have it until the server was told.
-            return known == nil || status == .notShared ? .onlyYou : .removing
+        return standing(
+            state, chosen: SharePolicy.audience(of: visit, at: place), known: known, visitedAt: visit.startedAt,
+            isTakenBack: takenBack.contains(visit.id.rawValue)
+        )
+    }
+
+    /// - Parameters:
+    ///   - state: What the server last said, and what is on its way there. The
+    ///     sample's visits have none, and `known` says it.
+    ///   - chosen: Whom the journal has it for, which may not even be written down for sending yet.
+    ///   - known: The visit as friends have it.
+    private func standing(_ state: ShareState?, chosen: Visit.Audience, known: FeedItem?, visitedAt: Date, isTakenBack: Bool = false) -> Standing {
+        let status = state?.status ?? .shared
+        let shown: Visit.Audience? = known.map { $0.visit.audience == .close ? .closeFriends : .friends }
+        let seenBy = state?.confirmed ?? shown ?? .onlyMe
+        let isClose = (seenBy == .onlyMe ? chosen : seenBy) == .closeFriends
+        func stands(_ sharing: Sharing) -> Standing { Standing(sharing: sharing, isClose: isClose) }
+        if chosen != .onlyMe, let held = Self.held(status, hasEarlier: known != nil) { return stands(held) }
+        // Not where nothing is on its way: then another iPhone shared it again, and friends see it.
+        if Self.isFewer(chosen, than: seenBy), status != .notShared {
+            // Before its two hours are over there is nobody to say this of.
+            let from = state?.visibleAt ?? known?.visit.visibleAt ?? visitedAt + ScriptedSocial.visibilityDelay
+            return stands(from <= clock ? .stillSeen : chosen == .onlyMe ? .removing : .sending)
         }
-        if let held = Self.held(status, hasEarlier: known != nil) { return held }
-        if let known { return sharing(of: known) }
-        return status == .waiting || (status == .shared && isSettling) ? .sending : .notShared
+        if chosen == .onlyMe, seenBy == .onlyMe { return stands(isTakenBack ? .takenBack : .onlyYou) }
+        if let known { return stands(sharing(of: known)) }
+        return stands(status == .waiting || (status == .shared && isSettling) ? .sending : .notShared)
+    }
+
+    private static func isFewer(_ one: Visit.Audience, than other: Visit.Audience) -> Bool {
+        switch (one, other) {
+        case (.onlyMe, .closeFriends), (.onlyMe, .friends), (.closeFriends, .friends): true
+        default: false
+        }
     }
 
     /// Why friends don't see a visit as it is now, if something keeps it from them.
     private static func held(_ status: ShareStatus, hasEarlier: Bool) -> Sharing? {
         switch status {
-        case .removing: .removing
         case .refused: .refused(hasEarlier: hasEarlier)
         case .hidden: .hidden
         case .suspended: .suspended
-        case .notShared, .waiting, .shared: nil
+        case .notShared, .waiting, .shared, .removing: nil
         }
     }
 
@@ -1449,14 +1614,16 @@ final class SocialModel {
         return .shared(paws: item.visit.reactions.filter { $0.kind == .paw }.compactMap { paw in friends.first { $0.id == paw.userID } })
     }
 
-    /// Everything of the user's that friends see or soon will, newest first.
+    /// Everything of the user's that friends see or soon will, newest first. One
+    /// taken back stays until they no longer see it.
     func ownShares() async -> [OwnShare] {
         guard phase == .ready, let line, let journal = journal(for: line), let me else { return [] }
         do {
             let visits = try await journal.visits()
             let places = Dictionary(try await journal.places().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let byRemote = Dictionary(visits.map { (SocialPaths.remoteID(for: $0.id), $0) }, uniquingKeysWith: { first, _ in first })
-            let statuses = try await line.store.shareStatuses()
+            let states = try await line.store.shareStates()
+            func chosen(_ visit: Visit) -> Visit.Audience { SharePolicy.audience(of: visit, at: visit.placeID.flatMap { places[$0] }) }
             func spot(_ visit: Visit?) -> SharedSpot? { visit?.placeID.flatMap { places[$0] }.map(SharedSpot.init) }
 
             var shares: [OwnShare] = []
@@ -1464,30 +1631,46 @@ final class SocialModel {
             for item in try await line.store.friendPage(me.session.userID)?.visits ?? [] {
                 listed.insert(item.id)
                 let visit = byRemote[item.id]
-                var state = sharing(of: item)
-                if let visit, let held = Self.held(statuses[visit.id] ?? .notShared, hasEarlier: true) { state = held }
+                // One the journal doesn't have is known by the server's name for it.
+                let state = states[visit?.id ?? Visit.ID(item.id.rawValue.uppercased())]
+                let shown: Visit.Audience = item.visit.audience == .close ? .closeFriends : .friends
+                let stands = standing(
+                    state, chosen: visit.map { chosen($0) } ?? state?.pending ?? state?.confirmed ?? shown, known: item, visitedAt: item.visit.visitedAt
+                )
                 shares.append(OwnShare(
                     id: item.id, moment: visit?.moment ?? item.moment, spot: spot(visit) ?? SharedSpot(item), visit: visit,
-                    visitedAt: item.visit.visitedAt, note: item.visit.note ?? "", sharing: state,
-                    isClose: visit.map { $0.audience == .closeFriends } ?? (item.visit.audience == .close)
+                    visitedAt: item.visit.visitedAt, note: item.visit.note ?? "", sharing: stands.sharing, isClose: stands.isClose
                 ))
             }
             for visit in visits {
                 let id = SocialPaths.remoteID(for: visit.id)
                 guard !listed.contains(id), let spot = spot(visit) else { continue }
-                let status = statuses[visit.id] ?? .notShared
-                let isSending = status == .waiting || (status == .shared && isSettling)
-                // Being taken back, there is nothing left of it to show.
-                guard status != .removing, let state = isSending ? Sharing.sending : Self.held(status, hasEarlier: false) else { continue }
+                guard let state = states[visit.id] else { continue }
+                let stands = standing(state, chosen: chosen(visit), known: nil, visitedAt: visit.startedAt)
+                switch stands.sharing {
+                case .sending, .stillSeen, .refused, .hidden, .suspended: break
+                // Nobody has it, and nobody will.
+                case .off, .onlyYou, .notShared, .waiting, .shared, .removing, .takenBack: continue
+                }
                 shares.append(OwnShare(
-                    id: id, moment: visit.moment, spot: spot, visit: visit, visitedAt: visit.startedAt, note: visit.note, sharing: state,
-                    isClose: visit.audience == .closeFriends
+                    id: id, moment: visit.moment, spot: spot, visit: visit, visitedAt: visit.startedAt, note: visit.note, sharing: stands.sharing,
+                    isClose: stands.isClose
                 ))
             }
             return shares.sorted { ($1.visitedAt, $0.id.rawValue) < ($0.visitedAt, $1.id.rawValue) }
         } catch {
             return []
         }
+    }
+
+    /// Whether friends see a visit from then as soon as the server has it. They
+    /// wait two hours for one that is newer.
+    func isSeenAtOnce(_ visitedAt: Date) -> Bool { clock.timeIntervalSince(visitedAt) > ScriptedSocial.oldEnough }
+
+    /// Everything the server has of the user, as a file to keep.
+    func exportMe() async throws -> Data {
+        guard let line else { throw SocialError.signedOut }
+        return try await line.sync.exportMe()
     }
 
     /// Sends a visit the server refused once more, as it is.

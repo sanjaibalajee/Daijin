@@ -49,10 +49,12 @@ extension SocialModel {
     /// Whether the user hears of this friend's new visits by name. A muted or hidden friend rings for nobody.
     func hasBell(_ id: SocialProfile.ID) -> Bool { !isMuted(id) && !isHidden(id) && notices.hasBell(id, inSample: isSample) }
 
-    /// Kept on this iPhone, like muting. The friend isn't told.
+    /// Kept on this iPhone, like muting. The friend isn't told. The server
+    /// hears of it now: with the next read, a notice could still come that isn't wanted.
     func setBell(_ isOn: Bool, _ id: SocialProfile.ID) async {
         if await !SystemQuestion.during({ await notices.setBell(isOn, for: id, inSample: isSample) }) {
             app?.problem = "Notifications are off for Daijin. Turn them on in the Settings app, then try again."
         }
+        if !isSample { await pushes.follow() }
     }
 }

@@ -11,7 +11,7 @@ struct StatementsView: View {
     private var statements: StatementModel { model.statements }
 
     var body: some View {
-        Page {
+        Page(rowsSetHeight: true) {
             if statements.reports.isEmpty {
                 Gap()
                 hint("doc.text", "Axis Bank as CSV, HSBC as PDF. Other banks can’t be read yet")
@@ -66,6 +66,7 @@ struct StatementsView: View {
             Text(text)
         }
         .padding(.vertical, Space.row)
+        .frame(minHeight: Row.height)
         .accessibilityElement(children: .combine)
     }
 }
@@ -81,7 +82,7 @@ struct StatementView: View {
     private var report: StatementReport? { model.statements.reports.first { $0.id == id } }
 
     var body: some View {
-        Page {
+        Page(rowsSetHeight: true) {
             if let report { content(report) }
         }
         .navigationTitle(model.accounts.first { $0.id == report?.statement.accountID }?.name ?? "Statement")
@@ -116,6 +117,7 @@ struct StatementView: View {
         Button("Undo this import", role: .destructive) { isUndoing = true }
             .foregroundStyle(.red)
             .disabled(model.statements.isWorking)
+            .frame(minHeight: Row.height)
             .accessibilityIdentifier("undo-import")
             .confirmationDialog("Undo this import?", isPresented: $isUndoing, titleVisibility: .visible) {
                 Button("Undo import", role: .destructive) {
@@ -162,6 +164,7 @@ struct ProblemRow: View {
             Text(text)
         }
         .padding(.vertical, Space.row)
+        .frame(minHeight: Row.height)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("statement-problem")
     }

@@ -223,7 +223,7 @@ struct PlacePicker: View {
     /// Everything Daijin knows goes by its other names, its area and its kind too: "A2B", "ice cream".
     private var matching: [DaijinCore.MapPin] {
         let pins = Dictionary((own ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return PlaceSearch.places((own ?? []).map(\.place), matching: typed, near: origin, catalogue: app.catalogue).compactMap { pins[$0.id] }
+        return PlaceSearch.places((own ?? []).map(\.place), matching: typed, near: origin, catalogue: app.catalogue, atlas: app.atlas).compactMap { pins[$0.id] }
     }
 
     private var ownIDs: Set<Place.ID> { Set((own ?? []).map(\.place.id)) }
@@ -231,7 +231,7 @@ struct PlacePicker: View {
     private var matchingFriends: [Place] {
         guard typed.count >= 2, !friends.isEmpty else { return [] }
         let known = ownIDs
-        return PlaceSearch.places(friends.filter { !known.contains($0.id) }, matching: typed, near: origin, catalogue: app.catalogue)
+        return PlaceSearch.places(friends.filter { !known.contains($0.id) }, matching: typed, near: origin, catalogue: app.catalogue, atlas: app.atlas)
     }
 
     /// Starter places without the user's own and those of friends.
@@ -467,6 +467,8 @@ struct PlacePicker: View {
             app.problem = "Your places couldn’t be loaded. Unlock your iPhone and try again."
         }
         hasLoaded = true
+        // To find a place by its town too.
+        await app.loadAtlas()
         if !typed.isEmpty { apple.suggest(typed, in: region) }
         #if DEBUG
         // To look at the page that adds a place without typing: `-pickerAdd "Amma Kitchen"`.

@@ -450,7 +450,10 @@ final class CaptureSession: Identifiable {
         await app.loadCatalogue()
         let fix = await app.locator.fix(waitingUpTo: .seconds(2)) ?? window?.fix
         guard !isClosed else { return }
-        let found = await PlaceFinder.find(fix: fix, shopKey: window?.merchantKey, journal: journal, catalogue: app.catalogue, nearby: NoNearbyPlaces())
+        let found = await PlaceFinder.find(
+            fix: fix, shopKey: window?.merchantKey, at: kind == .demo ? app.now : .now, homes: await app.namedHomes(in: kind), journal: journal,
+            catalogue: app.catalogue, nearby: NoNearbyPlaces()
+        )
         guard stage == .camera, !choseSelf, let winner = found.winner else { return }
         place = winner
         await loadUsual()
@@ -481,7 +484,10 @@ final class CaptureSession: Identifiable {
             await app.loadCatalogue()
             await fixing.value
             guard !Task.isCancelled else { return }
-            let found = await PlaceFinder.find(fix: fix, shopKey: window?.merchantKey, journal: journal, catalogue: app.catalogue, nearby: model.nearby)
+            let found = await PlaceFinder.find(
+                fix: fix, shopKey: window?.merchantKey, at: kind == .demo ? app.now : takenAt ?? .now, homes: await app.namedHomes(in: kind),
+                journal: journal, catalogue: app.catalogue, nearby: model.nearby
+            )
             guard !Task.isCancelled else { return }
             self.found = Set(([found.winner].compactMap(\.self) + found.choices).map(\.id))
             if !choseSelf {
@@ -891,7 +897,8 @@ final class CaptureSession: Identifiable {
 #if DEBUG
 /// Debug launch arguments that open one capture state directly, for
 /// screenshots and tests: `-captureState camera`, `window`, `look`, `choices`,
-/// `stamp`, `regular`, `strip` or `notice`, with `-capturePlace "Kaapi Kadai"` for the
+/// `stamp`, `regular`, `strip`, `notice`, `hearing` (what tells Daijin of a payment) or `unheard`
+/// (the card on the map while nothing does), with `-capturePlace "Kaapi Kadai"` for the
 /// place it is about, `-capturePhoto cappuccino` for the picture and
 /// `-captureFact "First time in Indiranagar"` for the line under a stamp, and
 /// `-captureBack "Back after 8 months"` for the one on the look step and the stamp.
@@ -949,6 +956,8 @@ extension CaptureModel {
             debugWindow = CaptureDebug.window
             return
         }
+        if CaptureDebug.state == "hearing" { return app.hearingAsk = HearingAsk() }
+        if CaptureDebug.state == "unheard" { return debugMissesSource = true }
         guard let preset = CaptureDebug.preset else { return }
         let session = CaptureSession(model: self, app: app, kind: app.ledger, window: preset.hasWindow ? CaptureDebug.window : nil)
         session.debug = preset

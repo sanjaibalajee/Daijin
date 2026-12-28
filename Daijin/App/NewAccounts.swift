@@ -1,5 +1,6 @@
 import DaijinCore
 import Foundation
+import UIKit
 
 /// Cards and accounts that make themselves: a bank's message names one Daijin has
 /// never seen, and nothing the user has could be it. Only a real doubt is asked about,
@@ -38,36 +39,42 @@ enum NewAccount: Equatable {
 
 extension AppModel {
     /// Files payments that wait for a card nobody has to be asked about. Called
-    /// whenever the ledger was read, whichever source they came from.
+    /// whenever the ledger was read, whichever source they came from. Not while
+    /// Daijin is closed: whoever is there next sees what was added, and can undo it.
     func nameNewAccounts() {
-        guard ledger == .personal, !Self.isNamingAccounts else { return }
+        guard ledger == .personal, !Self.isNamingAccounts, UIApplication.shared.applicationState != .background else { return }
         let held = reviewItems.compactMap { if case .unknownAccount(let group) = $0 { group } else { nil } }
-        var known = accounts, added: [Account] = [], filed: [(group: ReviewItem.HeldGroup, account: Account.ID)] = []
+        var known = accounts, added: [Account] = [], filed: [AccountFiling] = []
         // Accounts before the debit cards that draw on them.
         for group in held.filter({ $0.hint.instrument != .debitCard }) + held.filter({ $0.hint.instrument == .debitCard }) {
             switch NewAccount(group.hint, among: known) {
             case .unclear: continue
-            case .known(let id): filed.append((group, id))
+            case .known(let id): filed.append(AccountFiling(hint: group.hint, source: group.source, sourceScope: group.sourceScope, accountID: id))
+            // It was made once and taken back, so Review asks.
+            case .new where group.wasTakenBack: continue
             case .new(let account):
                 known.append(account)
                 added.append(account)
-                filed.append((group, account.id))
+                filed.append(AccountFiling(hint: group.hint, source: group.source, sourceScope: group.sourceScope, accountID: account.id))
             }
         }
         guard !filed.isEmpty else { return }
-        let message = added.isEmpty || !isMoneyOn ? nil : added.count == 1 ? "Added \(added[0].fullName)" : "Added \(added.count) cards and accounts"
         Self.isNamingAccounts = true
         Task { [added, filed] in
             // The first reading comes a moment before the app is ready.
             for _ in 0..<200 where phase != .ready { try? await Task.sleep(for: .milliseconds(50)) }
             // The sample may have been opened meanwhile, and these aren't its own.
             if ledger == .personal {
-                await perform(message) { store in
-                    for account in added { try await store.saveAccount(account) }
-                    for item in filed {
-                        try await store.bind(item.group.hint, in: item.group.sourceScope, of: item.group.source, to: item.account)
+                // The very first payment may be what turns Money on.
+                await settleMoney()
+                let message = added.isEmpty || !isMoneyOn ? nil : added.count == 1 ? "Added \(added[0].fullName)" : "Added \(added.count) cards and accounts"
+                await perform(message, waitsToBeSeen: true) { store in
+                    let new = Set(added.map(\.id))
+                    for item in filed where !new.contains(item.accountID) {
+                        try await store.bind(item.hint, in: item.sourceScope, of: item.source, to: item.accountID)
                     }
-                    return nil
+                    guard !added.isEmpty else { return nil }
+                    return try await store.makeAccounts(added, filing: filed.filter { new.contains($0.accountID) })
                 }
             }
             Self.isNamingAccounts = false

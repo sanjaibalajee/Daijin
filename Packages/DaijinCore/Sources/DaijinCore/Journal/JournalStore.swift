@@ -108,6 +108,7 @@ public final class JournalStore: Sendable {
     ///     same step.
     ///   - names: Who was there.
     ///   - utcOffset: Of the clock there. Left out, it is the iPhone's.
+    ///   - placing: How `JournalKeeper` found the place of a payment.
     @discardableResult
     public func addVisit(
         id: Visit.ID = .make(),
@@ -120,6 +121,7 @@ public final class JournalStore: Sendable {
         window: String? = nil,
         with names: [String] = [],
         utcOffset: Int? = nil,
+        placing: Visit.Placing? = nil,
         now: Date = .now
     ) async throws -> Visit {
         let defaults = audienceDefaults, offset = utcOffset ?? currentZone?().secondsFromGMT(for: startedAt)
@@ -134,6 +136,7 @@ public final class JournalStore: Sendable {
                 audience: audience ?? Visit.defaultAudience(at: place?.category), isAudienceChosen: audience != nil,
                 moment: moment, createdAt: now, utcOffset: offset
             )
+            visit.placing = placing
             if audience != nil { visit.audienceChosenAt = now }
             defaults.settle(&visit, at: place?.category)
             try visit.insert(db)
@@ -168,6 +171,14 @@ public final class JournalStore: Sendable {
     func setPairing(_ pairing: Visit.Pairing?, for id: Visit.ID) async throws {
         try await writer.write { db in
             try db.execute(sql: "UPDATE visit SET pairing = ? WHERE id = ? AND deletedAt IS NULL", arguments: [pairing?.rawValue, id])
+        }
+    }
+
+    /// The keeper is surer, or less sure, of a visit's place than it was. Not a
+    /// change the user made either.
+    func setPlacing(_ placing: Visit.Placing, for id: Visit.ID) async throws {
+        try await writer.write { db in
+            try db.execute(sql: "UPDATE visit SET placing = ? WHERE id = ? AND deletedAt IS NULL", arguments: [placing.rawValue, id])
         }
     }
 
@@ -218,6 +229,7 @@ public final class JournalStore: Sendable {
             }
             let old = try visit.placeID.flatMap { try Place.fetchOne(db, key: $0) }
             visit.placeID = placeID
+            if visit.isAdopted { visit.placing = .sure }
             defaults.settle(&visit, at: place?.category, before: .some(old?.category))
         }
     }
@@ -558,6 +570,7 @@ public final class JournalStore: Sendable {
                 shops: try ShopPlace.order(Column("merchantKey")).fetchAll(db),
                 windows: try CaptureWindow.order(Column("sourceItemID")).fetchAll(db),
                 discarded: try DiscardedFile.order(Column("name")).fetchAll(db),
+                ruledOut: try RuledOutPlace.order(Column("sourceItemID"), Column("placeID")).fetchAll(db),
                 quiet: try QuietShop.order(Column("merchantKey")).fetchAll(db),
                 companions: try Companion.order(Column("key")).fetchAll(db),
                 company: try VisitCompanion.order(Column("visitID"), Column("position")).fetchAll(db),
@@ -593,12 +606,13 @@ struct JournalContents: Equatable, Sendable {
     var shops: [ShopPlace]
     var windows: [CaptureWindow]
     var discarded: [DiscardedFile]
+    var ruledOut: [RuledOutPlace]
     var quiet: [QuietShop]
     var companions: [Companion]
     var company: [VisitCompanion]
     var looks: [TripLookRow]
 
     var isEmpty: Bool {
-        places.isEmpty && visits.isEmpty && saved.isEmpty && shops.isEmpty && windows.isEmpty && discarded.isEmpty && quiet.isEmpty && companions.isEmpty && looks.isEmpty
+        places.isEmpty && visits.isEmpty && saved.isEmpty && shops.isEmpty && windows.isEmpty && discarded.isEmpty && ruledOut.isEmpty && quiet.isEmpty && companions.isEmpty && looks.isEmpty
     }
 }

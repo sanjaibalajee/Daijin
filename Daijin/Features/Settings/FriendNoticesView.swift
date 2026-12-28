@@ -7,13 +7,16 @@ struct FriendNoticesView: View {
 
     var body: some View {
         let notices = model.social.notices, isOn = notices.isOn && !model.permission.isDenied
-        Page {
-            NoticeToggle(.friendNotices, isOn: notices.isOn) {
-                await notices.set($0)
-                await model.social.pushes.follow()
+        Page(rowsSetHeight: true) {
+            Group {
+                NoticeToggle(.friendNotices, isOn: notices.isOn) {
+                    await notices.set($0)
+                    await model.social.pushes.follow()
+                }
+                    .accessibilityIdentifier("friend-notices-toggle")
+                if model.permission.isDenied { NotificationsOff() }
             }
-                .accessibilityIdentifier("friend-notices-toggle")
-            if model.permission.isDenied { NotificationsOff() }
+            .frame(minHeight: Row.height)
             Gap()
             ForEach(NoticeChoices.Kind.allCases, id: \.self) { kind in
                 Toggle(kind.name, isOn: Binding { isOn && model.preferences.notices[kind] } set: { isOn in
@@ -23,6 +26,7 @@ struct FriendNoticesView: View {
                 })
                 .tint(Tint.leaf.color)
                 .disabled(!isOn)
+                .frame(minHeight: Row.height)
                 .accessibilityIdentifier("notice-\(kind.rawValue)")
             }
         }

@@ -9,6 +9,8 @@ struct PlanEvent: Identifiable {
     var title: String
     var place: String
     var startsAt: Date
+    /// Which of the plan's places it names.
+    var option: SharedPlan.Option.ID?
 
     /// A meal takes about this long.
     fileprivate static let length: TimeInterval = 90 * 60
@@ -18,6 +20,7 @@ struct PlanEvent: Identifiable {
         title = "\(Meal(at: plan.startsAt, calendar: calendar).name) at \(facts.name)"
         place = [facts.name, facts.area].compactMap(\.self).joined(separator: ", ")
         startsAt = plan.startsAt
+        option = plan.place?.id
     }
 }
 
@@ -25,12 +28,14 @@ struct PlanEvent: Identifiable {
 /// asks to see the calendar.
 struct EventSheet: UIViewControllerRepresentable {
     var event: PlanEvent
+    /// The user added it, and didn't cancel.
+    var onSaved: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
     final class Coordinator: NSObject, @preconcurrency EKEventEditViewDelegate {
-        var close: () -> Void = {}
+        var close: (EKEventEditViewAction) -> Void = { _ in }
 
-        func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) { close() }
+        func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) { close(action) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -45,7 +50,10 @@ struct EventSheet: UIViewControllerRepresentable {
         controller.eventStore = store
         controller.event = new
         controller.editViewDelegate = context.coordinator
-        context.coordinator.close = { dismiss() }
+        context.coordinator.close = { action in
+            if action == .saved { onSaved() }
+            dismiss()
+        }
         return controller
     }
 

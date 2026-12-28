@@ -1,7 +1,8 @@
 -- Daijin places server, part 16: what the first test on real phones needs.
 --
 --   A  A visit has a revision. A phone that hasn't heard of a delete, or that a
---      visit is for close friends now, can't bring it back to more people.
+--      visit is for close friends now, can't bring it back to more people,
+--      however long ago that was.
 --   B  A visit that was already a day old when it was first sent doesn't wait.
 --   C  Plans: somebody who left can be asked again, a settled one can be moved,
 --      another place is told like another time, and short lines on it.
@@ -22,15 +23,35 @@ on conflict (name) do nothing;
 -- no grant to read: a friend could tell from it that something was changed.
 alter table public.visits add column revision integer not null default 1;
 
+-- What is left of a visit once purge_expired() has removed its row: that it was
+-- deleted holds as long as the account. A phone that was away for months, or
+-- comes from a backup, may still have it and send it. Not kept in `visits`,
+-- whose row has more to say (when it was first sent, for whom it was), and
+-- where every rule for friends, reports and limits would have to pass it over.
+create table private.gone_visits (
+  id uuid primary key,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  revision integer not null,
+  -- The last change of the row, so that it keeps its turn in what the owner reads.
+  gone_at timestamptz not null
+);
+create index gone_visits_user_idx on private.gone_visits (user_id, gone_at);
+alter table private.gone_visits enable row level security;
+revoke all on private.gone_visits from public, anon, authenticated;
+
 create function private.visits_revision()
 returns trigger
 language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  last integer;
 begin
   if tg_op = 'INSERT' then
-    new.revision := 1;
+    -- One that comes back goes on counting.
+    delete from private.gone_visits g where g.id = new.id and g.user_id = new.user_id returning g.revision into last;
+    new.revision := coalesce(last, 0) + 1;
   elsif new.audience is distinct from old.audience or new.deleted_at is distinct from old.deleted_at then
     new.revision := old.revision + 1;
   else
@@ -55,11 +76,16 @@ set search_path = ''
 as $$
   select v.id, v.audience, v.revision
   from public.visits v
-  where v.id = any (wanted) and v.user_id = (select auth.uid());
+  where v.id = any (wanted) and v.user_id = (select auth.uid())
+  union all
+  select g.id, null, g.revision
+  from private.gone_visits g
+  where g.id = any (wanted) and g.user_id = (select auth.uid());
 $$;
 
 -- The caller's own visit as it is, held until the call is done, so that two
--- phones are answered one after the other. No row when there is none.
+-- phones are answered one after the other. One whose row was purged is still
+-- deleted. No row when there never was one.
 create function private.hold_own_visit(p_visit uuid)
 returns table (audience text, revision integer, is_deleted boolean)
 language plpgsql
@@ -73,6 +99,13 @@ begin
     from public.visits v
     where v.id = p_visit and v.user_id = (select auth.uid())
     for update;
+  -- A statement of its own, so that it sees what a purge has just moved.
+  if not found then
+    return query
+      select null::text, g.revision, true
+      from private.gone_visits g
+      where g.id = p_visit and g.user_id = (select auth.uid());
+  end if;
 end
 $$;
 
@@ -122,6 +155,75 @@ begin
     thumb_path = excluded.thumb_path, lat = excluded.lat, lng = excluded.lng, place_label = excluded.place_label,
     deleted_at = null, audience = p_audience;
   return (select s.revision from private.my_visit_states(array[this]) s);
+end
+$$;
+
+-- As in part 12, and the caller is told of their own deleted visits for good.
+-- Friends are told for thirty days, while there is a row.
+create or replace function private.feed_page(cursor_at timestamptz, cursor_id uuid, horizon timestamptz, page_size integer)
+returns table (id uuid, changed_at timestamptz, gone boolean)
+language plpgsql
+stable
+security definer
+set search_path = ''
+set plan_cache_mode = force_custom_plan
+as $$
+#variable_conflict use_column
+declare
+  me uuid := auth.uid();
+begin
+  return query
+  with friends as materialized (
+    select fr.friend_id, fr.accepted_at, fr.close_at from private.my_circle() fr
+  ),
+  feed as (
+    -- mine, deleted ones as tombstones
+    select v.id, v.updated_at as changed_at, (v.deleted_at is not null) as gone
+    from public.visits v
+    where v.user_id = me
+      and greatest(v.updated_at, v.visible_at) >= feed_page.cursor_at
+    union all
+    -- and those whose row is gone since
+    select g.id, g.gone_at, true
+    from private.gone_visits g
+    where g.user_id = me and g.gone_at >= feed_page.cursor_at
+    union all
+    -- all of a friend who is new since
+    select v.id, greatest(v.updated_at, v.visible_at, fr.accepted_at, case when v.audience = 'close' then fr.close_at end), false
+    from friends fr
+    join public.visits v on v.user_id = fr.friend_id
+    where fr.accepted_at >= feed_page.cursor_at
+      and v.hidden_at is null and v.deleted_at is null and v.visible_at <= statement_timestamp()
+      and (v.audience = 'friends' or fr.close_at is not null)
+    union all
+    -- all that is for close friends, of one who put me on the list since
+    select v.id, greatest(v.updated_at, v.visible_at, fr.close_at), false
+    from friends fr
+    join public.visits v on v.user_id = fr.friend_id
+    where fr.accepted_at < feed_page.cursor_at
+      and fr.close_at >= feed_page.cursor_at
+      and v.audience = 'close'
+      and v.hidden_at is null and v.deleted_at is null and v.visible_at <= statement_timestamp()
+    union all
+    -- of the others, what changed or became visible since
+    select v.id, greatest(v.updated_at, v.visible_at), false
+    from friends fr
+    join public.visits v on v.user_id = fr.friend_id
+    where fr.accepted_at < feed_page.cursor_at
+      and greatest(v.updated_at, v.visible_at) >= feed_page.cursor_at
+      and v.hidden_at is null and v.deleted_at is null and v.visible_at <= statement_timestamp()
+      and (v.audience = 'friends' or fr.close_at < feed_page.cursor_at)
+    union all
+    -- friends' deleted or hidden, and what was taken back from me
+    select t.id, t.changed_at, true
+    from private.friend_tombstones(feed_page.cursor_at) t
+  )
+  select fe.id, fe.changed_at, fe.gone
+  from feed fe
+  where (fe.changed_at, fe.id) > (feed_page.cursor_at, feed_page.cursor_id)
+    and fe.changed_at <= feed_page.horizon
+  order by fe.changed_at, fe.id
+  limit feed_page.page_size;
 end
 $$;
 
@@ -295,7 +397,15 @@ as $$
 declare
   moment timestamptz := clock_timestamp();
   spot text;
+  gone_of uuid;
 begin
+  if tg_op = 'INSERT' then
+    select g.user_id into gone_of from private.gone_visits g where g.id = new.id;
+    -- As if its row were still there.
+    if gone_of <> new.user_id then
+      raise exception 'not_allowed' using errcode = '42501';
+    end if;
+  end if;
   if tg_op = 'UPDATE' then
     if new.id <> old.id or new.user_id <> old.user_id then
       raise exception 'visit_owner_is_fixed' using errcode = '23514';
@@ -356,7 +466,8 @@ begin
   -- another date later on doesn't open a visit that waits.
   if tg_op = 'INSERT' then
     new.visible_at := case
-      when new.visited_at < new.created_at - interval '24 hours' then new.created_at
+      -- One that was deleted and comes back waits, however old.
+      when gone_of is null and new.visited_at < new.created_at - interval '24 hours' then new.created_at
       else greatest(new.visited_at, new.created_at, new.photo_changed_at) + interval '2 hours'
     end;
   elsif old.deleted_at is not null
@@ -1415,6 +1526,11 @@ begin
       )
       from public.visits v where v.user_id = me
     ), '[]'::jsonb),
+    -- Of more than thirty days ago. There is nothing else left of them.
+    'visits_deleted_before', coalesce((
+      select jsonb_agg(jsonb_build_object('id', g.id, 'deleted_at', g.gone_at, 'revision', g.revision) order by g.gone_at, g.id)
+      from private.gone_visits g where g.user_id = me
+    ), '[]'::jsonb),
     'pictures', coalesce((
       select jsonb_agg(jsonb_build_object('path', o.name, 'since', o.created_at) order by o.name)
       from storage.objects o where o.bucket_id = 'moments' and o.name like me::text || '/%'
@@ -1545,7 +1661,8 @@ security definer
 set search_path = ''
 as $$ select $$;
 
--- As in part 15, with reports about lines on a plan.
+-- As in part 15, with reports about lines on a plan, and a deleted visit leaves
+-- its id and its revision.
 create or replace function public.purge_expired()
 returns jsonb
 language plpgsql
@@ -1557,7 +1674,12 @@ declare
   visits_removed integer;
   places_removed integer;
 begin
-  delete from public.visits v where v.deleted_at < line;
+  with purged as (
+    delete from public.visits v where v.deleted_at < line returning v.id, v.user_id, v.revision, v.updated_at
+  )
+  insert into private.gone_visits (id, user_id, revision, gone_at)
+  select p.id, p.user_id, p.revision, p.updated_at from purged p
+  on conflict (id) do update set revision = greatest(excluded.revision, gone_visits.revision), gone_at = excluded.gone_at;
   get diagnostics visits_removed = row_count;
 
   delete from public.plans p where p.starts_at < now() - interval '1 day';

@@ -25,6 +25,13 @@ public struct CaptureReport: Hashable, Sendable {
         isElsewhere = shop.isGateway || (shop.knownCategoryID.map { $0 != SpendingCategory.cafes } ?? false)
     }
 
+    /// Whether the payment was made just now, by the bank's own clock. One whose
+    /// time isn't known never is.
+    public func isFresh(at now: Date) -> Bool {
+        let age = now.timeIntervalSince(paidAt)
+        return isTimeExact && age < CaptureWindow.length && age > -300
+    }
+
     /// The window this report opens.
     ///
     /// - Parameters:
@@ -46,16 +53,16 @@ extension WalletTap {
 }
 
 extension BankDelivery {
-    /// `nil` unless the message reports money spent at a shop: a bill, a
-    /// refund, a transfer, a declined card or an unread message asks for nothing.
+    /// See `ObservationCandidate.captureReport`. An unread message asks for nothing.
+    public var captureReport: CaptureReport? { payment?.captureReport }
+}
+
+extension ObservationCandidate {
+    /// `nil` unless it reports money spent at a shop: a bill, a refund, a
+    /// transfer or a declined card asks for nothing.
     public var captureReport: CaptureReport? {
-        guard let payment, payment.kind == .purchase, payment.amount.minorUnits < 0,
-              payment.status != .failed, payment.status != .scheduled
-        else { return nil }
-        return CaptureReport(
-            sourceItemID: payment.sourceItemID, paidAt: payment.eventAt, isTimeExact: payment.isEventTimeExact,
-            merchantName: payment.merchantText
-        )
+        guard kind == .purchase, amount.minorUnits < 0, status != .failed, status != .scheduled else { return nil }
+        return CaptureReport(sourceItemID: sourceItemID, paidAt: eventAt, isTimeExact: isEventTimeExact, merchantName: merchantText)
     }
 }
 

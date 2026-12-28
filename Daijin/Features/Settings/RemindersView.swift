@@ -8,17 +8,20 @@ struct RemindersView: View {
     @State private var figures = SettingsFigures()
 
     var body: some View {
-        Page {
-            if model.permission.isDenied { NotificationsOff() }
-            PhotoReminderRows(figures: figures)
-            PickReminderRows()
-            if model.isMoneyShown {
-                WeeklyReminderRows()
-                BillReminderRows()
+        Page(rowsSetHeight: true) {
+            Group {
+                if model.permission.isDenied { NotificationsOff() }
+                PhotoReminderRows(figures: figures)
+                PickReminderRows()
+                if model.isMoneyShown {
+                    WeeklyReminderRows()
+                    BillReminderRows()
+                }
+                if Setting.friendNotices.isOffered(in: model, figures) { SettingLink(.friendNotices) }
             }
-            if Setting.friendNotices.isOffered(in: model, figures) { SettingLink(.friendNotices) }
+            .frame(minHeight: Row.height)
             Gap()
-            QuietHoursRows()
+            QuietHoursRows().frame(minHeight: Row.height)
             CatView(pose: .quiet).frame(width: 180).frame(maxWidth: .infinity).padding(.vertical, Space.large)
         }
         .motion(Motion.move, value: isOn)

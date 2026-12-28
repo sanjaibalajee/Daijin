@@ -16,6 +16,20 @@ public struct PlanItem: Identifiable, Hashable, Sendable {
         public var voteCount: Int { voters.count }
     }
 
+    /// What somebody on the plan wrote to everybody on it.
+    public struct Line: Identifiable, Hashable, Sendable {
+        public var id: PlanLine.ID
+        /// `nil` for somebody who has left the plan and isn't a friend.
+        public var author: SocialProfile?
+        public var text: String
+        public var isMine: Bool
+        public var at: Date
+        public var isWaiting: Bool
+        /// The server wouldn't take it. Only the user has it, until
+        /// `SocialSync.retryLine` or `.removePlanLine`.
+        public var isNotSent = false
+    }
+
     public var id: SharedPlan.ID
     public var owner: SocialProfile
     public var isMine: Bool
@@ -44,7 +58,16 @@ public struct PlanItem: Identifiable, Hashable, Sendable {
     /// Somebody the user blocked is in it too, in a plan someone else made.
     /// That person isn't told, and is in none of the lists here.
     public var hasBlockedPerson = false
+    /// Oldest first. Not those of anybody blocked, hidden or reported.
+    public var lines: [Line] = []
+    /// It had another time or other places when the user was first asked.
+    public var wasMoved = false
 
+    /// Its maker can still change it, a settled one too: with another time or
+    /// other places it is open again and everybody is asked anew.
+    public var canChange: Bool { isMine && status != .cancelled && !isPast }
+    /// Whether the server still takes a line on it.
+    public func takesLines(at now: Date) -> Bool { now < startsAt + SharedPlan.staysAfter }
     public var hiddenCount: Int { hiddenIDs.count }
     /// Everyone who said they are coming, the maker included.
     public var going: [SocialProfile] { people.filter { $0.answer == .in }.map(\.profile) }

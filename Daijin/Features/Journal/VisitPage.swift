@@ -40,6 +40,13 @@ struct VisitPage: View {
     @Namespace private var photos
 
     @State private var sharing: VisitRef?
+    /// Who still sees it until the choice is sent.
+    @State private var stillSeen: String?
+
+    private struct SeenKey: Hashable {
+        var visit: Visit
+        var revision: Int
+    }
 
     private enum Sheet: String, Identifiable {
         case payment, place, editPlace
@@ -319,7 +326,8 @@ struct VisitPage: View {
     private func seenBy(_ loaded: Loaded) -> some View {
         if app.social.offersAudience {
             SharingLine(visit: loaded.visit) { if isSheet { dismiss() } }
-            AudienceChip(audience: audience(loaded))
+            AudienceChip(audience: audience(loaded), note: stillSeen)
+                .task(id: SeenKey(visit: loaded.visit, revision: app.social.revision)) { stillSeen = await app.social.stillSeen(loaded.visit) }
         }
     }
 

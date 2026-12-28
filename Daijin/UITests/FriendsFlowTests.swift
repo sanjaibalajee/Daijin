@@ -480,7 +480,8 @@ final class FriendsFlowTests: XCTestCase {
         expect(bell, "label == 'Activity'")
     }
 
-    /// Someone's code opens their page and asks nobody. Signed out, it waits.
+    /// Someone's code opens a page that adds them in one tap, and asks nobody by itself.
+    /// Signed out, it waits. "Not now" lets go of it, and opened again it is there again.
     func testACodeOpensThePerson() {
         // The sample's friends are made up: the invite waits for the own account.
         opensSample()
@@ -508,16 +509,152 @@ final class FriendsFlowTests: XCTestCase {
         expect(any("handle-check").firstMatch, "label CONTAINS 'is free'")
         app.buttons["name-continue"].tap()
 
+        let name = app.staticTexts["invitation-name"], add = app.buttons["invitation-add"]
+        XCTAssertTrue(name.waitForExistence(timeout: 90))
+        XCTAssertEqual(name.label, "Nikhil Das")
+        XCTAssertEqual(add.label, "Add Nikhil")
+        capture("invited")
+        tap(app.buttons["invitation-later"])
+        XCTAssertTrue(name.waitForNonExistence(timeout: 90))
+        // Let go of: Friends doesn't bring it up again by itself.
+        app.mapTab.tap()
+        app.tabBars.buttons["Friends"].firstMatch.tap()
+        XCTAssertFalse(name.waitForExistence(timeout: 3))
+
+        openLink("daijin://add/nikhil")
+        tap(add)
+        XCTAssertTrue(name.waitForNonExistence(timeout: 90))
+        // Asked by now, there is nothing left to answer: it opens the person's own page.
+        openLink("daijin://add/nikhil")
         XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 90))
         XCTAssertEqual(app.staticTexts["person-name"].label, "Nikhil Das")
-        XCTAssertTrue(app.buttons["add-friend"].exists)
-        capture("invited")
+        XCTAssertFalse(name.exists)
         back()
-        // Into the running app: `app.open` starts it anew, and the pretend server with it.
-        XCUIDevice.shared.system.open(URL(string: "daijin://add/nobody_here")!)
-        let ask = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Open"]
-        if ask.waitForExistence(timeout: 3) { ask.tap() }
+        openLink("daijin://add/nobody_here")
         XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Nobody is called @nobody_here'")).firstMatch.waitForExistence(timeout: 90))
+    }
+
+    /// Somebody who asked first is a friend after one tap on their invitation.
+    func testAnInvitationFromSomebodyWhoAsked() {
+        opensSample(screen: "invitationAsked")
+        expect(app.staticTexts["invitation-name"], "label == 'Rohan Kapoor wants to be friends'")
+        capture("invited-asked")
+        tap(app.buttons["invitation-add"])
+        expect(any("new-friend").firstMatch, "label CONTAINS 'Rohan'")
+    }
+
+    /// They are asked from the user's other iPhone while their page is up here, and the
+    /// connection drops for a moment. No page opens behind it, and the next code has its turn.
+    func testNothingMovesBehindAnInvitation() {
+        app.launchEnvironment["DAIJIN_FAKE_FRIENDS"] = "1"
+        app.launchEnvironment["DAIJIN_TEST_LEDGER"] = UUID().uuidString
+        app.launchArguments += ["-startTab", "friends", "-friendsScreen", "invitationElsewhere"]
+        app.launch()
+        app.startOwn()
+        XCTAssertTrue(app.buttons["apple-sign-in"].waitForExistence(timeout: 90))
+        app.open(URL(string: "daijin://add/nikhil")!)
+        XCTAssertTrue(app.staticTexts["Sign in to add @nikhil"].waitForExistence(timeout: 90))
+        app.buttons["apple-sign-in"].tap()
+        tap(app.buttons["agree"])
+        tap(app.textFields["profile-name"])
+        app.textFields["profile-name"].typeText("Ilango")
+        expect(any("handle-check").firstMatch, "label CONTAINS 'is free'")
+        app.buttons["name-continue"].tap()
+
+        let name = app.staticTexts["invitation-name"]
+        expect(name, "label == 'Nikhil Das'")
+        // The connection goes and comes back behind the page.
+        Thread.sleep(forTimeInterval: 5)
+        XCTAssertEqual(name.label, "Nikhil Das")
+        openLink("daijin://add/zoya")
+        expect(name, "label == 'Zoya Khan'")
+        tap(app.buttons["invitation-later"])
+        XCTAssertTrue(name.waitForNonExistence(timeout: 90))
+        XCTAssertFalse(app.staticTexts["person-name"].waitForExistence(timeout: 3), "A page opened behind the invitation")
+        XCTAssertTrue(app.buttons["friends-people"].isHittable)
+    }
+
+    /// At the largest text the cat makes way, and the words stand above the buttons.
+    func testAnInvitationIsReadableInLargeText() {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        opensSample(screen: "invitationAsked")
+        let name = app.staticTexts["invitation-name"], add = app.buttons["invitation-add"]
+        XCTAssertTrue(name.waitForExistence(timeout: 90))
+        capture("invited-asked-large")
+        // Under the picture alone. With the cat it starts below the middle.
+        XCTAssertLessThan(name.frame.minY, 380)
+        XCTAssertLessThanOrEqual(name.frame.maxY, add.frame.minY)
+        tap(add)
+        let friend = any("new-friend").firstMatch
+        XCTAssertTrue(friend.waitForExistence(timeout: 90))
+        capture("new-friend-large")
+        XCTAssertLessThan(friend.frame.minY, 380)
+        XCTAssertLessThanOrEqual(friend.frame.maxY, app.buttons["new-friend-plan"].frame.minY)
+    }
+
+    /// A visit another iPhone took back says so here, and is shared again from there.
+    func testAVisitTakenBackElsewhereIsSharedAgain() {
+        opensSample(screen: "takenBack")
+        let line = any("sharing-taken-back").firstMatch
+        expect(line, "label CONTAINS 'Taken back on your other iPhone'")
+        capture("taken-back")
+        line.tap()
+        tap(app.buttons["share-again"])
+        XCTAssertTrue(line.waitForNonExistence(timeout: 90))
+        expect(any("sharing").firstMatch, "label CONTAINS 'Friends see this'")
+    }
+
+    /// "Only me" without a connection has changed nothing for friends yet.
+    func testOnlyMeSaysThatFriendsStillSeeItUntilItIsSent() {
+        opensSample(screen: "stillSeen")
+        expect(any("sharing").firstMatch, "label CONTAINS 'Friends still see this until it’s sent'")
+        capture("still-seen")
+    }
+
+    /// Hidden after reports, a visit's line leads to somebody to write to.
+    func testAHiddenVisitOffersToWrite() {
+        opensSample(screen: "hiddenVisit")
+        let line = any("sharing-hidden").firstMatch
+        expect(line, "label CONTAINS 'Hidden after reports'")
+        line.tap()
+        XCTAssertTrue(app.buttons["hidden-support"].waitForExistence(timeout: 90))
+        capture("hidden-visit")
+    }
+
+    /// When what is shared grows, it is asked about in one step. "Later" keeps everything and asks at the next start.
+    func testTheAgreementIsAskedAgain() {
+        opensSample(screen: "agreementAgain")
+        tap(app.buttons["agree-later"])
+        XCTAssertTrue(app.buttons["agree-later"].waitForNonExistence(timeout: 90))
+        XCTAssertTrue(app.buttons.matching(identifier: "friend-photo").firstMatch.waitForExistence(timeout: 90))
+        app.terminate()
+
+        app.launch()
+        XCTAssertTrue(app.buttons["agree-again"].waitForExistence(timeout: 90))
+        capture("agreement-again")
+        tap(app.buttons["agree-again"])
+        XCTAssertTrue(app.buttons["agree-again"].waitForNonExistence(timeout: 90))
+        XCTAssertTrue(app.buttons.matching(identifier: "friend-photo").firstMatch.waitForExistence(timeout: 90))
+    }
+
+    /// Where Apple couldn't be told, the last page says what is left to do.
+    func testADeletedAccountThatAppleStillLists() {
+        opensSample(screen: "deletedAtApple")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'remove Daijin under Apple Account'")).firstMatch.waitForExistence(timeout: 90))
+        capture("deleted-at-apple")
+    }
+
+    /// After days without news one visit from before stands where the new ones end.
+    func testQuietFriendsBringSomethingFromBefore() {
+        app.launchArguments += ["-quietFriends", "1"]
+        opensSample()
+        let quiet = app.staticTexts["feed-quiet"]
+        XCTAssertTrue(app.buttons.matching(identifier: "friend-photo").firstMatch.waitForExistence(timeout: 90))
+        for _ in 0..<16 where !quiet.exists { app.swipeUp() }
+        XCTAssertTrue(quiet.exists)
+        XCTAssertTrue(quiet.label.contains("here "), quiet.label)
+        expectNoAmount("quiet")
+        capture("feed-quiet")
     }
 
     /// The scanner goes the way of an opened link, and says why it can't read.
@@ -736,6 +873,8 @@ final class FriendsFlowTests: XCTestCase {
         opensSample(screen: "person")
         let bell = app.buttons["person-bell"]
         XCTAssertTrue(bell.waitForExistence(timeout: 90))
+        // The news comes in above it and moves it down.
+        XCTAssertTrue(app.buttons["person-news"].waitForExistence(timeout: 90))
         XCTAssertEqual(bell.value as? String, "Off")
         bell.tap()
         expect(bell, "value == 'On'")
@@ -883,6 +1022,13 @@ final class FriendsFlowTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// Into the running app: `app.open` starts it anew, and the pretend server with it.
+    private func openLink(_ link: String) {
+        XCUIDevice.shared.system.open(URL(string: link)!)
+        let ask = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Open"]
+        if ask.waitForExistence(timeout: 3) { ask.tap() }
+    }
+
     /// From the account: all visits from before joining that friends could see, which are two.
     private func pickEarlierVisits(line: UInt = #line) {
         let row = app.buttons["account-pick-earlier"]
@@ -895,6 +1041,8 @@ final class FriendsFlowTests: XCTestCase {
         tap(app.buttons["earlier-all"], line: line)
         capture("earlier-visits")
         tap(app.buttons["earlier-share"], line: line)
+        // One of the two is from today.
+        XCTAssertTrue(app.staticTexts["Friends see them within two hours"].waitForExistence(timeout: 90), line: line)
         tap(app.buttons["earlier-done"], line: line)
     }
 

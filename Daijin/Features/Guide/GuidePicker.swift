@@ -8,31 +8,39 @@ struct GuideDraft: Identifiable {
 }
 
 /// Which of the user's places go into a guide: three to six they have been to,
-/// of a city or of one part of it. The order they are ticked in is the order
+/// of one town or of one part of it. The order they are ticked in is the order
 /// they are numbered in.
 struct GuidePicker: View {
-    @State var city: City
+    /// The one it begins with, where there is enough for a guide.
+    var home: Town
     @Environment(AppModel.self) private var app
-    /// Every city's, most visited first.
-    @State private var all: [GuidePlace]?
+    /// Every town with enough places, the one with most of them first.
+    @State private var towns: [GuideTown]?
+    /// The one chosen here.
+    @State private var chosen: Town.ID?
     @State private var area: String?
     @State private var ticked: [Place.ID] = []
     /// The user changed the ticks, so another read leaves them.
     @State private var isTouched = false
     @State private var draft: GuideDraft?
 
-    private var local: [GuidePlace] { (all ?? []).filter { $0.place.city == city } }
-    private var shown: [GuidePlace] { area.map { area in local.filter { $0.area == area } } ?? local }
+    private var town: GuideTown? {
+        towns?.first { $0.id == chosen } ?? towns?.first { $0.id == home.id } ?? towns?.first
+    }
+    private var shown: [GuidePlace] {
+        let local = town?.places ?? []
+        return area.map { area in local.filter { $0.area == area } } ?? local
+    }
     private var isFull: Bool { ticked.count >= Guide.most }
 
     var body: some View {
         Page {
-            if let all, !all.isEmpty { scope(all) }
+            if let towns, let town { scope(towns, town) }
             ForEach(shown) { row($0) }
         }
         .overlay {
-            if all != nil, shown.count < Guide.least {
-                CatNote("A guide needs three places you have been to", .map).accessibilityIdentifier("guide-empty")
+            if towns != nil, shown.count < Guide.least {
+                CatNote("A guide needs three places in one town", .map).accessibilityIdentifier("guide-empty")
             }
         }
         .bottomAction {
@@ -54,31 +62,25 @@ struct GuidePicker: View {
     }
 
     /// "Chennai", or a part of it with enough places for a guide of its own.
-    private func scope(_ all: [GuidePlace]) -> some View {
-        let cities = City.allCases.filter { city in city == self.city || all.contains { $0.place.city == city } }
-        return Menu {
-            ForEach(cities) { city in
+    private func scope(_ towns: [GuideTown], _ town: GuideTown) -> some View {
+        Menu {
+            ForEach(towns) { town in
                 Section {
-                    Button(city.name) { look(at: city, area: nil) }
-                    ForEach(areas(of: city, in: all), id: \.self) { area in Button(area) { look(at: city, area: area) } }
+                    Button(town.town.name) { look(at: town, area: nil) }
+                    ForEach(town.areas, id: \.self) { area in Button(area) { look(at: town, area: area) } }
                 }
             }
         } label: {
             HStack(spacing: Space.small) {
-                Text(area ?? city.name).fontWeight(.semibold)
+                Text(area ?? town.town.name).fontWeight(.semibold)
                 Image(systemName: "chevron.down").type(.stamp).foregroundStyle(Color.secondaryInk).accessibilityHidden(true)
             }
             .frame(minHeight: Row.height)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Where, \(area ?? city.name)")
+        .accessibilityLabel("Where, \(area ?? town.town.name)")
         .accessibilityIdentifier("guide-where")
-    }
-
-    private func areas(of city: City, in all: [GuidePlace]) -> [String] {
-        let counts = Dictionary(grouping: all.filter { $0.place.city == city }.compactMap(\.area)) { $0 }.mapValues(\.count)
-        return counts.filter { $0.value >= Guide.least }.keys.sorted()
     }
 
     private func row(_ choice: GuidePlace) -> some View {
@@ -106,8 +108,8 @@ struct GuidePicker: View {
         if let index = ticked.firstIndex(of: id) { ticked.remove(at: index) } else if !isFull { ticked.append(id) }
     }
 
-    private func look(at city: City, area: String?) {
-        self.city = city
+    private func look(at town: GuideTown, area: String?) {
+        chosen = town.id
         self.area = area
         isTouched = false
         tickMostVisited()
@@ -121,15 +123,20 @@ struct GuidePicker: View {
         guard let journal = app.journal else { return }
         do {
             await app.loadCatalogue()
-            let next = try await journal.guidePlaces(catalogue: app.catalogue)
+            await app.loadAtlas()
+            let next = GuideTown.all(of: try await journal.guidePlaces(catalogue: app.catalogue, atlas: app.atlas))
             guard !Task.isCancelled, journal.kind == app.ledger else { return }
-            all = next
-            let known = Set(next.map(\.id))
+            // The town on screen stays, whichever has the most places now.
+            let before = town?.id
+            towns = next
+            chosen = chosen ?? before
+            if let area, town?.areas.contains(area) != true { self.area = nil }
+            let known = Set((town?.places ?? []).map(\.id))
             if isTouched { ticked.removeAll { !known.contains($0) } } else { tickMostVisited() }
             #if DEBUG
             // `-profilePage guide-picture` goes on to the picture.
             if JournalDebug.profilePage == "guide-picture", draft == nil, ticked.count >= Guide.least {
-                draft = GuideDraft(choices: next.filter { ticked.contains($0.id) })
+                draft = GuideDraft(choices: shown.filter { ticked.contains($0.id) })
             }
             #endif
         } catch is CancellationError {

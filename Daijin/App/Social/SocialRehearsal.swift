@@ -7,8 +7,8 @@ import Foundation
 /// leave it out.
 ///
 /// `DAIJIN_FAKE_FRIENDS=1` is the server alone. `visits` also puts four visits
-/// with a photo into the journal: two at cafés, one at a brewery, and one at a
-/// café that is "Only me". `refused` is the same, with a word at the first one
+/// with a photo into the journal: two at cafés, one of them hours ago, one at a
+/// brewery, and one at a café that is "Only me". `refused` is the same, with a word at the first one
 /// that the server takes from nobody.
 enum SocialRehearsal {
     static func backend(for app: AppModel?) async -> ScriptedSocial? {
@@ -22,7 +22,7 @@ enum SocialRehearsal {
         let cafes = app.catalogue.places(in: .chennai).filter { $0.category == .cafe && !$0.isChain }
         let breweries = app.catalogue.places(in: .bengaluru).filter { $0.category == .brewery }
         let picks: [(place: SeedPlace?, picture: String, note: String, daysAgo: Double, isOnlyMe: Bool)] = [
-            (cafes.first, "cappuccino", isRefused ? "Bastard cappuccino" : "Cappuccino", 1, false),
+            (cafes.first, "cappuccino", isRefused ? "Bastard cappuccino" : "Cappuccino", 0.2, false),
             (cafes.dropFirst().first, "croissant", "Croissant", 2, false),
             (breweries.first, "craft-beer", "Wheat beer", 3, false),
             (cafes.dropFirst(2).first, "cake", "Secret cake", 4, true),

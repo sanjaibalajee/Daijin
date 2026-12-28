@@ -10,7 +10,7 @@ A to D are built and joined on `places`. What follows is what was asked for; whe
 - `Town`, `TownAtlas`: about 5,300 towns in `towns.tsv`, looked up on the phone. `app.atlas`, `app.loadAtlas()`.
 - `Travels`: `homes`, `towns` (`TownPage`), `trips` (`Trip`, with days and stops), `countries`. Worked out from visits, never stored, never uploaded.
   `app.travels()` for the user, `app.travels(of: FriendPage)` for a friend, from what they shared.
-- `app.homeTowns`: where the user lives, if they said so.
+- `app.homeTowns`: where the user lives: the town picked at the first launch, until they set another. Empty for those who started before that was kept.
 - The sample has a trip to Goa (four days) and a weekend in Pondicherry; Asha was in Goa, Kabir in Pondicherry.
 
 ## A: Cities and trips (the user's own)

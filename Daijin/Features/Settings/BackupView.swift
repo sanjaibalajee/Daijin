@@ -14,7 +14,7 @@ struct BackupView: View {
     @State private var isErasing = false
 
     var body: some View {
-        Page {
+        Page(rowsSetHeight: true) {
             // A sample is nothing to keep, and is cleared from Settings instead.
             if !model.isDemo {
                 CatView(pose: .backup).frame(width: 220).frame(maxWidth: .infinity).padding(.vertical, Space.medium)
@@ -38,7 +38,14 @@ struct BackupView: View {
             SettingLink(.storage, figures)
             if !model.isDemo {
                 Gap()
-                erasing
+                erasing.frame(minHeight: Row.height)
+                if let problem = model.moneyLock.message {
+                    Text(problem)
+                        .foregroundStyle(Color.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: Row.height)
+                        .accessibilityIdentifier("erase-lock-message")
+                }
             }
         }
         .disabled(model.isErasing)
@@ -93,7 +100,11 @@ struct BackupView: View {
         .confirmationDialog("Erase everything?", isPresented: $isErasing, titleVisibility: .visible) {
             Button("Back up first") { isMaking = true }
             Button("Erase everything", role: .destructive) {
-                Task { await model.eraseEverything() }
+                Task {
+                    // Whoever may not see Money may not take it away either.
+                    if model.isMoneyLocked { guard await model.moneyLock.unlock(reason: "Erase everything") else { return } }
+                    await model.eraseEverything()
+                }
             }
         } message: {
             Text(warning)

@@ -130,6 +130,43 @@ struct GmailImportTests {
         #expect(try await store.sourceSummary(.email)?.bankItems == 2)
     }
 
+    @Test("A purchase made just now is told of once, for its photo; an older one and one already here are not")
+    func justPaid() async throws {
+        let gmail = ScriptedGmail(account: mailbox, messages: [alert(0, at: Fixture.date(16, 17, 50)), alert(1, at: Fixture.date(16, 17, 10))])
+        let (store, importer) = try await setUp(gmail)
+        let reports = Log<CaptureReport>()
+        try await importer.refresh(justPaid: { reports.add($0) })
+        #expect(try await store.entryCount() == 2)
+        #expect(reports.items.map(\.sourceItemID) == ["m0"])
+        #expect(reports.items.first?.paidAt == Fixture.date(16, 17, 50) && reports.items.first?.merchantKey == MerchantIdentity(name: "SHOP ALPHA").key)
+        try await importer.refresh(justPaid: { reports.add($0) })
+        #expect(reports.items.count == 1)
+    }
+
+    /// Where a payment ends up when its alert is read.
+    enum Landing: CaseIterable { case counted, toCheck, unknownCard }
+
+    @Test("A purchase a tap told of before is not told of again by its alert", arguments: Landing.allCases, [true, false])
+    func justPaidOnce(landing: Landing, tapFirst: Bool) async throws {
+        let store = try await LedgerStore.fixture()
+        var card = Fixture.card
+        card.lastFour = landing == .unknownCard ? "9876" : "4321"
+        try await store.saveAccount(card)
+        try await store.connectSource(.email, scope: mailbox.id, label: mailbox.email, now: Fixture.now)
+        if tapFirst {
+            try await store.connectWallet(to: card.id, now: Fixture.date(1))
+            try await store.record(WalletTap(
+                amountText: "₹425.00", merchantText: "Shop Alpha", cardLabel: nil, time: nil, receivedAt: Fixture.date(16, 17, 50), accountID: card.id
+            ), now: Fixture.now)
+        }
+        let gmail = ScriptedGmail(account: mailbox, messages: [alert(0, at: Fixture.date(16, 17, 50))])
+        let reports = Log<CaptureReport>()
+        try await importer(store, gmail, proven: landing == .toCheck ? [] : ["axis.card.usage"]).refresh(justPaid: { reports.add($0) })
+        #expect(reports.items.map(\.sourceItemID) == (tapFirst ? [] : ["m0"]))
+        #expect(try await store.heldObservations().count == (landing == .unknownCard ? 1 : 0))
+        #expect(try await store.entryCount() == (landing == .unknownCard && !tapFirst ? 0 : 1))
+    }
+
     // MARK: - Paging and resuming
 
     /// 401 alerts, 90 minutes apart, over 25 days.

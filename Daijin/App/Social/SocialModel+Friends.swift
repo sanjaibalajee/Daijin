@@ -119,6 +119,14 @@ extension SocialModel {
         return (try? await line.store.friendSpots(beyond: mine, known: known)) ?? []
     }
 
+    /// One thing from what friends shared earlier, when nothing new has come for some days.
+    func quietDay(on day: Date) async -> QuietDay? {
+        guard phase == .ready, let line, let records = try? await journal(for: line)?.records() else { return nil }
+        return try? await line.store.quietDay(
+            on: day, visits: records.visits, places: records.places, calendar: app?.calendar ?? .autoupdatingCurrent
+        )
+    }
+
     // MARK: - Want to go
 
     /// A friend went there because they had seen it at the user's visit.
@@ -187,15 +195,28 @@ extension SocialModel {
         if await !holds(notice: name) { await refresh() }
         if name.hasPrefix("ask.") { return incoming.first { "ask.\($0.id.rawValue)" == name }.map { .person($0.profile) } ?? .people }
         if name.hasPrefix("visit.") { return .visit(.init(String(name.dropFirst("visit.".count)))) }
+        // By now another line may be the newest there, and the list only has that one.
+        if let page = await conversation(of: name) { return .page(page) }
         guard let one = activity.first(where: { $0.id == name }) else { return .activity }
         if let page = TogetherRoute(one) { return .page(page) }
         guard let visit = one.visit else { return .person(one.profile) }
         return await ask(for: visit.id)
     }
 
+    /// Where a reply, or a line in a plan, was written. `nil` for any other
+    /// notice, and once the words were taken back.
+    private func conversation(of name: String) async -> TogetherRoute? {
+        if name.hasPrefix("reply.") {
+            let thread = try? await line?.store.replyThread(containing: .init(String(name.dropFirst("reply.".count))))
+            return thread.map { .replies($0.visitID, with: $0.person) }
+        }
+        return planPage(ofNotice: name)
+    }
+
     private func holds(notice name: String) async -> Bool {
         if name.hasPrefix("ask.") { return incoming.contains { "ask.\($0.id.rawValue)" == name } }
         if name.hasPrefix("visit.") { return await item(.init(String(name.dropFirst("visit.".count)))) != nil }
+        if await conversation(of: name) != nil { return true }
         return activity.contains { $0.id == name }
     }
 

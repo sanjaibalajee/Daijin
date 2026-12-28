@@ -1,6 +1,8 @@
+import BackgroundTasks
 import DaijinCore
 import Foundation
 import Observation
+import UIKit
 
 /// The Gmail connection as Settings shows it. Works on the personal ledger only,
 /// whichever ledger is open.
@@ -46,6 +48,9 @@ final class GmailModel {
 
     /// Mail read less long ago than this is new enough.
     private static let freshness: TimeInterval = 15 * 60
+    /// Whether mail is read at all, for a start in the background: there the
+    /// ledger that knows it may be sealed.
+    static let readsMailKey = "gmailReadsMail"
 
     init(authorizer: (any GmailAuthorizing)?, makeClient: @escaping (String) -> (any GmailFetching)?) {
         self.authorizer = authorizer
@@ -64,12 +69,18 @@ final class GmailModel {
     // MARK: - Reading
 
     func load() async {
-        do { try await read() } catch { app?.report(error) }
+        do {
+            try await read()
+        } catch {
+            // Sealed again meanwhile is no failure. It is read when the app comes forward.
+            if UIApplication.shared.isProtectedDataAvailable { app?.report(error) }
+        }
     }
 
     private func read() async throws {
         guard let store else { return }
         summary = try await store.sourceSummary(.email)
+        UserDefaults.standard.set(summary?.connection.hasImported == true, forKey: Self.readsMailKey)
         var known: [AccountHint: Account.ID] = [:]
         let hints = (summary?.bindings.map(\.hint) ?? []) + (preview?.accounts ?? [])
         if let scope = summary?.connection.sourceScope {
@@ -142,6 +153,7 @@ final class GmailModel {
         wasReadingRefused = false
         summary = nil
         accounts = [:]
+        UserDefaults.standard.removeObject(forKey: Self.readsMailKey)
         guard wasConnected else { return }
         goodbye = Task { await revoke() }
     }
@@ -189,17 +201,46 @@ final class GmailModel {
     /// last check is a while ago. Nobody asked, so nothing pops up when it
     /// fails: the status in Settings says why, and the next time tries again.
     func refreshIfStale(now: Date = .now) {
+        Task { await checkIfStale(now: now) }
+    }
+
+    /// Returns once the check has begun, or none is due.
+    private func checkIfStale(now: Date) async {
         guard isAvailable, activity == nil, triedAt.map({ now.timeIntervalSince($0) > 60 }) ?? true else { return }
         triedAt = now
-        Task {
-            // Read even when nothing is due: Money asks whether Gmail is connected.
-            do { try await read() } catch { return }
-            guard let connection = summary?.connection, connection.hasImported, preview == nil, app?.isErasing == false else { return }
-            // Only the user can mend these.
-            if let problem = connection.problem, [.accessExpired, .accessMissing, .apiDisabled].contains(problem) { return }
-            if let last = connection.lastSuccessAt, last <= now, now.timeIntervalSince(last) < Self.freshness { return }
-            start(.checking(0), isQuiet: true) { [self] in try await check() }
-        }
+        // Read even when nothing is due: Money asks whether Gmail is connected.
+        do { try await read() } catch { return }
+        guard let connection = summary?.connection, connection.hasImported, preview == nil, app?.isErasing == false else { return }
+        // Only the user can mend these.
+        if let problem = connection.problem, [.accessExpired, .accessMissing, .apiDisabled].contains(problem) { return }
+        if let last = connection.lastSuccessAt, last <= now, now.timeIntervalSince(last) < Self.freshness { return }
+        start(.checking(0), isQuiet: true) { [self] in try await check() }
+    }
+
+    // MARK: - While Daijin is closed
+
+    /// Asks iOS for a moment later on. It decides when, and whether. iOS keeps
+    /// one such request for an app, so this is the same one that friends' news
+    /// ask for, made sooner: a photo is only asked for within half an hour.
+    func schedule() {
+        guard isAvailable, UserDefaults.standard.bool(forKey: Self.readsMailKey) else { return }
+        let request = BGAppRefreshTaskRequest(identifier: FriendNotices.task)
+        request.earliestBeginDate = .now + Self.freshness
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    /// Reads new mail while Daijin is closed. On a locked iPhone the ledger is
+    /// sealed, so nothing happens and the next moment tries again.
+    func refreshInBackground() async {
+        guard isAvailable, UserDefaults.standard.bool(forKey: Self.readsMailKey), await app?.openLedger() == true else { return }
+        await checkIfStale(now: .now)
+        guard let running = task else { return }
+        // iOS wants the moment back: what was saved stays, and the next check goes on
+        // from there. Nothing is written any more, or iOS would end Daijin for it.
+        await withTaskCancellationHandler { await running.value } onCancel: { running.cancel() }
+        guard running.isCancelled, task == running else { return }
+        halt()
+        app?.ledgerWasCutShort()
     }
 
     /// For pull to refresh, which shows its own progress until this returns.
@@ -227,7 +268,15 @@ final class GmailModel {
 
     private func check() async throws {
         activity = .checking(0)
-        try await importer?.refresh { await self.report(checked: $0) }
+        try await importer?.refresh(progress: { await self.report(checked: $0) }, justPaid: { await self.askForPhoto(of: $0) })
+    }
+
+    /// The mail may be the first to tell of a payment, and then it opens the half
+    /// hour for its photo, by the same rules as a bank's message.
+    private func askForPhoto(of report: CaptureReport) async {
+        // A photo taken before paying is tied to the payment first.
+        await app?.keepJournal()
+        await app?.capture.paymentReported(report, needsRememberedShop: true)
     }
 
     private func look(days: Int? = nil) async throws {

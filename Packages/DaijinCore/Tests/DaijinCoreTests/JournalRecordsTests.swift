@@ -89,6 +89,33 @@ struct JournalRecordsTests {
         #expect(places[1].isPrivate && places[1].usual.isEmpty && places[1].moment == nil)
     }
 
+    @Test("A guide can be made of any town with three places, and of a part of it where that is known")
+    func guideTowns() {
+        let atlas = TownAtlas(towns: [
+            City.chennai.town, Town(name: "Pune", country: "IN", centre: Coordinate(latitude: 18.520, longitude: 73.855), reach: 25_000),
+            Town(name: "Goa", country: "IN", centre: Coordinate(latitude: 15.4, longitude: 74), reach: 52_000),
+        ])
+        func place(_ id: String, _ latitude: Double, _ longitude: Double, _ area: String? = nil) -> Place {
+            Place(
+                id: .init(id), name: id, coordinate: Coordinate(latitude: latitude, longitude: longitude), neighbourhood: area, category: .cafe,
+                origin: .manual, createdAt: Fixture.date(1)
+            )
+        }
+        let places = [
+            place("p1", 18.536, 73.894, "Koregaon Park"), place("p2", 18.537, 73.895, "Koregaon Park"), place("p3", 18.538, 73.896, "Koregaon Park"),
+            place("p4", 18.507, 73.807), place("g1", 15.5, 73.8), place("g2", 15.51, 73.81), Spots.kiosk, Spots.tiffin, Spots.brewery,
+        ]
+        let visits = places.enumerated().map { index, place in visit("v\(index)", at: place, Fixture.date(3 + index)) } + [
+            visit("again", at: places[3], Fixture.date(14)),
+        ]
+        let towns = GuideTown.all(of: GuidePlace.all(visits: visits, places: places, atlas: atlas))
+        #expect(towns.map(\.town.name) == ["Pune", "Chennai"], "Goa has two")
+        #expect(towns.first?.places.map(\.id.rawValue) == ["p4", "p1", "p2", "p3"] && towns.first?.areas == ["Koregaon Park"])
+        #expect(towns.last?.areas.isEmpty == true)
+        #expect(Guide.title(areas: [nil, "Koregaon Park"], towns: towns[0].places.prefix(2).map(\.town)) == "My Pune")
+        #expect(GuideTown.all(of: GuidePlace.all(visits: [], places: places, atlas: atlas)).isEmpty)
+    }
+
     // MARK: - Want to go
 
     @Test("Going there ends a wish, a deleted visit gives it back, and it can be wished for again")

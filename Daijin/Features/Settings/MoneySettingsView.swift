@@ -12,7 +12,7 @@ struct MoneySettingsView: View {
     @State private var isPuttingAway = false
 
     var body: some View {
-        Page {
+        Page(rowsSetHeight: true) {
             if model.isMoneyShown {
                 MoneyBackupNotice()
                 ForEach([Setting.sources, .accounts].filter { $0.isOffered(in: model, figures) }) { SettingLink($0, figures) }
@@ -21,17 +21,18 @@ struct MoneySettingsView: View {
                     .accessibilityIdentifier(Setting.budget.identifier)
                 ForEach([Setting.merchants, .shopsWithoutVisits].filter { $0.isOffered(in: model, figures) }) { SettingLink($0, figures) }
                 if !model.isDemo {
-                    BillReminderRows()
-                    if model.permission.isDenied { NotificationsOff() }
+                    BillReminderRows().frame(minHeight: Row.height)
+                    if model.permission.isDenied { NotificationsOff().frame(minHeight: Row.height) }
                 }
                 Gap()
-                MoneyLockSwitch()
-                AmountsSwitch()
+                MoneyLockSwitch().frame(minHeight: Row.height)
+                AmountsSwitch().frame(minHeight: Row.height)
             }
             if !model.isDemo {
                 SettingSwitch(.moneyPart, isOn: Binding { model.isMoneyShown } set: { isOn in
                     if isOn { model.preferences.money = .on } else { isPuttingAway = true }
                 })
+                    .frame(minHeight: Row.height)
                     .accessibilityIdentifier("show-money-toggle")
                     .confirmationDialog("Put Money away?", isPresented: $isPuttingAway, titleVisibility: .visible) {
                         Button("Put away", action: putAway)
@@ -43,6 +44,7 @@ struct MoneySettingsView: View {
                 Text("Your payments are still here, and new ones are kept.")
                     .type(.sub)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: Row.height)
                     .accessibilityIdentifier("money-hidden-note")
                 CatView(pose: .wallet).frame(width: 156).frame(maxWidth: .infinity).padding(.vertical, Space.large)
             }

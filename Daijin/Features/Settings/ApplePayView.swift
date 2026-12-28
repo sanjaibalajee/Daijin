@@ -51,7 +51,7 @@ struct ApplePayView: View {
 
     private func on(_ summary: SourceSummary) -> some View {
         let isWaiting = summary.sinceConnecting == 0
-        return Page {
+        return Page(rowsSetHeight: true) {
             Text(title(summary))
                 .fontWeight(.semibold)
                 .padding(.vertical, Space.medium)
@@ -60,16 +60,20 @@ struct ApplePayView: View {
             FigureRow(name: "Last tap", figure: summary.connection.lastSuccessAt?.stamp ?? "None yet")
                 .accessibilityElement(children: .combine)
             Gap()
-            if isWaiting || showsSteps {
-                ShortcutSteps(channel: .wallet)
-            } else {
-                Button("Setup steps") { showsSteps = true }
+            Group {
+                if isWaiting || showsSteps {
+                    ShortcutSteps(channel: .wallet)
+                } else {
+                    Button("Setup steps") { showsSteps = true }
+                }
+                sampleRow
             }
-            sampleRow
+            .frame(minHeight: Row.height)
             Gap()
             Button("Turn off", role: .destructive) { isTurningOff = true }
                 .foregroundStyle(.red)
                 .disabled(wallet.isWorking)
+                .frame(minHeight: Row.height)
                 .accessibilityIdentifier("turn-off-wallet")
                 .confirmationDialog("Turn off Apple Pay?", isPresented: $isTurningOff, titleVisibility: .visible) {
                     Button("Keep purchases") { Task { await wallet.turnOff(removingTaps: false) } }

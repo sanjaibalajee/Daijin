@@ -12,7 +12,8 @@ extension SocialSync {
         /// It shows here, and goes up when the server can be reached.
         case waiting
         /// The server won't take it, or the session is over. It no longer
-        /// shows, but for a reply the server refused: that is kept as not sent.
+        /// shows, but for a reply or a line on a plan the server refused: that
+        /// is kept as not sent.
         case failed(SocialError)
     }
 
@@ -35,8 +36,17 @@ extension SocialSync {
     /// Sends a reply the server refused once more, as it is. To do away with
     /// it, send `.removeReply`.
     public func retryReply(_ id: VisitReply.ID, now: Date = .now, shown: (@Sendable () async -> Void)? = nil) async -> Delivery {
+        await retry(words: id.rawValue, shown: shown)
+    }
+
+    /// The same for a line on a plan. To do away with it, send `.removePlanLine`.
+    public func retryLine(_ id: PlanLine.ID, shown: (@Sendable () async -> Void)? = nil) async -> Delivery {
+        await retry(words: id.rawValue, shown: shown)
+    }
+
+    private func retry(words id: String, shown: (@Sendable () async -> Void)?) async -> Delivery {
         do {
-            guard let row = try await store.retry(id), let number = row.number else { return .failed(.notFound) }
+            guard let row = try await store.retry(words: id), let number = row.number else { return .failed(.notFound) }
             return try await send(row.change, as: number, shown: shown)
         } catch {
             return .failed(error as? SocialError ?? .offline)
@@ -46,7 +56,7 @@ extension SocialSync {
     /// Writes a change down and tries to send it at once, after any that wait.
     ///
     /// Throws the server's answer when it won't take it: then it no longer
-    /// shows either, but for a refused reply. Being offline is not an error.
+    /// shows either, but for words that are kept as not sent. Being offline is not an error.
     ///
     /// - Parameter shown: Runs once it is written down, before the server is
     ///   asked, so the screens can read it.
@@ -130,6 +140,7 @@ extension SocialSync {
         var refused: [(change: TogetherChange, error: SocialError)] = []
         /// Refused too, and kept as not sent.
         var refusedReplies: [ReplyDraft] = []
+        var refusedLines: [PlanLineDraft] = []
         /// `.offline` or `.signedOut`. The rest still waits.
         var stoppedBy: SocialError?
     }
@@ -152,7 +163,7 @@ extension SocialSync {
         var full: Set<String> = [], held: Set<String> = []
         for row in try await store.waitingChanges() where row.refusedAt == nil && (!onlyRemovals || row.change.isRemoval) {
             let isAwaited = row.number.map(awaited.contains) == true
-            if held.contains(row.change.subject) || (!isAwaited && full.contains(row.change.limited)) {
+            if held.contains(row.change.subject) || row.change.plan.map(held.contains) == true || (!isAwaited && full.contains(row.change.limited)) {
                 held.insert(row.change.subject)
                 continue
             }
@@ -177,9 +188,13 @@ extension SocialSync {
                     held.insert(row.change.subject)
                     continue
                 }
-                if case .sendReply(let draft) = row.change, error != .notFound {
+                if row.change.keepsWords, error != .notFound {
                     try await store.refuse(change: number, now: .now)
-                    if awaited.contains(number) { refusals[number] = error } else { run.refusedReplies.append(draft) }
+                    if awaited.contains(number) { refusals[number] = error } else if case .sendReply(let draft) = row.change {
+                        run.refusedReplies.append(draft)
+                    } else if case .sayInPlan(let draft) = row.change {
+                        run.refusedLines.append(draft)
+                    }
                     continue
                 }
                 try await store.drop(change: number)

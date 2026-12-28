@@ -4,6 +4,19 @@ import GRDB
 extension LedgerStore {
     /// Adds the account, or replaces the one with the same identifier.
     public func saveAccount(_ account: Account) async throws {
+        let saved = try Self.checked(account)
+        try await writer.write { db in
+            if let existing = try Account.fetchOne(db, key: saved.id), existing.kind != saved.kind {
+                // Repayments and card totals depend on the kind of a used account.
+                guard try !Self.hasEntries(db, accountID: saved.id) else { throw LedgerError.unsupportedEdit }
+            }
+            try saved.save(db)
+            // Its digits may be the ones a bill was waiting for.
+            if saved.kind == .creditCard { try Self.assignBills(db) }
+        }
+    }
+
+    static func checked(_ account: Account) throws -> Account {
         var account = account
         account.name = account.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !account.name.isEmpty else { throw LedgerError.accountNameMissing }
@@ -14,16 +27,7 @@ extension LedgerStore {
         guard Money.inr(paise: account.openingBalanceMinor).magnitude.minorUnits <= EntryDraft.largestAmount.minorUnits else {
             throw LedgerError.amountTooLarge
         }
-        let saved = account
-        try await writer.write { db in
-            if let existing = try Account.fetchOne(db, key: saved.id), existing.kind != saved.kind {
-                // Repayments and card totals depend on the kind of a used account.
-                guard try !Self.hasEntries(db, accountID: saved.id) else { throw LedgerError.unsupportedEdit }
-            }
-            try saved.save(db)
-            // Its digits may be the ones a bill was waiting for.
-            if saved.kind == .creditCard { try Self.assignBills(db) }
-        }
+        return account
     }
 
     /// Only an unused account can be deleted. Archive one that has history.

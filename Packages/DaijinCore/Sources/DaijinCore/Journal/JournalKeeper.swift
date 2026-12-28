@@ -59,9 +59,12 @@ public enum JournalKeeper {
 
     /// Everything, in the order that lets each step see the one before. One
     /// call reaches the end: a second one right after changes nothing.
+    ///
+    /// - Parameter homes: The towns the user named as home, or picked at the
+    ///   first launch. See `Whereabouts`.
     @discardableResult
     public static func run(
-        journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue = .empty, now: Date = .now
+        journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue = .empty, homes: [Town] = [], now: Date = .now
     ) async throws -> Changes {
         try check(journal, ledger)
         var changes = Changes()
@@ -77,7 +80,7 @@ public enum JournalKeeper {
         let joins = try await joinPayments(&reading, catalogue: catalogue)
         // A payment that was a row by itself and has just been joined to its photo.
         let folds = try await foldDoubles(&reading)
-        let adoptions = try await adoptPayments(&reading, catalogue: catalogue)
+        let adoptions = try await adoptPayments(&reading, catalogue: catalogue, homes: homes)
         changes.joined = joins.joined
         changes.folded = settled.folded + folds.folded
         changes.adopted = adoptions.adopted
@@ -93,6 +96,8 @@ public enum JournalKeeper {
         fileprivate var ledger: StoreMark
         /// More of it may place more payments.
         fileprivate var starterCount: Int
+        /// So may another home.
+        fileprivate var homes: [Town]
         /// Some ties are waited for, and some settle, with the days.
         fileprivate var day: Int
     }
@@ -100,16 +105,16 @@ public enum JournalKeeper {
     /// `run`, unless nothing was written to either store since `last`, on the
     /// same day. Keep the standing returned for the next call, in memory only.
     public static func run(
-        after last: Standing?, journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue = .empty, now: Date = .now
+        after last: Standing?, journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue = .empty, homes: [Town] = [], now: Date = .now
     ) async throws -> (changes: Changes, standing: Standing) {
         let standing = Standing(
             journal: try await StoreMark(of: journal, journal.writer), ledger: try await StoreMark(of: ledger, ledger.writer),
-            starterCount: catalogue.places.count, day: Int((now.timeIntervalSinceReferenceDate / 86_400).rounded(.down))
+            starterCount: catalogue.places.count, homes: homes, day: Int((now.timeIntervalSinceReferenceDate / 86_400).rounded(.down))
         )
         if standing == last { return (Changes(), standing) }
         // As it was before the run, since others may write during it. So a run that
         // changed something is followed by one more, which finds nothing to do.
-        return (try await run(journal: journal, ledger: ledger, catalogue: catalogue, now: now), standing)
+        return (try await run(journal: journal, ledger: ledger, catalogue: catalogue, homes: homes, now: now), standing)
     }
 
     // MARK: - Another ledger
@@ -369,13 +374,15 @@ public enum JournalKeeper {
     }
 
     /// The shop's name is plainly some place's, and not the one the photo was
-    /// taken at. A photo whose place isn't known yet contradicts nothing.
+    /// taken at. A photo whose place isn't known yet contradicts nothing, and
+    /// neither does a place in a town the user can't have reached by then.
     private static func isNamedLikeAnotherPlace(
         _ name: String, than placeID: Place.ID?, _ places: [Place], _ catalogue: SeedCatalogue
     ) -> Bool {
-        guard let placeID else { return false }
-        let named = places.filter { PlaceMatcher.nameLikeness(name, to: PlaceCandidate($0)) >= PlaceMatcher.fits }.map(\.id)
-            + catalogue.places.filter { PlaceMatcher.nameLikeness(name, to: $0.candidate) >= PlaceMatcher.fits }.map(\.placeID)
+        guard let placeID, let here = places.first(where: { $0.id == placeID })?.coordinate else { return false }
+        func isNear(_ spot: Coordinate) -> Bool { spot.distance(to: here) <= Whereabouts.farAway }
+        let named = places.filter { isNear($0.coordinate) && PlaceMatcher.nameLikeness(name, to: PlaceCandidate($0)) >= PlaceMatcher.fits }.map(\.id)
+            + catalogue.places.filter { isNear($0.coordinate) && PlaceMatcher.nameLikeness(name, to: $0.candidate) >= PlaceMatcher.fits }.map(\.placeID)
         return !named.isEmpty && !named.contains(placeID)
     }
 
@@ -445,7 +452,18 @@ public enum JournalKeeper {
     ///
     /// A place is known when the user placed the shop and that answer can mean
     /// one place here (see `Placer`), or the name is one starter place's and no
-    /// other's. Food delivery, payments to people, declined payments and
+    /// other's and the user was in its city then. Which city that was is worked
+    /// out in three steps, each from the ones before and none from its own:
+    /// what is sure (photos, the user's word, taps with a location), then shops
+    /// the user placed, unless they were clearly elsewhere, then starter places
+    /// (see `Whereabouts`). So it is the same in whatever order they arrive.
+    ///
+    /// A visit made here stays when what said so is gone, such as a photo that
+    /// was deleted or a home that was changed. One a tap's location placed
+    /// stays as long as its place does. Any other goes when the user was clearly
+    /// elsewhere: that day, or both before and after it. One from before towns were asked about stays.
+    ///
+    /// Food delivery, payments to people, declined payments and
     /// transfers are never offered by the ledger. A payment whose visit the
     /// user deleted is not made into one again, and none is made beside an
     /// unpaid photo at that place from around then: pairing those is
@@ -456,27 +474,33 @@ public enum JournalKeeper {
     /// on, photographed or chose an audience for is theirs: it stays, and at
     /// most loses the payment.
     static func adoptPayments(
-        journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue = .empty, now: Date = .now
+        journal: JournalStore, ledger: LedgerStore, catalogue: SeedCatalogue = .empty, homes: [Town] = [], now: Date = .now
     ) async throws -> (adopted: [Visit.ID], removed: [Visit.ID], unlinked: [Visit.ID]) {
         try check(journal, ledger)
         var reading = Reading(journal: journal, ledger: ledger, now: now)
-        return try await adoptPayments(&reading, catalogue: catalogue)
+        return try await adoptPayments(&reading, catalogue: catalogue, homes: homes)
     }
 
     private static func adoptPayments(
-        _ reading: inout Reading, catalogue: SeedCatalogue
+        _ reading: inout Reading, catalogue: SeedCatalogue, homes: [Town]
     ) async throws -> (adopted: [Visit.ID], removed: [Visit.ID], unlinked: [Visit.ID]) {
         let journal = reading.journal, ledger = reading.ledger, now = reading.now
         let payments = try await reading.payments(), ties = try await reading.ties()
         let made = ties.live.filter { $0.isAdopted && $0.pairing != .settled }.sorted { $0.id.rawValue < $1.id.rawValue }
         guard !payments.isEmpty || !made.isEmpty else { return ([], [], []) }
 
-        var placer = Placer(remembered: try await journal.rememberedShops(), places: try await journal.places(), catalogue: catalogue)
+        let places = try await journal.places()
+        var placer = Placer(remembered: try await journal.rememberedShops(), places: places, catalogue: catalogue)
         // Where Shortcuts said a tap was, by the entry the tap became.
-        var fixes: [LedgerEntry.ID: PlaceMatcher.Fix] = [:]
+        var fixes: [LedgerEntry.ID: (fix: PlaceMatcher.Fix, tap: String)] = [:]
         for window in try await journal.windowsWithFix() {
             guard let fix = window.fix, let entryID = try await ledger.entry(holdingSourceItem: window.sourceItemID), fixes[entryID] == nil else { continue }
-            fixes[entryID] = fix
+            fixes[entryID] = (fix, window.sourceItemID)
+        }
+        // And where a tap was not, for longer than its location is kept.
+        var ruledOut: [LedgerEntry.ID: Set<Place.ID>] = [:]
+        for tap in try await journal.ruledOutPlaces() {
+            if let entryID = try await ledger.entry(holdingSourceItem: tap.sourceItemID) { ruledOut[entryID, default: []].insert(tap.placeID) }
         }
         // A photo taken there around then already is this visit.
         let unpaid = ties.live.filter { $0.origin != .payment && $0.pairing != .settled && ties.link(of: $0.id) == nil }
@@ -485,17 +509,73 @@ public enum JournalKeeper {
             abs(visit.startedAt.timeIntervalSince(payment.occurredAt)) <= reach(payment)
         }
 
-        // Which payments should be a visit by themselves, and where, from nothing.
-        var wanted: [LedgerEntry.ID: Place.ID] = [:]
-        var starters: [LedgerEntry.ID: SeedPlace] = [:]
+        // The row each payment has from an earlier run, the one named after it first.
+        var earlier: [LedgerEntry.ID: Visit] = [:]
+        for visit in made {
+            guard let entryID = ties.link(of: visit.id)?.entryID ?? visit.adoptedEntryID else { continue }
+            if earlier[entryID] == nil || visit.id == Visit.adopted(from: entryID) { earlier[entryID] = visit }
+        }
+
+        // Which payments should be a visit by themselves, and where.
+        var wanted: [LedgerEntry.ID: Placer.Spot] = [:]
+        func want(_ payment: EatingOutPayment, at spot: Placer.Spot) {
+            guard !unpaid.contains(where: { $0.placeID == spot.placeID && isAround($0, payment) }) else { return }
+            wanted[payment.entryID] = spot
+        }
+        func sighting(_ payment: EatingOutPayment, at spot: Placer.Spot) -> Whereabouts.Sighting {
+            .init(at: payment.occurredAt, spot: spot.coordinate)
+        }
+
+        // First what is sure.
+        var sure: [Whereabouts.Sighting] = [], named: [(payment: EatingOutPayment, spot: Placer.Spot)] = []
         for payment in payments {
             // It has a visit of another kind, or had one the user deleted.
             guard ties.holders(of: payment.entryID).allSatisfy({ !$0.isDeleted && $0.isAdopted && $0.pairing != .settled }) else { continue }
             if let own = ties.visits[Visit.adopted(from: payment.entryID)], own.isDeleted || own.pairing == .settled { continue }
-            guard let spot = placer.spot(for: payment, fix: fixes[payment.entryID]),
-                  !unpaid.contains(where: { $0.placeID == spot.placeID && isAround($0, payment) }) else { continue }
-            wanted[payment.entryID] = spot.placeID
-            starters[payment.entryID] = spot.starter
+            // Once a location put it somewhere it stays there, also when that is forgotten
+            // and the shop has another answer by now.
+            let found = fixes[payment.entryID].flatMap { placer.spot(for: payment, fix: $0.fix) }
+            let old = earlier[payment.entryID].flatMap { $0.placing == .sure ? $0.placeID : nil }
+            if let spot = found ?? old.flatMap({ placer.spot(at: $0) }) {
+                want(payment, at: spot)
+                sure.append(sighting(payment, at: spot))
+                continue
+            }
+            if let tap = fixes[payment.entryID]?.tap {
+                if let spot = placer.spot(for: payment), ruledOut[payment.entryID]?.contains(spot.placeID) != true {
+                    try await journal.ruleOut(spot.placeID, forTap: tap)
+                }
+                continue
+            }
+            guard let spot = placer.spot(for: payment), ruledOut[payment.entryID]?.contains(spot.placeID) != true else { continue }
+            named.append((payment, spot))
+        }
+        // An untouched row is its payment's reflection, which was looked at above.
+        sure += Whereabouts.sightings(in: ties.live.filter { !$0.isAdopted || !$0.isUntouched }, places: places) { $0 == .sure }
+        var whereabouts = Whereabouts(sightings: sure, homes: homes)
+        /// Made before anybody asked which town it was in.
+        func isFromBefore(_ payment: EatingOutPayment, at spot: Placer.Spot) -> Bool {
+            earlier[payment.entryID].map { $0.placing == nil && $0.placeID == spot.placeID } ?? false
+        }
+
+        // Then the shops the user placed.
+        var shops: [Whereabouts.Sighting] = []
+        for (payment, spot) in named where spot.placing == .shop {
+            let isAway = whereabouts.isClearlyAway(from: spot.coordinate, at: payment.occurredAt, isTimeExact: payment.isTimeExact)
+            if !isAway { shops.append(sighting(payment, at: spot)) }
+            if !isAway || isFromBefore(payment, at: spot) { want(payment, at: spot) }
+        }
+        whereabouts.add(shops)
+
+        // And last the starter places.
+        for (payment, spot) in named where spot.placing == .name {
+            guard let city = spot.starter?.city else { continue }
+            let isKept = switch whereabouts.isIn(city, at: payment.occurredAt, isTimeExact: payment.isTimeExact) {
+            case .there: true
+            case .unknown: earlier[payment.entryID]?.placeID == spot.placeID
+            case .elsewhere: isFromBefore(payment, at: spot)
+            }
+            if isKept { want(payment, at: spot) }
         }
 
         var adopted: [Visit.ID] = [], removed: [Visit.ID] = [], unlinked: [Visit.ID] = []
@@ -509,9 +589,12 @@ public enum JournalKeeper {
                 // Named after its entry, so a run cut short finds its own work. It
                 // mirrors that entry: after a merge or a corrected time it is made anew.
                 if let entryID = link?.entryID ?? visit.adoptedEntryID, visit.id == Visit.adopted(from: entryID),
-                   let placeID = wanted[entryID], placeID == visit.placeID,
+                   let spot = wanted[entryID], spot.placeID == visit.placeID,
                    let payment = byID[entryID], abs(visit.startedAt.timeIntervalSince(payment.occurredAt)) < 1,
                    claimed.insert(entryID).inserted {
+                    if visit.placing != spot.placing, visit.placing != nil || spot.placing == .sure {
+                        try await journal.setPlacing(spot.placing, for: visit.id)
+                    }
                     if link == nil {
                         try await ledger.linkVisit(visit.id, to: entryID, now: now)
                         adopted.append(visit.id)
@@ -532,7 +615,8 @@ public enum JournalKeeper {
         }
 
         for payment in payments where !claimed.contains(payment.entryID) {
-            guard let placeID = wanted[payment.entryID] else { continue }
+            guard let spot = wanted[payment.entryID] else { continue }
+            let placeID = spot.placeID
             let visitID = Visit.adopted(from: payment.entryID)
             // The row the user wrote on before the payment was deleted and typed again.
             let fitting = orphans.filter { $0.id == visitID || $0.placeID == placeID && isAround($0, payment) }
@@ -544,10 +628,10 @@ public enum JournalKeeper {
             }
             // Its own row is the user's and stands for another payment now.
             if let own = ties.visits[visitID], !removed.contains(visitID), !own.isDeleted { continue }
-            if let seed = starters[payment.entryID] { try await journal.upsertPlace(seed.place(now: now)) }
+            if let seed = spot.starter, spot.isNew { try await journal.upsertPlace(seed.place(now: now)) }
             guard try await journal.place(placeID) != nil else { continue }
             try await journal.addVisit(
-                id: visitID, at: placeID, startedAt: payment.occurredAt, origin: .payment, utcOffset: bankClock, now: now
+                id: visitID, at: placeID, startedAt: payment.occurredAt, origin: .payment, utcOffset: bankClock, placing: spot.placing, now: now
             )
             try await ledger.linkVisit(visitID, to: payment.entryID, now: now)
             adopted.append(visitID)
@@ -711,12 +795,17 @@ extension JournalStore {
 /// - A starter place nobody was asked about: only when the bank printed the
 ///   whole of its name, the name is more than a common word, the place is no
 ///   chain, and nothing else in either city's catalogue or in the journal
-///   goes by a name like it. With a location, it must also be near.
+///   goes by a name like it. With a location, it must also be near. Without
+///   one, `JournalKeeper` asks as well whether the user was in its city.
 private struct Placer {
     struct Spot {
         var placeID: Place.ID
-        /// Set when the place isn't in the journal yet.
+        var coordinate: Coordinate
+        var placing: Visit.Placing
+        /// The starter place its name means.
         var starter: SeedPlace?
+        /// It isn't in the journal yet.
+        var isNew = false
     }
 
     private let remembered: RememberedShops
@@ -733,28 +822,39 @@ private struct Placer {
         self.catalogue = catalogue
     }
 
-    mutating func spot(for payment: EatingOutPayment, fix: PlaceMatcher.Fix?) -> Spot? {
-        let name = payment.merchantName, key = payment.merchantKey
-        guard !key.isEmpty, MerchantIdentity(name: name).canBeRemembered, MerchantIdentity(name: key).canBeRemembered else { return nil }
-        let answers = remembered.places(for: key).compactMap { places[$0] }
+    /// - Parameter fix: Where the tap was. Left out, the name has to do.
+    mutating func spot(for payment: EatingOutPayment, fix: PlaceMatcher.Fix? = nil) -> Spot? {
+        guard let answers = answers(for: payment) else { return nil }
         if let fix {
             guard answers.isEmpty else {
                 let near = answers.filter { $0.coordinate.distance(to: fix.coordinate) <= fix.answerReach }
-                return near.count == 1 ? Spot(placeID: near[0].id) : nil
+                return near.count == 1 ? Spot(placeID: near[0].id, coordinate: near[0].coordinate, placing: .sure) : nil
             }
-            guard let seed = starter(named: name), seed.coordinate.distance(to: fix.coordinate) <= fix.farthest else { return nil }
-            return spot(seed)
+            guard let seed = starter(named: payment.merchantName), seed.coordinate.distance(to: fix.coordinate) <= fix.farthest else { return nil }
+            return spot(seed, .sure)
         }
         guard answers.isEmpty else {
-            guard answers.count == 1, !isChain(name, at: answers[0].id) else { return nil }
-            return Spot(placeID: answers[0].id)
+            guard answers.count == 1, !isChain(payment.merchantName, at: answers[0].id) else { return nil }
+            return Spot(placeID: answers[0].id, coordinate: answers[0].coordinate, placing: .shop)
         }
-        return starter(named: name).map(spot)
+        return starter(named: payment.merchantName).map { spot($0, .name) }
     }
 
-    private func spot(_ seed: SeedPlace) -> Spot {
-        if let known = seedPlaces[seed.id] { return Spot(placeID: known) }
-        return Spot(placeID: seed.placeID, starter: seed)
+    /// A place found before with a location, as long as the journal has it.
+    func spot(at placeID: Place.ID) -> Spot? {
+        places[placeID].map { Spot(placeID: placeID, coordinate: $0.coordinate, placing: .sure) }
+    }
+
+    /// The places the user gave for the shop, or `nil` for a name that stands for many shops.
+    private func answers(for payment: EatingOutPayment) -> [Place]? {
+        let key = payment.merchantKey
+        guard !key.isEmpty, MerchantIdentity(name: payment.merchantName).canBeRemembered, MerchantIdentity(name: key).canBeRemembered else { return nil }
+        return remembered.places(for: key).compactMap { places[$0] }
+    }
+
+    private func spot(_ seed: SeedPlace, _ placing: Visit.Placing) -> Spot {
+        let known = seedPlaces[seed.id]
+        return Spot(placeID: known ?? seed.placeID, coordinate: seed.coordinate, placing: placing, starter: seed, isNew: known == nil)
     }
 
     /// Starter places that go by this name, or by a name it is the start of.

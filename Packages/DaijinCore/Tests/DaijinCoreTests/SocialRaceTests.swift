@@ -136,6 +136,29 @@ struct SocialRaceTests {
         #expect(try await phone.store.shareStatus(of: visit.id) == .notShared)
     }
 
+    @Test("Signing out while a photo goes up waits for it, and a visit taken back just before is gone for friends")
+    func signingOutMidPush() async throws {
+        let (server, backend, phone, sync) = try await sender()
+        let shared = try await phone.visit()
+        try await sync.noteAll(in: phone.journal, now: t)
+        #expect(try await sync.push(now: t).confirmed == 1)
+        try await phone.visit(on: Fixture.date(16, 9), note: "Dosa", photo: "p2")
+        try await sync.noteAll(in: phone.journal, now: t)
+        await backend.holdNext(.upload)
+        let sending = Task { try await sync.push(now: t) }
+        await backend.untilHeld()
+
+        try await phone.journal.setAudience(.onlyMe, for: shared.id, now: t)
+        #expect(try await sync.note(shared.id, in: phone.journal, now: t) == .removalQueued)
+        let leaving = Task { try await sync.signOut(now: t, patience: .seconds(60)) }
+        try await Task.sleep(for: .milliseconds(200))
+        await backend.release()
+        try await leaving.value
+        _ = try? await sending.value
+        #expect(await server.rows(of: phone.me).allSatisfy { $0.id != SocialPaths.remoteID(for: shared.id) })
+        #expect(try await phone.store.signedIn() == nil)
+    }
+
     @Test("A word changed while the photo goes up is what is sent, once")
     func changedMidPush() async throws {
         let (server, backend, phone, sync) = try await sender()

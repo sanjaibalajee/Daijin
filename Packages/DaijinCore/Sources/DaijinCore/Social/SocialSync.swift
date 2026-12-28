@@ -23,8 +23,14 @@ public actor SocialSync {
         public var dropped: [TogetherChange] = []
         /// Replies the server refused. They show as not sent (`ReplyThread.Line.isNotSent`).
         public var refusedReplies: [ReplyDraft] = []
+        /// The same for lines on plans (`PlanItem.Line.isNotSent`).
+        public var refusedLines: [PlanLineDraft] = []
         /// Paws and wants for a visit that is gone. They no longer show.
         public var refusedReactions: [ReactionChange] = []
+        /// Visits that were taken back, or are for close friends now, by another
+        /// phone's word this one hadn't read. It has asked since, and
+        /// `takeWithdrawals` tells the journal.
+        public var changedElsewhere = 0
         /// Why the run stopped early: `.offline` or `.signedOut`.
         public var stoppedBy: SocialError?
         /// After `.offline`: not before this, unless forced.
@@ -52,9 +58,9 @@ public actor SocialSync {
         min(30 * pow(2, Double(max(count, 1) - 1)), 3600)
     }
 
-    /// The server forgets a deleted visit after thirty days. A phone that last
-    /// read to the end longer ago than this reads everything again, and drops
-    /// what the server no longer has.
+    /// The server tells friends of a deleted visit for thirty days, and only
+    /// its owner after that. A phone that last read to the end longer ago than
+    /// this reads everything again, and drops what the server no longer has.
     public static let fullReadAfter: TimeInterval = 25 * 86_400
 
     /// The server leaves what changed in the last two seconds out of what it
@@ -76,6 +82,10 @@ public actor SocialSync {
     /// Something was to be sent while a run was under way: it goes round once more at its end.
     private var pushesAgain = false
     private var isPulling = false
+    /// Profile pictures being changed right now: which one is in use is open until that is done.
+    private var avatarsUnderWay = 0
+    /// How often that was begun, so that a read from before says nothing of it.
+    private var avatarChanges = 0
     /// Who is a friend changed while a read was running: it reads once more at its end.
     private var pullsAgain = false
     /// Pictures on their way, so that nobody asks for one a second time.
@@ -84,6 +94,9 @@ public actor SocialSync {
     var lane: Task<Void, Never>?
     /// Changes whose sender waits for the answer, and what the server said to those it refused.
     var awaited: Set<Int64> = []
+    /// The session whose first read is done and for which the journal was
+    /// looked through after it. Only then is it known what is still to be taken back.
+    private var lookedThrough: Int?
     var refusals: [Int64: SocialError] = [:]
 
     /// - Parameters:
@@ -122,9 +135,10 @@ public actor SocialSync {
             // except those the server already has: nobody took them back.
             try await store.begin(live, sharingSince: now, keepsEarlierShares: true, now: now)
             await cache?.removeAllCached()
-        } else if let isFindable = live.isFindable {
-            // Switched on another phone.
-            try await store.setFindable(isFindable)
+        } else {
+            // Switched, or agreed to, on another phone.
+            if let isFindable = live.isFindable { try await store.setFindable(isFindable) }
+            if let version = live.consentVersion { try await store.setConsentVersion(version) }
         }
         return try await store.session()
     }
@@ -160,36 +174,75 @@ public actor SocialSync {
         let isNew = try await store.session()?.hasProfile != true
         let profile = try await backend.saveProfile(draft)
         try await store.setProfile(profile)
-        if isNew, let made = draft.consentAt { try await store.setJoined(made) }
+        if isNew, let made = draft.consentAt {
+            try await store.setJoined(made)
+            // What the user has just agreed to is the list as this version of Daijin has it.
+            if Agreement.version > 1 { try? await agree() }
+        }
         return profile
     }
+
+    /// The user said yes to what is uploaded as it is now. Ask when
+    /// `MyProfile.needsAgreement`.
+    public func agree() async throws {
+        let started = epoch
+        try await backend.agree(Agreement.version)
+        guard epoch == started else { throw SocialError.signedOut }
+        try await store.setConsentVersion(Agreement.version)
+    }
+
+    /// Everything the server holds about the user, as a JSON file's contents.
+    /// It is theirs to keep: Daijin writes it nowhere by itself.
+    public func exportMe() async throws -> Data { try await backend.exportMe() }
 
     public func handleStatus(_ handle: String) async throws -> HandleStatus {
         try await backend.handleStatus(handle)
     }
 
     /// Gives the profile a picture, or takes it away. The new one is up
-    /// before the profile points at it, and the old file goes last.
+    /// before the profile points at it, and the old file goes last. Whatever
+    /// is cut short, the file that isn't used is removed: now, or after the
+    /// next read, which says which one it is.
     ///
     /// - Parameter file: A JPEG of at most 1 MB.
     @discardableResult
     public func setAvatar(from file: URL?) async throws -> SocialProfile {
         guard let me = try await store.signedIn() else { throw SocialError.signedOut }
         let started = epoch
+        avatarsUnderWay += 1
+        avatarChanges += 1
+        defer { avatarsUnderWay -= 1 }
         var path: String?
-        if let file {
-            let new = SocialPaths.avatar(user: me.userID, token: SocialPaths.randomToken())
-            try await backend.uploadPhoto(from: file, to: new)
-            path = new
+        let profile: SocialProfile
+        do {
+            if let file {
+                let new = SocialPaths.avatar(user: me.userID, token: SocialPaths.randomToken())
+                path = new
+                try await store.oweAvatar(new, now: .now)
+                try await backend.uploadPhoto(from: file, to: new)
+            }
+            profile = try await backend.setAvatar(path)
+        } catch {
+            // Without an answer the profile may point at it: a read has to say.
+            if let path, let error = error as? SocialError, error != .offline, error != .signedOut, epoch == started { try? await removeAvatars([path]) }
+            throw error
         }
-        let profile = try await backend.setAvatar(path)
         guard epoch == started else { throw SocialError.signedOut }
         try await store.setProfile(profile)
+        if let path { try await store.settleAvatars([path]) }
         if let old = me.avatarPath, old != path, !SocialPaths.isSample(old) {
             await cache?.removeCached(paths: [old])
-            try? await backend.removePhotos(at: [old])
+            try await store.oweAvatar(old, now: .now)
+            try? await removeAvatars([old])
         }
         return profile
+    }
+
+    private func removeAvatars(_ paths: [String]) async throws {
+        let started = epoch
+        try await backend.removePhotos(at: paths)
+        guard epoch == started else { return }
+        try await store.settleAvatars(paths)
     }
 
     /// Whether people who search find this user. An invitation always does.
@@ -204,13 +257,15 @@ public actor SocialSync {
     /// pictures included, whether or not the server could be told. The journal
     /// and the ledger are other files and are not touched.
     ///
-    /// Visits that were waiting to be taken back are sent first, once. What
-    /// doesn't get through is kept, as identifiers only, and sent when the
-    /// same person signs in on this phone again.
+    /// Visits that were waiting to be taken back, or to be for close friends
+    /// only, are sent first, once. What doesn't get through is kept, as
+    /// identifiers only, for when the same person signs in on this phone again.
     ///
     /// - Parameter patience: How long each of the things the server is
     ///   told may take. On a bad network the phone goes on without it.
     public func signOut(now: Date = .now, patience: Duration = .seconds(5)) async throws {
+        // Two don't run at once, and one under way may not have what was chosen last.
+        await Self.within(patience) { await self.waitForPush() }
         await Self.within(patience) { _ = try? await self.run(now: now, force: true, onlyRemovals: true) }
         let backend = backend
         // Before the session ends: afterwards the server wouldn't take it, and
@@ -220,6 +275,10 @@ public actor SocialSync {
         }
         await Self.within(patience) { try? await backend.signOut() }
         try await endSession(now: now)
+    }
+
+    private func waitForPush() async {
+        while isPushing, (try? await Task.sleep(for: .milliseconds(50))) != nil {}
     }
 
     /// Calls `work` off when it takes longer than this.
@@ -235,11 +294,16 @@ public actor SocialSync {
 
     /// Deletes the account on the server, then erases everything about friends
     /// from this phone. If the server can't be reached nothing is erased.
-    public func deleteAccount() async throws {
-        try await backend.deleteAccount()
+    ///
+    /// - Returns: Whether Apple heard of it. Where it `needsUser`, Daijin is
+    ///   still under Sign in with Apple in the user's settings: tell them.
+    @discardableResult
+    public func deleteAccount() async throws -> AppleOutcome {
+        let outcome = try await backend.deleteAccount()
         epoch += 1
         try await store.eraseAccount()
         await cache?.removeAllCached()
+        return outcome
     }
 
     /// Erases everything about friends from this phone and tells no one: the
@@ -359,13 +423,29 @@ public actor SocialSync {
     public func noteAll(
         in journal: JournalStore, holding held: @Sendable () async -> Set<Visit.ID> = { [] }, now: Date = .now
     ) async throws -> Int {
-        guard journal.kind == .personal, store.kind == .personal else { return 0 }
-        try await takeWithdrawals(in: journal, now: now)
+        try await lookThrough(journal, holding: held, now: now).queued
+    }
+
+    /// `noteAll`, and which visits the journal has now changed because
+    /// another phone said so (`takeWithdrawals`). Signed in again, some are
+    /// only found here.
+    public func lookThrough(
+        _ journal: JournalStore, holding held: @Sendable () async -> Set<Visit.ID> = { [] }, now: Date = .now
+    ) async throws -> (queued: Int, changed: [Visit.ID]) {
+        guard journal.kind == .personal, store.kind == .personal else { return (0, []) }
+        let started = epoch
+        let knowsOwnVisits = try await store.signedIn()?.knowsOwnVisits == true
+        var changed = try await takeWithdrawals(in: journal, now: now)
         let (visits, places) = try await journal.writer.read { db in
             (try Visit.order(Column("startedAt"), Column("id")).fetchAll(db), try Place.fetchAll(db))
         }
         let byID = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return try await store.queueAll(visits, places: byID, holding: await held(), now: now)
+        let queued = try await store.queueAll(visits, places: byID, holding: await held(), now: now)
+        if knowsOwnVisits, epoch == started { lookedThrough = started }
+        // Signed in again, a visit may turn out to have been taken back elsewhere, or shared again.
+        let found = try await takeWithdrawals(in: journal, now: now)
+        for id in found where !changed.contains(id) { changed.append(id) }
+        return (queued, changed)
     }
 
     /// Visits friends don't see because they were made before the user signed
@@ -395,8 +475,10 @@ public actor SocialSync {
         return try await noteAll(in: journal, holding: held, now: now)
     }
 
-    /// Sets every visit that was taken back from another phone to "Only me" in
-    /// the journal. Until that has happened nothing sends such a visit again,
+    /// Tells the journal what another phone decided. Every visit that was taken
+    /// back there is set to "Only me", and one that is for close friends only
+    /// or for all friends since is set to that, also when it was taken back
+    /// here before. Until that has happened nothing sends such a visit again,
     /// whatever else is changed about it; afterwards the user's own switch
     /// decides, as for any visit. Call it after anything that read from the
     /// server. Returns the visits the journal has now changed.
@@ -415,7 +497,44 @@ public actor SocialSync {
             }
             try await store.withdrawalTaken(id)
         }
+        for (id, audience, revivedAt) in try await store.takenAudiences() {
+            if let revivedAt {
+                if try await takeRevived(id, audience, since: revivedAt, in: journal, now: now) { changed.append(id) }
+                continue
+            }
+            if let visit = try await journal.visit(id) {
+                if visit.isDeleted { continue }
+                let theirs: Visit.Audience = audience == .close ? .closeFriends : .friends
+                // Made "Only me" here in the meantime: that goes to the server.
+                if visit.audience != theirs || !visit.isAudienceChosen, !(visit.isAudienceChosen && visit.audience == .onlyMe) {
+                    try await journal.setAudience(theirs, for: id, now: now)
+                    changed.append(id)
+                }
+            }
+            try await store.audienceTaken(id)
+        }
         return changed
+    }
+
+    /// A visit that was taken back here and that another phone shares again.
+    /// What the user said here since that was read stays. Returns whether the
+    /// journal has changed.
+    private func takeRevived(
+        _ id: Visit.ID, _ audience: SharedVisit.Audience, since date: Date, in journal: JournalStore, now: Date
+    ) async throws -> Bool {
+        // Deleted here, it stays with friends all the same: that was the older word.
+        guard let visit = try await journal.visit(id), !visit.isDeleted || visit.isDecided(after: date) else { return false }
+        guard !visit.isDecided(after: date) else {
+            try await store.audienceTaken(id)
+            return false
+        }
+        let theirs: Visit.Audience = audience == .close ? .closeFriends : .friends
+        let isNews = visit.audience != theirs || !visit.isAudienceChosen
+        let told = try await isNews ? journal.setAudience(theirs, for: id, now: now) : visit
+        try await store.audienceTaken(id)
+        // At once, so that the next change here is told from what the server has.
+        _ = try await store.queue(told, at: try await place(of: told, in: journal), now: now)
+        return isNews
     }
 
     /// The user's own visits that the server has and `journal` doesn't: shared
@@ -431,7 +550,7 @@ public actor SocialSync {
     /// whether or not this phone's journal has it.
     @discardableResult
     public func withdraw(_ id: SharedVisit.ID, now: Date = .now) async throws -> ShareDecision {
-        try await store.queueRemoval(of: Visit.ID(id.rawValue.uppercased()), now: now)
+        try await store.queueRemoval(of: Visit.ID(id.rawValue.uppercased()), isAsked: true, now: now)
     }
 
     private func place(of visit: Visit, in journal: JournalStore) async throws -> Place? {
@@ -453,7 +572,8 @@ public actor SocialSync {
         try await run(now: now, force: force, onlyRemovals: false)
     }
 
-    /// - Parameter onlyRemovals: Send tombstones and remove files, nothing else.
+    /// - Parameter onlyRemovals: Send what takes a visit back or leaves it to
+    ///   fewer friends, and remove files, nothing else.
     private func run(now: Date, force: Bool, onlyRemovals: Bool) async throws -> PushOutcome {
         var outcome = PushOutcome()
         guard !isPushing else {
@@ -486,7 +606,19 @@ public actor SocialSync {
             var tried: Set<OutboxTurn> = []
             repeat {
                 pushesAgain = false
-                try await sendVisits(trying: &tried, into: &outcome, now: now, force: force, onlyRemovals: onlyRemovals, epoch: started)
+                let changedBefore = outcome.changedElsewhere
+                // Before the first read nothing is shared (`SignedIn.knowsOwnVisits`).
+                let isHeldBack = onlyRemovals || !account.knowsOwnVisits
+                try await sendVisits(trying: &tried, into: &outcome, now: now, force: force, onlyRemovals: isHeldBack, epoch: started)
+                if onlyRemovals, try await sendNarrowings(into: &outcome, now: now, epoch: started) {
+                    try await sendVisits(trying: &tried, into: &outcome, now: now, force: force, onlyRemovals: true, epoch: started)
+                }
+                if outcome.changedElsewhere > changedBefore, !onlyRemovals, epoch == started {
+                    // The newer word is read, and what is left of the edit goes with it:
+                    // another line on a visit that is for close friends now.
+                    await readAfterChange(now: now)
+                    pushesAgain = true
+                }
                 if !onlyRemovals {
                     try await sendReactions(into: &outcome, now: now, force: force, epoch: started)
                     do {
@@ -499,7 +631,8 @@ public actor SocialSync {
                 let changes = try await sendChanges(onlyRemovals: onlyRemovals, epoch: started)
                 outcome.confirmed += changes.sent
                 outcome.refusedReplies += changes.refusedReplies
-                outcome.refused += changes.refusedReplies.count
+                outcome.refusedLines += changes.refusedLines
+                outcome.refused += changes.refusedReplies.count + changes.refusedLines.count
                 // Taking away what is gone already is no failure.
                 for (change, error) in changes.refused where error != .notFound || !change.isRemoval {
                     outcome.refused += 1
@@ -518,10 +651,39 @@ public actor SocialSync {
         return outcome
     }
 
-    /// What earlier sessions still owed goes first, so a visit shared again
-    /// since is sent after its old tombstone, not before.
+    /// The session ends, and all friends still see what is for close friends
+    /// only by now. Just that is sent, on what the server has: a new picture
+    /// or line could be refused, or take too long. One the server won't take is
+    /// taken back instead.
+    ///
+    /// - Returns: Whether there is something to take back now.
+    private func sendNarrowings(into outcome: inout PushOutcome, now: Date, epoch started: Int) async throws -> Bool {
+        var takesBack = false
+        for row in try await store.waitingNarrowings() {
+            guard var upload = row.sent else { continue }
+            upload.audience = .close
+            do {
+                let revision = try await backend.save(upload, revision: row.serverRevision, again: false)
+                guard epoch == started else { throw SocialError.signedOut }
+                // Whatever else was changed is still waiting. No version of a row is 0.
+                try await store.acknowledge(
+                    upload, for: row.visitID, revision: upload == row.wanted ? row.revision : 0, serverRevision: revision, now: now
+                )
+                outcome.confirmed += 1
+            } catch let error as SocialError where error != .offline && error != .signedOut {
+                guard epoch == started else { throw SocialError.signedOut }
+                _ = try await store.queueRemoval(of: row.visitID, isAsked: true, now: now)
+                takesBack = true
+            }
+        }
+        return takesBack
+    }
+
+    /// What earlier sessions still owed goes first. Not before the journal was
+    /// looked through: a visit that is still shared is put right by sending it
+    /// as it is now, and then nothing is owed for it (`SocialStore.queue`).
     private func sendOwed(of me: SocialProfile.ID, into outcome: inout PushOutcome, now: Date, epoch started: Int) async throws {
-        for owed in try await store.owedRemovals(for: me) {
+        for owed in try await store.owedRemovals(for: me) where !owed.tombstone || lookedThrough == started {
             do {
                 if owed.tombstone {
                     try await backend.push(.visit(VisitUpload(
@@ -562,6 +724,8 @@ public actor SocialSync {
     /// How one visit fared.
     private enum Fate: Sendable {
         case confirmed, refused
+        /// Another phone decided who sees it, and this one hadn't read that.
+        case changed
         /// It was taken back or changed on its way. What it is now gets its own turn.
         case outdated
         /// `.offline` or `.signedOut`: nothing more is started.
@@ -610,6 +774,7 @@ public actor SocialSync {
             switch fate {
             case .confirmed: outcome.confirmed += 1
             case .refused: outcome.refused += 1
+            case .changed: outcome.changedElsewhere += 1
             case .outdated: break
             case .stopped(let error): if stoppedBy != .signedOut { stoppedBy = error }
             }
@@ -622,6 +787,10 @@ public actor SocialSync {
             return try await send(row, now: now, epoch: started) ? .confirmed : .outdated
         } catch let error as SocialError {
             if error == .offline || error == .signedOut { return .stopped(error) }
+            if error == .visitChanged {
+                try await store.noteChanged(for: row.visitID, revision: row.revision, now: now)
+                return .changed
+            }
             if Self.isFinal(error, for: row) {
                 try await store.noteRefusal(for: row.visitID, revision: row.revision, now: now)
             } else {
@@ -662,7 +831,7 @@ public actor SocialSync {
         return switch error {
         case .refused: true
         case .notFound, .conflict: row.attempts + 1 >= triesBeforeRefused
-        case .offline, .signedOut, .tooMany, .askedRecently: false
+        case .offline, .signedOut, .tooMany, .askedRecently, .visitChanged: false
         }
     }
 
@@ -694,7 +863,9 @@ public actor SocialSync {
             try await store.acknowledge(row.wanted, for: row.visitID, revision: row.revision, now: now)
         } else if row.isPending {
             guard try await store.markTouched(row.turn, now: now) else { return false }
-            if row.photoSentAt == nil || row.thumbSentAt == nil {
+            let hasPhoto = row.isThere(row.wanted.photoPath, sentAt: row.photoSentAt, now: now)
+            let hasThumb = row.isThere(row.wanted.thumbPath, sentAt: row.thumbSentAt, now: now)
+            if !hasPhoto || !hasThumb {
                 let files: SocialPhotoFiles
                 do {
                     files = try await photos.uploads(forPhoto: row.photoName, thumb: row.thumbName)
@@ -703,16 +874,16 @@ public actor SocialSync {
                     throw SocialError.notFound
                 }
                 // Both answers are waited for: one that is up isn't sent again because the other failed.
-                async let photo = upload(row.photoSentAt == nil ? files.photo : nil, to: row.wanted.photoPath, for: row.visitID, now: now, epoch: started)
-                async let thumb = upload(row.thumbSentAt == nil ? files.thumb : nil, to: row.wanted.thumbPath, for: row.visitID, now: now, epoch: started)
+                async let photo = upload(hasPhoto ? nil : files.photo, to: row.wanted.photoPath, for: row.visitID, now: now, epoch: started)
+                async let thumb = upload(hasThumb ? nil : files.thumb, to: row.wanted.thumbPath, for: row.visitID, now: now, epoch: started)
                 let (photoError, thumbError) = try await (photo, thumb)
                 if let error = photoError ?? thumbError { throw error }
             }
             // That took a while. The row goes only if the user hasn't said otherwise since.
             guard try await store.markTouched(row.turn, now: now) else { return false }
-            try await backend.push(.visit(row.wanted))
+            let serverRevision = try await backend.save(row.wanted, revision: row.serverRevision, again: row.again)
             try stillSameSession()
-            try await store.acknowledge(row.wanted, for: row.visitID, revision: row.revision, now: now)
+            try await store.acknowledge(row.wanted, for: row.visitID, revision: row.revision, serverRevision: serverRevision, now: now)
         }
         // Files of an earlier photo, or of a visit that is gone, go last: the
         // server's row never points at a file that was already removed.
@@ -727,15 +898,17 @@ public actor SocialSync {
     /// - Returns: What went wrong.
     private func upload(_ file: URL?, to path: String, for visitID: Visit.ID, now: Date, epoch started: Int) async throws -> SocialError? {
         guard let file else { return nil }
+        var wasThere = false
         do {
             try await backend.uploadPhoto(from: file, to: path)
         } catch SocialError.conflict {
-            // Already there from a try whose answer never arrived.
+            // Already there from an earlier try.
+            wasThere = true
         } catch let error as SocialError {
             return error
         }
         guard epoch == started else { return .signedOut }
-        try await store.markUploaded(path, for: visitID, now: now)
+        try await store.markUploaded(path, for: visitID, wasThere: wasThere, now: now)
         return nil
     }
 
@@ -767,6 +940,7 @@ public actor SocialSync {
         var seen: Set<SharedVisit.ID> = []
         var cursor = isFullRead ? nil : account.cursor
         var edition = account.peopleEdition
+        let avatarsBefore = avatarChanges
         var hasWaited = false
         while true {
             let page = try await backend.changes(after: cursor, limit: pageSize)
@@ -800,6 +974,12 @@ public actor SocialSync {
         let applied = try await store.finishPull(for: account.userID, keepingOnly: isFullRead ? seen : nil, now: now)
         outcome.withdrawn += applied.withdrawn
         await cache?.removeCached(paths: applied.unreferenced)
+        // The profile was just read, so a picture it doesn't point at is nobody's.
+        if avatarsUnderWay == 0, avatarChanges == avatarsBefore {
+            let left = try await store.owedAvatars()
+            if !left.isEmpty { try? await removeAvatars(left) }
+        }
+        guard epoch == started else { return }
         try await readTogether()
     }
 
@@ -816,7 +996,9 @@ public actor SocialSync {
             // The outbox still gets its turn, and its own backoff.
         }
         try await noteAll(in: journal, holding: held, now: now)
-        return (pulled, try await push(now: now, force: force))
+        let pushed = try await push(now: now, force: force)
+        if pushed.changedElsewhere > 0 { try await takeWithdrawals(in: journal, now: now) }
+        return (pulled, pushed)
     }
 
     /// The local file for a friend's photo, fetched the first time it is
@@ -951,7 +1133,7 @@ public actor SocialSync {
         try await backend.report(report)
         switch report.targetType {
         case .visit: try await store.hideReported(.init(report.targetID), now: now)
-        case .note, .reply: try await store.hideReported(line: report.targetID)
+        case .note, .reply, .planLine: try await store.hideReported(line: report.targetID)
         case .profile:
             let id = SocialProfile.ID(report.targetID)
             try await store.hide(id, as: person?.id == id ? person : nil, now: now)

@@ -10,17 +10,20 @@ struct DuplicateDecisionSheet: View {
 
     var body: some View {
         NavigationStack {
-            Page {
+            Page(rowsSetHeight: true) {
                 record(pair.kept)
                 record(pair.other)
                 Gap()
-                Button("Same purchase", systemImage: "arrow.triangle.merge") {
-                    decide("Merged into one purchase") { try await $0.mergeDuplicate(pair.link.id).undo }
+                Group {
+                    Button("Same purchase", systemImage: "arrow.triangle.merge") {
+                        decide("Merged into one purchase") { try await $0.mergeDuplicate(pair.link.id).undo }
+                    }
+                    .accessibilityIdentifier("merge")
+                    Button("Two separate purchases", systemImage: "square.on.square") {
+                        decide("Kept as two purchases") { try await $0.keepBoth(pair.link.id).undo }
+                    }
                 }
-                .accessibilityIdentifier("merge")
-                Button("Two separate purchases", systemImage: "square.on.square") {
-                    decide("Kept as two purchases") { try await $0.keepBoth(pair.link.id).undo }
-                }
+                .frame(minHeight: Row.height)
             }
             .navigationTitle("Same purchase?")
             .navigationBarTitleDisplayMode(.inline)

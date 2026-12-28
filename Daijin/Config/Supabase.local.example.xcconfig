@@ -5,9 +5,10 @@ SUPABASE_HOST = abcdefghijklmnopqrst.supabase.co
 // in the app can be read by whoever has the app.
 SUPABASE_PUBLISHABLE_KEY = sb_publishable_example
 
-// Sign in with Apple needs a paid Apple Developer Program membership and the
-// capability switched on for the App ID. A free team can't sign an app that
-// asks for it, so it stays off until this line is uncommented:
+// Sign in with Apple and notices from the server need a paid Apple Developer
+// Program membership, with "Sign in with Apple" and "Push Notifications" switched
+// on for the App ID. A free team can't sign an app that asks for them, so they
+// stay off until this line is uncommented:
 // DAIJIN_ENTITLEMENTS = Config/Daijin.entitlements
 
 // The widget needs an App Group on the app and on the extension. With the line

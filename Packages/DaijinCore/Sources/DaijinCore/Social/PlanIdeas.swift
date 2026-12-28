@@ -75,6 +75,23 @@ public enum PlanIdeas {
     public static let most = 6
 
     static func best(for friends: Set<SocialProfile.ID>, told: [ToldPlace], own: [OwnPlace], in city: City? = nil) -> [PlanIdea] {
+        best(for: friends, told: told, own: own) { spot, place in city.map { (place?.city ?? spot.city) == $0 } ?? true }
+    }
+
+    /// Only where the user is around, in any town.
+    static func best(
+        for friends: Set<SocialProfile.ID>, told: [ToldPlace], own: [OwnPlace], around here: Surroundings, atlas: TownAtlas
+    ) -> [PlanIdea] {
+        best(for: friends, told: told, own: own) { spot, place in
+            // The journal knows where its own places are, also Apple's.
+            guard let place else { return here.holds(spot, atlas: atlas) }
+            return place.city.map { here == .city($0) } ?? here.holds(place.coordinate, atlas: atlas)
+        }
+    }
+
+    private static func best(
+        for friends: Set<SocialProfile.ID>, told: [ToldPlace], own: [OwnPlace], where isHere: (TogetherPlace, Place?) -> Bool
+    ) -> [PlanIdea] {
         struct Candidate {
             var spot: TogetherPlace
             var own: OwnPlace?
@@ -123,7 +140,7 @@ public enum PlanIdeas {
         }
 
         return candidates
-            .filter { candidate in city.map { (candidate.own?.place.city ?? candidate.spot.city) == $0 } ?? true }
+            .filter { isHere($0.spot, $0.own?.place) }
             .compactMap { candidate in idea(candidate).map { (idea: $0, latest: candidate.latest) } }
             .sorted { one, other in
                 if one.idea.reason != other.idea.reason { return one.idea.reason < other.idea.reason }
@@ -133,5 +150,13 @@ public enum PlanIdeas {
             }
             .prefix(most)
             .map(\.idea)
+    }
+}
+
+extension SocialStore {
+    /// Up to six places around where the user is to propose to these friends:
+    /// starter cities and every other town alike. See `planIdeas(for:own:in:)`.
+    public func planIdeas(for friends: [SocialProfile.ID], own: [OwnPlace], around here: Surroundings, atlas: TownAtlas) async throws -> [PlanIdea] {
+        PlanIdeas.best(for: Set(friends), told: try await toldPlaces(), own: own, around: here, atlas: atlas)
     }
 }

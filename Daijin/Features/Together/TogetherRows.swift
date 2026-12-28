@@ -52,11 +52,23 @@ extension AppModel {
     func words(for plan: PlanItem) -> String {
         let words = planWords, owner = plan.owner.firstName
         if plan.status == .cancelled { return "\(plan.isMine ? "You" : owner) called off \(words.occasion(plan.startsAt))" }
+        if plan.needsAnswer, plan.wasMoved { return "\(owner) changed \(words.occasion(plan.startsAt))" }
         if plan.needsAnswer { return "\(owner) asks you to \(words.occasion(plan.startsAt))" }
         if let place = plan.place { return "\(words.title(plan.startsAt)) at \(social.facts(SharedSpot(place.spot)).name)" }
         let others = plan.people.map(\.profile).filter { $0.id != social.me?.session.userID }.map(\.firstName)
         return "\(words.title(plan.startsAt)) with \(PlanWords.list(others))"
     }
+
+    /// The newest line on a plan that the user hasn't seen. Not of somebody they muted.
+    func newLine(on plan: PlanItem) -> PlanItem.Line? {
+        guard plan.status != .cancelled, let last = plan.lines.last(where: { line in !line.isMine && line.author.map { social.isMuted($0.id) } != true })
+        else { return nil }
+        let seen = social.keeper.linesSeen(on: plan.id, inSample: isDemo)
+        return seen.map { $0 >= last.at } == true ? nil : last
+    }
+
+    /// "Kabir wrote", at the end of the plan's row until it was looked at.
+    func news(on plan: PlanItem) -> String? { newLine(on: plan).map { "\($0.author?.firstName ?? "Somebody") wrote" } }
 
     /// Whose face stands for a plan: its maker's, or for the user's own the first they asked.
     func face(of plan: PlanItem) -> SocialProfile {
@@ -101,7 +113,9 @@ struct TogetherAbove: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(shown) { row($0).fades() }
             if hasAll {
+                let ids = Set(shown.map(\.id))
                 let isNew = lines.shown.dropFirst(shown.count).contains(where: \.isWaiting)
+                    || app.social.plans.contains { !ids.contains(TogetherLine.plan($0).id) && app.newLine(on: $0) != nil }
                 Button { path.append(.together) } label: {
                     HStack(spacing: Space.row) {
                         Text("Plans and notes").frame(maxWidth: .infinity, alignment: .leading)
@@ -121,6 +135,9 @@ struct TogetherAbove: View {
         .task(id: app.social.revision) {
             for line in lines.shown { await app.social.lookUp(line.spot?.applePlaceID) }
         }
+        #if DEBUG
+        .task { if let asked = await TogetherDebug.page(app) { page = asked } }
+        #endif
     }
 
     @ViewBuilder
@@ -131,7 +148,10 @@ struct TogetherAbove: View {
                 person: first, words: count == 1 ? "\(first.displayName) wants to be friends" : "\(count) people want to be friends", identifier: "feed-requests"
             ) { path.append(.people) }
         case .plan(let plan):
-            TogetherRow(person: app.face(of: plan), words: app.words(for: plan), isNew: plan.needsAnswer, identifier: "feed-plan") { page = .plan(plan.id) }
+            let news = app.news(on: plan)
+            TogetherRow(person: app.face(of: plan), words: app.words(for: plan), state: news, isNew: plan.needsAnswer || news != nil, identifier: "feed-plan") {
+                page = .plan(plan.id)
+            }
         case .note(let note):
             TogetherRow(person: note.person, words: app.words(for: note), isNew: note.state == .opened, identifier: "feed-note") { page = .note(note.id) }
         case .want(let want):
@@ -182,8 +202,9 @@ struct TogetherView: View {
             if !social.plans.isEmpty {
                 GroupHeading("Plans")
                 ForEach(social.plans) { plan in
+                    let news = app.news(on: plan)
                     TogetherRow(
-                        person: app.face(of: plan), words: app.words(for: plan), state: plan.isWaiting ? "Not sent yet" : nil, isNew: plan.needsAnswer,
+                        person: app.face(of: plan), words: app.words(for: plan), state: news ?? (plan.isWaiting ? "Not sent yet" : nil), isNew: plan.needsAnswer || news != nil,
                         isOver: plan.isPast || plan.status == .cancelled || plan.myAnswer == .out, identifier: "plan-row"
                     ) { page = .plan(plan.id) }
                 }

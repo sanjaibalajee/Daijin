@@ -2,7 +2,8 @@ import DaijinCore
 import SwiftUI
 
 /// Who sees one of the user's own visits, on one quiet line: only you, not
-/// shared, waiting until a time, or shared and who left a paw.
+/// shared, waiting until a time, or shared and who left a paw. It says what the
+/// server last confirmed, so one just made "Only me" is still seen until that is sent.
 ///
 /// For a visit's own page. It reads what it needs by itself, keeps up with
 /// changes, and shows nothing while nobody is signed in to Friends. Put it under
@@ -12,7 +13,7 @@ struct SharingLine: View {
     /// Closes the page this is on, where it is a sheet, before a friend's page opens.
     var leave: () -> Void = {}
     @Environment(AppModel.self) private var app
-    @State private var sharing = SocialModel.Sharing.off
+    @State private var standing = SocialModel.Standing(sharing: .off)
     /// Counts the times somebody's new paw came to be seen.
     @State private var arrivals = 0
 
@@ -23,13 +24,13 @@ struct SharingLine: View {
 
     var body: some View {
         // The stack is there before the words are, for the task to run.
-        VStack(spacing: 0) { SharingWords(sharing: sharing, visit: visit, isClose: visit.audience == .closeFriends, saysShared: true, leave: leave).padding(.top, Space.half) }
+        VStack(spacing: 0) { SharingWords(sharing: standing.sharing, visit: visit, isClose: standing.isClose, saysShared: true, leave: leave).padding(.top, Space.half) }
             .pawsWalkIn(arrivals)
             .task(id: Key(visit: visit, revision: app.social.revision)) {
                 let now = await app.social.sharing(of: visit)
                 guard !Task.isCancelled else { return }
-                if case .shared(let paws) = now, !app.social.look(at: paws, on: visit.id).isEmpty { arrivals += 1 }
-                sharing = now
+                if case .shared(let paws) = now.sharing, !app.social.look(at: paws, on: visit.id).isEmpty { arrivals += 1 }
+                standing = now
             }
     }
 }
@@ -46,6 +47,7 @@ struct SharingWords: View {
     var saysShared = false
     var leave: () -> Void = {}
     @Environment(AppModel.self) private var app
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         if case .shared(let people) = sharing, let line, let first = people.first {
@@ -68,6 +70,31 @@ struct SharingWords: View {
             .accessibilityIdentifier("sharing")
         } else if case .refused = sharing, let line, let visit {
             RefusedMenu(visit: visit) { label(line) }
+        } else if case .hidden = sharing, let line, let support = OwnerPages.shown.support {
+            Menu {
+                Button("Write to us", systemImage: "envelope") { openURL(support) }.accessibilityIdentifier("hidden-support")
+            } label: {
+                label(line)
+            }
+            .buttonStyle(PressableStyle())
+            .padding(.vertical, -Space.row)
+            .accessibilityHint("Offers to write to us")
+            .accessibilityIdentifier("sharing-hidden")
+        } else if case .takenBack = sharing, let line, let visit {
+            Menu {
+                ForEach([Visit.Audience.friends, .closeFriends], id: \.self) { audience in
+                    Button("Share with \(audience.name.lowercased())", systemImage: audience.symbol) {
+                        Task { await app.setAudience(audience, for: visit.id) }
+                    }
+                    .accessibilityIdentifier(audience == .friends ? "share-again" : "share-again-close")
+                }
+            } label: {
+                label(line)
+            }
+            .buttonStyle(PressableStyle())
+            .padding(.vertical, -Space.row)
+            .accessibilityHint("Offers to share it again")
+            .accessibilityIdentifier("sharing-taken-back")
         } else if let line {
             label(line)
                 .padding(.vertical, -Space.row)
@@ -95,6 +122,8 @@ struct SharingWords: View {
     private var line: (symbol: String, words: String)? {
         let friends = isClose ? "Close friends" : "Friends"
         return switch sharing {
+        case .stillSeen: ("clock", Self.stillSeen(isClose: isClose))
+        case .takenBack: ("lock", "Taken back on your other iPhone")
         case .off: nil
         case .onlyYou: ("lock", "Only you")
         case .notShared: ("person.2.slash", "Not shared")
@@ -111,6 +140,20 @@ struct SharingWords: View {
                 ("pawprint", "\(paws.map(\.firstName).formatted(.list(type: .and))) left a paw")
             }
         }
+    }
+}
+
+extension SharingWords {
+    /// The same wherever it is said.
+    static func stillSeen(isClose: Bool) -> String { "\(isClose ? "Close friends" : "Friends") still see this until it’s sent" }
+}
+
+extension SocialModel {
+    /// What a control for who sees a visit adds to the choice, while friends
+    /// still see more than was chosen. `nil` when the choice is all there is to say.
+    func stillSeen(_ visit: Visit) async -> String? {
+        let standing = await sharing(of: visit)
+        return standing.sharing == .stillSeen ? SharingWords.stillSeen(isClose: standing.isClose) : nil
     }
 }
 
@@ -195,7 +238,7 @@ struct RefusedNoteSheet: View {
     /// One line, however it wraps.
     private func tidy() {
         if note.contains(where: \.isNewline) { note = note.split(whereSeparator: \.isNewline).joined(separator: " ") }
-        if note.count > VisitUpload.noteLimit { note = String(note.prefix(VisitUpload.noteLimit)) }
+        if !ServerText.fits(note, VisitUpload.noteLimit) { note = ServerText.shortened(note, to: VisitUpload.noteLimit) }
     }
 
     private func save() {

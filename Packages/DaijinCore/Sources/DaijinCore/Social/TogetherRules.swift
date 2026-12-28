@@ -47,6 +47,8 @@ extension TogetherChange {
         switch self {
         case .savePlan(let draft): draft.id.rawValue
         case .answerPlan(let id, _, _), .settlePlan(let id, _), .cancelPlan(let id), .leavePlan(let id): id.rawValue
+        case .sayInPlan(let draft): draft.id.rawValue
+        case .removePlanLine(let id): id.rawValue
         case .leaveNote(let draft): draft.id.rawValue
         case .openNote(let id), .thankNote(let id), .removeNote(let id): id.rawValue
         case .sendReply(let draft): draft.id.rawValue
@@ -60,17 +62,18 @@ extension TogetherChange {
         switch self {
         case .savePlan: "plan"
         case .answerPlan: "answer"
+        case .sayInPlan: "line"
         case .leaveNote: "note"
         case .sendReply: "reply"
         case .setFavourites: "favourites"
-        case .settlePlan, .cancelPlan, .leavePlan, .openNote, .thankNote, .removeNote, .removeReply: subject
+        case .settlePlan, .cancelPlan, .leavePlan, .removePlanLine, .openNote, .thankNote, .removeNote, .removeReply: subject
         }
     }
 
     /// Takes something away from others. Sent also while signing out.
     var isRemoval: Bool {
         switch self {
-        case .cancelPlan, .leavePlan, .removeNote, .removeReply: true
+        case .cancelPlan, .leavePlan, .removePlanLine, .removeNote, .removeReply: true
         default: false
         }
     }
@@ -78,7 +81,21 @@ extension TogetherChange {
     /// Makes the thing it is about, so taking that away before it was sent leaves nothing to send.
     var isMaking: Bool {
         switch self {
-        case .savePlan, .leaveNote, .sendReply: true
+        case .savePlan, .sayInPlan, .leaveNote, .sendReply: true
+        default: false
+        }
+    }
+
+    /// The plan a line is for. It can't go before that.
+    var plan: String? {
+        if case .sayInPlan(let draft) = self { draft.planID.rawValue } else { nil }
+    }
+
+    /// The user's own words to somebody. Refused, they are kept as not sent,
+    /// so that nothing the user wrote is lost.
+    var keepsWords: Bool {
+        switch self {
+        case .sendReply, .sayInPlan: true
         default: false
         }
     }
@@ -131,6 +148,13 @@ extension Together {
             }
         case .leavePlan(let id):
             result.plans.removeAll { $0.id == id && $0.ownerID != me.id }
+        case .sayInPlan(let draft):
+            result.change(draft.planID) { plan in
+                guard !plan.lines.contains(where: { $0.id == draft.id }) else { return }
+                plan.lines.append(PlanLine(id: draft.id, authorID: me.id, text: draft.text, at: date))
+            }
+        case .removePlanLine(let id):
+            for index in plans.indices { result.plans[index].lines.removeAll { $0.id == id && $0.authorID == me.id } }
         case .leaveNote(let draft):
             guard !notes.contains(where: { $0.id == draft.id }), let reader = known[draft.readerID] else { break }
             result.notes.append(LeftNote(id: draft.id, author: me, reader: reader, spot: draft.spot, text: draft.text, createdAt: date))
@@ -173,24 +197,36 @@ extension Together {
             return
         }
         var plan = plans[index]
-        guard plan.status == .open, plan.ownerID == me.id else { return }
+        guard plan.status != .cancelled, plan.ownerID == me.id else { return }
         let isMoved = abs(plan.startsAt.timeIntervalSince(draft.startsAt)) >= 0.001
+        let isNewPlace = draft.options.contains { new in !plan.options.contains { $0.spot.isSame(as: new.spot) } }
+        // By the places and not by what is said of them, which the server cleans.
+        let isSame = !isMoved && plan.options.map(\.id) == draft.options.map(\.id) && !isNewPlace
+        // Only other people on it: a settled plan stays settled.
+        if plan.status == .settled, isSame {
+            plan.people.removeAll { $0.id != me.id && !asked.contains($0.id) }
+            plan.ask(asked, at: date, known: known)
+            plans[index] = plan
+            return
+        }
+        // Another time or another place is another question, and so is any
+        // change to a plan that was settled.
+        let asksAgain = isMoved || isNewPlace || plan.status == .settled
+        plan.status = .open
+        plan.settledOptionID = nil
         let options = Set(draft.options.map(\.id))
         plan.people.removeAll { $0.id != me.id && !asked.contains($0.id) }
         for position in plan.people.indices {
             plan.people[position].votes.removeAll { !options.contains($0) }
-            // Another time is another question.
-            if isMoved, plan.people[position].id != me.id {
+            if asksAgain, plan.people[position].id != me.id {
                 plan.people[position].votes = []
                 plan.people[position].askedAt = date
                 plan.people[position].answer = nil
                 plan.people[position].answeredAt = nil
             }
         }
-        for id in asked where !plan.people.contains(where: { $0.id == id }) {
-            if let profile = known[id] { plan.people.append(.init(profile: profile, askedAt: date)) }
-        }
-        if isMoved || plan.options != draft.options { plan.updatedAt = date }
+        plan.ask(asked, at: date, known: known)
+        if asksAgain || plan.options != draft.options { plan.updatedAt = date }
         plan.startsAt = draft.startsAt
         plan.options = draft.options
         plans[index] = plan
@@ -207,7 +243,11 @@ extension Together {
         result.plans = plans.filter { $0.ownerID == me || friends.contains($0.ownerID) }.map { plan in
             var plan = plan
             // In a friend's plan people who aren't friends still see each other.
-            plan.people.removeAll { $0.id != me && (blocked.contains($0.id) || (plan.ownerID == me && !friends.contains($0.id))) }
+            let isMine = plan.ownerID == me
+            let isGone = { (id: SocialProfile.ID) in id != me && (blocked.contains(id) || (isMine && !friends.contains(id))) }
+            plan.people.removeAll { isGone($0.id) }
+            // Somebody who left the plan still said what they said.
+            plan.lines.removeAll { isGone($0.authorID) }
             return plan
         }
         result.notes = notes.filter { friends.contains($0.author.id == me ? $0.reader.id : $0.author.id) }
@@ -217,6 +257,15 @@ extension Together {
         }
         result.favourites = favourites.filter { $0.userID == me || friends.contains($0.userID) }
         return result
+    }
+}
+
+private extension SharedPlan {
+    /// Puts those on the plan who aren't on it.
+    mutating func ask(_ ids: [SocialProfile.ID], at date: Date, known: [SocialProfile.ID: SocialProfile]) {
+        for id in ids where !people.contains(where: { $0.id == id }) {
+            if let profile = known[id] { people.append(.init(profile: profile, askedAt: date)) }
+        }
     }
 }
 

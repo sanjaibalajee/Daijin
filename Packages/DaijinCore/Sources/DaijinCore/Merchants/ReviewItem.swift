@@ -56,6 +56,9 @@ public enum ReviewItem: Identifiable, Hashable, Sendable {
         /// Newest first.
         public var payments: [ObservationCandidate]
         public var atStake: Money
+        /// Daijin made an account for it, and the user took that back. Only they
+        /// can make one now.
+        public var wasTakenBack = false
     }
 
     public struct UnknownMerchant: Hashable, Sendable {

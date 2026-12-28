@@ -44,12 +44,20 @@ extension LedgerStore {
         let covered = try limit.map { try CreditLimitCard.filter(Column("limitID") == $0.id).fetchAll(db).map(\.accountID) } ?? []
         let sharing = covered.filter { $0 != account.id }
         let latest = try latestFigures(of: [account.id] + sharing, needsWholeLimit: false, db)
+        var bill = try billStatuses(of: account.id, onlyNewest: true, db).first
+        if let known = bill?.bill {
+            // One the user said no to doesn't take over what is left of this one.
+            bill?.hasNext = try !CardBill
+                .filter(Column("accountID") == account.id && Column("dueAt") > known.dueAt)
+                .filter(Column("state") != CardBill.State.dismissed.rawValue)
+                .isEmpty(db)
+        }
         return CardStanding(
             account: account, limit: limit, sharing: sharing,
             used: latest?.figures.used(of: limit?.amount),
             available: latest?.figures.availableMinor.map(Money.inr(paise:)),
             seenAt: latest?.seenAt,
-            bill: try billStatuses(of: account.id, onlyNewest: true, db).first
+            bill: bill
         )
     }
 
@@ -281,6 +289,7 @@ extension LedgerStore {
             bill.issuedAt = draft.issuedAt
             bill.state = .confirmed
             bill.updatedAt = now
+            bill.putAwayAt = nil
             try bill.save(db)
 
             // Which card these digits mean won't be asked again. A card's own number is
@@ -317,6 +326,16 @@ extension LedgerStore {
                 bill.updatedAt = now
                 try bill.update(db)
             }
+        }
+    }
+
+    /// Takes an overdue bill off Money. It is still unpaid, and its card says so.
+    public func putAwayBill(_ id: CardBill.ID, now: Date = .now) async throws -> LedgerUndo {
+        try await mutate(scope: { _ in UndoScope(entryIDs: [], includesCards: true) }) { db in
+            guard var bill = try CardBill.fetchOne(db, key: id) else { return }
+            bill.putAwayAt = now
+            // Not `updatedAt`: from that day on a payment counts for the bill.
+            try bill.update(db)
         }
     }
 
